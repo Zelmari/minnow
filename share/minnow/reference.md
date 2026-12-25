@@ -62,6 +62,7 @@ ui.bar {
 - `minnow.media`: What music and video players are playing, and buttons to control them.
 - `minnow.network`: The connection in use, Wi-Fi networks, VPNs and airplane mode.
 - `minnow.power`: Suspend, restart, turn off, and how the computer trades speed for power.
+- `minnow.settings`: Values that your config remembers after a restart.
 - `minnow.system`: How busy the computer is: processor, memory, disks, network and temperatures.
 - `minnow.time`: The time and date, updated by one clock for the whole shell.
 - `minnow.tray`: Icons that running programs put into the bar, and their menus.
@@ -2016,6 +2017,71 @@ The computer is awake again.
 
 ```lua
 power.on_wake(function() if not power.lid_closed then print("good morning") end end)
+```
+
+# minnow.settings
+
+Values that your config remembers after a restart.
+
+They are saved in `~/.local/state/minnow/settings.json`, which you can edit while Minnow is running. If the file has a mistake, Minnow keeps a copy of it and starts without saved values.
+
+```lua
+local ui = require("minnow.ui")
+local settings = require("minnow.settings")
+
+local function dark() return settings.get("dark", true) end
+
+ui.bar {
+  id = "theme",
+  background = function() return dark() and "#181820" or "#f0f0f0" end,
+  content = function()
+    return ui.button {
+      function() return dark() and "Dark" or "Light" end,
+      on_click = function() settings.set("dark", not dark()) end,
+    }
+  end,
+}
+```
+
+## Values of minnow.settings
+
+- `names`: list of string. The names of all saved values, in alphabetical order.
+
+## `settings.get(name, [fallback])`
+
+Reads a value. What reads it updates when it changes.
+
+- `name`: string. The name you gave it.
+- `fallback`: any value. What to return if nothing is saved. Can be left out.
+
+Returns any value or `nil`. The saved value, or the second argument.
+
+```lua
+print(settings.get("theme", "dark"))
+```
+
+## `settings.set(name, value)`
+
+Saves a value: text, a number, true or false, or a table of these.
+
+- `name`: string. A name of your choice.
+- `value`: any value. The value.
+
+Fails if: All values together are larger than 1 MiB.
+
+```lua
+settings.set("theme", "light")
+settings.set("favorites", { "firefox", "kitty" })
+```
+
+## `settings.remove(name)`
+
+Forgets a value.
+
+- `name`: string. Its name.
+
+```lua
+settings.remove("theme")
 ```
 
 # minnow.system
