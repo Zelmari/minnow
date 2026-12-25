@@ -56,6 +56,17 @@ Timers need no file descriptor. `WallTimer` follows the clock on the wall, inclu
 
 A window redraws only the area that changed. The UI collects damage in pixels, clips the canvas to it, and tells the compositor the same area.
 
+## Icons and pictures
+
+The shell never decodes a file. `image::Cache` sends requests to `minnow-image`, which finds icons in the theme, starts one process for each file and returns the pixels in sealed memory files. It exits 200 ms after the last answer.
+
+- **The process that decodes** can compute and read fonts, and nothing else: no other files, no network, no new programs, 2 seconds of processor time. Up to four run at once, so an endless file does not hold up the others.
+- **librsvg gets no address** for the drawing, so it refuses references to other files.
+- **Drawn icons are kept** in `~/.cache/minnow/images`, at most 16 MiB. Then even librsvg is not needed.
+- **Raw pixels** from tray icons and notifications need no decoder. `image::from_raw` checks them inside the shell.
+
+Installing or changing icons goes unnoticed until somebody calls `refresh()`, because watching every icon folder would cost more than it is worth.
+
 ## Elements
 
 `ui::Node` is one element. It knows nothing about Lua. Properties are set by a number generated from `api/` (`Prop::background`), with a small `Value` type. The tree marks what a change affects: paint only, or layout as well. Nothing is measured, laid out or painted until the window is about to draw a frame, and hidden trees do nothing at all.
