@@ -1,6 +1,6 @@
 {
   "bar": {
-    "private_kib": 540,
+    "private_kib": 688,
     "threads": 1,
     "open_files": 6,
     "wakeups_per_minute": 0,
