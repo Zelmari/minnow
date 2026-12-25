@@ -162,8 +162,12 @@ const Value &initial_value(Type type, Prop prop) noexcept {
     static constinit const Value hairline = Value::number(1);
     static constinit const Value bar = Value::number(4);
     static constinit const Value knob = Value::number(14);
+    static constinit const Value blue = Value::color({72, 132, 240, 255});
 
     switch (prop) {
+    case Prop::fill_color:
+        // The knob is white, as text usually is.
+        return type == Type::switch_ ? blue : initial_values[number_of(prop)];
     case Prop::grow:
         return type == Type::spacer ? one : zero;
     case Prop::shrink:
@@ -233,6 +237,17 @@ const Value &initial_value(Type type, Prop prop) noexcept {
 
 bool inherited(Prop prop) noexcept {
     return (prop >= Prop::color && prop <= Prop::text_align) || prop == Prop::cursor;
+}
+
+bool has_states(Prop prop) noexcept {
+    switch (info(prop).effect) {
+    case Effect::none:
+        return prop == Prop::transition;
+    case Effect::input:
+        return prop == Prop::cursor || prop == Prop::tooltip;
+    default:
+        return prop != Prop::password && prop != Prop::count;
+    }
 }
 
 bool animatable(Prop prop) noexcept {

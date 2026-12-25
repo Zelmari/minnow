@@ -3,6 +3,7 @@
 // clang-format off
 #pragma once
 
+#include <bit>
 #include <cstdint>
 
 // What the rules for direction, line breaks and characters need to know about a character.
@@ -58,22 +59,22 @@ class Properties {
         : bits_(records[character < 0x110000 ? number(character) : 50]) {}
 
     BidiClass bidi() const noexcept {
-        return static_cast<BidiClass>(bits_ & 0x1f);
+        return std::bit_cast<BidiClass>(static_cast<std::uint8_t>(bits_ & 0x1f));
     }
     LineClass line() const noexcept {
-        return static_cast<LineClass>(bits_ >> 5 & 0x3f);
+        return std::bit_cast<LineClass>(static_cast<std::uint8_t>(bits_ >> 5 & 0x3f));
     }
     GraphemeClass grapheme() const noexcept {
-        return static_cast<GraphemeClass>(bits_ >> 11 & 0xf);
+        return std::bit_cast<GraphemeClass>(static_cast<std::uint8_t>(bits_ >> 11 & 0xf));
     }
     WordClass word() const noexcept {
-        return static_cast<WordClass>(bits_ >> 15 & 0x1f);
+        return std::bit_cast<WordClass>(static_cast<std::uint8_t>(bits_ >> 15 & 0x1f));
     }
     Conjunct conjunct() const noexcept {
-        return static_cast<Conjunct>(bits_ >> 20 & 0x3);
+        return std::bit_cast<Conjunct>(static_cast<std::uint8_t>(bits_ >> 20 & 0x3));
     }
     Bracket bracket() const noexcept {
-        return static_cast<Bracket>(bits_ >> 22 & 0x3);
+        return std::bit_cast<Bracket>(static_cast<std::uint8_t>(bits_ >> 22 & 0x3));
     }
     bool wide() const noexcept { return bits_ >> 24 & 1; }
     bool emoji() const noexcept { return bits_ >> 25 & 1; }

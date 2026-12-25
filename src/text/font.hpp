@@ -1,0 +1,153 @@
+#pragma once
+
+#include "text/finder.hpp"
+
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include <hb.h>
+
+namespace minnow::text {
+
+struct HarfBuzzDelete {
+    void operator()(hb_blob_t *blob) const noexcept { hb_blob_destroy(blob); }
+    void operator()(hb_face_t *face) const noexcept { hb_face_destroy(face); }
+    void operator()(hb_font_t *font) const noexcept { hb_font_destroy(font); }
+    void operator()(hb_buffer_t *buffer) const noexcept { hb_buffer_destroy(buffer); }
+};
+template <typename T> using HarfBuzzPointer = std::unique_ptr<T, HarfBuzzDelete>;
+
+// A font file, mapped into memory. All sizes share it.
+class FontFile {
+  public:
+    // Nothing if the file is missing or not a font.
+    static std::shared_ptr<FontFile> open(FontSource source);
+    ~FontFile();
+    FontFile(const FontFile &) = delete;
+    FontFile &operator=(const FontFile &) = delete;
+
+    const FontSource &source() const noexcept { return source_; }
+    hb_face_t *face() const;
+    std::span<const std::byte> data() const noexcept { return data_; }
+    // Frees everything that can be read again from the file.
+    void rest() const noexcept;
+
+  private:
+    explicit FontFile(FontSource source) : source_(std::move(source)) {}
+
+    FontSource source_;
+    std::span<const std::byte> data_;
+    mutable HarfBuzzPointer<hb_face_t> face_;
+};
+
+// In pixels. Ascent and descent are whole, so that lines start on whole pixels.
+struct FontMetrics {
+    float ascent = 0, descent = 0; // both positive
+    float gap = 0;                 // between two lines
+    float space = 0;               // the width of a space
+    // From the baseline down to the top of the line, and how thick it is.
+    float underline = 0, underline_size = 1;
+    float strikethrough = 0, strikethrough_size = 1;
+};
+
+// A font at one size.
+class Font {
+  public:
+    // HarfBuzz counts in 1/1024 of a pixel.
+    static constexpr float unit = 1.0F / 1024;
+
+    Font(std::shared_ptr<FontFile> file, float size);
+
+    std::uint32_t id() const noexcept { return id_; } // never used twice
+    const std::shared_ptr<FontFile> &file() const noexcept { return file_; }
+    float size() const noexcept { return size_; }
+    hb_font_t *shaper() const;
+    // Frees the shaper until it is needed again.
+    void rest() const noexcept { font_.reset(); }
+    // For a variable font, one value for each axis in the font's own order.
+    std::span<const float> axes() const noexcept { return axes_; }
+    // How far italic letters lean if the font has none of its own.
+    float slant() const noexcept { return slant_; }
+    const FontMetrics &metrics() const noexcept { return metrics_; }
+    bool covers(char32_t character) const;
+    bool covers_ascii() const noexcept { return covers_ascii_; }
+
+  private:
+    void choose_axes();
+    void measure();
+
+    std::uint32_t id_;
+    std::shared_ptr<FontFile> file_;
+    float size_;
+    float slant_;
+    mutable HarfBuzzPointer<hb_font_t> font_;
+    std::vector<float> axes_;
+    FontMetrics metrics_;
+    bool covers_ascii_ = false;
+};
+
+// What is known about one family list, weight and slant.
+class FontFamily;
+
+// Finds fonts for styles and characters, and keeps them open while they are used.
+class FontBook {
+  public:
+    FontBook();
+    ~FontBook();
+
+    // False if this computer has no usable font at all.
+    bool ready();
+    // Stays valid until shrink() or forget().
+    FontFamily &family(std::string_view names, int weight, bool italic);
+    std::shared_ptr<const Font> primary(FontFamily &family, float size);
+    // A font that has the character, or nothing.
+    std::shared_ptr<const Font> fallback(FontFamily &family, float size, char32_t character,
+                                         hb_script_t script, std::string_view language);
+    std::shared_ptr<const Font> emoji(float size);
+
+    // Ends the search for fonts for now. The next unknown character starts it again.
+    void finish_search() noexcept { finder_.close(); }
+    // Closes fonts nobody uses, and frees most of those that no new text used
+    // since the last call.
+    void shrink() noexcept;
+    // Looks for fonts again from the start.
+    void forget() noexcept;
+
+  private:
+    struct Slot {
+        FontSource source;
+        std::weak_ptr<FontFile> file;
+        bool broken = false;
+    };
+
+    FontFamily &any_family(); // for when nothing else is found
+    std::uint32_t slot(const FontSource &source);
+    std::shared_ptr<FontFile> file(std::uint32_t slot);
+    std::shared_ptr<const Font> font(std::uint32_t slot, float size);
+    std::uint32_t first_usable(const FontQuery &query, bool colored);
+
+    FontFinder finder_;
+    std::vector<Slot> slots_;
+    std::vector<std::unique_ptr<FontFamily>> families_;
+    struct Sized {
+        std::uint32_t slot;
+        std::shared_ptr<const Font> font;
+        std::uint32_t used;
+    };
+    std::vector<Sized> fonts_;
+    std::uint32_t clock_ = 0, last_shrink_ = 0;
+    std::optional<std::uint32_t> emoji_font_;
+};
+
+// The user's language from the environment, such as "pt-br". Empty if unknown.
+const std::string &user_language();
+// The language to assume for a script: the user's if it is written in it.
+std::string_view language_of(hb_script_t script);
+
+} // namespace minnow::text

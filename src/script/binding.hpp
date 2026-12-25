@@ -1,5 +1,6 @@
 #pragma once
 
+#include "api/values.hpp"
 #include "base/data.hpp"
 #include "base/object.hpp"
 #include "base/signal.hpp"
@@ -36,12 +37,16 @@ struct Type {
     // The new value is at index 3. It only checks the value without a source.
     void (*set)(lua_State *state, Source *source, unsigned member);
     int (*call)(lua_State *state, Source *source, unsigned member, int first);
+    // which: the number of an object from 1, 0 for a module, or missing_sample
+    // for what there is without the battery and so on.
     void (*sample)(lua_State *state, unsigned member, unsigned which);
     // Creates a module. Null: the shell provides it, see Modules::provide().
     std::unique_ptr<Service> (*create)(Loop &loop);
     // It works the same while a config is only checked.
     bool always_real;
 };
+
+inline constexpr unsigned missing_sample = 0xFFFF;
 
 // How members are marked in Type::members.
 inline constexpr char field_mark = '=', writable_mark = '+', function_mark = ':';
@@ -204,6 +209,17 @@ template <> struct Convert<Data> {
     }
     static void push(lua_State *state, const Data &value) { push_data(state, value); }
     static void sample(lua_State *state) { lua_pushliteral(state, "text"); }
+};
+
+// For options of windows.
+template <> struct Convert<api::Edges> {
+    static api::Edges get(lua_State *state, int index, const Expected &expected);
+};
+template <> struct Convert<api::Length> {
+    static api::Length get(lua_State *state, int index, const Expected &expected);
+};
+template <> struct Convert<api::MonitorChoice> {
+    static api::MonitorChoice get(lua_State *state, int index, const Expected &expected);
 };
 
 template <typename T> struct Convert<std::optional<T>> {

@@ -34,6 +34,8 @@ using Time = Clock::time_point;
 
 enum class Button : std::uint8_t { left, right, middle, back, forward, other };
 
+struct TextPart;
+
 struct Modifiers {
     bool shift = false, control = false, alt = false, super = false;
     bool operator==(const Modifiers &) const = default;
@@ -98,7 +100,9 @@ struct Event {
     Phase phase = Phase::start; // on_drag
     // on_key, on_key_release. Letters typed into a password entry never come here.
     Key key = Key::none;
-    std::string_view text{}; // on_key: what it types. on_change, on_submit of an entry: its text
+    // on_key: what it types. on_change and on_submit of an entry: its text, which
+    // is only valid until the entry changes.
+    std::string_view text{};
     bool repeat = false;
     float value = 0;       // on_change of a slider
     bool checked = false;  // on_change of a switch
@@ -114,8 +118,8 @@ struct TextInput {
     std::size_t anchor = 0;
 };
 
-// Implemented by whoever shows the tree. Every function may change the tree,
-// unless it says otherwise.
+// Implemented by whoever shows the tree. Only handle(), request_paste() and
+// closed() may change it, in any way.
 class Host {
   public:
     virtual ~Host() = default;
@@ -124,16 +128,16 @@ class Host {
     // drawn. Comes once until then, or until Tree::hide(). Must not call
     // update() itself.
     virtual void request_frame() = 0;
-    // Call Tree::wake() at this time. Replaces the last request, and without a
-    // time there is nothing to wait for. Must not call wake() itself.
+    // Call Tree::wake() once at this time. Replaces the last request, and
+    // without a time there is nothing to wait for. Must not call wake() itself.
     virtual void wake_at(std::optional<Time> time) = 0;
     // Runs a handler. For on_key and on_scroll, true means that it is dealt
     // with. Otherwise the elements around it are asked, and then it does what
-    // it does by default.
+    // it does by default. The node may be destroyed.
     virtual bool handle(Node &node, std::uint32_t callback, const Event &event) = 0;
 
     // A list needs a row: put content into this empty column. The row is
-    // destroyed when it is far out of sight. May not change anything else.
+    // destroyed when it is far out of sight.
     virtual void fill_row(Node & /*list*/, std::uint32_t /*callback*/, std::size_t /*index*/,
                           Node & /*row*/) {}
     virtual void cursor_changed(Cursor /*cursor*/) {}
@@ -362,9 +366,11 @@ class Tree {
     void measure_ends();
     text::Style text_style(const Node &node) const;
     std::unique_ptr<text::Layout> make_layout(const Node &node, float width) const;
-    text::Layout *text_layout(Node &node, float width);
+    TextPart &measure_text(Node &node, float width);
+    void remember(TextPart &text, std::unique_ptr<text::Layout> layout, float limit) const;
     paint::Rect content_box(const Node &node) const noexcept;
     bool uses_text(const Node &node) const noexcept;
+    bool ink_stale(const Node &node) const noexcept;
     void request_picture(Node &node);
     void arrange_stack(Node &node);
     float border(float width) const noexcept;
@@ -373,14 +379,14 @@ class Tree {
 
     // scroll.cpp
     bool scroll_by(Node &node, paint::Point delta, bool smooth);
-    void set_scroll(Node &node, float position, bool smooth);
-    float content_length(const Node &node) const noexcept;
-    void limit_scroll(Node &node, float content);
+    void set_scroll(Node &node, double position, bool smooth);
+    double content_length(const Node &node) const noexcept;
+    void limit_scroll(Node &node, double content);
     void damage_thumb(const Node &node);
     void sync_rows(Node &list);
     void arrange_rows(Node &list);
     NodePtr make_row(Node &list, std::size_t index);
-    bool advance_scrolling(Time now);
+    void advance_scrolling(Time now);
     paint::Rect scroll_thumb(const Node &node) const noexcept;
 
     // paint.cpp
@@ -388,6 +394,7 @@ class Tree {
     void paint_box(paint::Canvas &canvas, const Node &node);
     void paint_content(paint::Canvas &canvas, Node &node, float opacity);
     void paint_text(paint::Canvas &canvas, Node &node, paint::Color color);
+    void find_ink(Node &node);
     void paint_picture(paint::Canvas &canvas, Node &node, float opacity);
     void paint_graph(paint::Canvas &canvas, const Node &node, paint::Color color);
     void paint_entry(paint::Canvas &canvas, Node &node);
@@ -399,7 +406,7 @@ class Tree {
 
     // animate.cpp
     bool animate(Node &node, Prop prop, const Value &from, const Value &to, bool always = false);
-    bool advance(Time now);
+    void advance(Time now);
     void stop_animations(Node &node, bool below);
     void start_enter(Node &node);
     bool start_leave(Node &node);
@@ -409,6 +416,7 @@ class Tree {
     bool emit(Handle node, Event event);
     void set_hover(Node *node);
     void refresh_hover();
+    void follow_hover();
     void refresh_cursor();
     void press(Button button, Modifiers modifiers, Time now);
     void release(Button button, Modifiers modifiers, Time now);
@@ -453,13 +461,17 @@ class Tree {
     paint::Point pointer_;
     bool pointer_inside_ = false;
     bool hover_stale_ = false;
+    int hover_changes_ = 0; // since the user last did something
     bool has_keyboard_ = false;
     bool focus_visible_ = false;
+    bool uses_pointer_ = false; // the last thing the user did was not a key
     Cursor cursor_ = Cursor::default_;
     Handle hovered_; // the deepest one
     Handle focus_;
     Handle tooltip_;
-    bool tooltip_shown_ = false;
+    enum class Tooltip : std::uint8_t { waiting, shown, dismissed };
+    Tooltip tooltip_state_ = Tooltip::waiting;
+    bool tooltip_stale_ = false; // it has another text
     Time tooltip_time_{};
     std::array<Press, 6> presses_{}; // by Button
     std::optional<int> finger_;

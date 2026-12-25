@@ -59,6 +59,26 @@ The formulas for edges, gradients, shadows and scaled images are in `src/paint/s
 
 A window redraws only the area that changed. The UI collects damage in pixels, clips the canvas to it, and tells the compositor the same area.
 
+## Text
+
+`Engine` in `src/text/text.hpp` turns text into a `Layout`, which can draw itself and answer questions about carets and selections. A `Layout` never changes. Make a new one when the text, the style or the room for it changes; for a label that takes about a microsecond.
+
+| File | Job |
+|---|---|
+| `unicode`, `bidi` | Unicode's rules for characters, words, line breaks and right-to-left order. The tables come from `tools/generate-unicode` |
+| `finder` | Asks Fontconfig which font file fits a style or a character |
+| `font` | Opens font files and remembers which one shows which characters |
+| `shaper` | Splits text where font, script or direction change, and lets HarfBuzz turn it into glyphs |
+| `glyphs` | Draws glyphs with FreeType and keeps the pictures, up to 768 KiB |
+| `engine`, `layout` | Lines, shortening and alignment, then drawing and carets |
+
+Two things may look odd, and both save memory:
+
+- **Fontconfig runs in a child process.** It leaves about 0.5 MiB behind when it is unloaded, and nothing when the process ends. The child starts when a font has to be found and ends at the next `draw()` or `shrink()`.
+- **FreeType has its own small allocator.** What it needs while drawing would otherwise leave holes in the heap.
+
+`tests/budget/text_memory.cpp` holds the accepted memory of each step, from a Latin bar to Chinese and Arabic.
+
 ## Icons and pictures
 
 The shell never decodes a file. `image::Cache` sends requests to `minnow-image`, which finds icons in the theme, starts one process for each file and returns the pixels in sealed memory files. It exits 200 ms after the last answer.
@@ -72,7 +92,32 @@ Installing or changing icons goes unnoticed until somebody calls `refresh()`, be
 
 ## Elements
 
-`ui::Node` is one element. It knows nothing about Lua. Properties are set by a number generated from `api/` (`Prop::background`), with a small `Value` type. The tree marks what a change affects: paint only, or layout as well. Nothing is measured, laid out or painted until the window is about to draw a frame, and hidden trees do nothing at all.
+`ui::Node` in `src/ui/node.hpp` is one element, and `ui::Tree` in `src/ui/tree.hpp` holds the elements of one window. They know nothing about Lua or Wayland: a `Host` asks for frames, passes on input and gets the events. `ui::Handle` remembers an element without keeping it alive.
+
+**Properties** are all in one table, `src/ui/props.def`: name, kinds of value, range, first value, which elements have it, and what a change affects. The script part reads the same table for its checks. Setting a property only marks what has to be done. Nothing is measured, arranged or painted until the window is about to draw a frame, and a hidden tree does nothing at all.
+
+**States** such as `hover` and `pressed` are partial sets of properties. If several apply, the last in this list wins: normal, `hover`, `focused`, `pressed`, `disabled`, `enter`, `leave`. Handlers and properties that change how an element reacts, such as `focusable`, have no states. Otherwise an element could switch itself on and off forever.
+
+| File | Job |
+|---|---|
+| `node`, `props`, `value` | Elements and their properties |
+| `tree` | Frames, focus, what has to be drawn again |
+| `layout` | Yoga, sizes of texts, whole pixels |
+| `paint` | Draws elements on a `Canvas` |
+| `input`, `scroll`, `animate` | Pointer, touch and keys, scroll areas and lists, transitions |
+| `edit`, `edit_buffer`, `secret` | Text entries, their history, and passwords |
+| `dump` | The tree as JSON for `minnow tree --json` |
+
+Good to know before changing something:
+
+- **Edges are rounded, not sizes.** Neighbours share an edge, so there is never a gap between them, at any scale. Borders and separators are whole pixels and at least one.
+- **What is drawn depends only on whole pixels.** An element that keeps its box does not have to be drawn again. `tests/unit/ui/tree_test.cpp` changes elements at random and compares every partial redraw with a full one.
+- **A list only has the rows that can be seen,** and a few more. It guesses the height of the others.
+- **A password** exists once, in memory that is never swapped out and is wiped after use. `text()` is empty and events do not contain it.
+- **Elements can be nested 256 deep.**
+- **Yoga differs from browsers in one case:** with `aspect_ratio` and `min_width`, it computes the height before `min_width` applies.
+
+A button with its own style and a label takes about 900 bytes on screen and 300 in a hidden window. The largest part is Yoga's node with 416 bytes. That is after our patch in `subprojects/packagefiles/yoga`, which gives a node room for only the sizes it has measured. Another 100 bytes could be saved there by leaving out edges and callbacks that Minnow does not use, but the patch would be harder to carry to a new version. `tests/bench/ui_bench.cpp` measures memory and speed.
 
 ## Reactive values
 

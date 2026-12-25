@@ -55,7 +55,7 @@ class Node {
 
     // Sets a property, for a state such as State::hover if you name one.
     // Returns false and changes nothing if this type of element does not accept
-    // the property or this kind of value. Numbers that are too large or too
+    // the property or this kind of value, or if it has no states. Numbers that are too large or too
     // small are moved to the nearest allowed one. Runs the property's
     // transition if the element is on screen.
     bool set(Prop prop, Value value, State state = State::normal);
@@ -93,13 +93,14 @@ class Node {
         return (states_ >> static_cast<unsigned>(state) & 1U) != 0;
     }
 
+    // Shows where the focus is, unless the user used the pointer last.
     void focus();
     // Scrolls the areas around it until it can be seen.
     void scroll_into_view();
 
     // Scroll areas and lists: where they are, in logical pixels.
-    float scroll_position() const noexcept;
-    void scroll_to(float position);
+    double scroll_position() const noexcept;
+    void scroll_to(double position);
     // Lists: makes a row visible. Takes positions from 0 to count - 1.
     void scroll_to_row(std::size_t row);
     // Lists: fills all rows again, because what they show has changed.
