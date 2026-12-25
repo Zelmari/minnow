@@ -1,1 +1,16 @@
-# Tests for src/text.
+# Unicode's own tests, see tests/data/unicode.
+unicode_tests = custom_target('unicode-tests',
+  input: files(
+    '../../data/unicode/GraphemeBreakTest.txt.xz',
+    '../../data/unicode/LineBreakTest.txt.xz',
+    '../../data/unicode/WordBreakTest.txt.xz',
+  ),
+  output: ['GraphemeBreakTest.txt', 'LineBreakTest.txt', 'WordBreakTest.txt'],
+  command: [python, files('unpack.py'), '@OUTDIR@', '@INPUT@'],
+  build_by_default: true,
+)
+foreach name : ['unicode']
+  test(name, executable('test-' + name, name + '_test.cpp', dependencies: [text, gtest],
+      cpp_args: '-DUNICODE_TESTS="@0@"'.format(meson.current_build_dir())),
+    depends: unicode_tests, suite: 'unit')
+endforeach
