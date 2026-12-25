@@ -54,6 +54,33 @@ class ComputerTest : public ScriptTest {
     std::string home;
 };
 
+TEST_F(ComputerTest, FindsAndStartsApps) {
+    put("share/applications/fox.desktop",
+        "[Desktop Entry]\nType=Application\nName=Firefox\nGenericName=Web Browser\nIcon=fox\n"
+        "Exec=sh -c \"echo \\\\$1 > '" +
+            home +
+            "/started'\" x %u\n"
+            "Actions=new;\n[Desktop Action new]\nName=New Window\nExec=sh -c \"echo new > '" +
+            home + "/started'\"\n");
+    put("share/applications/cat.desktop", "[Desktop Entry]\nType=Application\nName=Cat\n");
+    start("local apps = require('minnow.apps')\n"
+          "for _, a in ipairs(apps.all) do print(a.id, a.name, a.description, a.icon, #a.actions) "
+          "end\n"
+          "print(#apps.search(''), #apps.search('', 1), apps.search('brow')[1].name)\n"
+          "print(apps.find('fox').actions[1].name, apps.find('dog'))\n"
+          "minnow.command('open', function() apps.launch { id = 'fox', open = 'https://x.org' } "
+          "end)\n"
+          "minnow.command('new', function() apps.launch { id = 'fox', action = 'new' } end)\n");
+    EXPECT_EQ(printed, "cat.desktop\tCat\t\t\t0\nfox.desktop\tFirefox\tWeb Browser\tfox\t1\n"
+                       "2\t1\tFirefox\nNew Window\tnil\n");
+    ASSERT_TRUE(engine->run_command("open", {})) << all_problems();
+    wait_for([&] { return get("started") == "https://x.org\n"; });
+    ASSERT_TRUE(engine->run_command("new", {})) << all_problems();
+    wait_for([&] { return get("started") == "new\n"; });
+    EXPECT_EQ(message("require('minnow.apps').launch { id = 'dog' }"),
+              "There is no app called dog");
+}
+
 TEST_F(ComputerTest, MeasuresTheComputer) {
     start("local system = require('minnow.system')\n"
           "print(system.interval)\n"

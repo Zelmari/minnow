@@ -1,0 +1,117 @@
+name = "minnow.apps"
+summary = "Installed apps: search them and start them."
+description = """
+Apps that you start often and lately come first. New apps show up at once. The list exists only while something shows it.
+"""
+example = '''
+local minnow = require("minnow")
+local ui = require("minnow.ui")
+local apps = require("minnow.apps")
+
+local state = minnow.state { typed = "" }
+
+ui.panel {
+  id = "launcher",
+  content = function()
+    return ui.column {
+      ui.input { on_change = function(text) state.typed = text end },
+      ui.each {
+        items = function() return apps.search(state.typed, 8) end,
+        key = "id",
+        function(app)
+          return ui.button {
+            ui.icon { name = app.icon },
+            ui.text { app.name },
+            tooltip = app.description,
+            on_click = function() apps.launch { id = app.id } end,
+          }
+        end,
+      },
+    }
+  end,
+}
+'''
+
+[[field]]
+name = "all"
+type = "app[]"
+summary = "All apps that belong in a menu, the most used first and then by name."
+synonyms = ["list", "entries", "apps"]
+example = '''
+local apps = require("minnow.apps")
+for _, app in ipairs(apps.all) do
+  for _, action in ipairs(app.actions) do print(app.name, action.id, action.name, action.icon) end
+end
+'''
+
+[[function]]
+name = "search"
+summary = "Finds apps by name, keywords or program, the best match first."
+description = """
+It ignores accents and capital letters, and understands parts of words, first letters such as `vsc`, and missing letters. Without text it gives the first apps of `all`.
+"""
+parameters = [
+  { name = "text", type = "string", summary = "What someone typed." },
+  { name = "most", type = "integer", default = 50, low = 1, high = 5000, summary = "How many to return." },
+]
+returns = "app[]"
+returns_summary = "The apps that fit."
+synonyms = ["find_all", "query", "filter"]
+example = '''
+local apps = require("minnow.apps")
+for _, app in ipairs(apps.search("web")) do print(app.name) end
+'''
+
+[[function]]
+name = "find"
+summary = "Looks up one app, for example to show the icon of a window."
+parameters = [
+  { name = "id", type = "string", summary = "The `id` of an app, or the `app_id` of a window." },
+]
+returns = "app?"
+returns_summary = "The app, or nil if none has this name."
+synonyms = ["get", "lookup"]
+example = '''
+local apps = require("minnow.apps")
+local app = apps.find("firefox")
+if app then print(app.name, app.icon) end
+'''
+
+[[function]]
+name = "launch"
+summary = "Starts an app. It keeps running when Minnow ends."
+options = [
+  { name = "id", type = "string", required = true, summary = "The `id` of the app." },
+  { name = "action", type = "string?", summary = "The `id` of one of its `actions`, such as a new private window." },
+  { name = "open", type = "string[]?", summary = "Files or URLs to open.", synonyms = ["files", "urls", "targets"] },
+]
+errors = "There is no such app, or it does not start."
+synonyms = ["start", "run", "open"]
+example = '''
+local minnow = require("minnow")
+local apps = require("minnow.apps")
+
+minnow.command("browser", function()
+  apps.launch { id = "firefox", action = "new-private-window", open = { "https://example.org" } }
+end)
+'''
+
+[[record]]
+name = "app_action"
+summary = "Something an app can do from a menu."
+field = [
+  { name = "id", type = "string", summary = "For the option `action` of `launch`.", sample = "new-window" },
+  { name = "name", type = "string", summary = "The name to show.", sample = "New Window" },
+  { name = "icon", type = "string", summary = "The name of an icon, or empty.", sample = "" },
+]
+
+[[record]]
+name = "app"
+summary = "An installed app."
+field = [
+  { name = "id", type = "string", summary = "The name of its file, such as `org.gimp.GIMP.desktop`.", sample = "firefox.desktop" },
+  { name = "name", type = "string", summary = "The name to show, in the user's language.", sample = "Firefox" },
+  { name = "description", type = "string", summary = "What it is, such as `Web Browser`. It can be empty.", sample = "Web Browser" },
+  { name = "icon", type = "string", summary = "The name of its icon, or the path of a picture.", sample = "firefox" },
+  { name = "actions", type = "app_action[]", summary = "What else it can do from a menu." },
+]
