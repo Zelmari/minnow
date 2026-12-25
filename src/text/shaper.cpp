@@ -198,10 +198,17 @@ std::shared_ptr<const Font> Shaper::choose_font(const TextStyle &style,
     if (missing == cluster.size())
         return style.font;
     auto fallback = fonts_.fallback(*style.family, style.size, cluster[missing], script, language);
-    // Another font helps only if it has more of the characters.
-    if (!fallback || (missing > 0 && first_missing(*fallback, cluster) < cluster.size()))
+    if (!fallback)
         return style.font;
-    return fallback;
+    const auto rest = first_missing(*fallback, cluster);
+    if (rest == cluster.size())
+        return fallback;
+    // Few fonts have the rare marks, so look for one that has the letter too.
+    auto other = fonts_.fallback(*style.family, style.size, cluster[rest], script, language);
+    if (other && first_missing(*other, cluster) == cluster.size())
+        return other;
+    // Another font helps only if it has more of the characters.
+    return missing > 0 ? style.font : fallback;
 }
 
 void Shaper::shape(const Paragraph &paragraph, std::vector<ShapedItem> &items) {

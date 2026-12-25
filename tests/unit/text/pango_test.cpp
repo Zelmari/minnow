@@ -378,6 +378,20 @@ TEST_F(PangoTest, NewlinesTabsAndEmptyTextMatch) {
     }
 }
 
+// DejaVu Sans Mono has the letter meem but not the small alef above it. Pango
+// takes only the mark from another font, and Minnow both, so that they fit.
+TEST_F(PangoTest, LettersWithRareMarksHaveNoBoxes) {
+    const std::string text = "الرَّحْمَ\u0670نِ";
+    for (const char *family : {"Noto Sans", "Noto Sans Mono", "DejaVu Sans Mono", "monospace"}) {
+        SCOPED_TRACE(family);
+        auto style = PangoTest::style();
+        style.family = family;
+        if (!all_fonts_installed(pango(text, style, {}).get()))
+            continue;
+        EXPECT_FALSE(has_boxes(*engine_->layout(text, style, {})));
+    }
+}
+
 // Broken text shows nothing where Pango shows boxes.
 TEST_F(PangoTest, ControlCharactersAreInvisible) {
     EXPECT_FLOAT_EQ(engine_->layout("a\x01\x02\x7F\u0080z", style(), {})->width(),
