@@ -395,12 +395,11 @@ void Connection::Internal::remove_global(std::uint32_t name) {
         outputs.erase(output);
         gone->remove();
     }
-    if (const auto seat =
-            std::ranges::find(seats, name, [](const auto &item) { return item->name(); });
-        seat != seats.end()) {
-        const auto gone = std::move(*seat);
-        seats.erase(seat);
+    if (auto *gone = seat(name)) {
+        // While it is still in the list, so that it hears of windows that their
+        // owners hide in reply.
         gone->leave();
+        std::erase_if(seats, [gone](const auto &item) { return item.get() == gone; });
     }
     for (std::size_t i = 0; i < managers.size(); ++i) {
         auto &manager = managers[i];

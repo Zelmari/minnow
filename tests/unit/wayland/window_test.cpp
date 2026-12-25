@@ -568,6 +568,10 @@ TEST_F(WindowTest, BuffersCanBeReplaced) {
 std::size_t shared_kib() {
     std::size_t total = 0;
     auto *file = std::fopen("/proc/self/smaps", "r");
+    if (file == nullptr) {
+        ADD_FAILURE() << "cannot read the memory map";
+        return 0;
+    }
     std::array<char, 512> line;
     bool ours = false;
     while (std::fgets(line.data(), line.size(), file) != nullptr) {

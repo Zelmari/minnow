@@ -66,6 +66,7 @@ struct Surface {
     Compositor &compositor;
     wl_resource *resource;
     Role role = Role::none;
+    int buffer_scale = 1;
     wl_resource *role_resource = nullptr, *shell_resource = nullptr;
     wl_resource *viewport = nullptr, *fractional = nullptr, *effect = nullptr;
 
@@ -88,7 +89,6 @@ struct Surface {
     std::vector<std::uint32_t> content; // built up from damage only
     std::vector<Area> damage;           // of the last frame
     Size destination;                   // 0 without a viewport
-    int buffer_scale = 1;
     std::vector<wl_resource *> frames;
     std::optional<std::vector<Area>> input;
     std::vector<Area> opaque, blur;
@@ -105,9 +105,9 @@ struct Surface {
     std::optional<std::uint32_t> grab; // the serial
     std::string title, app_id;
     bool server_decoration = false;
-    std::vector<std::uint32_t> configures; // sent and not yet acknowledged
-    bool asked = false;                    // has committed without a buffer
+    bool asked = false; // has committed without a buffer
     bool acknowledged = false;
+    std::vector<std::uint32_t> configures; // sent and not yet acknowledged
     Size configured, acknowledged_size;
     std::map<std::uint32_t, Size> sizes; // for each serial
     int acknowledgements = 0;
@@ -188,7 +188,7 @@ class Compositor {
     // software drawing needs them until the next frame.
     enum class Release : std::uint8_t { at_once, when_replaced, never };
 
-    explicit Compositor(Loop &loop) : Compositor(loop, Options()) {}
+    explicit Compositor(Loop &loop);
     Compositor(Loop &loop, Options options);
     ~Compositor();
     Compositor(const Compositor &) = delete;
