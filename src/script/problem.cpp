@@ -31,11 +31,12 @@ bool in_word(char c) {
 }
 
 struct Token {
-    std::string_view text; // a word or one other character; empty at the end
+    std::string_view text; // a word, a string or one other character; empty at the end
     int line, column;
+    bool string = false; // the text is without the quotes
 };
 
-// Reads words and punctuation, but not what is in strings and comments.
+// Reads words, strings and punctuation, but not comments and long strings.
 class Scanner {
   public:
     explicit Scanner(std::string_view source) : source_(source) {}
@@ -53,7 +54,13 @@ class Scanner {
                     advance(std::min(source_.find('\n', at_), source_.size()) - at_);
                 }
             } else if (rest.front() == '"' || rest.front() == '\'') {
+                Token token{{}, line_, static_cast<int>(at_ - line_start_) + 2, true};
+                const auto start = at_ + 1;
                 skip_string(rest.front());
+                token.text = source_.substr(start, at_ - start - (at_ - start > 0 ? 1 : 0));
+                if (!token.text.empty()) {
+                    return token;
+                }
             } else if (!skip_long_bracket()) {
                 std::size_t size = 0;
                 while (size < rest.size() && in_word(rest[size])) {
@@ -118,7 +125,7 @@ void locate(Problem &problem, std::string_view source, std::string_view word) {
     Token best{{}, 0, 0};
     for (auto token = scanner.next(); !token.text.empty() && token.line <= problem.line;
          token = scanner.next()) {
-        if (token.text == word) {
+        if (!token.string && token.text == word) {
             best = token;
         }
     }
@@ -150,11 +157,12 @@ void locate_option(Problem &problem, std::string_view source, std::string_view c
     // For each open bracket: whether it is the table of the call.
     std::vector<bool> open;
     bool after_call = false;
+    Token deeper{{}, 0, 0}; // in a table inside of the table
     for (; !token.text.empty(); token = scanner.next()) {
         if (open.empty() && token.line > problem.line) {
-            return; // the statement has ended
+            break; // the statement has ended
         }
-        const char c = token.text.front();
+        const char c = token.string ? 'a' : token.text.front();
         if (c == '(') {
             open.push_back(false); // text({ ... }) is the same as text { ... }
         } else if (c == '{') {
@@ -169,8 +177,15 @@ void locate_option(Problem &problem, std::string_view source, std::string_view c
             problem.column = token.column;
             return;
         } else {
-            after_call = token.text == call;
+            if (token.text == word && deeper.line == 0 && std::ranges::contains(open, true)) {
+                deeper = token;
+            }
+            after_call = !token.string && token.text == call;
         }
+    }
+    if (deeper.line > 0) {
+        problem.line = deeper.line;
+        problem.column = deeper.column;
     }
 }
 
