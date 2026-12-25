@@ -1,6 +1,7 @@
 #pragma once
 
 #include "base/fd.hpp"
+#include "base/limits.hpp"
 #include "wayland/connection.hpp"
 
 #include <functional>
@@ -29,18 +30,30 @@ class Clipboard {
     // The kinds of data on the clipboard, such as "image/png". Empty if the
     // clipboard is.
     const std::vector<std::string> &types() const noexcept { return types_; }
+    // The best kind of text there is, or empty.
+    std::string_view text_type() const noexcept;
     bool has_text() const noexcept { return !text_type().empty(); }
+    // False once the input device is gone, and the clipboard with it.
+    bool usable() const noexcept { return device_ != nullptr; }
 
     // Runs from the loop. Fails if the other program takes too long or sends
-    // more than limits::clipboard. A new read replaces one that is still
+    // more than the limit. A new read replaces one that is still
     // running, whose callback then never runs.
     using Read = std::function<void(Result<std::string> data)>;
-    void read(const std::string &type, Read done);
+    void read(const std::string &type, Read done, std::size_t limit = limits::clipboard);
     void read_text(Read done) { read(std::string(text_type()), std::move(done)); }
 
-    // Offers text to other programs, until another program copies something or
+    struct Content {
+        std::vector<std::string> types;
+        std::string_view data;            // the same for all types
+        std::shared_ptr<const void> keep; // keeps the data alive
+    };
+    // Offers data to other programs, until another program copies something or
     // this object is destroyed.
+    void write(Content content);
     void write_text(std::string text);
+    // Whether that is still so.
+    bool owns() const noexcept { return source_ != nullptr; }
     void clear();
 
   private:
@@ -48,7 +61,6 @@ class Clipboard {
     struct Reading;
     struct Sending;
     Clipboard(Connection &connection, std::function<void()> changed);
-    std::string_view text_type() const noexcept;
     void receive();
     void finish(Result<std::string> data);
     void send(Fd fd);
@@ -60,7 +72,7 @@ class Clipboard {
     Owned<ext_data_control_offer_v1> introduced_, offer_;
     std::vector<std::string> introduced_types_, types_;
     Owned<ext_data_control_source_v1> source_;
-    std::shared_ptr<const std::string> text_;
+    Content content_;
     std::unique_ptr<Reading> reading_;
     std::vector<std::unique_ptr<Sending>> sending_;
 };
