@@ -92,6 +92,7 @@ struct Expected {
     double low = -std::numeric_limits<double>::infinity(); // for numbers
     double high = std::numeric_limits<double>::infinity();
     bool option = false; // written as name = value, so an error can point to it
+    int entry = 0;       // the position in a list
 };
 // "time.format: 'format' must be a string, got nil"
 [[noreturn]] void wrong_type(lua_State *state, int index, const Expected &expected,
@@ -238,7 +239,9 @@ template <typename T> struct Convert<std::vector<T>> {
         const auto count = luaL_len(state, index);
         for (lua_Integer i = 1; i <= count; ++i) {
             lua_geti(state, index, i);
-            result.push_back(Convert<T>::get(state, lua_gettop(state), expected));
+            auto inner = expected;
+            inner.entry = static_cast<int>(i);
+            result.push_back(Convert<T>::get(state, lua_gettop(state), inner));
             lua_pop(state, 1);
         }
         return result;

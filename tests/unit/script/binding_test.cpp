@@ -50,7 +50,8 @@ TEST_F(BindingTest, ChecksEveryValue) {
     EXPECT_EQ(found.message, "'percent' must be a number, got 'bright'");
     EXPECT_EQ(found.line, 3);
     EXPECT_EQ(message(lamp + "lamp.percent = 101"), "'percent' must be from 0 to 100, got 101");
-    EXPECT_EQ(message(lamp + "lamp.percent = 0/0"), "'percent' must be a number, got -nan");
+    EXPECT_EQ(message(lamp + "lamp.percent = 0/0"),
+              "'percent' must be a number, got nan, which is not a number");
     EXPECT_EQ(message(lamp + "lamp.percent = nil"), "'percent' must be a number, got nil");
     EXPECT_EQ(message(lamp + "lamp.blink({})"),
               "lamp.blink: 'times' must be a whole number, got a table");

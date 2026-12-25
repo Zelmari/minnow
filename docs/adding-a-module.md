@@ -101,13 +101,13 @@ Read [the style of the API](architecture.md#style-of-the-api) before you pick na
 | `[[function]]` | Something to call | `name`, `summary`, `example` | `description`, `parameters` or `options`, `returns`, `returns_summary`, `errors`, `sample`, `synonyms` |
 | `[[event]]` | Something to listen to. The name starts with `on_` | `name`, `summary`, `example` | `parameters`, `synonyms` |
 | `[[enum]]` | Words that a value can be | `name`, `summary`, `value` | |
-| `[[object]]` | A thing the module has many of, such as a window | `name`, `summary` | `field`, `function`, `samples` |
+| `[[object]]` | A thing the module has many of, such as a window | `name`, `summary` | `field`, `function`, `event`, `samples`. Its functions need no example of their own |
 | `[[record]]` | A plain table with fixed names, such as the result of a program | `name`, `summary`, `field` | |
 
 - **Every name must appear in an example** of the same file. The generator refuses the description otherwise.
 - `absent` says when there is no value. It is needed if the type ends with `?`, and only then.
 - `errors` says what can go wrong. Then your C++ function returns a `Result`, and a failure becomes a Lua error at the right line.
-- `parameters` are for one to three obvious values. For anything else use `options`, which are written as `run { command = "ls", on_exit = ... }`. An entry has `name`, `type`, `summary`, and can have `unit`, `default`, `required`, `low`, `high` and `synonyms`.
+- `parameters` are for one to three obvious values. For anything else use `options`, which are written as `run { command = "ls", on_exit = ... }`. An entry has `name`, `type`, `summary`, and can have `unit`, `default`, `required`, `low`, `high` and `synonyms`. Options may be left out unless they say `required = true`. Parameters may be left out if they have a `default` or their type ends with `?`.
 - `low` and `high` are checked for you. NaN and infinity never get through.
 - `synonyms` are words people may try first, such as `"brightness"`. They do not work, but the error suggests the right one.
 - `sample` is what `minnow check` and `minnow shot` show instead of the real value. Pick something typical.
@@ -229,7 +229,7 @@ Windows, workspaces, tray icons and so on are `[[object]]`s. The generated class
 - Your module owns them, for example in a `std::vector<std::unique_ptr<DeskWindow>>`, and hands out plain pointers: `std::vector<api::Window *> all()`.
 - When you destroy one, everything in Lua that still holds it notices. Using it gives a clear error, and its field `exists`, which every object has, is `false`. Nothing can crash.
 - Give each object a stable `id` field, so that `ui.each` can follow it when the list changes.
-- `samples = 3` sets how many of them `minnow check` shows. A field can then have `samples = [1, 2, 3]`, one value for each.
+- `samples = 3` sets how many of them `minnow check` shows. A field can then have `samples = [1, 2, 3]`, one value for each. `tests/unit/script/api/shelf.toml` and `shelf_test.cpp` next to it are a complete example.
 
 ### A module that needs more than a loop
 

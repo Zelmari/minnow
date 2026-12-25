@@ -1,1 +1,14 @@
-ui = declare_dependency(include_directories: include, dependencies: [base, paint, text, image])
+# A private copy, so every user has the same layout rules.
+yoga = subproject('yoga').get_variable('yoga_dep').as_system()
+
+ui = declare_dependency(
+  include_directories: include,
+  link_with: static_library('minnow-ui',
+    'damage.cpp',
+    'props.cpp',
+    'value.cpp',
+    include_directories: include,
+    dependencies: [base, paint, text, image, yoga],
+  ),
+  dependencies: [base, paint, text, image],
+)
