@@ -4,6 +4,7 @@
 
 - [minnow](minnow.md): Values that update what is shown, timers, and control over Minnow itself.
 - [minnow.ui](ui.md): Windows, and the elements inside them.
+- [minnow.apps](apps.md): Installed apps: search them and start them.
 - [minnow.audio](audio.md): The volume of speakers, microphones and programs.
 - [minnow.battery](battery.md): The battery of this computer, and those of mice, headsets and other devices.
 - [minnow.bluetooth](bluetooth.md): The Bluetooth radio and the devices that are paired with it.

@@ -53,6 +53,7 @@ ui.bar {
 
 - `minnow`: Values that update what is shown, timers, and control over Minnow itself.
 - `minnow.ui`: Windows, and the elements inside them.
+- `minnow.apps`: Installed apps: search them and start them.
 - `minnow.audio`: The volume of speakers, microphones and programs.
 - `minnow.battery`: The battery of this computer, and those of mice, headsets and other devices.
 - `minnow.bluetooth`: The Bluetooth radio and the devices that are paired with it.
@@ -1056,6 +1057,107 @@ When a window gets the keyboard.
 - `"none"`: Never.
 - `"on_click"`: After the user clicked it.
 - `"always"`: As long as it is open.
+
+# minnow.apps
+
+Installed apps: search them and start them.
+
+Apps that you start often and lately come first. New apps show up at once. The list exists only while something shows it.
+
+```lua
+local minnow = require("minnow")
+local ui = require("minnow.ui")
+local apps = require("minnow.apps")
+
+local state = minnow.state { typed = "" }
+
+ui.panel {
+  id = "launcher",
+  content = function()
+    return ui.column {
+      ui.entry { on_change = function(text) state.typed = text end },
+      ui.each {
+        items = function() return apps.search(state.typed, 8) end,
+        key = "id",
+        function(app)
+          return ui.button {
+            ui.icon { name = app.icon },
+            ui.text { app.name },
+            tooltip = app.description,
+            on_click = function() apps.launch { id = app.id } end,
+          }
+        end,
+      },
+    }
+  end,
+}
+```
+
+## Values of minnow.apps
+
+- `all`: list of `app`. All apps that belong in a menu, the most used first and then by name.
+
+## `apps.search(text, [most])`
+
+Finds apps by name, keywords or program, the best match first.
+
+- `text`: string. What someone typed.
+- `most`: whole number, 1 to 5000. How many to return. Default: `50`.
+
+Returns list of `app`. The apps that fit.
+
+It ignores accents and capital letters, and understands parts of words, first letters such as `vsc`, and missing letters. Without text it gives the first apps of `all`.
+
+```lua
+for _, app in ipairs(apps.search("web")) do print(app.name) end
+```
+
+## `apps.find(id)`
+
+Looks up one app, for example to show the icon of a window.
+
+- `id`: string. The `id` of an app, or the `app_id` of a window.
+
+Returns `app` or `nil`. The app, or nil if none has this name.
+
+```lua
+local app = apps.find("firefox")
+if app then print(app.name, app.icon) end
+```
+
+## `apps.launch { ... }`
+
+Starts an app. It keeps running when Minnow ends.
+
+- `id`: string. The `id` of the app. **Must be there.**
+- `action`: string. The `id` of one of its `actions`, such as a new private window.
+- `open`: list of string. Files or URLs to open.
+
+Fails if: There is no such app, or it does not start.
+
+```lua
+minnow.command("browser", function()
+  apps.launch { id = "firefox", action = "new-private-window", open = { "https://example.org" } }
+end)
+```
+
+## app_action
+
+Something an app can do from a menu.
+
+- `id`: string. For the option `action` of `launch`.
+- `name`: string. The name to show.
+- `icon`: string. The name of an icon, or empty.
+
+## app
+
+An installed app.
+
+- `id`: string. The name of its file, such as `org.gimp.GIMP.desktop`.
+- `name`: string. The name to show, in the user's language.
+- `description`: string. What it is, such as `Web Browser`. It can be empty.
+- `icon`: string. The name of its icon, or the path of a picture.
+- `actions`: list of `app_action`. What else it can do from a menu.
 
 # minnow.audio
 

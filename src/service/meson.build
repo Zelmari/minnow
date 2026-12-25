@@ -16,6 +16,7 @@ service_library = static_library(
   'airplane.cpp',
   'app_search.cpp',
   'apps.cpp',
+  'apps_module.cpp',
   'audio_module.cpp',
   'battery.cpp',
   'battery_module.cpp',
