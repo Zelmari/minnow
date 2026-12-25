@@ -136,6 +136,14 @@ TEST_F(LoopTest, DeferredWorkRunsBeforeSleeping) {
     EXPECT_EQ(order, "first prepare second prepare ");
 }
 
+TEST_F(LoopTest, TheNewestHookRunsFirst) {
+    std::string order;
+    const auto connection = loop->on_prepare([&] { order += "flush "; });
+    const auto user = loop->on_prepare([&] { order += "draw "; });
+    loop->turn(0ms);
+    EXPECT_EQ(order, "draw flush ");
+}
+
 TEST_F(LoopTest, QuitEndsRunWithItsCode) {
     loop->defer([&] { loop->quit(3); });
     EXPECT_EQ(loop->run(), 3);
