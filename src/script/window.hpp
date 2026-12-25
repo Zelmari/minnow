@@ -47,6 +47,9 @@ class Window final : public api::WindowHandle, public Owned {
     std::unique_ptr<Content> fill(ui::Node &root,
                                   std::function<int(lua_State *)> push_monitor = {}) const;
 
+    // Reports a mistake in its options.
+    void complain(std::string message, std::string word, std::string suggestion = {}) const;
+
   private:
     class Update;
     struct Dynamic {
@@ -55,7 +58,6 @@ class Window final : public api::WindowHandle, public Owned {
     };
     void retire() noexcept override;
     Origin origin(std::string_view role = {}) const;
-    void complain(std::string message, std::string word, std::string suggestion = {}) const;
     void read_options(lua_State *state, int table);
     void check_names(lua_State *state, int table) const;
     void read(lua_State *state, unsigned member, Options &into) const;

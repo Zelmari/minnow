@@ -67,6 +67,8 @@ class Elements {
     void remove(std::uint32_t number) noexcept;
     // How many elements are inside of each other where one is being made.
     int depth = 0;
+    // While checking a config: every id that an element ever had.
+    std::vector<std::string> seen_ids;
 
   private:
     friend Content;

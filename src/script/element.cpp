@@ -513,15 +513,19 @@ class Piece final : public Effect {
         const int arguments = block_.push_content(state, *this);
         bool made = true;
         if (arguments >= 0) {
-            const Engine::DirectReads direct(engine, block_.is_window());
+            std::optional<Engine::MakesContent> maker;
+            if (block_.is_window()) {
+                maker.emplace(engine);
+            }
             made = engine.call(arguments, 1, block_.origin());
         }
         if (made) {
-            show(state, lua_gettop(state));
+            show(state, lua_gettop(state), arguments >= 0);
         }
         lua_settop(state, top);
     }
-    void show(lua_State *state, int index);
+    // called: a function gave the element that is at the index.
+    void show(lua_State *state, int index, bool called);
 
     void pause() noexcept override {
         // Without this, everything would be made again when it is shown again.
@@ -1182,8 +1186,15 @@ void Piece::remove_elements() {
     }
 }
 
-void Piece::show(lua_State *state, int index) {
+void Piece::show(lua_State *state, int index, bool called) {
+    auto &engine = elements_.engine();
     if (!lua_toboolean(state, index)) {
+        if (called && block_.is_window() && lua_isnil(state, index)) {
+            engine.complain(block_.origin(),
+                            {.message = "the function for 'content' returned nothing. Is 'return' "
+                                        "missing before the element?",
+                             .word = "content"});
+        }
         return;
     }
     const auto *description = description_at(state, index);
@@ -1194,10 +1205,17 @@ void Piece::show(lua_State *state, int index) {
         } else if (lua_istable(state, index)) {
             message += ". To show several elements, return them in a ui.row or ui.column";
         }
-        elements_.engine().complain(block_.origin(), {.message = std::move(message)});
+        engine.complain(block_.origin(), {.message = std::move(message)});
         return;
     }
     if (description->kind != Description::Kind::element) {
+        if (block_.is_window() && description->kind == Description::Kind::each) {
+            engine.complain(block_.origin(),
+                            {.message = "'content' returns ui.each itself, so the elements are "
+                                        "below each other. Put it in a ui.row or ui.column",
+                             .word = "content"},
+                            Problem::Severity::warning);
+        }
         group_ = add_group(elements_, state, index,
                            {.parent = block_.parent(), .outer = &block_, .piece = this});
         return;
@@ -1206,6 +1224,10 @@ void Piece::show(lua_State *state, int index) {
     auto node = Builder(elements_).element(index);
     if (auto *parent = elements_.context().find(block_.parent())) {
         node_ = node->handle();
+        if (block_.is_window() && node->get(Prop::grow).number() == 0 &&
+            node->get(Prop::height).kind() == ui::Value::Kind::automatic) {
+            node->set(Prop::grow, ui::Value::number(1)); // as large as the window
+        }
         parent->insert(std::move(node), block_.index_of(*this));
     }
 }
@@ -1436,6 +1458,9 @@ void Builder::apply(ui::Node &node, Prop prop, ui::State state, int value, const
     }
     auto read = read_value(state_, value, prop, From::config);
     if (read) {
+        if (prop == Prop::id && engine_.simulated()) {
+            elements_.seen_ids.emplace_back(read->text());
+        }
         node.set(prop, std::move(*read), state);
         return;
     }

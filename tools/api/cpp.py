@@ -195,6 +195,15 @@ def sample_value(kind, value, owner_samples=None):
     return f"script::push(state, {kind.value().replace(' ', '')}({cpp_value(kind, value)}))"
 
 
+def without_value(field):
+    """C++ that pushes what a field is when there is no battery, no window and so on."""
+    if field.type.optional:
+        return "lua_pushnil(state)"
+    if field.name == "available":
+        return "lua_pushboolean(state, 0)"
+    return "lua_newtable(state)" if field.type.kind == "list" else None
+
+
 def data_value(value):
     if isinstance(value, bool):
         return "true" if value else "false"
@@ -313,6 +322,9 @@ def binding_type(owner, module, full):
                 body += "default:\n    return lua_pushnil(state);\n}\n"
             else:
                 body = f"return {api_name(member.type, sample_value(member.type, table.get('sample')))};\n"
+            missing = without_value(member)
+            if missing:
+                body = f"if (which == missing_sample) {{\n    return {missing};\n}}\n" + body
             bodies.append((number, member.name, body))
         text += "    static_cast<void>(which);\n" + cases(bodies) + "}\n\n"
     writable = [(number, member) for number, member in fields if member.table.get("writable")]
@@ -367,6 +379,9 @@ def window_options(module):
         text += f"    {{{quoted(window.name)}, {quoted(names)},\n     {quoted(synonyms)}}},\n"
     text += "};\n\n"
     text += (f"const char *const window_properties = {quoted('|'.join(module.interface.window_properties))};\n\n")
+    kind, *_ = module.api.names.get("monitor", [None])
+    text += ("const Type *const monitor_type = " +
+             ("&Monitor_type" if kind == "object" else "nullptr") + ";\n\n")
     return text
 
 
@@ -424,7 +439,9 @@ def types(api):
                      "extern const char *const property_synonyms;\n")
             text += "".join(f"void read_option(lua_State *state, int index, api::{camel(name)}Options "
                             "&options, unsigned member);\n" for name in names)
-            text += ("\n// In element.cpp and window.cpp.\n"
+            text += ("// What the content of a window gets, or null.\n"
+                     "extern const Type *const monitor_type;\n"
+                     "\n// In element.cpp and window.cpp.\n"
                      "int make_element(lua_State *state, ui::Type type);\n"
                      "int make_window(lua_State *state, WindowKind kind);\n")
     return text + "\n} // namespace minnow::script\n"

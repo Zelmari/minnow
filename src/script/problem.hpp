@@ -11,13 +11,13 @@ struct Problem {
     // A warning is about something that can go wrong, but has not yet.
     enum class Severity : unsigned char { error, warning };
     Severity severity = Severity::error;
-    std::string file; // relative to the config folder; may be empty
-    int line = 0;     // from 1; 0: unknown
-    int column = 0;   // from 1, in bytes; 0: unknown
-    std::string message;
-    std::string suggestion; // the word to use instead, or nothing
+    std::string file = {}; // relative to the config folder; may be empty
+    int line = 0;          // from 1; 0: unknown
+    int column = 0;        // from 1, in bytes; 0: unknown
+    std::string message = {};
+    std::string suggestion = {}; // the word to use instead, or nothing
     // Where it happened, innermost first: "in on_click of ui.button (bar.lua:12)".
-    std::vector<std::string> trace;
+    std::vector<std::string> trace = {};
 
     // "bar.lua:12:5: error: Unknown option ...", then the trace, indented.
     std::string text() const;

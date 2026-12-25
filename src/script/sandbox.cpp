@@ -198,7 +198,7 @@ int change_files(lua_State *state) {
 // os.date and os.time without a given time. In a function that runs again when
 // something changes they would show an old time forever.
 int read_clock(lua_State *state, int time_argument, const char *message) {
-    if (lua_isnoneornil(state, time_argument) && Reactor::tracking()) {
+    if (lua_isnoneornil(state, time_argument) && Reactor::current()) {
         raise(state, {.message = message});
     }
     lua_pushvalue(state, lua_upvalueindex(1));

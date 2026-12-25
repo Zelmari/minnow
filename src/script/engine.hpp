@@ -100,6 +100,12 @@ class Engine {
         // Shows sample values instead of real ones and does nothing that has an
         // effect outside of Minnow. For checking a config.
         bool simulate = false;
+        // Which sample values are nil or empty, to find what a config forgets.
+        enum class Missing : std::uint8_t {
+            nothing,
+            modules, // there is no battery, no network and no window
+            details, // there are windows, but they have no icon and so on
+        } missing = Missing::nothing;
         // Everything the config does wrong ends up here, and nothing is thrown.
         std::function<void(const Problem &)> problem = {};
         // What print() and minnow.log() write.
@@ -125,6 +131,8 @@ class Engine {
     bool run_file(const std::string &name);
     // The same for a text, which gets a file name for messages.
     bool run_text(std::string_view text, const std::string &name);
+    // Lets require() find a text as if it was a file.
+    void add_text(std::string_view text, const std::string &name);
 
     // Calls the function under its arguments, like lua_pcall. Problems are
     // reported, and then nothing is on the stack. Returns whether it worked.
@@ -191,22 +199,24 @@ class Engine {
     // Takes the function at 2 of the stack. False: the name is taken.
     bool add_command(const std::string &name, lua_State *state);
 
-    // While checking a config: whether the content of a window is being made.
-    // What it reads outside of a function makes all of it again.
-    bool reads_directly() const noexcept { return direct_reads_; }
-    class DirectReads {
+    // While checking a config: warns if a value is read where it does not stay
+    // up to date, or where a change makes a whole window again.
+    void check_read(lua_State *state, const std::string &name, bool from_module);
+    // The function for the content of a window is running.
+    class MakesContent {
       public:
-        DirectReads(Engine &engine, bool on) noexcept
-            : engine_(engine),
-              previous_(std::exchange(engine.direct_reads_, on && engine.options_.simulate)) {}
-        ~DirectReads() { engine_.direct_reads_ = previous_; }
-        DirectReads(const DirectReads &) = delete;
-        DirectReads &operator=(const DirectReads &) = delete;
+        explicit MakesContent(Engine &engine) noexcept
+            : engine_(engine), previous_(std::exchange(engine.maker_, Reactor::current())) {}
+        ~MakesContent() { engine_.maker_ = previous_; }
+        MakesContent(const MakesContent &) = delete;
+        MakesContent &operator=(const MakesContent &) = delete;
 
       private:
         Engine &engine_;
-        bool previous_;
+        const Effect *previous_;
     };
+    // The last sample value that was left out, see Options::missing.
+    void left_out(std::string name) { left_out_ = std::move(name); }
 
     // Files that were loaded, so that an element can remember its place in a
     // few bytes. Number 0 is no file.
@@ -289,7 +299,9 @@ class Engine {
     int calls_ = 0;                     // how many call() are running
     bool read_only_ = false;
     bool doubt_ = false;
-    bool direct_reads_ = false;
+    bool loading_ = false;
+    const Effect *maker_ = nullptr;
+    std::string left_out_;
     std::unique_ptr<Elements> elements_;
 };
 

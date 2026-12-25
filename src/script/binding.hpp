@@ -37,12 +37,16 @@ struct Type {
     // The new value is at index 3. It only checks the value without a source.
     void (*set)(lua_State *state, Source *source, unsigned member);
     int (*call)(lua_State *state, Source *source, unsigned member, int first);
+    // which: the number of an object from 1, 0 for a module, or missing_sample
+    // for what there is without the battery and so on.
     void (*sample)(lua_State *state, unsigned member, unsigned which);
     // Creates a module. Null: the shell provides it, see Modules::provide().
     std::unique_ptr<Service> (*create)(Loop &loop);
     // It works the same while a config is only checked.
     bool always_real;
 };
+
+inline constexpr unsigned missing_sample = 0xFFFF;
 
 // How members are marked in Type::members.
 inline constexpr char field_mark = '=', writable_mark = '+', function_mark = ':';
