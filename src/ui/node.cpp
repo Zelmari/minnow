@@ -1,0 +1,511 @@
+#include "ui/node.hpp"
+
+#include "ui/parts.hpp"
+#include "ui/tree.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <utility>
+
+namespace minnow::ui {
+namespace {
+
+// Moves numbers into the range of the property. Returns false for values that
+// make no sense, such as NaN.
+bool tidy(const PropInfo &row, Value &value) {
+    const auto fix = [&](float number) { return std::clamp(number, row.low, row.high); };
+    const auto finite = [](std::initializer_list<float> numbers) {
+        return std::ranges::all_of(numbers, [](float number) { return std::isfinite(number); });
+    };
+    switch (value.kind()) {
+    case Value::Kind::number:
+        if (!finite({value.number()})) {
+            return false;
+        }
+        value = Value::number(fix(value.number()));
+        return true;
+    case Value::Kind::percent:
+        if (!finite({value.number()})) {
+            return false;
+        }
+        value = Value::percent(fix(value.number()));
+        return true;
+    case Value::Kind::choice:
+        return !choice_name(row.choices, value.index()).empty();
+    case Value::Kind::edges: {
+        const paint::Edges edges = value.edges();
+        if (!finite({edges.top, edges.right, edges.bottom, edges.left})) {
+            return false;
+        }
+        if (const paint::Edges fixed{fix(edges.top), fix(edges.right), fix(edges.bottom),
+                                     fix(edges.left)};
+            fixed != edges) {
+            value = Value::edges(fixed);
+        }
+        return true;
+    }
+    case Value::Kind::corners: {
+        const paint::Corners corners = value.corners();
+        if (!finite(
+                {corners.top_left, corners.top_right, corners.bottom_right, corners.bottom_left})) {
+            return false;
+        }
+        if (const paint::Corners fixed{fix(corners.top_left), fix(corners.top_right),
+                                       fix(corners.bottom_right), fix(corners.bottom_left)};
+            fixed != corners) {
+            value = Value::corners(fixed);
+        }
+        return true;
+    }
+    case Value::Kind::gradient:
+        return finite({value.fill().angle}) &&
+               std::ranges::all_of(value.fill().stops, [&](const paint::Stop &stop) {
+                   return finite({stop.position});
+               });
+    case Value::Kind::shadows:
+        return std::ranges::all_of(value.shadows(), [&](const paint::Shadow &shadow) {
+            constexpr float most = 1000;
+            return finite({shadow.x, shadow.y, shadow.blur, shadow.spread}) &&
+                   std::abs(shadow.x) <= most && std::abs(shadow.y) <= most && shadow.blur >= 0 &&
+                   shadow.blur <= most && std::abs(shadow.spread) <= most;
+        });
+    case Value::Kind::transitions:
+        return std::ranges::all_of(value.transitions(), [&](const Transition &transition) {
+            return finite({transition.duration, transition.delay, transition.easing.x1,
+                           transition.easing.y1, transition.easing.x2, transition.easing.y2});
+        });
+    case Value::Kind::numbers:
+        return std::ranges::all_of(value.numbers(),
+                                   [](float number) { return std::isfinite(number); });
+    default:
+        return true;
+    }
+}
+
+std::unique_ptr<Part> make_part(Type type) {
+    switch (type) {
+    case Type::scroll:
+        return std::make_unique<ScrollPart>();
+    case Type::list:
+        return std::make_unique<ListPart>();
+    case Type::icon:
+    case Type::image:
+        return std::make_unique<PicturePart>();
+    case Type::entry:
+        return std::make_unique<EditPart>();
+    default:
+        return nullptr;
+    }
+}
+
+constexpr unsigned every_state(unsigned states) noexcept {
+    return states | 1U << running;
+}
+
+} // namespace
+
+Node::Node(Context &context, Type type)
+    : context_(context), part_(make_part(type)), slot_(context.take_slot(*this)), type_(type) {
+    refresh_input();
+}
+
+Node::~Node() {
+    if (tree_ != nullptr) {
+        tree_->forget(*this);
+    }
+    children_.clear();
+    if (yoga_ != nullptr) {
+        YGNodeFree(yoga_);
+    }
+    if (slot_ != 0) {
+        context_.free_slot(slot_);
+    }
+}
+
+Handle Node::handle() const noexcept {
+    return slot_ != 0 ? Handle{slot_, context_.slots_[slot_].generation} : Handle{};
+}
+
+// Fading out after it was removed.
+bool Node::gone() const noexcept {
+    return has(flag::leaving);
+}
+
+const Value *Node::effective(Prop prop, unsigned states) const noexcept {
+    const Value *best = nullptr;
+    for (const Value &value : values_) {
+        if (value.prop_ == prop && (states >> value.state_ & 1U) != 0 &&
+            (best == nullptr || value.state_ > best->state_)) {
+            best = &value;
+        }
+    }
+    return best;
+}
+
+const Value &Node::resolved(Prop prop, unsigned states) const noexcept {
+    if (const Value *own = effective(prop, states)) {
+        return *own;
+    }
+    if (inherited(prop) && !(type_ == Type::icon && prop == Prop::size)) {
+        for (const Node *node = parent_; node != nullptr; node = node->parent_) {
+            if (const Value *value = node->effective(prop, every_state(node->states_))) {
+                return *value;
+            }
+        }
+    }
+    return initial_value(type_, prop);
+}
+
+const Value &Node::get(Prop prop) const noexcept {
+    return resolved(prop, every_state(states_));
+}
+
+const Value &Node::target(Prop prop) const noexcept {
+    return resolved(prop, states_);
+}
+
+void Node::store(Prop prop, std::uint8_t state, Value value) {
+    value.prop_ = prop;
+    value.state_ = state;
+    for (Value &old : values_) {
+        if (old.prop_ == prop && old.state_ == state) {
+            old = std::move(value);
+            return;
+        }
+    }
+    // Grow by a few at a time: most elements have a handful of properties.
+    if (values_.size() == values_.capacity()) {
+        values_.reserve(values_.size() + 4);
+    }
+    values_.push_back(std::move(value));
+}
+
+bool Node::discard(Prop prop, std::uint8_t state) noexcept {
+    for (std::size_t i = 0; i < values_.size(); ++i) {
+        if (values_[i].prop_ == prop && values_[i].state_ == state) {
+            values_.erase(values_.begin() + static_cast<std::ptrdiff_t>(i));
+            return true;
+        }
+    }
+    return false;
+}
+
+bool Node::set(Prop prop, Value value, State state) {
+    const PropInfo &row = info(prop);
+    if (!row.accepts(type_)) {
+        return false;
+    }
+    if (!value) {
+        unset(prop, state);
+        return true;
+    }
+    if (!row.accepts(value.kind()) || !tidy(row, value)) {
+        return false;
+    }
+    if (state != State::normal &&
+        (!has_states(prop) || (type_ == Type::entry && prop == Prop::text))) {
+        return false;
+    }
+    if (type_ == Type::entry && prop == Prop::text) {
+        auto &edit = part<EditPart>();
+        edit.buffer.set_limit(static_cast<std::size_t>(get(Prop::max_length).number()));
+        if (edit.buffer.set(value.text()) && tree_ != nullptr) {
+            tree_->edit_changed(*this, false);
+        }
+        return true;
+    }
+    const auto number = static_cast<std::uint8_t>(state);
+    if (const Value *old = effective(prop, 1U << number); old != nullptr && *old == value) {
+        return true;
+    }
+    const bool counts = tree_ != nullptr && (states_ >> number & 1U) != 0;
+    const Value before = counts ? get(prop) : Value();
+    store(prop, number, std::move(value));
+    if (row.effect == Effect::input || state != State::normal) {
+        refresh_input();
+    }
+    follow(prop);
+    if (counts) {
+        changed(prop, before);
+    }
+    return true;
+}
+
+void Node::unset(Prop prop, State state) {
+    if (type_ == Type::entry && prop == Prop::text) {
+        if (state == State::normal) {
+            clear();
+        }
+        return;
+    }
+    const auto number = static_cast<std::uint8_t>(state);
+    const bool counts = tree_ != nullptr && (states_ >> number & 1U) != 0;
+    const Value before = counts ? get(prop) : Value();
+    if (!discard(prop, number)) {
+        return;
+    }
+    refresh_input();
+    follow(prop);
+    if (counts) {
+        changed(prop, before);
+    }
+}
+
+// Properties that also change something outside of the list of values.
+void Node::follow(Prop prop) {
+    if (prop == Prop::enabled) {
+        refresh_enabled();
+    } else if (prop == Prop::password) {
+        part<EditPart>().buffer.set_secret(get(prop).boolean());
+    }
+}
+
+// The value that counts may be another one now. Before is what was visible.
+void Node::changed(Prop prop, const Value &before) {
+    if (tree_ == nullptr) {
+        return;
+    }
+    if (tree_->animate(*this, prop, before, target(prop))) {
+        return;
+    }
+    if (!(get(prop) == before)) {
+        tree_->invalidate(*this, prop);
+    }
+}
+
+void Node::set_state(State state, bool on) {
+    const auto number = static_cast<std::uint8_t>(state);
+    if (has_state(state) == on) {
+        return;
+    }
+    // Only properties with a value for this state can change.
+    struct Change {
+        Prop prop;
+        Value visible, target;
+    };
+    std::vector<Change> changes;
+    for (const Value &value : values_) {
+        if (value.state_ == number) {
+            changes.push_back({value.prop_, get(value.prop_), target(value.prop_)});
+        }
+    }
+    states_ = static_cast<std::uint8_t>(on ? states_ | 1U << number : states_ & ~(1U << number));
+    for (const Change &change : changes) {
+        if (!(target(change.prop) == change.target)) {
+            changed(change.prop, change.visible);
+        }
+    }
+    // The ring that shows the focus is not a property.
+    if (state == State::focused && tree_ != nullptr) {
+        tree_->damage(*this);
+        tree_->request_frame();
+    }
+}
+
+void Node::refresh_input() noexcept {
+    bool reacts = type_ == Type::button || type_ == Type::slider || type_ == Type::switch_ ||
+                  type_ == Type::entry || is_scroller(type_);
+    for (const Value &value : values_) {
+        reacts |= (value.prop_ >= Prop::on_click && value.prop_ <= Prop::on_leave) ||
+                  value.prop_ == Prop::cursor || value.prop_ == Prop::tooltip ||
+                  value.state_ == static_cast<std::uint8_t>(State::hover) ||
+                  value.state_ == static_cast<std::uint8_t>(State::pressed);
+    }
+    flags_ = reacts ? flags_ | flag::interactive : flags_ & ~flag::interactive;
+    if (tree_ != nullptr) {
+        tree_->hover_stale_ = true;
+    }
+}
+
+void Node::refresh_enabled() {
+    const bool on = (parent_ == nullptr || parent_->enabled()) && get(Prop::enabled).boolean();
+    if (!on) {
+        set_state(State::hover, false);
+        set_state(State::pressed, false);
+    }
+    set_state(State::disabled, !on);
+    if (tree_ != nullptr) {
+        tree_->hover_stale_ = true;
+    }
+    for (const NodePtr &child : children_) {
+        child->refresh_enabled();
+    }
+}
+
+void Node::enter_tree(Tree *tree) {
+    tree_ = tree;
+    flags_ |= flag::to_sync;
+    for (const NodePtr &child : children_) {
+        child->enter_tree(tree);
+    }
+}
+
+std::size_t Node::child_count() const noexcept {
+    return static_cast<std::size_t>(
+        std::ranges::count_if(children_, [](const NodePtr &child) { return !child->gone(); }));
+}
+
+// Turns a position that skips elements which are fading out into one that
+// counts all of them.
+std::size_t Node::raw_index(std::size_t index) const noexcept {
+    for (std::size_t i = 0; i < children_.size(); ++i) {
+        if (!children_[i]->gone() && index-- == 0) {
+            return i;
+        }
+    }
+    return children_.size();
+}
+
+Node *Node::child(std::size_t index) const noexcept {
+    const std::size_t raw = raw_index(index);
+    return raw < children_.size() ? children_[raw].get() : nullptr;
+}
+
+// How many levels there are below. Never more than max_depth.
+std::size_t Node::height() const noexcept {
+    std::size_t height = 0;
+    for (const NodePtr &child : children_) {
+        height = std::max(height, child->height() + 1);
+    }
+    return height;
+}
+
+Node *Node::insert(NodePtr child, std::size_t index) {
+    if (!holds_children(type_) || child == nullptr) {
+        return nullptr;
+    }
+    std::size_t depth = child->height() + 1;
+    for (const Node *node = parent_; node != nullptr; node = node->parent_) {
+        ++depth;
+    }
+    if (depth >= max_depth) {
+        return nullptr;
+    }
+    Node *node = child.get();
+    children_.insert(children_.begin() + static_cast<std::ptrdiff_t>(raw_index(index)),
+                     std::move(child));
+    node->parent_ = this;
+    node->refresh_enabled();
+    if (tree_ != nullptr) {
+        node->enter_tree(tree_);
+        tree_->mark(*this, flag::children, flag::inside);
+        tree_->autofocus_ = true;
+        tree_->request_frame();
+    }
+    return node;
+}
+
+void Node::move_to(std::size_t index) {
+    if (parent_ == nullptr || parent_->type_ == Type::list) {
+        return;
+    }
+    auto &siblings = parent_->children_;
+    const auto from =
+        std::ranges::find_if(siblings, [&](const NodePtr &node) { return node.get() == this; }) -
+        siblings.begin();
+    NodePtr self = std::move(siblings[static_cast<std::size_t>(from)]);
+    siblings.erase(siblings.begin() + from);
+    const auto to = static_cast<std::ptrdiff_t>(parent_->raw_index(index));
+    siblings.insert(siblings.begin() + to, std::move(self));
+    if (to != from && tree_ != nullptr) {
+        tree_->mark(*parent_, flag::children, flag::inside);
+        // Which one is on top may be all that changes.
+        tree_->damage_everything(*this);
+        tree_->request_frame();
+    }
+}
+
+void Node::erase(const Node &child) {
+    const auto found =
+        std::ranges::find_if(children_, [&](const NodePtr &node) { return node.get() == &child; });
+    if (found == children_.end()) {
+        return;
+    }
+    // Take it out first, so nothing finds it while it is being destroyed.
+    const NodePtr gone = std::move(*found);
+    children_.erase(found);
+    if (tree_ != nullptr) {
+        tree_->mark(*this, flag::children, flag::inside);
+        tree_->request_frame();
+    }
+}
+
+void Node::remove() {
+    if (parent_ == nullptr) {
+        return;
+    }
+    if (tree_ != nullptr) {
+        tree_->destroy(*this);
+    } else {
+        parent_->erase(*this);
+    }
+}
+
+void Node::remove_children() {
+    if (type_ == Type::list) {
+        return;
+    }
+    for (std::size_t i = children_.size(); i-- != 0;) {
+        if (i < children_.size() && !children_[i]->gone()) {
+            children_[i]->remove();
+        }
+    }
+}
+
+paint::Rect Node::box() const noexcept {
+    if (tree_ == nullptr || !has(flag::placed)) {
+        return {};
+    }
+    const float scale = tree_->scale();
+    const paint::Rect box = to_rect(box_);
+    return {box.x / scale, box.y / scale, box.width / scale, box.height / scale};
+}
+
+bool Node::shown() const noexcept {
+    if (tree_ == nullptr || !tree_->shown()) {
+        return false;
+    }
+    for (const Node *node = this; node != nullptr; node = node->parent_) {
+        if (node->gone() || !node->get(Prop::visible).boolean()) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void Node::focus() {
+    if (tree_ != nullptr) {
+        tree_->set_focus(this, !tree_->uses_pointer_);
+    }
+}
+
+std::string_view Node::text() const noexcept {
+    return type_ == Type::entry ? part<EditPart>().buffer.text() : get(Prop::text).text();
+}
+
+std::span<const char> Node::secret() const noexcept {
+    if (type_ != Type::entry) {
+        return {};
+    }
+    const Secret *secret = part<EditPart>().buffer.secret();
+    return secret != nullptr ? secret->bytes() : std::span<const char>();
+}
+
+void Node::select_all() {
+    if (type_ == Type::entry) {
+        auto &buffer = part<EditPart>().buffer;
+        buffer.select(0, buffer.size());
+        if (tree_ != nullptr) {
+            tree_->edit_changed(*this, false);
+        }
+    }
+}
+
+void Node::clear() {
+    if (type_ == Type::entry && part<EditPart>().buffer.set("") && tree_ != nullptr) {
+        tree_->edit_changed(*this, false);
+    }
+}
+
+} // namespace minnow::ui
