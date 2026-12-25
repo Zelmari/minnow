@@ -6,6 +6,7 @@ service_library = static_library(
   'battery.cpp',
   'bus.cpp',
   'bus_properties.cpp',
+  'media.cpp',
   'network.cpp',
   'power.cpp',
   'settings.cpp',
