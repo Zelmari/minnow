@@ -55,7 +55,29 @@ Timers need no file descriptor. `WallTimer` follows the clock on the wall, inclu
 
 `Canvas` in `src/paint/canvas.hpp` is the only way to draw. `Raster` implements it on the CPU, the GPU module implements it with OpenGL ES, and the same test pictures check both. Coordinates are real pixels: whoever calls the canvas has already applied the monitor's scale. Pixels are premultiplied ARGB, 8 bits each, blended in sRGB like browsers do.
 
+The formulas for edges, gradients, shadows and scaled images are in `src/paint/shade.hpp`, for both of them. `Raster` has its inner loops in `kernels.cpp`, which is compiled once for every kind of processor and gives the same pixels on all of them.
+
 A window redraws only the area that changed. The UI collects damage in pixels, clips the canvas to it, and tells the compositor the same area.
+
+## Text
+
+`Engine` in `src/text/text.hpp` turns text into a `Layout`, which can draw itself and answer questions about carets and selections. A `Layout` never changes. Make a new one when the text, the style or the room for it changes; for a label that takes about a microsecond.
+
+| File | Job |
+|---|---|
+| `unicode`, `bidi` | Unicode's rules for characters, words, line breaks and right-to-left order. The tables come from `tools/generate-unicode` |
+| `finder` | Asks Fontconfig which font file fits a style or a character |
+| `font` | Opens font files and remembers which one shows which characters |
+| `shaper` | Splits text where font, script or direction change, and lets HarfBuzz turn it into glyphs |
+| `glyphs` | Draws glyphs with FreeType and keeps the pictures, up to 768 KiB |
+| `engine`, `layout` | Lines, shortening and alignment, then drawing and carets |
+
+Two things may look odd, and both save memory:
+
+- **Fontconfig runs in a child process.** It leaves about 0.5 MiB behind when it is unloaded, and nothing when the process ends. The child starts when a font has to be found and ends at the next `draw()` or `shrink()`.
+- **FreeType has its own small allocator.** What it needs while drawing would otherwise leave holes in the heap.
+
+`tests/budget/text_memory.cpp` holds the accepted memory of each step, from a Latin bar to Chinese and Arabic.
 
 ## Elements
 
@@ -153,7 +175,8 @@ ui.bar {
 ## Tests
 
 - **Unit tests** in `tests/unit`, one file per source file, with GoogleTest.
-- **Pictures**: drawing tests compare with Cairo and Pango, which only the tests link.
+- **Pictures**: `tests/support/picture.hpp` compares what a test draws with an accepted picture in `tests/pictures`. Run the test with `MINNOW_UPDATE_PICTURES=1` to accept a change, and look at the picture before you commit it. `tests/pictures/scenes.hpp` has scenes that every `Canvas` must draw alike. Drawing tests also compare with Cairo and Pango, which only the tests link.
+- **Speed**: `tests/bench` has programs to run by hand from a release build.
 - **Integration tests** in `tests/integration` run real compositors without a screen: sway and labwc through wlroots' headless backend.
 - **Budgets**: `tools/measure` runs a program for a while and reports private memory, threads, open files and wakeups. `tests/budget.json` holds the accepted numbers. A higher number fails the test until the file is changed, together with the reason in the commit message.
 - **On Seaside**, in a virtual machine: see [`tools/vm`](../tools/vm/README.md).

@@ -1,0 +1,480 @@
+#include "support.hpp"
+
+#include <gtest/gtest.h>
+
+#include <limits>
+
+namespace minnow::ui {
+namespace {
+
+using namespace test;
+
+paint::Rect box(float x, float y, float width, float height) {
+    return {x, y, width, height};
+}
+
+// Expected boxes are worked out by hand from the CSS flexbox specification.
+
+TEST(Layout, RowPlacesChildrenNextToEachOther) {
+    Window window(200, 100);
+    Node *row = window.add(Type::row);
+    row->set(Prop::gap, px(10));
+    row->set(Prop::padding, Value::edges({5, 6, 7, 8}));
+    Node *a = window.add(Type::box, row);
+    a->set(Prop::width, px(30));
+    a->set(Prop::height, px(20));
+    Node *b = window.add(Type::box, row);
+    b->set(Prop::width, px(40));
+    window.frame();
+    EXPECT_EQ(row->box(), box(0, 0, 200, 32));
+    EXPECT_EQ(a->box(), box(8, 5, 30, 20));
+    // Stretched to the height of the row.
+    EXPECT_EQ(b->box(), box(48, 5, 40, 20));
+}
+
+TEST(Layout, GrowSharesWhatIsLeft) {
+    Window window(200, 100);
+    Node *row = window.add(Type::row);
+    Node *a = window.add(Type::box, row);
+    a->set(Prop::width, px(20));
+    a->set(Prop::grow, px(1));
+    Node *b = window.add(Type::box, row);
+    b->set(Prop::grow, px(3));
+    Node *spacer = window.add(Type::spacer, row);
+    spacer->set(Prop::grow, px(0));
+    window.frame();
+    EXPECT_EQ(a->box().width, 65);
+    EXPECT_EQ(b->box().width, 135);
+    EXPECT_EQ(spacer->box().width, 0);
+}
+
+TEST(Layout, ShrinkWorksLikeInABrowser) {
+    // Two items of 200 and 300 pixels in 400: they give up 100 in proportion to
+    // shrink times size.
+    Window window(400, 100);
+    Node *row = window.add(Type::row);
+    Node *a = window.add(Type::box, row);
+    a->set(Prop::width, px(200));
+    a->set(Prop::shrink, px(3));
+    Node *b = window.add(Type::box, row);
+    b->set(Prop::width, px(300));
+    window.frame();
+    EXPECT_NEAR(a->box().width, 200 - 100 * 600 / 900.0, 0.5);
+    EXPECT_NEAR(b->box().width, 300 - 100 * 300 / 900.0, 0.5);
+}
+
+TEST(Layout, JustifyAndAlignWorkLikeInABrowser) {
+    Window window(100, 40);
+    Node *row = window.add(Type::row);
+    row->set(Prop::height, px(40));
+    row->set(Prop::align, Value::choice(Align::center));
+    std::vector<Node *> items;
+    for (int i = 0; i < 3; ++i) {
+        items.push_back(window.add(Type::box, row));
+        items.back()->set(Prop::width, px(10));
+        items.back()->set(Prop::height, px(10));
+    }
+    const auto expect = [&](Justify justify, std::array<float, 3> places) {
+        row->set(Prop::justify, Value::choice(justify));
+        window.frame();
+        for (std::size_t i = 0; i < 3; ++i) {
+            EXPECT_EQ(items[i]->box().x, places[i]) << static_cast<int>(justify);
+            EXPECT_EQ(items[i]->box().y, 15);
+        }
+    };
+    expect(Justify::start, {0, 10, 20});
+    expect(Justify::center, {35, 45, 55});
+    expect(Justify::end, {70, 80, 90});
+    expect(Justify::space_between, {0, 45, 90});
+    expect(Justify::space_around, {12, 45, 78}); // 11.67 and 78.33
+    expect(Justify::space_evenly, {18, 45, 73}); // 17.5 and 72.5
+    items[1]->set(Prop::align_self, Value::choice(Align::end));
+    window.frame();
+    EXPECT_EQ(items[1]->box().y, 30);
+}
+
+TEST(Layout, WrapPercentAbsoluteAndAutoMargins) {
+    Window window(100, 100);
+    Node *row = window.add(Type::row);
+    row->set(Prop::wrap, Value::boolean(true));
+    row->set(Prop::row_gap, px(4));
+    row->set(Prop::column_gap, px(10));
+    std::vector<Node *> items;
+    for (int i = 0; i < 3; ++i) {
+        items.push_back(window.add(Type::box, row));
+        items.back()->set(Prop::width, Value::percent(40));
+        items.back()->set(Prop::height, px(10));
+    }
+    Node *badge = window.add(Type::box, row);
+    badge->set(Prop::position, Value::choice(Position::absolute));
+    badge->set(Prop::right, px(2));
+    badge->set(Prop::bottom, Value::percent(50));
+    badge->set(Prop::width, px(6));
+    badge->set(Prop::height, px(6));
+    window.frame();
+    EXPECT_EQ(row->box().height, 24);
+    EXPECT_EQ(items[1]->box(), box(50, 0, 40, 10));
+    EXPECT_EQ(items[2]->box(), box(0, 14, 40, 10));
+    EXPECT_EQ(badge->box(), box(92, 6, 6, 6));
+
+    Node *bar = window.add(Type::row);
+    Node *end = window.add(Type::box, bar);
+    end->set(Prop::width, px(10));
+    end->set(Prop::margin_left, Value::automatic());
+    window.frame();
+    EXPECT_EQ(end->box().x, 90);
+}
+
+TEST(Layout, SpecificSidesWinWhateverTheOrder) {
+    for (const bool first : {false, true}) {
+        Window window;
+        Node *node = window.add(Type::row);
+        if (first) {
+            node->set(Prop::padding_left, px(20));
+        }
+        node->set(Prop::padding, px(4));
+        if (!first) {
+            node->set(Prop::padding_left, px(20));
+        }
+        Node *inside = window.add(Type::box, node);
+        window.frame();
+        EXPECT_EQ(inside->box().x, 20);
+        EXPECT_EQ(inside->box().y, 4);
+    }
+}
+
+TEST(Layout, MinimumMaximumAndAspectRatio) {
+    Window window(200, 200);
+    Node *a = window.add(Type::box);
+    a->set(Prop::width, px(10));
+    a->set(Prop::min_width, px(30));
+    a->set(Prop::height, px(5));
+    Node *b = window.add(Type::box);
+    b->set(Prop::max_width, px(50));
+    b->set(Prop::height, px(5));
+    Node *c = window.add(Type::box);
+    c->set(Prop::width, px(30));
+    c->set(Prop::aspect_ratio, px(2));
+    window.frame();
+    EXPECT_EQ(a->box().width, 30);
+    EXPECT_EQ(b->box().width, 50);
+    EXPECT_EQ(c->box().height, 15);
+}
+
+TEST(Layout, BaselineLinesUpTextOfDifferentSizes) {
+    Window window;
+    Node *row = window.add(Type::row);
+    row->set(Prop::align, Value::choice(Align::baseline));
+    Node *small = window.add(Type::text, row);
+    small->set(Prop::text, Value::text("a"));
+    small->set(Prop::size, px(8));
+    Node *large = window.add(Type::text, row);
+    large->set(Prop::text, Value::text("b"));
+    large->set(Prop::size, px(20));
+    Node *button = window.add(Type::button, row);
+    button->set(Prop::text, Value::text("c"));
+    button->set(Prop::size, px(16));
+    button->set(Prop::padding, px(2));
+    window.frame();
+    // The baseline of the fake font is as far down as its size.
+    EXPECT_EQ(large->box().y + 20, small->box().y + 8);
+    EXPECT_EQ(button->box().y + 2 + 16, large->box().y + 20);
+}
+
+TEST(Layout, BoxStacksItsChildrenAndTakesTheLargestSize) {
+    Window window(200, 100);
+    Node *row = window.add(Type::row);
+    row->set(Prop::align, Value::choice(Align::start));
+    Node *stack = window.add(Type::box, row);
+    stack->set(Prop::padding, px(3));
+    stack->set(Prop::align, Value::choice(Align::center));
+    stack->set(Prop::justify, Value::choice(Justify::end));
+    Node *wide = window.add(Type::box, stack);
+    wide->set(Prop::width, px(40));
+    wide->set(Prop::height, px(10));
+    Node *tall = window.add(Type::box, stack);
+    tall->set(Prop::width, px(10));
+    tall->set(Prop::height, px(30));
+    Node *badge = window.add(Type::box, stack);
+    badge->set(Prop::position, Value::choice(Position::absolute));
+    badge->set(Prop::top, px(0));
+    badge->set(Prop::right, px(0));
+    badge->set(Prop::width, px(5));
+    badge->set(Prop::height, px(5));
+    window.frame();
+    EXPECT_EQ(stack->box(), box(0, 0, 46, 36));
+    EXPECT_EQ(wide->box(), box(3, 23, 40, 10));
+    EXPECT_EQ(tall->box(), box(18, 3, 10, 30));
+    EXPECT_EQ(badge->box(), box(41, 0, 5, 5));
+
+    // A change deep inside reaches the box and what is around it.
+    Node *inner = window.add(Type::text, tall);
+    tall->unset(Prop::width);
+    inner->set(Prop::size, px(10));
+    inner->set(Prop::text, Value::text("0123456789abcdef"));
+    window.frame();
+    EXPECT_EQ(tall->box().width, 80);
+    EXPECT_EQ(stack->box().width, 86);
+    inner->set(Prop::text, Value::text("0123"));
+    window.frame();
+    EXPECT_EQ(stack->box().width, 46);
+    tall->remove();
+    window.frame();
+    EXPECT_EQ(stack->box(), box(0, 0, 46, 16));
+    window.check_picture();
+}
+
+TEST(Layout, StackLimitsItsChildrenLikeAColumn) {
+    Window window(100, 100);
+    Node *stack = window.add(Type::box);
+    window.add(Type::box, stack)->set(Prop::height, px(20));
+    Node *text = window.add(Type::text, stack);
+    text->set(Prop::size, px(10));
+    text->set(Prop::wrap, Value::boolean(true));
+    text->set(Prop::text, Value::text("aaaa bbbb cccc dddd eeee ffff"));
+    window.frame();
+    // 100 pixels fit 20 letters, so it needs two lines.
+    EXPECT_EQ(stack->box().height, 25);
+    window.tree.resize(60, 100, 1);
+    window.frame();
+    EXPECT_EQ(stack->box().height, 38); // 37.5: three lines
+    EXPECT_EQ(text->box().width, 60);
+}
+
+TEST(Layout, TextIsShortenedWhenThereIsNoRoom) {
+    Window window(100, 40);
+    Node *row = window.add(Type::row);
+    Node *icon = window.add(Type::icon, row);
+    Node *title = window.add(Type::text, row);
+    title->set(Prop::size, px(10));
+    title->set(Prop::text, Value::text("a title that is far too long for this"));
+    Node *button = window.add(Type::button, row);
+    button->set(Prop::text, Value::text("ok"));
+    button->set(Prop::size, px(10));
+    button->set(Prop::shrink, px(0));
+    window.frame();
+    EXPECT_EQ(icon->box().width, 16);
+    EXPECT_EQ(button->box(), box(90, 0, 10, 16));
+    EXPECT_EQ(title->box(), box(16, 0, 74, 16));
+}
+
+TEST(Layout, HiddenElementsTakeNoRoomAndNoLayout) {
+    Window window;
+    Node *row = window.add(Type::row);
+    Node *a = window.add(Type::box, row);
+    a->set(Prop::width, px(10));
+    Node *b = window.add(Type::text, row);
+    b->set(Prop::text, Value::text("b"));
+    a->set(Prop::visible, Value::boolean(false));
+    window.frame();
+    EXPECT_EQ(a->box(), box(0, 0, 0, 0));
+    EXPECT_FALSE(a->shown());
+    EXPECT_EQ(b->box().x, 0);
+    a->set(Prop::visible, Value::boolean(true));
+    window.frame();
+    EXPECT_TRUE(a->shown());
+    EXPECT_EQ(b->box().x, 10);
+    a->set(Prop::visible, Value::boolean(false));
+    window.frame();
+    EXPECT_EQ(b->box().x, 0);
+    window.check_picture();
+}
+
+TEST(Layout, HiddenTreesDoNothing) {
+    Window window;
+    Node *label = window.add(Type::text);
+    label->set(Prop::text, Value::text("a"));
+    window.frame();
+    window.hide();
+    const int layouts = window.text.layouts;
+    window.frames_requested = 0;
+    label->set(Prop::text, Value::text("something else"));
+    window.add(Type::text)->set(Prop::text, Value::text("new"));
+    EXPECT_TRUE(window.tree.update(window.now).empty());
+    EXPECT_EQ(window.text.layouts, layouts);
+    EXPECT_EQ(window.frames_requested, 0);
+    window.tree.show();
+    EXPECT_EQ(window.frames_requested, 1);
+    window.frame();
+    EXPECT_EQ(label->box().height, 17); // 16.25
+}
+
+// Neighbours touch and lines are equally thick at any scale and any place.
+TEST(Layout, FractionalScalesLeaveNoGaps) {
+    for (const float scale : {1.F, 1.25F, 1.5F, 1.75F, 2.F, 1.1F, 1.3333334F}) {
+        Window window(1000, 60, scale);
+        window.tree.root().set(Prop::padding, px(0.3F));
+        Node *row = window.add(Type::row);
+        row->set(Prop::height, px(20));
+        std::vector<Node *> items;
+        for (int i = 0; i < 40; ++i) {
+            items.push_back(window.add(i % 5 == 4 ? Type::separator : Type::box, row));
+            items.back()->set(Prop::shrink, px(0));
+            if (i % 5 != 4) {
+                items.back()->set(Prop::width, px(7.3F + static_cast<float>(i) * 0.11F));
+                items.back()->set(Prop::border_width, px(1));
+                items.back()->set(Prop::background, Value::color({200, 0, 0, 255}));
+            }
+        }
+        window.frame();
+        const auto pixels = [&](float value) { return value * scale; };
+        const auto whole = [&](float value) {
+            EXPECT_NEAR(pixels(value), std::round(pixels(value)), 0.01) << scale;
+        };
+        const float line = std::max(std::floor(scale), 1.F);
+        for (std::size_t i = 0; i < items.size(); ++i) {
+            const paint::Rect at = items[i]->box();
+            whole(at.x);
+            whole(at.y);
+            whole(at.width);
+            whole(at.height);
+            if (i != 0) {
+                const paint::Rect before = items[i - 1]->box();
+                EXPECT_NEAR(before.x + before.width, at.x, 0.001) << scale << " " << i;
+            }
+            if (items[i]->type() == Type::separator) {
+                EXPECT_NEAR(pixels(at.width), line, 0.01);
+                EXPECT_GT(at.height, 19);
+            }
+        }
+        ASSERT_FALSE(window.canvas.borders.empty());
+        for (const paint::Border &border : window.canvas.borders) {
+            EXPECT_EQ(border.width, (paint::Edges{line, line, line, line}));
+        }
+    }
+}
+
+TEST(Layout, ContentSizeFollowsTheContent) {
+    Window window(10, 10, 1.5F);
+    window.hide();
+    Node *column = window.add(Type::column);
+    column->set(Prop::padding, px(5));
+    Node *text = window.add(Type::text, column);
+    text->set(Prop::size, px(10));
+    text->set(Prop::wrap, Value::boolean(true));
+    text->set(Prop::text, Value::text("aaaa bbbb cccc dddd"));
+    // 157.5 and 33.75 real pixels. Text is rounded up to whole ones, and
+    // windows to whole logical ones.
+    EXPECT_EQ(window.tree.content_size(0, 0).x, 106);
+    EXPECT_EQ(window.tree.content_size(0, 0).y, 23);
+    const paint::Point narrow = window.tree.content_size(60, 0);
+    EXPECT_EQ(narrow.x, 60);
+    EXPECT_EQ(narrow.y, 36);
+    const int layouts = window.text.layouts;
+    window.tree.content_size(60, 0);
+    EXPECT_EQ(window.text.layouts, layouts);
+    text->set(Prop::text, Value::text("aaaa"));
+    EXPECT_EQ(window.tree.content_size(60, 0).x, 30);
+    window.tree.resize(45, 36, 1.5F);
+    window.tree.show();
+    window.frame();
+    EXPECT_EQ(text->box(), box(5.3333335F, 5.3333335F, 20, 12.666667F));
+}
+
+TEST(Layout, OnlyWhatChangedIsMeasured) {
+    Window window(400, 40);
+    Node *row = window.add(Type::row);
+    std::vector<Node *> labels;
+    for (int i = 0; i < 20; ++i) {
+        labels.push_back(window.add(Type::text, row));
+        labels.back()->set(Prop::text, Value::text("label"));
+        labels.back()->set(Prop::size, px(4));
+    }
+    window.frame();
+    window.text.layouts = 0;
+    labels[3]->set(Prop::text, Value::text("other"));
+    const Damage &damage = window.frame();
+    EXPECT_EQ(window.text.layouts, 1);
+    ASSERT_EQ(damage.areas().size(), 1U);
+    EXPECT_EQ(damage.areas()[0], (paint::Area{30, 0, 10, 5}));
+    window.check_picture();
+
+    // A longer text moves the ones after it, but not the ones before.
+    window.text.layouts = 0;
+    labels[3]->set(Prop::text, Value::text("longer"));
+    const Damage &moved = window.frame();
+    EXPECT_LE(window.text.layouts, 2);
+    ASSERT_EQ(moved.areas().size(), 1U);
+    EXPECT_EQ(moved.areas()[0], (paint::Area{30, 0, 172, 5}));
+    window.check_picture();
+
+    window.frame_wanted = false;
+    labels[3]->set(Prop::text, Value::text("longer"));
+    EXPECT_FALSE(window.frame_wanted);
+}
+
+TEST(Layout, SurvivesNonsense) {
+    Window window(100, 100, 1.25F);
+    const float infinite = std::numeric_limits<float>::infinity();
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    Node *node = window.add(Type::row);
+    EXPECT_FALSE(node->set(Prop::width, px(nan)));
+    EXPECT_FALSE(node->set(Prop::width, px(infinite)));
+    EXPECT_FALSE(node->set(Prop::padding, Value::edges({1, nan, 2, 3})));
+    EXPECT_FALSE(node->set(Prop::width, Value::text("wide")));
+    EXPECT_FALSE(node->set(Prop::text, Value::text("rows have no text")));
+    EXPECT_FALSE(node->set(Prop::align, Value::choice(200U)));
+    EXPECT_FALSE(node->set(Prop::hover, px(1)));
+    EXPECT_TRUE(node->set(Prop::width, px(1e30F)));
+    EXPECT_EQ(node->get(Prop::width).number(), 32768);
+    EXPECT_TRUE(node->set(Prop::padding, px(-5)));
+    EXPECT_EQ(node->get(Prop::padding).number(), 0);
+    EXPECT_TRUE(node->set(Prop::margin, px(-1e30F)));
+    for (int i = 0; i < 5; ++i) {
+        Node *child = window.add(Type::text, node);
+        child->set(Prop::text, Value::text("\xff\xfe\xc3(\xe2\x82"));
+        child->set(Prop::size, px(1e9F));
+        child->set(Prop::grow, px(1e9F));
+        child->set(Prop::aspect_ratio, px(1e-9F));
+        child->set(Prop::width, Value::percent(1e9F));
+        child->set(Prop::radius, px(1e9F));
+        child->set(Prop::background, Value::color({1, 2, 3, 4}));
+    }
+    window.frame();
+    window.tree.resize(-5, 1 << 30, nan);
+    window.tree.resize(0, 0, 0);
+    window.frame();
+    window.tree.resize(100, 100, 1);
+    window.frame();
+    window.tree.content_size(nan, -infinite);
+    window.frame();
+    EXPECT_FALSE(window.tree.dump().empty());
+}
+
+TEST(Layout, DeepTreesWork) {
+    Window window;
+    Node *node = &window.tree.root();
+    for (int i = 0; i < 200; ++i) {
+        node = window.add(i % 3 == 0 ? Type::box : i % 3 == 1 ? Type::row : Type::column, node);
+        node->set(Prop::padding, px(0.5F));
+    }
+    window.add(Type::text, node)->set(Prop::text, Value::text("deep"));
+    window.frame();
+    window.check_picture();
+}
+
+TEST(Layout, EndlessTreesAreRefused) {
+    Window window;
+    // From the outside in.
+    Node *node = &window.tree.root();
+    std::size_t depth = 1;
+    while (Node *next = window.add(Type::box, node)) {
+        node = next;
+        ASSERT_LT(++depth, 10000U);
+    }
+    EXPECT_EQ(depth, max_depth);
+    // From the inside out.
+    NodePtr inner = window.context.create(Type::box);
+    for (depth = 1; depth < 10000; ++depth) {
+        NodePtr outer = window.context.create(Type::box);
+        if (outer->append(std::move(inner)) == nullptr) {
+            break;
+        }
+        inner = std::move(outer);
+    }
+    EXPECT_EQ(depth, max_depth);
+    window.frame();
+}
+
+} // namespace
+} // namespace minnow::ui

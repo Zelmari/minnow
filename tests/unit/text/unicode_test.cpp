@@ -114,6 +114,8 @@ TEST(Unicode, LinesOfNormalText) {
     EXPECT_EQ(lines(U"a\u00A0b well-known"), "a?b |well-|known|");
     // Japanese, where the full stop may not start a line.
     EXPECT_EQ(lines(U"\u65E5\u672C\u8A9E\u3002\u65E5"), "?|?|??|?|");
+    // Flags are counted in pairs again after a space.
+    EXPECT_EQ(lines(U"\U0001F1E9 \U0001F1EA\U0001F1EB\U0001F1F7"), "? |??|?|");
     // Korean breaks between syllables.
     EXPECT_EQ(lines(U"\uD55C\uAD6D"), "?|?|");
     // Thai needs a dictionary, so it only breaks at the space.
@@ -129,6 +131,8 @@ TEST(Unicode, NewlinesMustBreak) {
     EXPECT_EQ(must(U"a \n \nb"), "a \n| \n|b");
     EXPECT_EQ(must(U"a\u2028b\u2029\u0085"), "a?|b?|?|");
     EXPECT_EQ(must(U"\n\u0308"), "\n|?");
+    EXPECT_EQ(must(U"a\n b"), "a\n| b");
+    EXPECT_EQ(must(U"a\n "), "a\n| ");
     EXPECT_EQ(must(U"a b"), "a b");
 }
 

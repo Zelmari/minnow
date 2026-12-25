@@ -1,0 +1,305 @@
+#include "support.hpp"
+
+#include <gtest/gtest.h>
+
+namespace minnow::ui {
+namespace {
+
+using namespace test;
+
+using Areas = std::vector<paint::Area>;
+
+Areas areas(const Damage &damage) {
+    return {damage.areas().begin(), damage.areas().end()};
+}
+
+struct Card {
+    explicit Card(float scale = 1) : window(200, 100, scale) {
+        node = window.add(Type::box);
+        node->set(Prop::position, Value::choice(Position::absolute));
+        node->set(Prop::left, px(20));
+        node->set(Prop::top, px(20));
+        node->set(Prop::width, px(40));
+        node->set(Prop::height, px(20));
+        node->set(Prop::background, Value::color({10, 20, 30, 255}));
+        window.frame();
+    }
+    Window window;
+    Node *node;
+};
+
+TEST(Paint, DamageIsExactlyWhatChanged) {
+    Card card;
+    Window &window = card.window;
+    card.node->set(Prop::background, Value::color({1, 2, 3, 255}));
+    EXPECT_EQ(areas(window.frame()), (Areas{{20, 20, 40, 20}}));
+    // Both places when it moves.
+    card.node->set(Prop::left, px(100));
+    EXPECT_EQ(areas(window.frame()), (Areas{{20, 20, 40, 20}, {100, 20, 40, 20}}));
+    window.check_picture();
+    // Nothing for the same value, or for properties that cannot be seen.
+    card.node->set(Prop::left, px(100));
+    card.node->set(Prop::label, Value::text("a card"));
+    card.node->set(Prop::on_click, window.note());
+    EXPECT_TRUE(window.frame().empty());
+    // Nothing outside of the window.
+    card.node->set(Prop::left, px(190));
+    EXPECT_EQ(areas(window.frame()), (Areas{{100, 20, 40, 20}, {190, 20, 10, 20}}));
+    card.node->set(Prop::left, px(500));
+    window.frame();
+    card.node->set(Prop::background, Value::color({9, 9, 9, 255}));
+    EXPECT_TRUE(window.frame().empty());
+}
+
+TEST(Paint, DamageHasTheShadowToo) {
+    Card card(2);
+    Window &window = card.window;
+    const paint::Shadow shadow{
+        .x = 0, .y = 4, .blur = 8, .spread = 1, .color = {0, 0, 0, 99}, .inside = false};
+    card.node->set(Prop::shadow, Value::shadows({&shadow, 1}));
+    const Areas now = areas(window.frame());
+    ASSERT_EQ(now.size(), 1U);
+    // The box is at 40, 40 with 80 x 40 real pixels. The blur reaches 24 of them.
+    const paint::Area area = now[0];
+    EXPECT_LE(area.x, 40 - 26);
+    EXPECT_GE(area.x, 40 - 28);
+    EXPECT_LE(area.y, 40 + 8 - 26);
+    EXPECT_GE(area.y + area.height, 80 + 8 + 26 > 100 ? 100 : 114);
+    window.check_picture();
+    card.node->remove();
+    window.frame();
+    window.check_picture();
+    EXPECT_EQ(window.canvas.at(20, 50).alpha, 0);
+}
+
+TEST(Paint, ShadowsDoNotCountForInnerOnes) {
+    Card card;
+    const paint::Shadow shadow{
+        .x = 0, .y = 0, .blur = 8, .spread = 0, .color = {0, 0, 0, 99}, .inside = true};
+    card.node->set(Prop::shadow, Value::shadows({&shadow, 1}));
+    EXPECT_EQ(areas(card.window.frame()), (Areas{{20, 20, 40, 20}}));
+}
+
+TEST(Paint, OnlyElementsInTheDamageAreDrawn) {
+    Window window(400, 40);
+    Node *row = window.add(Type::row);
+    std::vector<Node *> items;
+    for (int i = 0; i < 30; ++i) {
+        items.push_back(window.add(Type::box, row));
+        items.back()->set(Prop::width, px(10));
+        items.back()->set(Prop::height, px(10));
+        items.back()->set(Prop::background, Value::color({1, 2, 3, 255}));
+    }
+    window.frame();
+    window.canvas.boxes.clear();
+    items[7]->set(Prop::background, Value::color({3, 2, 1, 255}));
+    window.frame();
+    EXPECT_EQ(window.canvas.boxes.size(), 1U);
+}
+
+TEST(Paint, GroupsFadeTogether) {
+    Card card;
+    Window &window = card.window;
+    Node *inside = window.add(Type::box, card.node);
+    inside->set(Prop::height, px(10));
+    inside->set(Prop::background, Value::color({200, 0, 0, 255}));
+    card.node->set(Prop::opacity, px(0.5F));
+    window.frame();
+    // What is behind the inner box does not shine through.
+    EXPECT_EQ(window.canvas.at(25, 25), (paint::Color{200, 0, 0, 128}));
+    EXPECT_EQ(window.canvas.at(25, 35).alpha, 128);
+    window.check_picture();
+    card.node->set(Prop::opacity, px(0));
+    window.canvas.log.clear();
+    window.frame();
+    EXPECT_EQ(window.canvas.count("box"), 0);
+    // A single text needs no group, which costs memory.
+    Node *text = window.add(Type::text);
+    text->set(Prop::text, Value::text("abc"));
+    text->set(Prop::opacity, px(0.5F));
+    window.canvas.log.clear();
+    window.frame();
+    EXPECT_EQ(window.canvas.count("opacity"), 0);
+    EXPECT_EQ(window.canvas.fills.back().alpha, 128);
+}
+
+TEST(Paint, RoundCornersNeverOverlap) {
+    Card card;
+    card.node->set(Prop::radius, px(1000));
+    card.window.frame();
+    // A pill: half of the height.
+    EXPECT_EQ(card.window.canvas.at(21, 21).alpha, 0);
+    EXPECT_EQ(card.window.canvas.at(30, 21).alpha, 255);
+    EXPECT_EQ(card.window.canvas.at(20, 30).alpha, 255);
+}
+
+TEST(Paint, ColorsAreInherited) {
+    Window window;
+    Node *row = window.add(Type::row);
+    row->set(Prop::color, Value::color({9, 8, 7, 255}));
+    Node *text = window.add(Type::text, row);
+    text->set(Prop::text, Value::text("a"));
+    Node *other = window.add(Type::text, row);
+    other->set(Prop::text, Value::text("b"));
+    other->set(Prop::color, Value::color({1, 1, 1, 255}));
+    window.frame();
+    EXPECT_EQ(window.canvas.fills, (std::vector<paint::Color>{{9, 8, 7, 255}, {1, 1, 1, 255}}));
+    window.canvas.fills.clear();
+    row->set(Prop::color, Value::color({5, 5, 5, 255}), State::hover);
+    window.move(1, 1);
+    window.frame();
+    EXPECT_EQ(window.canvas.fills.front(), (paint::Color{5, 5, 5, 255}));
+    window.check_picture();
+}
+
+TEST(Paint, MetersShowTheirValue) {
+    Window window(100, 100);
+    Node *bar = window.add(Type::progress);
+    bar->set(Prop::thickness, px(4));
+    bar->set(Prop::value, px(25));
+    bar->set(Prop::fill_color, Value::color({250, 0, 0, 255}));
+    window.frame();
+    const auto y = static_cast<int>(bar->box().y + bar->box().height / 2);
+    EXPECT_EQ(window.canvas.at(20, y), (paint::Color{250, 0, 0, 255}));
+    EXPECT_NE(window.canvas.at(30, y), (paint::Color{250, 0, 0, 255}));
+    Node *ring = window.add(Type::ring);
+    ring->set(Prop::value, px(50));
+    window.frame();
+    EXPECT_NEAR(window.canvas.sweeps.back(), 180, 1e-3);
+    for (const float value : {-1e9F, 1e9F, 0.F}) {
+        bar->set(Prop::value, px(value));
+        ring->set(Prop::value, px(value));
+        ring->set(Prop::max, px(value));
+        window.frame();
+        window.check_picture();
+    }
+}
+
+TEST(Paint, GraphsTakeAnyPoints) {
+    Window window(100, 100);
+    Node *graph = window.add(Type::graph);
+    graph->set(Prop::height, px(50));
+    graph->set(Prop::fill_color, Value::color({250, 0, 0, 100}));
+    window.frame();
+    for (const std::vector<float> &points :
+         {std::vector<float>{}, {5}, {1, 2}, {-1e9F, 1e9F, 3}, std::vector<float>(5000, 7.F)}) {
+        graph->set(Prop::points, Value::numbers(points));
+        window.frame();
+        window.check_picture();
+    }
+    EXPECT_FALSE(graph->set(Prop::points, Value::numbers(std::vector<float>{1, NAN})));
+}
+
+TEST(Paint, IconsAskForTheirSizeAndTakeTheTextColor) {
+    Window window(100, 100, 1.5F);
+    window.pictures.single = true;
+    Node *icon = window.add(Type::icon);
+    icon->set(Prop::name, Value::text("firefox"));
+    icon->set(Prop::size, px(24));
+    icon->set(Prop::color, Value::color({1, 2, 3, 255}));
+    window.frame();
+    ASSERT_EQ(window.pictures.requests.size(), 1U);
+    EXPECT_EQ(window.pictures.requests[0].source, "firefox");
+    EXPECT_EQ(window.pictures.requests[0].width, 24);
+    ASSERT_EQ(window.canvas.images.size(), 1U);
+    EXPECT_EQ(window.canvas.images[0], (paint::Rect{0, 0, 36, 36}));
+    EXPECT_EQ(window.canvas.at(5, 5), (paint::Color{1, 2, 3, 255}));
+    // Drawing again does not ask again.
+    icon->set(Prop::opacity, px(0.5F));
+    window.frame();
+    EXPECT_EQ(window.pictures.requests.size(), 1U);
+}
+
+TEST(Paint, TheOldIconStaysUntilTheNewOneIsThere) {
+    Window window(100, 100);
+    Node *icon = window.add(Type::icon);
+    icon->set(Prop::name, Value::text("one"));
+    window.frame();
+    window.pictures.ready = false;
+    icon->set(Prop::name, Value::text("two"));
+    window.frame();
+    window.check_picture();
+    EXPECT_EQ(window.canvas.at(5, 5).red, 1);
+    window.pictures.last->ready = true;
+    window.context.picture_changed(window.pictures.requests.back().element);
+    window.frame();
+    EXPECT_EQ(window.canvas.at(5, 5).red, 2);
+    // One that does not exist takes the old one away.
+    icon->set(Prop::name, Value::text("three"));
+    window.frame();
+    window.context.picture_changed(window.pictures.requests.back().element);
+    window.frame();
+    EXPECT_EQ(window.canvas.at(5, 5).alpha, 0);
+    icon->set(Prop::name, Value::text(""));
+    window.frame();
+    // Reports about elements that are gone are ignored.
+    const Handle gone = icon->handle();
+    icon->remove();
+    window.context.picture_changed(gone);
+    window.context.picture_changed({});
+    window.frame();
+    window.check_picture();
+}
+
+TEST(Paint, PicturesTakeTheirNaturalSize) {
+    Window window(200, 200);
+    Node *row = window.add(Type::row);
+    row->set(Prop::align, Value::choice(Align::start));
+    Node *image = window.add(Type::image, row);
+    image->set(Prop::source, Value::text("/a.png"));
+    window.frame();
+    EXPECT_EQ(image->box(), (paint::Rect{0, 0, 40, 20}));
+    image->set(Prop::width, px(100));
+    window.frame();
+    EXPECT_EQ(image->box(), (paint::Rect{0, 0, 100, 50}));
+    window.check_picture();
+    // The size is known later if it loads later.
+    window.pictures.ready = false;
+    Node *late = window.add(Type::image, row);
+    late->set(Prop::source, Value::text("/b.png"));
+    window.frame();
+    EXPECT_EQ(late->box().width, 0);
+    window.pictures.last->ready = true;
+    window.context.picture_changed(late->handle());
+    window.frame();
+    EXPECT_EQ(late->box(), (paint::Rect{100, 0, 40, 20}));
+    window.settle();
+    window.check_picture();
+}
+
+TEST(Paint, CoverFillsAndIsCutOff) {
+    Window window(200, 200);
+    Node *image = window.add(Type::image);
+    image->set(Prop::source, Value::text("/a.png"));
+    image->set(Prop::width, px(50));
+    image->set(Prop::height, px(50));
+    image->set(Prop::fit, Value::choice(Fit::cover));
+    window.frame();
+    window.check_picture();
+    EXPECT_EQ(window.canvas.at(49, 49).alpha, 255);
+    EXPECT_EQ(window.canvas.at(51, 25).alpha, 0);
+}
+
+TEST(Paint, BordersAndFocusRing) {
+    Card card(1.25F);
+    Window &window = card.window;
+    card.node->set(Prop::border_width, Value::edges({0, 1, 2, 0.2F}));
+    card.node->set(Prop::border_color, Value::color({9, 9, 9, 255}));
+    card.node->set(Prop::on_click, window.note());
+    window.frame();
+    // One pixel is the least, and 2.5 pixels become 2.
+    EXPECT_EQ(window.canvas.borders.back().width, (paint::Edges{0, 1, 2, 1}));
+    window.canvas.borders.clear();
+    card.node->focus();
+    window.frame();
+    EXPECT_EQ(window.canvas.borders.size(), 2U);
+    window.canvas.borders.clear();
+    // Not if the config says how it looks.
+    card.node->set(Prop::border_color, Value::color({1, 1, 1, 255}), State::focused);
+    window.frame();
+    EXPECT_EQ(window.canvas.borders.size(), 1U);
+    window.check_picture();
+}
+
+} // namespace
+} // namespace minnow::ui

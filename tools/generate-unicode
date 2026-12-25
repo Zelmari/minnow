@@ -212,7 +212,7 @@ def main():
 // Unicode's licence is in tests/data/unicode/LICENSE.
 // clang-format off
 """
-    out = [header, "#pragma once\n\n#include <cstdint>\n\n",
+    out = [header, "#pragma once\n\n#include <bit>\n#include <cstdint>\n\n",
            "// What the rules for direction, line breaks and characters need to know about a character.\n",
            "// The values are the ones in Unicode's annexes 9, 14 and 29.\n",
            "namespace minnow::text::data {\n"]
@@ -245,7 +245,8 @@ class Properties {{
     for name, accessor, position, mask in accessors:
         expression = f"bits_ >> {position} & {mask:#x}" if position else f"bits_ & {mask:#x}"
         out.append(f"    {name} {accessor}() const noexcept {{\n"
-                   f"        return static_cast<{name}>({expression});\n    }}\n")
+                   f"        return std::bit_cast<{name}>(static_cast<std::uint8_t>({expression}));\n"
+                   "    }\n")
     for name, position in flag_masks:
         out.append(f"    bool {name}() const noexcept {{ return bits_ >> {position} & 1; }}\n")
     out.append(f"""
