@@ -1,0 +1,296 @@
+name = "minnow.network"
+summary = "The connection in use, Wi-Fi networks, VPNs and airplane mode."
+description = """
+It needs NetworkManager. Only airplane mode works without it.
+"""
+example = '''
+local minnow = require("minnow")
+local ui = require("minnow.ui")
+local network = require("minnow.network")
+
+local function status()
+  if network.airplane_mode then return "Airplane mode" end
+  if network.state ~= "connected" then return network.state end
+  local text = network.name or network.kind
+  if network.signal then text = text .. " " .. network.signal .. "%" end
+  if network.internet == "portal" then text = text .. " (login needed)" end
+  if #network.vpns > 0 then text = text .. " via " .. network.vpns[1] end
+  return text
+end
+
+ui.bar {
+  id = "network",
+  content = function()
+    return ui.text {
+      visible = function() return network.available end,
+      tooltip = function() return table.concat(network.addresses, "\n") end,
+      status,
+    }
+  end,
+}
+
+-- A list of networks. Clicking one connects, and asks for a password if needed.
+local state = minnow.state { asks = nil, problem = "" }
+
+local function connect(wifi, password)
+  wifi:connect {
+    password = password,
+    on_done = function(problem, message)
+      state.asks = (problem == "password_required" or problem == "password_rejected") and wifi or nil
+      state.problem = message or ""
+    end,
+  }
+end
+
+ui.popup {
+  id = "wifi",
+  content = function()
+    return ui.column {
+      ui.switch {
+        value = function() return network.wifi_enabled end,
+        on_change = function(value) network.wifi_enabled = value end,
+      },
+      ui.each {
+        items = function() return network.wifi_networks end,
+        key = "id",
+        function(wifi)
+          return ui.button {
+            visible = function() return wifi.in_range end,
+            function()
+              return wifi.name .. " " .. wifi.signal .. "%"
+                .. (wifi.security == "open" and "" or " 🔒")
+                .. (wifi.active and " ✓" or wifi.connecting and " …" or wifi.saved and " ★" or "")
+            end,
+            on_click = function()
+              if wifi.active then network.disconnect() else connect(wifi) end
+            end,
+            on_right_click = function() wifi:forget() end,
+          }
+        end,
+      },
+      ui.entry {
+        visible = function() return state.asks ~= nil end,
+        password = true,
+        on_submit = function(text) if state.asks then connect(state.asks, text) end end,
+      },
+      ui.text { function() return state.problem end },
+    }
+  end,
+}
+
+-- Shows what there is.
+for _, wifi in ipairs(network.wifi_networks) do print(wifi.id, wifi.name) end
+'''
+
+[[field]]
+name = "available"
+type = "boolean"
+summary = "Whether NetworkManager is running."
+sample = true
+
+[[field]]
+name = "kind"
+type = "network_kind"
+summary = "What the connection in use goes through. A VPN does not count."
+synonyms = ["type"]
+sample = "wifi"
+
+[[field]]
+name = "state"
+type = "network_state"
+summary = "Whether there is a connection."
+synonyms = ["connected", "status"]
+sample = "connected"
+
+[[field]]
+name = "name"
+type = "string?"
+absent = "There is no connection."
+summary = "The name of the Wi-Fi network, or of the connection."
+synonyms = ["ssid"]
+sample = "Home"
+
+[[field]]
+name = "signal"
+type = "number?"
+unit = "percent"
+absent = "The connection does not use Wi-Fi."
+summary = "How strong the Wi-Fi signal is. Tiny changes are left out."
+synonyms = ["strength"]
+sample = 75
+
+[[field]]
+name = "internet"
+type = "internet_access"
+summary = "What can be reached."
+synonyms = ["connectivity"]
+sample = "full"
+
+[[field]]
+name = "addresses"
+type = "string[]"
+summary = "The IP addresses of this computer on the connection in use."
+synonyms = ["ip", "address"]
+sample = ["192.0.2.20", "2001:db8::20"]
+
+[[field]]
+name = "vpns"
+type = "string[]"
+summary = "The names of the VPNs that are connected."
+synonyms = ["vpn"]
+sample = []
+
+[[field]]
+name = "wifi_enabled"
+type = "boolean"
+writable = true
+summary = "Whether Wi-Fi is on. Set it to turn it on or off."
+sample = true
+
+[[field]]
+name = "airplane_mode"
+type = "boolean"
+writable = true
+summary = "Whether all radios are off: Wi-Fi, Bluetooth and mobile. Set it to turn them off or on."
+synonyms = ["airplane", "flight_mode"]
+sample = false
+
+[[field]]
+name = "wifi_networks"
+type = "wifi_network[]"
+summary = "Saved Wi-Fi networks and those nearby. While something shows them, the computer keeps looking for more, which uses power."
+synonyms = ["networks", "access_points"]
+
+[[function]]
+name = "disconnect"
+summary = "Ends the connection in use. It stays off until someone connects again."
+parameters = [{ name = "on_done", type = "function(problem: string?)?", summary = "Runs when it is over. The problem is `nil` if it worked." }]
+example = '''
+require("minnow.network").disconnect(function(problem) print(problem or "Disconnected") end)
+'''
+
+[[object]]
+name = "wifi_network"
+summary = "A Wi-Fi network."
+samples = 3
+
+[[object.field]]
+name = "id"
+type = "string"
+summary = "Stays the same for a network."
+samples = ["personal-1", "open-2", "personal-3"]
+
+[[object.field]]
+name = "name"
+type = "string"
+summary = "Its name."
+synonyms = ["ssid"]
+samples = ["Home", "Cafe", "Neighbour"]
+
+[[object.field]]
+name = "signal"
+type = "number"
+unit = "percent"
+summary = "How strong it is, in steps of 5."
+synonyms = ["strength"]
+samples = [75, 50, 20]
+
+[[object.field]]
+name = "security"
+type = "wifi_security"
+summary = "What is needed to connect."
+samples = ["personal", "open", "personal"]
+
+[[object.field]]
+name = "saved"
+type = "boolean"
+summary = "Whether its password is known."
+samples = [true, false, false]
+
+[[object.field]]
+name = "in_range"
+type = "boolean"
+summary = "Whether it is near. Saved networks are listed even if they are not."
+sample = true
+
+[[object.field]]
+name = "active"
+type = "boolean"
+summary = "Whether the computer is connected to it."
+synonyms = ["connected"]
+samples = [true, false, false]
+
+[[object.field]]
+name = "connecting"
+type = "boolean"
+summary = "Whether `connect` is working on it."
+sample = false
+
+[[object.function]]
+name = "connect"
+summary = "Connects to it, and saves it if that works. Another attempt that is still going on is cancelled."
+options = [
+  { name = "password", type = "string?", summary = "Needed if the network is neither open nor saved. It also replaces a saved password." },
+  { name = "on_done", type = "function(problem: wifi_problem?, message: string?)?", summary = "Runs when it is over. The problem is `nil` if it worked. The message is for people." },
+]
+
+[[object.function]]
+name = "forget"
+summary = "Deletes the saved password and settings."
+synonyms = ["remove", "delete"]
+parameters = [{ name = "on_done", type = "function(problem: string?)?", summary = "Runs when it is over." }]
+
+[[enum]]
+name = "network_kind"
+summary = "What a connection goes through."
+value = [
+  { name = "none", summary = "There is no connection." },
+  { name = "wifi", summary = "Wi-Fi." },
+  { name = "ethernet", summary = "A cable." },
+  { name = "mobile", summary = "A mobile network, or a phone over Bluetooth." },
+  { name = "other", summary = "Something else." },
+]
+
+[[enum]]
+name = "network_state"
+summary = "Whether there is a connection."
+value = [
+  { name = "disconnected", summary = "There is none." },
+  { name = "connecting", summary = "There may be one soon." },
+  { name = "connected", summary = "There is one." },
+]
+
+[[enum]]
+name = "internet_access"
+summary = "What can be reached."
+value = [
+  { name = "unknown", summary = "Nobody checked." },
+  { name = "none", summary = "Nothing." },
+  { name = "portal", summary = "A web page that wants a login first." },
+  { name = "limited", summary = "Only the local network." },
+  { name = "full", summary = "The internet." },
+]
+
+[[enum]]
+name = "wifi_security"
+summary = "What a Wi-Fi network needs."
+value = [
+  { name = "open", summary = "Nothing." },
+  { name = "wep", summary = "A password. This old kind protects nothing." },
+  { name = "personal", summary = "A password." },
+  { name = "enterprise", summary = "An account. Set it up in another program first." },
+]
+
+[[enum]]
+name = "wifi_problem"
+summary = "Why connecting to a Wi-Fi network did not work."
+value = [
+  { name = "password_required", summary = "It needs a password." },
+  { name = "password_rejected", summary = "The password is wrong." },
+  { name = "timed_out", summary = "There was no answer in time." },
+  { name = "not_found", summary = "It is too far away." },
+  { name = "no_address", summary = "It gave the computer no address." },
+  { name = "denied", summary = "The user may not do this." },
+  { name = "cancelled", summary = "Another attempt or the user ended it." },
+  { name = "failed", summary = "Anything else. See the message." },
+]

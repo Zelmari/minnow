@@ -59,6 +59,26 @@ The formulas for edges, gradients, shadows and scaled images are in `src/paint/s
 
 A window redraws only the area that changed. The UI collects damage in pixels, clips the canvas to it, and tells the compositor the same area.
 
+## Text
+
+`Engine` in `src/text/text.hpp` turns text into a `Layout`, which can draw itself and answer questions about carets and selections. A `Layout` never changes. Make a new one when the text, the style or the room for it changes; for a label that takes about a microsecond.
+
+| File | Job |
+|---|---|
+| `unicode`, `bidi` | Unicode's rules for characters, words, line breaks and right-to-left order. The tables come from `tools/generate-unicode` |
+| `finder` | Asks Fontconfig which font file fits a style or a character |
+| `font` | Opens font files and remembers which one shows which characters |
+| `shaper` | Splits text where font, script or direction change, and lets HarfBuzz turn it into glyphs |
+| `glyphs` | Draws glyphs with FreeType and keeps the pictures, up to 768 KiB |
+| `engine`, `layout` | Lines, shortening and alignment, then drawing and carets |
+
+Two things may look odd, and both save memory:
+
+- **Fontconfig runs in a child process.** It leaves about 0.5 MiB behind when it is unloaded, and nothing when the process ends. The child starts when a font has to be found and ends at the next `draw()` or `shrink()`.
+- **FreeType has its own small allocator.** What it needs while drawing would otherwise leave holes in the heap.
+
+`tests/budget/text_memory.cpp` holds the accepted memory of each step, from a Latin bar to Chinese and Arabic.
+
 ## Icons and pictures
 
 The shell never decodes a file. `image::Cache` sends requests to `minnow-image`, which finds icons in the theme, starts one process for each file and returns the pixels in sealed memory files. It exits 200 ms after the last answer.

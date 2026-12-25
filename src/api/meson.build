@@ -1,8 +1,13 @@
 # C++ interfaces for the modules described in api/, see docs/adding-a-module.md.
 api_modules = [
+  'battery',
+  'bluetooth',
+  'media',
   'minnow',
-  'tray',
+  'network',
+  'power',
   'time',
+  'tray',
 ]
 
 generate_api = files('../../tools/generate-api')

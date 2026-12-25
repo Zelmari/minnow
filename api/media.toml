@@ -1,0 +1,262 @@
+name = "minnow.media"
+summary = "What music and video players are playing, and buttons to control them."
+example = '''
+local ui = require("minnow.ui")
+local media = require("minnow.media")
+
+local function clock(seconds)
+  return string.format("%d:%02d", seconds // 60, seconds % 60)
+end
+
+local function player(item)
+  return ui.row {
+    ui.image { source = function() return item.art or "" end, width = 48, height = 48 },
+    ui.column {
+      ui.text { function() return item.title end },
+      ui.text { function() return item.artist .. " · " .. item.album end },
+      ui.text { function() return clock(item.position or 0) .. " / " .. clock(item.length or 0) end },
+    },
+    ui.button { "⏮", visible = function() return item.can_previous end, on_click = function() item:previous() end },
+    ui.button {
+      function() return item.status == "playing" and "⏸" or "▶" end,
+      visible = function() return item.can_play or item.can_pause end,
+      on_click = function() item:toggle() end,
+    },
+    ui.button { "⏭", visible = function() return item.can_next end, on_click = function() item:next() end },
+    ui.button { "+10 s", visible = function() return item.can_seek end, on_click = function() item:skip(10) end },
+    ui.button { "↻", on_click = function() item.repeat_mode = item.repeat_mode == "none" and "all" or "none" end },
+    ui.button { "🔀", on_click = function() item.shuffle = not item.shuffle end },
+    ui.slider {
+      visible = function() return item.volume ~= nil end,
+      value = function() return item.volume or 0 end,
+      on_change = function(value) item.volume = value end,
+    },
+  }
+end
+
+ui.popup {
+  id = "media",
+  content = function()
+    return ui.each { items = function() return media.players end, key = "id", player }
+  end,
+}
+
+ui.bar {
+  id = "playing",
+  content = function()
+    return ui.text { function() return media.active and media.active.name or "Nothing plays" end }
+  end,
+}
+
+-- Makes room for one song: it starts again, and the browser is quiet.
+for _, item in ipairs(media.players) do
+  print(item.id, item.app_id, item.track)
+  if item.app_id == "firefox" then item:pause() end
+  if item.app_id == "mpv" then item:stop() end
+  if item.app_id == "spotify" then item:seek(0); item:play() end
+end
+'''
+
+[[field]]
+name = "players"
+type = "media_player[]"
+summary = "All players. The one that matters most comes first."
+
+[[field]]
+name = "active"
+type = "media_player?"
+absent = "There is no player."
+summary = "The player that matters most: one that is playing, or else the one that was used last."
+synonyms = ["current", "player"]
+
+[[object]]
+name = "media_player"
+summary = "A program that plays something, such as a music player or a browser."
+samples = 2
+
+[[object.field]]
+name = "id"
+type = "string"
+summary = "Stays the same while the program runs."
+samples = ["spotify", "firefox"]
+
+[[object.field]]
+name = "name"
+type = "string"
+summary = "The name of the program."
+samples = ["Spotify", "Firefox"]
+
+[[object.field]]
+name = "app_id"
+type = "string"
+summary = "The name of its desktop file, or empty."
+synonyms = ["desktop_entry"]
+samples = ["spotify", "firefox"]
+
+[[object.field]]
+name = "status"
+type = "media_status"
+summary = "Whether it is playing."
+synonyms = ["state", "playing"]
+samples = ["playing", "paused"]
+
+[[object.field]]
+name = "title"
+type = "string"
+summary = "The title of the song or video, or empty."
+samples = ["Four Seasons: Spring", "How clocks work"]
+
+[[object.field]]
+name = "artist"
+type = "string"
+summary = "Who made it, or empty."
+samples = ["Antonio Vivaldi", "Clock Channel"]
+
+[[object.field]]
+name = "album"
+type = "string"
+summary = "The album, or empty."
+samples = ["The Four Seasons", ""]
+
+[[object.field]]
+name = "art"
+type = "string?"
+absent = "It has no picture."
+summary = "The address of a picture, such as an album cover."
+synonyms = ["art_url", "cover", "image"]
+
+[[object.field]]
+name = "track"
+type = "integer"
+summary = "Goes up with every new song or video, even if it has the same title."
+sample = 1
+
+[[object.field]]
+name = "length"
+type = "number?"
+unit = "seconds"
+absent = "It has no end, or the player does not say."
+summary = "How long the song or video is."
+synonyms = ["duration"]
+samples = [212, 640]
+
+[[object.field]]
+name = "position"
+type = "number?"
+unit = "seconds"
+absent = "Nothing is open."
+summary = "How much has been played. While something shows the position of the active player, it updates every second."
+synonyms = ["elapsed", "time"]
+samples = [61, 300]
+
+[[object.field]]
+name = "volume"
+type = "number?"
+unit = "percent"
+absent = "The player has no volume of its own."
+writable = true
+low = 0
+high = 100
+summary = "The volume in the player. Set it to change it."
+sample = 100
+
+[[object.field]]
+name = "shuffle"
+type = "boolean?"
+absent = "The player does not say."
+writable = true
+summary = "Whether songs play in random order. Set it to change that."
+synonyms = ["random"]
+sample = false
+
+[[object.field]]
+name = "repeat_mode"
+type = "media_repeat?"
+absent = "The player does not say."
+writable = true
+summary = "What happens at the end. Set it to change that."
+synonyms = ["loop", "loop_status"]
+sample = "none"
+
+[[object.field]]
+name = "can_play"
+type = "boolean"
+summary = "Whether `play` can work."
+sample = true
+
+[[object.field]]
+name = "can_pause"
+type = "boolean"
+summary = "Whether `pause` can work."
+sample = true
+
+[[object.field]]
+name = "can_next"
+type = "boolean"
+summary = "Whether `next` can work."
+sample = true
+
+[[object.field]]
+name = "can_previous"
+type = "boolean"
+summary = "Whether `previous` can work."
+sample = true
+
+[[object.field]]
+name = "can_seek"
+type = "boolean"
+summary = "Whether `seek` and `skip` can work."
+sample = true
+
+[[object.function]]
+name = "play"
+summary = "Plays."
+
+[[object.function]]
+name = "pause"
+summary = "Pauses."
+
+[[object.function]]
+name = "toggle"
+summary = "Pauses if it is playing, and plays if not."
+synonyms = ["play_pause"]
+
+[[object.function]]
+name = "stop"
+summary = "Stops."
+
+[[object.function]]
+name = "next"
+summary = "Goes to the next song or video."
+
+[[object.function]]
+name = "previous"
+summary = "Goes to the previous song or video, or back to the start."
+
+[[object.function]]
+name = "seek"
+summary = "Goes to a time."
+parameters = [{ name = "position", type = "number", low = 0, unit = "seconds", summary = "From the start." }]
+
+[[object.function]]
+name = "skip"
+summary = "Goes forward, or back if the number is negative."
+parameters = [{ name = "time", type = "number", unit = "seconds", summary = "How far." }]
+
+[[enum]]
+name = "media_status"
+summary = "Whether a player is playing."
+value = [
+  { name = "stopped", summary = "It is not, and nothing is open." },
+  { name = "paused", summary = "It will go on where it was." },
+  { name = "playing", summary = "It is." },
+]
+
+[[enum]]
+name = "media_repeat"
+summary = "What a player does at the end."
+value = [
+  { name = "none", summary = "It stops." },
+  { name = "track", summary = "It plays the same again." },
+  { name = "all", summary = "It starts with the first one again." },
+]
