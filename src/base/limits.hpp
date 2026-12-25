@@ -12,6 +12,9 @@ inline constexpr std::size_t notification_title = 256;
 inline constexpr std::size_t notification_body = 4096;
 inline constexpr std::size_t image_side = 8192;
 inline constexpr std::size_t image_bytes = std::size_t{64} << 20;
+// Any other text or list from a service on the D-Bus.
+inline constexpr std::size_t text = 4096;
+inline constexpr std::size_t list = 512;
 inline constexpr std::size_t message = std::size_t{1} << 20;
 inline constexpr std::size_t command_output = std::size_t{4} << 20;
 inline constexpr std::size_t command_line = std::size_t{64} << 10;
