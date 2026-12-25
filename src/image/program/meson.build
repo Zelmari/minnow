@@ -3,7 +3,8 @@ rsvg = dependency('librsvg-2.0', version: '>=2.52').partial_dependency(compile_a
 
 image_program = declare_dependency(
   include_directories: include,
-  link_with: static_library('minnow-image-parts', 'bitmap.cpp', 'decode.cpp', 'icon_theme.cpp', 'svg.cpp',
+  link_with: static_library('minnow-image-parts', 'bitmap.cpp', 'decode.cpp', 'icon_theme.cpp',
+    'sandbox.cpp', 'svg.cpp',
     include_directories: include,
     dependencies: [image, rsvg, dependency('libpng'), dependency('libturbojpeg'),
       dependency('libwebp'), dependency('libwebpdemux')],
