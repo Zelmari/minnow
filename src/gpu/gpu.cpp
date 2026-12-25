@@ -1,0 +1,192 @@
+#include "gpu/gpu.hpp"
+
+#include <algorithm>
+#include <cassert>
+#include <dlfcn.h>
+#include <filesystem>
+#include <malloc.h>
+#include <utility>
+
+namespace minnow::gpu {
+namespace {
+
+using namespace std::chrono_literals;
+
+// After this many resets, one of our own shaders is probably the cause.
+constexpr int most_losses = 3;
+
+std::string last_error() {
+    // NOLINTNEXTLINE(concurrency-mt-unsafe): glibc keeps the message for each thread.
+    const char *message = dlerror();
+    return message != nullptr ? message : "unknown error";
+}
+
+} // namespace
+
+std::string_view describe(Feature feature) noexcept {
+    switch (feature) {
+    case Feature::shader:
+        return "a shader";
+    case Feature::blur:
+        return "blur inside a window";
+    case Feature::live_window:
+        return "a live picture of a window";
+    }
+    return "something unknown";
+}
+
+std::string explain(std::span<const Reason> reasons) {
+    std::string result;
+    for (std::size_t i = 0; i < reasons.size(); i++) {
+        if (i > 0) {
+            result += i + 1 == reasons.size() ? " and " : ", ";
+        }
+        result += describe(reasons[i].feature);
+        if (!reasons[i].place.empty()) {
+            result += " (" + reasons[i].place + ")";
+        }
+    }
+    return result;
+}
+
+std::string Gpu::default_module() {
+    std::error_code ignored;
+    const auto program = std::filesystem::read_symlink("/proc/self/exe", ignored);
+    // As in a build folder: src/shell/minnow and src/gpu/minnow-gpu.so.
+    const auto near = program.parent_path().parent_path() / "gpu" / MINNOW_GPU_MODULE;
+    return std::filesystem::exists(near, ignored) ? near.string()
+                                                  : MINNOW_LIBRARIES "/" MINNOW_GPU_MODULE;
+}
+
+Gpu::Gpu(Loop &loop, Options options)
+    : options_(std::move(options)), quiet_(loop, [this] { unload(); }), tell_(loop, [this] {
+          on_lost.emit(Error{"The graphics driver has reset the GPU, which was used for " +
+                             explain(reasons_)});
+      }) {}
+
+Gpu::~Gpu() {
+    assert(users_ == 0);
+    unload();
+}
+
+Gpu::Use::Use(Use &&other) noexcept
+    : gpu_(std::exchange(other.gpu_, nullptr)), reason_(std::move(other.reason_)),
+      load_(std::exchange(other.load_, 0)) {}
+
+Gpu::Use &Gpu::Use::operator=(Use &&other) noexcept {
+    if (this != &other) {
+        if (gpu_ != nullptr) {
+            gpu_->drop(*this);
+        }
+        gpu_ = std::exchange(other.gpu_, nullptr);
+        reason_ = std::move(other.reason_);
+        load_ = std::exchange(other.load_, 0);
+    }
+    return *this;
+}
+
+Gpu::Use::~Use() {
+    if (gpu_ != nullptr) {
+        gpu_->drop(*this);
+    }
+}
+
+Result<Device *> Gpu::Use::device() {
+    if (gpu_ == nullptr) {
+        return failure("Nothing asks for the GPU");
+    }
+    return gpu_->load(*this);
+}
+
+Result<Device *> Gpu::load(Use &use) {
+    if (use.load_ != 0) {
+        if (use.load_ == load_ && !lost_) {
+            return device_.get();
+        }
+        return failure("The GPU was reset");
+    }
+    if (losses_ >= most_losses) {
+        return failure(
+            "The GPU was reset " + std::to_string(losses_) +
+            " times, so Minnow does not use it any more. The last time it was used for " +
+            explain(reasons_));
+    }
+    if (lost_) {
+        // Others still have to let go of it.
+        return failure("The GPU was reset");
+    }
+    if (device_ == nullptr) {
+        // Nothing of the module may be left when it is unloaded, and its names are of
+        // no use to others.
+        library_ = dlopen(options_.module.c_str(), RTLD_NOW | RTLD_LOCAL);
+        if (library_ == nullptr) {
+            return failure("Could not load the graphics driver: " + last_error());
+        }
+        const auto find =
+            reinterpret_cast<ModuleFunction *>(dlsym(library_, module_symbol)); // null if missing
+        const Module *module = find != nullptr ? find() : nullptr;
+        auto opened = module == nullptr ? failure(options_.module + " is not a part of Minnow")
+                      : module->version != module_version
+                          ? failure(options_.module + " belongs to another version of Minnow (" +
+                                    std::string(module->version) + "). Restart Minnow")
+                          : module->open(options_.device);
+        if (!opened) {
+            unload();
+            return std::unexpected(std::move(opened.error()));
+        }
+        device_ = std::move(*opened);
+        reasons_.clear();
+        load_++;
+    }
+    quiet_.stop();
+    users_++;
+    use.load_ = load_;
+    if (std::ranges::find(reasons_, use.reason_) == reasons_.end()) {
+        reasons_.push_back(use.reason_);
+    }
+    return device_.get();
+}
+
+void Gpu::drop(Use &use) noexcept {
+    if (use.load_ == 0) {
+        return;
+    }
+    use.load_ = 0;
+    if (--users_ > 0) {
+        return;
+    }
+    if (lost_) {
+        unload();
+    } else {
+        device_->trim();
+        quiet_.start(options_.quiet, options_.quiet / 4);
+    }
+}
+
+void Gpu::check() {
+    if (device_ == nullptr || lost_ || !device_->lost()) {
+        return;
+    }
+    lost_ = true;
+    losses_++;
+    // Not from inside of whatever found out.
+    tell_.start(0s);
+}
+
+void Gpu::unload() noexcept {
+    quiet_.stop();
+    tell_.stop();
+    // Destroying something of a module that is gone would crash. Keep it instead.
+    assert(device_ == nullptr || device_->objects() == 0);
+    if (device_ != nullptr && device_->objects() > 0) {
+        return;
+    }
+    device_.reset();
+    lost_ = false;
+    if (library_ != nullptr) {
+        dlclose(std::exchange(library_, nullptr));
+        malloc_trim(0);
+    }
+}
+
+} // namespace minnow::gpu
