@@ -10,7 +10,7 @@ Each folder in `src/` is a library with a narrow job. A part may use only the pa
 
 | Folder | Job | May use |
 |---|---|---|
-| `base` | Event loop, timers, reactive values, commands, files, logging, limits, UTF-8 | nothing |
+| `base` | Event loop, timers, reactive values, commands, files, logging, limits, UTF-8, memory for passwords | nothing |
 | `paint` | Fills a block of memory with shapes, images and glyphs (`Canvas`, `Raster`) | `base` |
 | `text` | Fonts, shaping, right-to-left order, wrapping, glyph cache | `base`, `paint` |
 | `image` | Asks `minnow-image` for icons and pictures and caches the pixels | `base`, `paint` |
@@ -105,7 +105,7 @@ Installing or changing icons goes unnoticed until somebody calls `refresh()`, be
 | `layout` | Yoga, sizes of texts, whole pixels |
 | `paint` | Draws elements on a `Canvas` |
 | `input`, `scroll`, `animate` | Pointer, touch and keys, scroll areas and lists, transitions |
-| `edit`, `edit_buffer`, `secret` | Text entries, their history, and passwords |
+| `edit`, `edit_buffer` | Text entries and their history. Passwords are in a `Secret` from `base` |
 | `dump` | The tree as JSON for `minnow tree --json` |
 
 Good to know before changing something:
