@@ -313,7 +313,11 @@ void Surface::commit() {
         }
     } else if (role == Role::popup && !asked) {
         asked = true;
-        if (parent != nullptr && !parent->mapped) {
+        if (parent == nullptr) {
+            wl_resource_post_error(shell_resource, 3, "xdg_popup has no parent");
+            return;
+        }
+        if (!parent->mapped) {
             fault("a popup on a window that is not visible");
         }
         configure(positioner.size);

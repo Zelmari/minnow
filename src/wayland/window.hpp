@@ -141,6 +141,7 @@ class Window {
     virtual void destroy_role() noexcept = 0;
     virtual void acknowledge(std::uint32_t serial) = 0;
     virtual bool wants_keyboard() const noexcept = 0;
+    virtual bool can_have_popups() const noexcept { return true; }
     // Whether to ask for a size with a commit before the first frame.
     virtual bool asks_first() const noexcept { return true; }
     virtual zwlr_layer_surface_v1 *layer_surface() const noexcept { return nullptr; }

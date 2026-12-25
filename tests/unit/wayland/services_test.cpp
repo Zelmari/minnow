@@ -82,6 +82,24 @@ TEST_F(SessionLockTest, CoversEachMonitorAndUnlocks) {
     EXPECT_FALSE(first.show());
 }
 
+// The compositor would end the connection, and the session would stay locked.
+TEST_F(SessionLockTest, LockWindowsRefusePopups) {
+    auto lock = request();
+    Owner owner, menu_owner;
+    LockWindow window(*lock, "TEST-1", owner);
+    owner.window = &window;
+    EXPECT_TRUE(window.show());
+    settle();
+    Popup menu(window, menu_owner, {.size = {100, 80}, .anchor = {0, 0, 10, 10}});
+    menu_owner.window = &menu;
+    const auto shown = menu.show();
+    ASSERT_FALSE(shown);
+    EXPECT_EQ(shown.error().message, "A window of the lock screen cannot have popups");
+    settle();
+    EXPECT_FALSE(lost);
+    EXPECT_TRUE(window.visible());
+}
+
 TEST_F(SessionLockTest, IsRefused) {
     compositor->allow_lock = false;
     auto lock = request();
