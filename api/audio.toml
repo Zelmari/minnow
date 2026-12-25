@@ -1,0 +1,187 @@
+name = "minnow.audio"
+summary = "The volume of speakers, microphones and programs."
+description = """
+`audio.output` and `audio.input` are always the devices in use, so what you show and change follows when someone plugs in a headset. Volumes are the same numbers that `wpctl` and other mixers show.
+
+Minnow talks to PipeWire, and only while something reads these values.
+"""
+example = '''
+local ui = require("minnow.ui")
+local audio = require("minnow.audio")
+
+local function volume()
+  if audio.output.muted then return "muted" end
+  return (audio.output.percent or 0) .. "%"
+end
+
+ui.bar {
+  id = "sound",
+  content = function()
+    return ui.row {
+      ui.button {
+        visible = function() return audio.available end,
+        ui.icon { name = function() return audio.output.icon end },
+        ui.text { volume },
+        tooltip = function() return audio.output.name .. " " .. audio.output.detail end,
+        on_click = function() audio.output.muted = not audio.output.muted end,
+        on_scroll = function(steps) audio.output:change(-5 * steps) end,
+      },
+      ui.text {
+        visible = function() return #audio.recording > 0 and not audio.input.muted end,
+        "Someone is listening",
+      },
+      ui.each {
+        items = function() return audio.playing end,
+        key = "id",
+        function(program)
+          return ui.text { function() return program.name .. ": " .. program.detail end }
+        end,
+      },
+    }
+  end,
+}
+'''
+
+[[field]]
+name = "available"
+type = "boolean"
+summary = "Whether PipeWire answers. Without it, there are no devices."
+sample = true
+
+[[field]]
+name = "output"
+type = "sound"
+summary = "The speakers or headphones in use. It is always there. Without a device, its `percent` is nil."
+synonyms = ["speaker", "speakers", "sink", "default_output", "volume"]
+
+[[field]]
+name = "input"
+type = "sound"
+summary = "The microphone in use, in the same way."
+synonyms = ["microphone", "source", "default_input", "mic"]
+
+[[field]]
+name = "outputs"
+type = "sound[]"
+summary = "All speakers and headphones."
+synonyms = ["sinks", "speakers"]
+example = '''
+local audio = require("minnow.audio")
+for _, device in ipairs(audio.outputs) do
+  if device.bluetooth and not device.active then device:activate() end
+end
+'''
+
+[[field]]
+name = "inputs"
+type = "sound[]"
+summary = "All microphones."
+synonyms = ["sources", "microphones"]
+example = '''
+local audio = require("minnow.audio")
+for _, device in ipairs(audio.inputs) do print(device.id, device.name) end
+'''
+
+[[field]]
+name = "playing"
+type = "sound[]"
+summary = "Programs that play sound, each with its own volume. The list is empty for a moment when it is first read."
+synonyms = ["streams", "apps", "playback", "programs"]
+example = '''
+local audio = require("minnow.audio")
+for _, program in ipairs(audio.playing) do
+  print(program.app_id, program.name)
+  program.percent = 50
+end
+'''
+
+[[field]]
+name = "recording"
+type = "sound[]"
+summary = "Programs that listen to a microphone, or record what others play."
+synonyms = ["captures"]
+
+[[object]]
+name = "sound"
+summary = "Something with a volume: a device, or a program that uses one."
+samples = 2
+
+[[object.field]]
+name = "id"
+type = "integer"
+summary = "Different for each. A device that comes back has a new one."
+samples = [1, 2]
+
+[[object.field]]
+name = "name"
+type = "string"
+summary = "The name to show. Empty if there is no device."
+synonyms = ["description", "title", "label"]
+samples = ["Built-in Audio", "Headset"]
+
+[[object.field]]
+name = "detail"
+type = "string"
+summary = "What is plugged in, such as `Headphones`, or what a program plays. It can be empty."
+samples = ["Speakers", "Headphones"]
+
+[[object.field]]
+name = "icon"
+type = "string"
+summary = "The name of an icon. A program may have none, which is empty."
+samples = ["audio-speakers", "audio-headset"]
+
+[[object.field]]
+name = "app_id"
+type = "string"
+summary = "Which app a program is, for `minnow.apps`. Empty for devices and for programs that do not tell."
+sample = ""
+
+[[object.field]]
+name = "bluetooth"
+type = "boolean"
+summary = "Whether it is a Bluetooth device."
+samples = [false, true]
+
+[[object.field]]
+name = "active"
+type = "boolean"
+summary = "Whether this is the device in use."
+synonyms = ["default", "current"]
+samples = [true, false]
+
+[[object.field]]
+name = "percent"
+type = "number?"
+unit = "percent"
+absent = "There is no device."
+writable = true
+low = 0
+high = 150
+summary = "The volume. 100 is as loud as the device should be, and up to 150 is possible. Set it to change it."
+synonyms = ["volume", "level"]
+samples = [40, 65]
+
+[[object.field]]
+name = "muted"
+type = "boolean"
+writable = true
+summary = "Whether it is silent. Set it to change it."
+synonyms = ["mute", "is_muted"]
+sample = false
+
+[[object.function]]
+name = "change"
+summary = "Makes it louder, or quieter with a negative number."
+parameters = [
+  { name = "percent", type = "number", unit = "percent", low = -150, high = 150, summary = "How much to add." },
+  { name = "most", type = "number", unit = "percent", low = 0, high = 150, default = 100, summary = "Where to stop." },
+]
+errors = "There is no device, or it is gone."
+synonyms = ["increase", "raise", "adjust"]
+
+[[object.function]]
+name = "activate"
+summary = "Uses this device from now on, also after a restart."
+errors = "It is a program, or it is gone."
+synonyms = ["set_default", "select", "use"]
