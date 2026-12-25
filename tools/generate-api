@@ -1,0 +1,758 @@
+#!/usr/bin/env python3
+"""Turn the descriptions in api/ into C++ code, editor hints and documentation.
+
+  generate-api --interfaces DIR   C++ interfaces, one header for each module
+  generate-api --bindings FILE    C++ code that connects them with Lua
+  generate-api --examples FILE    C++ list of all examples, for a test
+  generate-api --docs             reference docs and editor hints in this repository
+  generate-api --docs --check     fails if those are out of date
+
+docs/adding-a-module.md explains the descriptions.
+"""
+
+import argparse
+from pathlib import Path
+import re
+import sys
+import textwrap
+import tomllib
+
+ROOT = Path(__file__).resolve().parents[1]
+KEYWORDS = {"default", "switch", "delete", "new", "class", "public", "private", "short", "long",
+            "auto", "static", "register", "union", "template", "operator", "this", "none_"}
+
+
+class Mistake(Exception):
+    pass
+
+
+def camel(name):
+    return "".join(part[:1].upper() + part[1:] for part in re.split(r"[_\-. ]", name))
+
+
+def identifier(name):
+    name = name.replace("-", "_")
+    return name + "_" if name in KEYWORDS or not name[0].isalpha() else name
+
+
+def quoted(text):
+    escapes = {"\\": "\\\\", '"': '\\"', "\n": "\\n", "\t": "\\t"}
+    return '"' + "".join(escapes.get(c, c) for c in text) + '"'
+
+
+def raw(text):
+    """A C++ literal for a long text. Compilers limit the length of one part."""
+    parts = [text[i:i + 8000] for i in range(0, len(text), 8000)] or [""]
+    return "\n".join(f'R"~~({part})~~"' for part in parts)
+
+
+def plain(text):
+    return " ".join(text.split())
+
+
+# What each table in a description may contain. True: must be there.
+KEYS = {
+    "module": {"name": True, "summary": True, "description": False, "example": True,
+               "always_real": False, "provided_by_shell": False, "field": False,
+               "function": False, "event": False, "enum": False, "object": False,
+               "record": False, "element": False, "group": False, "window": False,
+               "synonyms": False},
+    "field": {"name": True, "type": True, "summary": True, "unit": False, "absent": False,
+              "writable": False, "low": False, "high": False, "sample": False,
+              "samples": False, "synonyms": False},
+    "function": {"name": True, "summary": True, "description": False, "parameters": False,
+                 "options": False, "returns": False, "returns_summary": False,
+                 "errors": False, "sample": False, "example": False, "custom": False,
+                 "synonyms": False, "hint": False},
+    "parameter": {"name": True, "type": True, "summary": True, "unit": False, "default": False,
+                  "low": False, "high": False, "required": False, "synonyms": False},
+    "event": {"name": True, "summary": True, "parameters": False, "example": True,
+              "synonyms": False},
+    "enum": {"name": True, "summary": True, "value": True},
+    "value": {"name": True, "summary": True},
+    "object": {"name": True, "summary": True, "field": False, "function": False,
+               "samples": False, "synonyms": False},
+    "record": {"name": True, "summary": True, "field": True},
+}
+
+
+def check_keys(kind, table, where):
+    known = KEYS[kind]
+    for key in table:
+        if key not in known:
+            raise Mistake(f"{where}: unknown key '{key}'. Known: {', '.join(known)}")
+    for key, required in known.items():
+        if required and key not in table:
+            raise Mistake(f"{where}: '{key}' is missing")
+    if "summary" in table and not table["summary"].rstrip().endswith((".", ":", "`")):
+        raise Mistake(f"{where}: the summary must be a sentence with a full stop")
+
+
+class Type:
+    """A type as written in a description, such as "string", "window[]" or "number?"."""
+
+    BASIC = {"boolean": ("bool", "true or false"), "number": ("double", "number"),
+             "integer": ("std::int64_t", "whole number"), "string": ("std::string", "string"),
+             "data": ("Data", "plain value")}
+
+    def __init__(self, api, text, where):
+        self.api, self.text, self.where = api, text.strip(), where
+        self.optional = self.text.endswith("?")
+        text = self.text.removesuffix("?")
+        self.item = self.arguments = None
+        if text.endswith("[]"):
+            self.kind, self.item = "list", Type(api, text[:-2], where)
+        elif match := re.fullmatch(r"function\((.*)\)", text):
+            self.kind, self.arguments = "function", []
+            for part in filter(None, (part.strip() for part in match[1].split(","))):
+                name, _, kind = part.partition(":")
+                self.arguments.append((name.strip(), Type(api, kind, where)))
+        elif text in self.BASIC:
+            self.kind = "basic"
+        elif text in api.names:
+            self.kind = api.names[text][0]
+        else:
+            known = ", ".join([*self.BASIC, *api.names])
+            raise Mistake(f"{where}: unknown type '{text}'. Known: {known}")
+        self.base = text
+
+    def present(self):
+        """The same without the question mark."""
+        return Type(self.api, self.base, self.where)
+
+    def value(self):
+        """The C++ type of a stored or returned value."""
+        if self.kind == "list":
+            result = f"std::vector<{self.item.value()}>"
+        elif self.kind == "function":
+            inner = ", ".join(kind.parameter() for _, kind in self.arguments)
+            result = f"std::function<void({inner})>"
+        elif self.kind == "basic":
+            result = self.BASIC[self.base][0]
+        elif self.kind == "object":
+            return camel(self.base) + " *"  # may be null
+        else:
+            result = camel(self.base)
+        return f"std::optional<{result}>" if self.optional else result
+
+    def parameter(self):
+        """The C++ type of a parameter."""
+        if self.base == "string":
+            return "std::optional<std::string_view>" if self.optional else "std::string_view"
+        value = self.value()
+        if self.kind in ("list", "record") or self.base == "data":
+            return f"const {value} &"
+        return value
+
+    def hint(self):
+        """The type for the Lua language server."""
+        if self.kind == "list":
+            result = self.item.hint() + "[]"
+        elif self.kind == "function":
+            result = "fun(" + ", ".join(f"{name}: {kind.hint()}"
+                                        for name, kind in self.arguments) + ")"
+        elif self.kind == "basic":
+            result = {"data": "any"}.get(self.base, self.base)
+        else:
+            result = "minnow." + self.base
+        return result + "?" if self.optional else result
+
+    def words(self):
+        """The type in the documentation."""
+        if self.kind == "list":
+            return f"list of {self.item.words()}"
+        if self.kind == "function":
+            return "`function(" + ", ".join(name for name, _ in self.arguments) + ")`"
+        if self.kind == "basic":
+            return self.BASIC[self.base][1]
+        if self.kind == "enum":
+            return "string: " + ", ".join(f'`"{value["name"]}"`'
+                                          for value in self.api.names[self.base][1]["value"])
+        return f"[{self.base}](#{self.base})" if self.kind in ("object", "record") else self.base
+
+
+class Member:
+    """A field, function or event of a module or an object."""
+
+    def __init__(self, api, kind, table, where):
+        self.api, self.kind, self.table = api, kind, table
+        self.where = f"{where}.{table.get('name', '?')}"
+        check_keys(kind, table, self.where)
+        self.name = table["name"]
+        self.cpp = identifier(self.name)
+        self.parameters = []
+        self.options = None
+
+    def resolve(self, prefix):
+        table = self.table
+        if self.kind == "field":
+            self.type = Type(self.api, table["type"], self.where)
+            if self.type.optional != ("absent" in table) and self.type.kind != "object":
+                raise Mistake(f"{self.where}: a type ends with '?' if and only if 'absent' says "
+                              "when there is no value")
+            return
+        if "options" in table and "parameters" in table:
+            raise Mistake(f"{self.where}: use either parameters or options")
+        for entry in table.get("parameters", []):
+            self.parameters.append(Parameter(self.api, entry, self.where))
+        if "options" in table:
+            self.options = Record(self.api, camel(prefix) + camel(self.name) + "Options",
+                                  [Parameter(self.api, entry, self.where)
+                                   for entry in table["options"]])
+        self.returns = (Type(self.api, table["returns"], self.where)
+                        if "returns" in table else None)
+        if self.kind == "function" and "example" not in table:
+            raise Mistake(f"{self.where}: 'example' is missing")
+
+    @property
+    def custom(self):
+        return self.table.get("custom", False)
+
+
+class Parameter:
+    def __init__(self, api, table, where):
+        where = f"{where}({table.get('name', '?')})"
+        check_keys("parameter", table, where)
+        self.table, self.name, self.cpp = table, table["name"], identifier(table["name"])
+        self.type = Type(api, table["type"], where)
+        self.default = table.get("default")
+        self.required = table.get("required", self.default is None and not self.type.optional)
+
+    def default_cpp(self):
+        return cpp_value(self.type, self.default)
+
+
+class Record:
+    def __init__(self, api, cpp, fields, name=None, summary=None):
+        self.api, self.cpp, self.fields, self.name, self.summary = api, cpp, fields, name, summary
+
+
+def cpp_value(kind, value):
+    if value is None:
+        return "nullptr" if kind.kind == "object" else "std::nullopt" if kind.optional else "{}"
+    if kind.kind == "enum":
+        return f"{camel(kind.base)}::{identifier(value)}"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, str):
+        return quoted(value)
+    if isinstance(value, list):
+        inner = Type(kind.api, kind.item.text, kind.where)
+        return "{" + ", ".join(cpp_value(inner, entry) for entry in value) + "}"
+    if kind.base == "number":
+        return repr(float(value))
+    return str(value)
+
+
+class Module:
+    def __init__(self, api, path):
+        self.api, self.path = api, path
+        with open(path, "rb") as file:
+            try:
+                self.table = tomllib.load(file)
+            except tomllib.TOMLDecodeError as error:
+                raise Mistake(f"{path.name}: {error}") from None
+        check_keys("module", self.table, path.name)
+        self.full = self.table["name"]
+        self.name = self.full.removeprefix("minnow.")
+        if path.stem != self.name:
+            raise Mistake(f"{path.name}: the file for {self.full} must be called {self.name}.toml")
+        self.cpp = camel(self.name)
+        self.where = path.name
+        self.members = self.read_members(self.table, self.where)
+        self.objects = []
+        for table in self.table.get("object", []):
+            check_keys("object", table, self.where)
+            api.add_name(table["name"], "object", table, self)
+            self.objects.append(Object(self, table))
+        for table in self.table.get("enum", []):
+            check_keys("enum", table, self.where)
+            for value in table["value"]:
+                check_keys("value", value, f"{self.where}: {table['name']}")
+            api.add_name(table["name"], "enum", table, self)
+        for table in self.table.get("record", []):
+            check_keys("record", table, self.where)
+            api.add_name(table["name"], "record", table, self)
+        self.enums = self.table.get("enum", [])
+
+    @property
+    def custom(self):
+        """Whether all of its functions are written by hand, so it needs no interface."""
+        return all(member.custom for member in self.members)
+
+    def read_members(self, table, where):
+        return [Member(self.api, kind, entry, where)
+                for kind in ("field", "function", "event") for entry in table.get(kind, [])]
+
+    def resolve(self):
+        self.records = []
+        for member in self.members:
+            member.resolve(self.name)
+        for owner in self.objects:
+            for member in owner.members:
+                member.resolve(owner.name)
+        for table in self.table.get("record", []):
+            fields = [Parameter(self.api, field, f"{self.where}: {table['name']}")
+                      for field in table["field"]]
+            self.records.append(Record(self.api, camel(table["name"]), fields, table["name"],
+                                       table["summary"]))
+        for owner in [self, *self.objects]:
+            self.records += [member.options for member in owner.members if member.options]
+        self.check_examples()
+
+    def check_examples(self):
+        """Everything must be used in an example of its own module."""
+        text = "\n".join(self.examples().values())
+        for owner in [self, *self.objects]:
+            for member in owner.members:
+                if not re.search(rf"[.:]{member.name}\b", text):
+                    raise Mistake(f"{member.where}: no example in {self.path.name} uses it")
+
+    def examples(self):
+        result = {self.full: self.table["example"]}
+        for owner in [self, *self.objects]:
+            for member in owner.members:
+                if "example" in member.table:
+                    joint = ":" if owner is not self else "."
+                    result[owner.name + joint + member.name] = member.table["example"]
+        return result
+
+
+class Object:
+    def __init__(self, module, table):
+        self.module, self.table, self.name = module, table, table["name"]
+        self.cpp = camel(self.name)
+        self.samples = table.get("samples", 2)
+        self.members = module.read_members(table, f"{module.where}: {self.name}")
+
+
+class Api:
+    def __init__(self, folder):
+        self.names, self.modules = {}, []
+        for path in sorted(Path(folder).glob("*.toml")):
+            self.modules.append(Module(self, path))
+        self.modules.sort(key=lambda module: (module.full != "minnow",
+                                              module.full != "minnow.ui", module.full))
+        for module in self.modules:
+            module.resolve()
+
+    def add_name(self, name, kind, table, module):
+        if name in self.names or name in Type.BASIC:
+            raise Mistake(f"{module.where}: there are two types called '{name}'")
+        self.names[name] = (kind, table, module)
+
+
+# ---------------------------------------------------------------- C++ interfaces
+
+HEADER = "// Generated by tools/generate-api from api/{}. Do not edit.\n"
+
+
+def comment(text, indent=""):
+    return "\n".join(indent + "// " + line
+                     for line in textwrap.wrap(plain(text), 96 - len(indent))) + "\n"
+
+
+def signature(member):
+    """Result type and parameters of the C++ function for a member."""
+    result = member.returns.value() if member.returns else "void"
+    if member.table.get("errors"):
+        result = f"Result<{result.strip()}>"
+    if member.options:
+        parameters = f"const {member.options.cpp} &options"
+    else:
+        parameters = ", ".join(f"{entry.type.parameter()} {entry.cpp}".replace("* ", "*")
+                               for entry in member.parameters)
+    return result, parameters
+
+
+def interface_members(members):
+    fields = [member for member in members if member.kind == "field"]
+    text = ""
+    if members:
+        text += "    enum Field : Source::Field {\n"
+        text += "".join(f"        {member.cpp}_field = {number},\n"
+                        for number, member in enumerate(members) if member in fields)
+        text += "    };\n\n" if fields else "    };\n\n"
+    for member in members:
+        if member.custom:
+            continue
+        text += comment(member.table["summary"], "    ")
+        if member.kind == "field":
+            text += f"    virtual {member.type.value()} {member.cpp}() = 0;\n".replace("* ", "*")
+            if member.table.get("writable"):
+                text += (f"    virtual Result<void> set_{member.name}"
+                         f"({member.type.present().parameter()} value) = 0;\n").replace("* ", "*")
+        elif member.kind == "function":
+            result, parameters = signature(member)
+            text += f"    virtual {result} {member.cpp}({parameters}) = 0;\n".replace("* ", "*")
+        else:
+            inner = ", ".join(entry.type.parameter() for entry in member.parameters)
+            text += f"    Signal<{inner}> {member.cpp};\n"
+    return text
+
+
+def interface(module):
+    others = sorted({module.api.names[name][2].name for name in used_names(module)
+                     if module.api.names[name][2] is not module})
+    text = HEADER.format(module.path.name) + "#pragma once\n\n"
+    text += ('#include "base/data.hpp"\n#include "base/error.hpp"\n#include "base/object.hpp"\n'
+             '#include "base/reactive.hpp"\n#include "base/signal.hpp"\n')
+    text += "".join(f'#include "api/{other}.hpp"\n' for other in others)
+    text += ("\n#include <cstdint>\n#include <functional>\n#include <memory>\n#include <optional>\n"
+             "#include <string>\n#include <string_view>\n#include <vector>\n\n"
+             "namespace minnow::api {\n\n")
+    text += "".join(f"class {owner.cpp};\n" for owner in module.objects)
+    for enum in module.enums:
+        text += "\n" + comment(enum["summary"]) + f"enum class {camel(enum['name'])} : std::uint8_t {{\n"
+        text += "".join(f"    {identifier(value['name'])}, // {plain(value['summary'])}\n"
+                        for value in enum["value"]) + "};\n"
+    for record in module.records:
+        text += "\n"
+        if record.summary:
+            text += comment(record.summary)
+        text += f"struct {record.cpp} {{\n"
+        for field in record.fields:
+            text += comment(field.table["summary"], "    ")
+            value = cpp_value(field.type, field.default) if field.default is not None else ""
+            text += f"    {field.type.value()} {field.cpp}{{{value}}};\n".replace("* ", "*")
+        text += "};\n"
+    for owner in module.objects:
+        text += "\n" + comment(owner.table["summary"] + " Call changed() when a field has a new value.")
+        text += f"class {owner.cpp} : public Object {{\n  public:\n"
+        text += interface_members(owner.members) + "};\n"
+    if not module.custom:
+        text += "\n" + comment(module.table["summary"] + " Implement this class. start() runs "
+                               "before the first field is read and stop() after the last reader "
+                               "has gone. Call changed() when a field has a new value.")
+        text += f"class {module.cpp} : public Service {{\n  public:\n"
+        if not module.table.get("provided_by_shell"):
+            text += ("    // Write this too. It should only create the object: work begins in "
+                     f"start().\n    static std::unique_ptr<{module.cpp}> create(Loop &loop);\n\n")
+        text += interface_members(module.members) + "};\n"
+    return text + "\n} // namespace minnow::api\n"
+
+
+def used_names(module):
+    """The names of all types a module mentions."""
+    found = set()
+
+    def visit(kind):
+        if kind is None:
+            return
+        if kind.base in module.api.names:
+            found.add(kind.base)
+        visit(kind.item)
+        for _, argument in kind.arguments or []:
+            visit(argument)
+
+    for owner in [module, *module.objects]:
+        for member in owner.members:
+            if member.kind == "field":
+                visit(member.type)
+            else:
+                visit(member.returns)
+                for entry in member.parameters:
+                    visit(entry.type)
+    for record in module.records:
+        for field in record.fields:
+            visit(field.type)
+    return found
+
+
+# ------------------------------------------------------------------ C++ bindings
+
+def expected(entry, option=False):
+    text = f".name = {quoted(entry.name)}"
+    if "low" in entry.table:
+        text += f", .low = {float(entry.table['low'])}"
+    if "high" in entry.table:
+        text += f", .high = {float(entry.table['high'])}"
+    return "{" + text + (", .option = true" if option else "") + "}"
+
+
+def sample_value(kind, value, owner_samples=None):
+    """A C++ statement that pushes a sample."""
+    if kind.kind == "object":
+        return f"push_sample_object(state, {camel(kind.base)}_type, {value or 0})"
+    if kind.kind == "list" and kind.item.kind == "object":
+        count = kind.api.names[kind.item.base][1].get("samples", 2)
+        return f"push_samples(state, {camel(kind.item.base)}_type, {count})"
+    if value is None:
+        if kind.kind == "enum":
+            value = kind.api.names[kind.base][1]["value"][0]["name"]
+        else:
+            return f"Convert<{kind.value()}>::sample(state)"
+    if kind.base == "data":
+        return f"push_data(state, {{{data_value(value)}}})"
+    return f"push(state, {kind.value().replace(' ', '')}({cpp_value(kind, value)}))"
+
+
+def data_value(value):
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return f"std::int64_t{{{value}}}"
+    if isinstance(value, float):
+        return repr(value)
+    if isinstance(value, str):
+        return f"std::string({quoted(value)})"
+    if isinstance(value, list):
+        return "Data::List{" + ", ".join(f"Data{{{data_value(entry)}}}" for entry in value) + "}"
+    return ("Data::Table{" + ", ".join(f"{{{quoted(key)}, Data{{{data_value(entry)}}}}}"
+                                       for key, entry in value.items()) + "}")
+
+
+def cases(entries):
+    """A switch over the members, or nothing if there are none."""
+    if not entries:
+        return ""
+    return ("    switch (member) {\n" +
+            "".join(f"    case {number}: {{ // {name}\n{textwrap.indent(body, ' ' * 8)}    }}\n"
+                    for number, name, body in entries) + "    default:\n        break;\n    }\n")
+
+
+def binding_call(owner, member):
+    if member.custom:
+        return f"return custom::{owner.name}_{member.name}(state);\n"
+    text = ""
+    if member.kind == "event":
+        kinds = ", ".join(entry.type.parameter() for entry in member.parameters)
+        text += (f"check_count(state, first);\n"
+                 f"auto callback = argument<std::function<void({kinds})>>"
+                 f"(state, first, {{.name = {quoted(member.name)}}});\n"
+                 "if (self) {\n"
+                 f"    Engine::from(state).scope().add<Listening>(*self, self->{member.cpp}, "
+                 "std::move(callback));\n}\nreturn 0;\n")
+        return text
+    names = []
+    if member.options:
+        text += (f"check_count(state, first);\nauto options = argument<api::{member.options.cpp}>"
+                 "(state, first, {.name = \"options\"});\n")
+        names.append("options")
+    else:
+        text += f"check_count(state, first + {len(member.parameters) - 1});\n" if member.parameters \
+            else "check_count(state, first - 1);\n"
+        for number, entry in enumerate(member.parameters):
+            place = f"first + {number}" if number else "first"
+            kind = argument_type(entry.type)
+            get = f"argument<{kind}>(state, {place}, {expected(entry)})"
+            if entry.default is not None:
+                get = (f"lua_isnoneornil(state, {place}) ? {kind}"
+                       f"({api_value(entry.type, entry.default)}) : {get}")
+            text += f"auto {entry.cpp} = {get};\n"
+            names.append(entry.cpp)
+    text += "if (!self) {\n"
+    if member.returns:
+        text += f"    {sample_value(member.returns, member.table.get('sample'))};\n    return 1;\n}}\n"
+    else:
+        text += "    return 0;\n}\n"
+    call = f"self->{member.cpp}({', '.join(f'std::move({name})' for name in names)})"
+    if member.returns or member.table.get("errors"):
+        text += f"return give(state, {call});\n"
+    else:
+        text += f"{call};\nreturn 0;\n"
+    return text
+
+
+def api_name(kind, text):
+    """Adds the namespace to types from api/."""
+    names = [name for name in kind.api.names if re.search(rf"\b{camel(name)}\b", text)]
+    for name in names:
+        text = re.sub(rf"\b(?<!::){camel(name)}\b", "api::" + camel(name), text)
+    return text
+
+
+def argument_type(kind):
+    """What to read from Lua for a parameter."""
+    text = kind.parameter().replace("const ", "").replace("&", "").strip()
+    return api_name(kind, text)
+
+
+def api_value(kind, value):
+    return api_name(kind, cpp_value(kind, value))
+
+
+def binding_type(owner, module, full):
+    members = owner.members
+    marks = {"field": "=", "function": ":", "event": ":"}
+    names = "|".join(("+" if member.table.get("writable") else marks[member.kind]) + member.name
+                     for member in members)
+    synonyms = "|".join(f"{word}={member.name}" for member in members
+                        for word in member.table.get("synonyms", []))
+    prefix = owner.cpp
+    fields = [(number, member) for number, member in enumerate(members) if member.kind == "field"]
+    calls = [(number, member) for number, member in enumerate(members) if member.kind != "field"]
+    interfaced = not (owner is module and module.custom)
+    cast = f"    auto *self = static_cast<api::{owner.cpp} *>(source);\n" if interfaced else ""
+    text = ""
+    if fields:
+        text += (f"static void {prefix}_get(lua_State *state, Source &source, unsigned member) {{\n"
+                 f"    auto &self = static_cast<api::{owner.cpp} &>(source);\n")
+        text += cases([(number, member.name, f"return push(state, self.{member.cpp}());\n")
+                       for number, member in fields]) + "}\n\n"
+        text += f"static void {prefix}_sample(lua_State *state, unsigned member, unsigned which) {{\n"
+        bodies = []
+        for number, member in fields:
+            table = member.table
+            if "samples" in table:
+                body = "switch (which) {\n"
+                for which, value in enumerate(table["samples"]):
+                    body += (f"case {which + 1}:\n    return "
+                             f"{api_name(member.type, sample_value(member.type, value))};\n")
+                body += "default:\n    return lua_pushnil(state);\n}\n"
+            else:
+                body = f"return {api_name(member.type, sample_value(member.type, table.get('sample')))};\n"
+            bodies.append((number, member.name, body))
+        text += "    static_cast<void>(which);\n" + cases(bodies) + "}\n\n"
+    writable = [(number, member) for number, member in fields if member.table.get("writable")]
+    if writable:
+        text += f"static void {prefix}_set(lua_State *state, Source *source, unsigned member) {{\n" + cast
+        text += cases([(number, member.name,
+                        f"auto value = argument<{argument_type(member.type.present())}>"
+                        f"(state, 3, {expected(member, option=True)});\n"
+                        f"if (self) {{\n    give(state, self->set_{member.name}(std::move(value)));\n}}\n"
+                        "break;\n") for number, member in writable]) + "}\n\n"
+    if calls:
+        text += f"static int {prefix}_call(lua_State *state, Source *source, unsigned member, int first) {{\n"
+        text += cast
+        if not interfaced:
+            text += "    static_cast<void>(source);\n    static_cast<void>(first);\n"
+        bodies = [(number, member.name, binding_call(owner, member)) for number, member in calls]
+        text += cases(bodies) + "    return 0;\n}\n\n"
+    create = "nullptr"
+    if owner is module and interfaced and not module.table.get("provided_by_shell"):
+        create = (f"[](Loop &loop) -> std::unique_ptr<Service> "
+                  f"{{ return api::{module.cpp}::create(loop); }}")
+    elif owner is module and not interfaced:
+        create = "[](Loop &) -> std::unique_ptr<Service> { return std::make_unique<Nothing>(); }"
+    real = "true" if module.table.get("always_real") else "false"
+    text += f"const Type {prefix}_type{{\n    .module = {full},\n    .name = {quoted(owner.name)},\n"
+    text += f"    .members = {quoted(names)},\n    .synonyms = {quoted(synonyms)},\n"
+    text += f"    .get = {prefix + '_get' if fields else 'nullptr'},\n"
+    text += f"    .set = {prefix + '_set' if writable else 'nullptr'},\n"
+    text += f"    .call = {prefix + '_call' if calls else 'nullptr'},\n"
+    text += f"    .sample = {prefix + '_sample' if fields else 'nullptr'},\n"
+    text += f"    .create = {create},\n    .always_real = {real},\n}};\n\n"
+    return text
+
+
+def types(api):
+    """A header for code in src/script that pushes objects itself."""
+    text = HEADER.format("") + '#pragma once\n\n#include "script/binding.hpp"\n\n'
+    text += "namespace minnow::script {\n\n"
+    text += "".join(f"extern const Type {owner.cpp}_type;\n"
+                    for module in api.modules for owner in [module, *module.objects])
+    return text + "\n} // namespace minnow::script\n"
+
+
+def bindings(api, entry_point, types_header):
+    text = HEADER.format("") + f'#include "{types_header}"\n'
+    text += "".join(f'#include "api/{module.name}.hpp"\n' for module in api.modules)
+    text += "\n#include <array>\n#include <utility>\n\nnamespace minnow::script {\n\n"
+    customs = [f"int {module.name}_{member.name}(lua_State *state);\n"
+               for module in api.modules for member in module.members if member.custom]
+    if customs:
+        text += "// Written by hand in src/script/.\nnamespace custom {\n" + "".join(customs) + "}\n\n"
+    objects = [owner for module in api.modules for owner in module.objects]
+    text += "namespace {\n\n"
+    if any(module.custom for module in api.modules):
+        text += ("struct Nothing final : Service {\n    void start() override {}\n"
+                 "    void stop() noexcept override {}\n};\n\n")
+    text += "[[maybe_unused]] void push_samples(lua_State *state, const Type &type, unsigned count) {\n"
+    text += ("    lua_createtable(state, static_cast<int>(count), 0);\n"
+             "    for (unsigned which = 0; which < count; ++which) {\n"
+             "        push_sample_object(state, type, which);\n"
+             "        lua_rawseti(state, -2, which + 1);\n    }\n}\n\n} // namespace\n\n")
+    for module in api.modules:
+        for enum in module.enums:
+            cpp = "api::" + camel(enum["name"])
+            choices = "|".join(value["name"] for value in enum["value"])
+            text += (f"template <> struct Convert<{cpp}> : ConvertEnum<{cpp}> {{\n"
+                     f"    static constexpr std::string_view what = {quoted(enum['name'].replace('_', ' '))};\n"
+                     f"    static constexpr std::string_view choices = {quoted(choices)};\n}};\n")
+    for owner in objects:
+        text += (f"template <> struct Convert<api::{owner.cpp} *> : ConvertObject<api::{owner.cpp}> {{\n"
+                 f"    static const Type &type() {{ return {owner.cpp}_type; }}\n}};\n")
+    records = [record for module in api.modules for record in module.records]
+    for record in records:
+        text += (f"template <> struct Convert<api::{record.cpp}> {{\n"
+                 f"    static api::{record.cpp} get(lua_State *state, int index, const Expected &);\n"
+                 f"    static void push(lua_State *state, const api::{record.cpp} &value);\n"
+                 "    static void sample(lua_State *state);\n};\n")
+    for record in records:
+        names = "|".join(field.name for field in record.fields)
+        synonyms = "|".join(f"{word}={field.name}" for field in record.fields
+                            for word in field.table.get("synonyms", []))
+        text += (f"\napi::{record.cpp} Convert<api::{record.cpp}>::get(lua_State *state, int index, "
+                 f"const Expected &) {{\n    api::{record.cpp} result;\n"
+                 f"    OptionReader reader(state, index, {quoted(names)}, {quoted(synonyms)});\n")
+        for field in record.fields:
+            text += (f"    reader.read({expected(field)}, result.{field.cpp}, "
+                     f"{'true' if field.required else 'false'});\n")
+        text += (f"    return result;\n}}\nvoid Convert<api::{record.cpp}>::push(lua_State *state, "
+                 f"const api::{record.cpp} &value) {{\n"
+                 f"    lua_createtable(state, 0, {len(record.fields)});\n")
+        for field in record.fields:
+            if field.type.kind == "function":
+                text += f"    static_cast<void>(value.{field.cpp});\n"
+                continue
+            text += (f"    script::push(state, value.{field.cpp});\n"
+                     f"    lua_setfield(state, -2, {quoted(field.name)});\n")
+        text += (f"}}\nvoid Convert<api::{record.cpp}>::sample(lua_State *state) {{\n"
+                 f"    lua_createtable(state, 0, {len(record.fields)});\n")
+        for field in record.fields:
+            if field.type.kind == "function":
+                continue
+            text += (f"    {api_name(field.type, sample_value(field.type, field.table.get('sample')))};\n"
+                     f"    lua_setfield(state, -2, {quoted(field.name)});\n")
+        text += "}\n"
+    text += "\n"
+    for owner in objects:
+        text += binding_type(owner, owner.module, "nullptr")
+    for module in api.modules:
+        text += binding_type(module, module, quoted(module.full))
+    listed = ", ".join(f"&{module.cpp}_type" for module in api.modules)
+    text += (f"static constexpr std::array<const Type *, {len(api.modules)}> modules{{{listed}}};\n\n"
+             f"std::span<const Type *const> {entry_point}() noexcept;\n"
+             f"std::span<const Type *const> {entry_point}() noexcept {{\n    return modules;\n}}\n\n"
+             "} // namespace minnow::script\n")
+    return text
+
+
+def write(path, text, check, stale):
+    if path.exists() and path.read_text() == text:
+        return
+    if check:
+        stale.append(path)
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--api", type=Path, default=ROOT / "api", help="folder with descriptions")
+    parser.add_argument("--interfaces", type=Path, metavar="DIR")
+    parser.add_argument("--bindings", type=Path, metavar="FILE")
+    parser.add_argument("--types", default="script/types.hpp", metavar="PATH",
+                        help="how to include the header that is written next to the bindings")
+    parser.add_argument("--entry-point", default="all_modules",
+                        help="name of the C++ function that lists the modules")
+    options = parser.parse_args()
+    try:
+        api = Api(options.api)
+        stale = []
+        if options.interfaces:
+            for module in api.modules:
+                write(options.interfaces / f"{module.name}.hpp", interface(module), False, stale)
+        if options.bindings:
+            header = options.bindings.with_name(Path(options.types).name)
+            write(header, types(api), False, stale)
+            write(options.bindings, bindings(api, options.entry_point, options.types), False,
+                  stale)
+    except Mistake as mistake:
+        sys.exit(f"generate-api: {mistake}")
+
+
+if __name__ == "__main__":
+    main()

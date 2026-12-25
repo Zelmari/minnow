@@ -1,5 +1,6 @@
 # Parts in the order in which they may use each other. See docs/architecture.md.
 subdir('base')
+subdir('api')
 subdir('paint')
 subdir('text')
 subdir('image')

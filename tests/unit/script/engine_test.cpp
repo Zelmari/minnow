@@ -1,0 +1,278 @@
+#include "fixture.hpp"
+
+#include <cstdio>
+#include <cstdlib>
+#include <ctime>
+#include <filesystem>
+#include <fstream>
+
+namespace minnow::script {
+namespace {
+
+using EngineTest = ScriptTest;
+
+TEST_F(EngineTest, RunsLua) {
+    EXPECT_TRUE(run("print('hello', 1, 1.5, nil, true)")) << all_problems();
+    EXPECT_EQ(printed, "hello\t1\t1.5\tnil\ttrue\n");
+    EXPECT_EQ(all_problems(), "");
+}
+
+TEST_F(EngineTest, SaysWhereAnErrorIs) {
+    const auto found = problem("local function show(window)\n"
+                               "  return window.title\n"
+                               "end\n"
+                               "local x = 1\n"
+                               "x = show(nil) .. ''\n");
+    EXPECT_EQ(found.file, "config.lua");
+    EXPECT_EQ(found.line, 2);
+    EXPECT_EQ(found.message, "attempt to index a nil value (local 'window')");
+    EXPECT_EQ(found.text(), "config.lua:2: error: attempt to index a nil value (local 'window')\n"
+                            "    at config.lua:2 in function 'show'\n"
+                            "    at config.lua:5");
+}
+
+TEST_F(EngineTest, SaysWhereASyntaxErrorIs) {
+    const auto found = problem("local a = {\n  1\n\nlocal b = 2\n");
+    EXPECT_EQ(found.line, 4);
+    EXPECT_EQ(found.message, "'}' expected (to close '{' at line 1) near 'local'");
+}
+
+TEST_F(EngineTest, FindsMisspelledNames) {
+    const auto found = problem("local width = 5\n"
+                               "-- widht\n"
+                               "print('widht',\n"
+                               "  widht)\n");
+    EXPECT_EQ(found.message, "'widht' is not declared. Did you mean 'width'?");
+    EXPECT_EQ(found.suggestion, "width");
+    EXPECT_EQ(found.line, 4);
+    EXPECT_EQ(found.column, 3);
+    EXPECT_EQ(message("prnt(1)"), "'prnt' is not declared. Did you mean 'print'?");
+    EXPECT_EQ(message("local x = tostrng(1)"),
+              "'tostrng' is not declared. Did you mean 'tostring'?");
+}
+
+TEST_F(EngineTest, FindsNamesInFunctionsThatDoNotRun) {
+    EXPECT_FALSE(run("local function never() return undefined_thing end"));
+    ASSERT_EQ(problems.size(), 1U);
+    EXPECT_EQ(problems[0].message, "'undefined_thing' is not declared.");
+}
+
+TEST_F(EngineTest, FindsAllWrongNamesAtOnce) {
+    EXPECT_FALSE(run("print(first_thing)\nprint(second_thing)\nprint(first_thing)"));
+    ASSERT_EQ(problems.size(), 2U);
+    EXPECT_EQ(problems[0].line, 1);
+    EXPECT_EQ(problems[1].line, 2);
+}
+
+TEST_F(EngineTest, ExplainsMissingDeclarations) {
+    EXPECT_EQ(message("counter = 1"),
+              "'counter' is not declared. Write 'local counter = ...' to make a new variable.");
+    EXPECT_EQ(message("function helper() end"),
+              "'helper' is not declared. Write 'local function helper'.");
+    EXPECT_EQ(message("local x = lamp.percent"),
+              "'lamp' is not declared. Add this at the top: local lamp = require(\"minnow.lamp\")");
+    EXPECT_EQ(message("print = 5"), "'print' belongs to Lua and cannot be changed. Pick another "
+                                    "name and declare it with local");
+}
+
+TEST_F(EngineTest, SaysWhatToUseInstead) {
+    EXPECT_EQ(message("os.exit()"),
+              "os.exit is not available. To stop Minnow, call quit() from require(\"minnow\").");
+    EXPECT_EQ(message("io.popen('ls')"),
+              "io.popen is not available. To read what a program prints, "
+              "use run from require(\"minnow.process\").");
+    EXPECT_EQ(message("os.execute('ls')"),
+              "os.execute is not available. To run a program, use run or launch from "
+              "require(\"minnow.process\").");
+    EXPECT_EQ(message("dofile('x.lua')"),
+              "'dofile' is not declared. Use require. It finds files in the config folder.");
+    EXPECT_EQ(message("return ('x'):uper()"), "there is no 'string.uper'. Did you mean 'upper'?");
+}
+
+TEST_F(EngineTest, LoadsNoCompiledCode) {
+    EXPECT_TRUE(run("print(load('return 1 + 1')())\n"
+                    "print(load('\\27Lua', 'x', 'b'))\n"
+                    "print(load(function() return nil end))"));
+    EXPECT_TRUE(printed.starts_with("2\nnil\t"));
+    EXPECT_NE(printed.find("attempt to load a binary chunk"), std::string::npos);
+    EXPECT_FALSE(run("\x1bLua"));
+    EXPECT_NE(message("setmetatable({}, { __gc = function() end })").find("__gc"),
+              std::string::npos);
+}
+
+TEST_F(EngineTest, StopsEndlessLoops) {
+    const auto begin = std::clock();
+    const auto found = problem("local x = 0\nwhile true do x = x + 1 end");
+    const auto seconds = static_cast<double>(std::clock() - begin) / CLOCKS_PER_SEC;
+    EXPECT_EQ(found.line, 2);
+    EXPECT_EQ(found.message, "this ran for more than 0.5 seconds, so Minnow stopped it. Look for a "
+                             "loop that never ends");
+    EXPECT_GT(seconds, 0.45);
+    // Lua still works.
+    problems.clear();
+    EXPECT_TRUE(run("local x = 0 for i = 1, 1000 do x = x + i end print(x)"));
+    EXPECT_EQ(all_problems(), "");
+}
+
+TEST_F(EngineTest, StopsLoopsThatHide) {
+    const std::vector<std::string> hiding{
+        "while true do pcall(function() while true do end end) end",
+        "coroutine.wrap(function() while true do end end)()",
+        "local c = coroutine.create(function() while true do end end)\n"
+        "while true do coroutine.resume(c) end",
+        "local c = coroutine.wrap(function() while true do coroutine.yield() end end)\n"
+        "while true do c() end",
+        "string.find(string.rep('a', 5000), string.rep('a-', 60) .. 'b')",
+        "table.sort({ 3, 2, 1, 5, 4 }, function() while true do end end)",
+        "local t = setmetatable({}, { __index = function() while true do end end })\n"
+        "return t.x",
+    };
+    for (const auto &text : hiding) {
+        restart({.time_limit = std::chrono::milliseconds(50)});
+        const auto found = message(text);
+        EXPECT_TRUE(found.find("so Minnow stopped it") != std::string::npos ||
+                    found.find("took too long") != std::string::npos)
+            << text << "\n"
+            << found;
+    }
+}
+
+TEST_F(EngineTest, ManyShortCallsAreNotStopped) {
+    restart({.time_limit = std::chrono::milliseconds(20)});
+    ASSERT_TRUE(run("local minnow = require('minnow')\n"
+                    "minnow.command('work', function() for i = 1, 1000 do end end)"));
+    const auto begin = std::clock();
+    while (std::clock() - begin < CLOCKS_PER_SEC / 5) {
+        ASSERT_TRUE(engine->run_command("work", {}));
+    }
+}
+
+TEST_F(EngineTest, LimitsMemory) {
+    restart({.memory_limit = std::size_t{8} << 20});
+    EXPECT_EQ(message("local t = {} for i = 1, 1e9 do t[i] = {} end"),
+              "this needs more than 8 MiB of memory. Look for a table or text that keeps growing");
+    EXPECT_EQ(message("return ('x'):rep(1e10)"),
+              "this needs more than 8 MiB of memory. Look for a table or text that keeps growing");
+    problems.clear();
+    EXPECT_TRUE(run("print('fine')"));
+    EXPECT_LT(engine->memory(), std::size_t{8} << 20);
+}
+
+TEST_F(EngineTest, LimitsRecursion) {
+    const auto found = problem("local function f(n) return 1 + f(n + 1) end\nf(1)");
+    EXPECT_EQ(found.message, "this function keeps calling itself without an end (stack overflow)");
+    EXPECT_EQ(found.line, 1);
+    EXPECT_LT(found.trace.size(), 20U);
+    EXPECT_NE(message("local t = {} t = setmetatable(t, { __index = function(_, k) return t[k] end "
+                      "}) return t.x"),
+              "");
+    EXPECT_NE(message("return load('return ' .. ('('):rep(1000))()"), "");
+}
+
+TEST_F(EngineTest, ErrorValuesCanBeAnything) {
+    EXPECT_EQ(message("error('plain', 0)"), "plain");
+    EXPECT_EQ(problem("error('plain', 0)").line, 1);
+    EXPECT_TRUE(message("error({})").starts_with("table: "));
+    EXPECT_EQ(message("error()"), "nil");
+    EXPECT_EQ(message("error(setmetatable({}, { __tostring = function() return 'mine' end }))"),
+              "mine");
+}
+
+class FolderTest : public ScriptTest {
+  protected:
+    void SetUp() override {
+        ScriptTest::SetUp();
+        std::string pattern = std::filesystem::temp_directory_path() / "minnow-script-XXXXXX";
+        folder = mkdtemp(pattern.data());
+        restart({.folder = folder});
+    }
+    void TearDown() override {
+        std::filesystem::remove_all(folder);
+        ScriptTest::TearDown();
+    }
+    void write(const std::string &name, std::string_view text) const {
+        const auto path = std::filesystem::path(folder) / name;
+        std::filesystem::create_directories(path.parent_path());
+        std::ofstream(path) << text;
+    }
+    std::string folder;
+};
+
+TEST_F(FolderTest, RequiresFilesOnce) {
+    write("config.lua", "local bar = require('bar')\n"
+                        "print(bar.name, require('bar') == bar, require('widgets.clock'), "
+                        "require('theme'))");
+    write("bar.lua", "print('loading')\nreturn { name = 'main' }");
+    write("widgets/clock.lua", "return 'clock'");
+    write("theme/init.lua", "local x = 1");
+    EXPECT_TRUE(engine->run_file("config.lua")) << all_problems();
+    EXPECT_EQ(printed, "loading\nmain\ttrue\tclock\ttrue\n");
+}
+
+TEST_F(FolderTest, ExplainsWhatIsMissing) {
+    EXPECT_FALSE(engine->run_file("config.lua"));
+    ASSERT_EQ(problems.size(), 1U);
+    EXPECT_EQ(problems[0].message, "Could not read config.lua: No such file or directory");
+    EXPECT_EQ(message("require('bar')"), "there is no file bar.lua in the config folder");
+    EXPECT_EQ(message("require('lamp')"), "there is no file lamp.lua in the config folder. Did you "
+                                          "mean require(\"minnow.lamp\")?");
+    EXPECT_EQ(message("require('minnow.lmap')"),
+              "there is no module 'minnow.lmap'. Did you mean 'minnow.lamp'?");
+    for (const auto *name : {"../secret", "/etc/passwd", "", "a..b", "."}) {
+        EXPECT_NE(message("require('" + std::string(name) + "')").find("is not a name"),
+                  std::string::npos);
+    }
+}
+
+TEST_F(FolderTest, ReportsMistakesInOtherFiles) {
+    write("bar.lua", "local x = 1\nreturn undefined_name");
+    EXPECT_FALSE(run("require('bar')"));
+    ASSERT_EQ(problems.size(), 1U) << all_problems();
+    EXPECT_EQ(problems[0].text(), "bar.lua:2:8: error: 'undefined_name' is not declared.");
+    problems.clear();
+
+    write("other.lua", "local function f() local t = nil; return t.x end\nreturn (f())");
+    EXPECT_FALSE(run("local a = 1\nrequire('other')"));
+    ASSERT_EQ(problems.size(), 1U) << all_problems();
+    EXPECT_EQ(problems[0].text(),
+              "other.lua:1: error: attempt to index a nil value (local 't')\n"
+              "    at other.lua:1 in function 'f'\n    at other.lua:2\n    at config.lua:2");
+    problems.clear();
+
+    write("broken.lua", "local = 5");
+    EXPECT_EQ(problem("require('broken')").file, "broken.lua");
+}
+
+TEST_F(FolderTest, FilesThatRequireEachOther) {
+    write("a.lua", "return require('b')");
+    write("b.lua", "return require('a')");
+    EXPECT_NE(message("require('a')").find("two files require each other"), std::string::npos);
+}
+
+TEST_F(FolderTest, OpensOnlyRegularFiles) {
+    write("data.txt", "one\ntwo\n");
+    EXPECT_TRUE(run("for line in io.lines('" + folder + "/data.txt') do print(line) end\n" +
+                    "print(io.open('/dev/zero'))\n" +
+                    "local f = io.open('/proc/self/stat') print(f ~= nil) f:close()"))
+        << all_problems();
+    EXPECT_EQ(printed, "one\ntwo\nnil\t/dev/zero: it is not a regular file\ntrue\n");
+}
+
+TEST_F(FolderTest, HostileFiles) {
+    write("config.lua", std::string("\xEF\xBB\xBFprint('bom')"));
+    EXPECT_TRUE(engine->run_file("config.lua")) << all_problems();
+    EXPECT_EQ(printed, "bom\n");
+    for (const auto &text :
+         {std::string("\0\0\0", 3), std::string("\xff\xfe\x00x", 4), std::string(300000, '('),
+          std::string("'"), std::string("--[["), "return " + std::string(5000, '#')}) {
+        problems.clear();
+        run(text);
+        EXPECT_FALSE(problems.empty() && text != "--[[");
+    }
+    problems.clear();
+    EXPECT_FALSE(engine->run_file("."));
+    EXPECT_FALSE(problems.empty());
+}
+
+} // namespace
+} // namespace minnow::script

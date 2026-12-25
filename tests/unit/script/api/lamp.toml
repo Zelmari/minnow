@@ -1,0 +1,73 @@
+name = "minnow.lamp"
+summary = "A lamp on the desk."
+description = """
+There is one lamp. Its brightness can be read and changed.
+"""
+example = '''
+local ui = require("minnow.ui")
+local lamp = require("minnow.lamp")
+
+ui.bar {
+  id = "lamp",
+  content = function()
+    return ui.button {
+      visible = function() return lamp.available end,
+      function() return lamp.percent .. "% " .. lamp.color end,
+      on_click = function() lamp.percent = 50 end,
+    }
+  end,
+}
+'''
+
+[[field]]
+name = "available"
+type = "boolean"
+summary = "Whether there is a lamp."
+sample = true
+
+[[field]]
+name = "percent"
+type = "number?"
+unit = "percent"
+absent = "There is no lamp."
+writable = true
+low = 0
+high = 100
+summary = "How bright it is. Set it to change the brightness."
+sample = 80
+synonyms = ["brightness", "level"]
+
+[[field]]
+name = "color"
+type = "lamp_color"
+summary = "The color of its light."
+sample = "warm"
+
+[[function]]
+name = "blink"
+summary = "Turns the lamp off and on again."
+errors = "The lamp is broken."
+parameters = [
+  { name = "times", type = "integer", default = 1, low = 1, high = 10, summary = "How often." },
+]
+example = '''
+local lamp = require("minnow.lamp")
+lamp.blink(3)
+'''
+
+[[event]]
+name = "on_switch"
+summary = "Someone used the switch."
+parameters = [{ name = "on", type = "boolean", summary = "Whether the lamp is on now." }]
+example = '''
+local lamp = require("minnow.lamp")
+lamp.on_switch(function(on) print(on and "on" or "off") end)
+'''
+
+[[enum]]
+name = "lamp_color"
+summary = "The color of a lamp's light."
+value = [
+  { name = "warm", summary = "Yellow." },
+  { name = "cold", summary = "Blue." },
+]
