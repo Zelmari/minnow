@@ -85,6 +85,16 @@ ui.bar { content = function() return ui.text { function() return lamp.percent ..
 )");
 }
 
+TEST_F(CheckTest, KeepsWhatAlwaysExistsWhenSomethingIsMissing) {
+    EXPECT_EQ(problems(R"(
+local ui, shelf = require('minnow.ui'), require('minnow.shelf')
+ui.bar { content = function() return ui.row { ui.each {
+  items = function() return shelf.books end, key = "id",
+  function(book) return ui.text { book.title } end,
+} } end })"),
+              "");
+}
+
 TEST_F(CheckTest, WarnsAboutValuesThatDoNotUpdate) {
     EXPECT_EQ(
         problems(std::string(start) + R"(
