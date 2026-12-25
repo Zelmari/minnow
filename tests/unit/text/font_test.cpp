@@ -1,7 +1,9 @@
 #include "text/font.hpp"
+#include "text/shaper.hpp"
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <filesystem>
 #include <string>
 
@@ -58,9 +60,8 @@ TEST(FontFinderTest, StartsAgainAfterClose) {
 
 TEST(ScriptRangeTest, StaysInOneScript) {
     const auto arabic = script_range(U'ع');
-    EXPECT_LE(arabic.begin, U'\u0600');
+    EXPECT_EQ(arabic.begin, U'\u0600');
     EXPECT_GE(arabic.end, U'\u06FF');
-    EXPECT_GT(arabic.begin, U'\u05F4') << "Hebrew comes before";
     EXPECT_LE(arabic.end, U'\u0700') << "Syriac comes after";
     const auto chinese = script_range(U'漢');
     EXPECT_LE(chinese.begin, U'\u4E00');
@@ -136,6 +137,24 @@ TEST(FontTest, VariableFontsGetTheirWeight) {
         return;
     }
     GTEST_SKIP() << "no variable font";
+}
+
+TEST(ShaperTest, DirectionsAreCachedSeparately) {
+    FontBook book;
+    Shaper shaper(book);
+    TextStyle style;
+    style.family = &book.family("sans-serif", 400, false);
+    style.font = book.primary(*style.family, 20);
+    const auto shape = [&](bool right_to_left) {
+        static constexpr std::array<char32_t, 1> characters{'('};
+        static constexpr std::array<std::uint32_t, 2> offsets{0, 1};
+        return shaper.shape_simple("(", characters, offsets, style, right_to_left);
+    };
+    const auto normal = shape(false);
+    EXPECT_EQ(shape(false), normal);
+    EXPECT_NE(shape(true)->glyphs.front().id, normal->glyphs.front().id) << "it is mirrored";
+    shaper.shrink();
+    EXPECT_NE(shape(false), normal);
 }
 
 TEST(LanguageTest, ScriptsHaveALanguage) {

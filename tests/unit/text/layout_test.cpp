@@ -153,6 +153,30 @@ TEST_F(LayoutTest, SpacesAtTheEndOfALineTakeNoRoom) {
         << "but at the end of the text they do, for text entry";
 }
 
+TEST_F(LayoutTest, SpaceAfterTheLastWordNeedNotFit) {
+    const auto layout = wrapped("aaaa bbbb cccc", lay("aaaa bbbb")->width());
+    EXPECT_EQ(starts(*layout), (std::vector<std::size_t>{0, 10}));
+}
+
+TEST_F(LayoutTest, TabsSeparateRightToLeftParts) {
+    // The paragraph runs from left to right, so the part after the tab is on the right.
+    const std::string text = "a שלום\tעולם";
+    const auto layout = lay(text);
+    EXPECT_GT(layout->caret(text.size() - 2).x, layout->caret(4).x);
+}
+
+TEST_F(LayoutTest, GlyphsOfFallbackFontsFitIntoTheirLine) {
+    for (const std::string_view text :
+         {"མཁྱེན་བརྩེ", "ក្រុង ខ្មែរ", "မြန်မာဘာသာ", "ภาษาไทย ที่ นี้", "السلام عليكم", "हिन्दी र्क"}) {
+        const auto layout = lay(text, {}, {.size = 30});
+        for (const auto &glyph : drawn(*layout).drawn) {
+            EXPECT_GE(glyph.y, 10 - 1) << text;
+            EXPECT_LE(static_cast<float>(glyph.y + glyph.height), 10 + layout->height() + 1)
+                << text;
+        }
+    }
+}
+
 TEST_F(LayoutTest, ExactWidthFits) {
     for (const std::string_view text : {"Hello World", "مرحبا بالعالم", "漢字"}) {
         const float width = lay(text)->width();
@@ -277,12 +301,17 @@ TEST_F(LayoutTest, LetterSpacing) {
     const Style wide{.letter_spacing = 3};
     EXPECT_FLOAT_EQ(lay("abcd", {}, wide)->width(), lay("a")->width() + lay("b")->width() +
                                                         lay("c")->width() + lay("d")->width() + 9);
+    EXPECT_FLOAT_EQ(lay("abcd")->width(), lay("abcd", {}, wide)->width() - 9);
     EXPECT_NEAR(lay("سلام", {}, wide)->width(), lay("سلام")->width(), 0.01F)
         << "joined letters stay together";
     EXPECT_EQ(lay("", {}, wide)->width(), 0);
     EXPECT_GE(lay("abc", {}, {.letter_spacing = -100})->width(), 0);
     // A ligature would swallow the space between its letters.
-    EXPECT_GE(walk(*lay("ffi", {}, wide), 0, Move::right).size(), 4U);
+    for (const char *family : {"sans-serif", "DejaVu Sans"})
+        EXPECT_EQ(drawn(*lay("ffi", {}, {.family = family, .letter_spacing = 3})).drawn.size(), 3U);
+    const std::vector<Span> spans{{.begin = 2, .end = 4, .style = wide}};
+    EXPECT_FLOAT_EQ(lay("abcd", {}, {}, spans)->width(), lay("abcd")->width() + 3)
+        << "the last letter gets no space";
 }
 
 TEST_F(LayoutTest, Tabs) {

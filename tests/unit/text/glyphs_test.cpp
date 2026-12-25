@@ -149,6 +149,11 @@ TEST(EmojiTest, JoinedEmojiAreOnePicture) {
         ASSERT_EQ(drawn.size(), 1U) << emoji;
         EXPECT_TRUE(drawn[0].colored) << emoji;
     }
+    const auto width = [&](std::string_view text) {
+        return (*engine)->layout(text, {}, {})->width();
+    };
+    EXPECT_LT(width("\U0001F600 \U0001F600"), 2.5F * width("\U0001F600"))
+        << "spaces between emoji are ordinary ones";
     // These ask for text, or are ordinary text.
     for (const std::string_view text : {"\U0001F600\uFE0E", "1", "#", "\u2764"})
         for (const auto &glyph : draw(text))
