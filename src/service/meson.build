@@ -1,15 +1,17 @@
 systemd = dependency('libsystemd')
+yyjson = dependency('yyjson')
 service_library = static_library(
   'minnow-service',
   'battery.cpp',
   'bus.cpp',
   'bus_properties.cpp',
   'power.cpp',
+  'settings.cpp',
   include_directories: include,
-  dependencies: [base, systemd],
+  dependencies: [base, systemd, yyjson],
 )
 service = declare_dependency(
   include_directories: include,
-  dependencies: [base, systemd],
+  dependencies: [base, systemd, yyjson],
   link_with: service_library,
 )

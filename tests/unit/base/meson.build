@@ -1,7 +1,5 @@
-test('loop', executable('test-loop', 'loop_test.cpp', dependencies: [base, gtest]), suite: 'unit')
-test('signal', executable('test-signal', 'signal_test.cpp', dependencies: [base, gtest]),
-  suite: 'unit',
-)
-test('reactive', executable('test-reactive', 'reactive_test.cpp', dependencies: [base, gtest]),
-  suite: 'unit',
-)
+foreach name : ['files', 'loop', 'process', 'reactive', 'signal']
+  test(name, executable('test-' + name, name + '_test.cpp', dependencies: [base, gtest]),
+    suite: 'unit',
+  )
+endforeach
