@@ -1,0 +1,175 @@
+name = "minnow.battery"
+summary = "The battery of this computer, and those of mice, headsets and other devices."
+example = '''
+local ui = require("minnow.ui")
+local battery = require("minnow.battery")
+
+local function about()
+  local text = battery.state
+  if battery.time_left then text = text .. ", " .. battery.time_left // 60 .. " min left" end
+  if battery.power then text = text .. ", " .. battery.power .. " W" end
+  return text
+end
+
+ui.bar {
+  id = "battery",
+  content = function()
+    return ui.row {
+      ui.text {
+        visible = function() return battery.available end,
+        color = function() return battery.warning == "none" and "#ffffff" or "#ff6060" end,
+        tooltip = about,
+        function() return (battery.percent or "?") .. "%" .. (battery.plugged_in and " ⚡" or "") end,
+      },
+      ui.each {
+        items = function() return battery.devices end,
+        key = "id",
+        function(device)
+          return ui.text {
+            visible = function() return not device.internal end,
+            tooltip = function()
+              return device.kind .. ", " .. device.state .. ", health " .. (device.health or "unknown")
+            end,
+            function() return device.name .. " " .. (device.percent or "?") .. "%" end,
+          }
+        end,
+      },
+    }
+  end,
+}
+
+-- Shows what there is, for finding out more about a device.
+for _, device in ipairs(battery.devices) do print(device.id, device.name) end
+'''
+
+[[field]]
+name = "available"
+type = "boolean"
+summary = "Whether this computer has a battery."
+synonyms = ["present", "exists"]
+sample = true
+
+[[field]]
+name = "percent"
+type = "number?"
+unit = "percent"
+absent = "There is no battery, or it does not say."
+summary = "How full it is. Several batteries count as one."
+synonyms = ["level", "charge", "percentage"]
+sample = 80
+
+[[field]]
+name = "state"
+type = "battery_state"
+summary = "What it is doing."
+synonyms = ["status", "charging"]
+sample = "discharging"
+
+[[field]]
+name = "time_left"
+type = "number?"
+unit = "seconds"
+absent = "Nobody knows yet, or the battery is not in use."
+summary = "How long until it is empty, or full while it is charging."
+synonyms = ["remaining", "time_remaining"]
+sample = 7200
+
+[[field]]
+name = "power"
+type = "number?"
+unit = "W"
+absent = "The battery does not say."
+summary = "How much power goes in or out."
+synonyms = ["watts", "rate"]
+sample = 8.5
+
+[[field]]
+name = "warning"
+type = "battery_warning"
+summary = "Whether it is nearly empty."
+synonyms = ["low", "critical"]
+sample = "none"
+
+[[field]]
+name = "plugged_in"
+type = "boolean"
+summary = "Whether the computer has power from outside. Always true without a battery."
+sample = false
+
+[[field]]
+name = "devices"
+type = "battery_device[]"
+summary = "Every battery, and every device with one."
+
+[[object]]
+name = "battery_device"
+summary = "A battery, or a device with one."
+samples = 2
+
+[[object.field]]
+name = "id"
+type = "string"
+summary = "Stays the same while the device is there."
+samples = ["battery_BAT0", "mouse_1"]
+
+[[object.field]]
+name = "name"
+type = "string"
+summary = "The name of the product."
+samples = ["Battery", "Mouse"]
+
+[[object.field]]
+name = "kind"
+type = "string"
+summary = 'What it is, such as `"battery"`, `"mouse"`, `"keyboard"`, `"headset"` or `"phone"`, or `"unknown"`.'
+samples = ["battery", "mouse"]
+
+[[object.field]]
+name = "percent"
+type = "number?"
+unit = "percent"
+absent = "The device does not say."
+summary = "How full it is."
+samples = [80, 55]
+
+[[object.field]]
+name = "state"
+type = "battery_state"
+summary = "What it is doing."
+sample = "discharging"
+
+[[object.field]]
+name = "health"
+type = "number?"
+unit = "percent"
+absent = "The device does not say."
+summary = "How much it can still hold, compared to when it was new."
+sample = 92
+
+[[object.field]]
+name = "internal"
+type = "boolean"
+summary = "Whether it powers this computer."
+samples = [true, false]
+
+[[enum]]
+name = "battery_state"
+summary = "What a battery is doing."
+value = [
+  { name = "unknown", summary = "It does not say." },
+  { name = "charging", summary = "It gets fuller." },
+  { name = "discharging", summary = "It is in use." },
+  { name = "empty", summary = "Nothing is left." },
+  { name = "full", summary = "It is plugged in and full." },
+  { name = "pending", summary = "It is plugged in, but neither used nor charged, for example because of a charging limit." },
+]
+
+[[enum]]
+name = "battery_warning"
+summary = "How urgent it is to plug in."
+value = [
+  { name = "none", summary = "There is no need." },
+  { name = "low", summary = "Soon." },
+  { name = "critical", summary = "Now." },
+  { name = "action", summary = "The system is about to turn the computer off." },
+]
