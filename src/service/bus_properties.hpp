@@ -165,7 +165,8 @@ class ObjectList {
     Update update_;
     Done done_;
     bool loaded_ = false;
-    Bus::Handle signals_;
+    Bus::Handle objects_;
+    Bus::Handle changes_;
     Bus::Handle request_;
     // Properties that changed without a new value.
     std::map<std::pair<std::string, std::string>, Bus::Handle> requests_;

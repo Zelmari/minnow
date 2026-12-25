@@ -1,0 +1,231 @@
+name = "minnow"
+summary = "Values that update what is shown, timers, and control over Minnow itself."
+description = """
+`state` holds values that change. A function that reads them runs again when they change, wherever Minnow accepts a function instead of a value.
+"""
+always_real = true
+example = '''
+local minnow = require("minnow")
+local ui = require("minnow.ui")
+
+local counter = minnow.state { clicks = 0 }
+
+ui.bar {
+  id = "counter",
+  content = function()
+    return ui.button {
+      function() return "Clicked " .. counter.clicks .. " times" end,
+      on_click = function() counter.clicks = counter.clicks + 1 end,
+    }
+  end,
+}
+'''
+
+[[function]]
+name = "state"
+custom = true
+summary = "Turns a table into one that updates what is shown."
+description = """
+Use the result like any other table. Functions that read a field run again when that field changes. Tables inside it work the same way, also those you add later, so `table.insert(state.items, item)` updates a list on screen. It returns the same table that you gave it.
+
+A table with a metatable of its own is stored as it is, and changes inside it are not noticed.
+"""
+hint = "fun(initial: T): T"
+parameters = [
+  { name = "initial", type = "data", summary = "A table with the first values." },
+]
+returns = "data"
+returns_summary = "The same table."
+errors = "The value is not a plain table."
+example = '''
+local minnow = require("minnow")
+local tasks = minnow.state { list = { "Water the plants" }, filter = "all" }
+
+table.insert(tasks.list, "Buy bread")
+tasks.filter = "open"
+print(#tasks.list, tasks.filter)
+'''
+
+[[function]]
+name = "computed"
+custom = true
+summary = "Works out a value from others, once for everybody who reads it."
+description = """
+Call the result to get the value. The function runs again only when something it read has changed, and whoever read the value updates only if the result is different.
+"""
+hint = "fun(work_out: fun(): T): fun(): T"
+parameters = [
+  { name = "work_out", type = "function()", summary = "Returns the value. It may only read values, not change them." },
+]
+returns = "function()"
+returns_summary = "A function that returns the current value."
+errors = "The value needs itself, directly or through others."
+example = '''
+local minnow = require("minnow")
+local cart = minnow.state { price = 5, count = 2 }
+local total = minnow.computed(function() return cart.price * cart.count end)
+
+print(total())
+'''
+
+[[function]]
+name = "watch"
+custom = true
+summary = "Runs a function when a value changes."
+description = """
+With two functions, `react(new, old)` runs each time the result of `read` is different. It does not run for the first value. If `read` returns a list or table from `minnow.state`, changes in it count too.
+
+With one function, it runs at once, and again when something it read has changed.
+
+A watch that is created in `content` ends when that content goes away.
+"""
+hint = "fun(read: (fun(): T), react?: fun(new: T, old: T))"
+parameters = [
+  { name = "read", type = "function()", summary = "Returns the value to watch." },
+  { name = "react", type = "function(new: data, old: data)?", summary = "What to do when it is different." },
+]
+example = '''
+local minnow = require("minnow")
+local door = minnow.state { open = false }
+
+minnow.watch(function() return door.open end, function(open)
+  print(open and "It is open" or "It is closed")
+end)
+'''
+
+[[function]]
+name = "after"
+custom = true
+summary = "Runs a function once, later."
+parameters = [
+  { name = "seconds", type = "number", unit = "seconds", low = 0, high = 31536000, summary = "How long to wait." },
+  { name = "run", type = "function()", summary = "What to do then." },
+]
+returns = "timer"
+returns_summary = "The timer, to stop it before that."
+example = '''
+local minnow = require("minnow")
+local message = minnow.state { visible = true }
+
+minnow.after(5, function() message.visible = false end)
+'''
+
+[[function]]
+name = "every"
+custom = true
+summary = "Runs a function again and again."
+description = """
+Most of the time you do not need this: values in Minnow's modules update by themselves, and `minnow.time` is the clock. In `content` it stops when that content is not shown.
+"""
+parameters = [
+  { name = "seconds", type = "number", unit = "seconds", low = 0.1, high = 31536000, summary = "The time between two runs. The first run comes after this time too." },
+  { name = "run", type = "function()", summary = "What to do." },
+]
+returns = "timer"
+returns_summary = "The timer, to stop it."
+example = '''
+local minnow = require("minnow")
+local slides = minnow.state { number = 1 }
+
+minnow.every(30, function() slides.number = slides.number % 5 + 1 end)
+'''
+
+[[function]]
+name = "command"
+custom = true
+summary = "Adds a command that other programs can run, for example a key binding."
+description = """
+`minnowctl call NAME ARGUMENTS...` runs it. The arguments arrive as strings. What the function returns is printed by `minnowctl`, and an error makes it fail.
+"""
+hint = "fun(name: string, run: fun(...: string): string?)"
+parameters = [
+  { name = "name", type = "string", summary = "Letters, digits, `-` and `_`." },
+  { name = "run", type = "function()", summary = "What to do." },
+]
+errors = ["The name is taken or has other characters."]
+example = '''
+local minnow = require("minnow")
+local menu = minnow.state { open = false }
+
+minnow.command("toggle-menu", function()
+  menu.open = not menu.open
+  return menu.open and "open" or "closed"
+end)
+'''
+
+[[function]]
+name = "log"
+custom = true
+summary = "Writes a message to Minnow's log. `print` does the same with the level `\"info\"`."
+parameters = [
+  { name = "message", type = "string", summary = "The text." },
+  { name = "level", type = "log_level", default = "info", summary = "How serious it is." },
+]
+example = '''
+local minnow = require("minnow")
+minnow.log("The config was loaded")
+minnow.log("There is no wallpaper", "warning")
+'''
+
+[[function]]
+name = "reload"
+custom = true
+summary = "Loads the config again. If the new one has a mistake, the old one keeps running."
+description = """
+You rarely need this: Minnow reloads by itself when a file of the config changes.
+"""
+example = '''
+local minnow = require("minnow")
+minnow.command("reload", function() minnow.reload() end)
+'''
+
+[[function]]
+name = "quit"
+custom = true
+summary = "Ends Minnow."
+example = '''
+local minnow = require("minnow")
+minnow.command("quit", function() minnow.quit() end)
+'''
+
+[[object]]
+name = "timer"
+summary = "A timer from `minnow.after` or `minnow.every`."
+
+[[object.field]]
+name = "running"
+type = "boolean"
+summary = "Whether it will still run."
+sample = true
+
+[[object.function]]
+name = "stop"
+summary = "Stops it. Nothing happens if it is not running."
+example = '''
+local minnow = require("minnow")
+local timer = minnow.after(60, function() print("One minute has passed") end)
+if timer.running then
+  timer:stop()
+end
+'''
+
+[[object.function]]
+name = "restart"
+summary = "Waits for the full time again, also after it ran or was stopped."
+example = '''
+local minnow = require("minnow")
+local search = minnow.state { text = "", results_for = "" }
+local pause = minnow.after(0.3, function() search.results_for = search.text end)
+
+-- Search when typing has stopped for a moment.
+minnow.watch(function() return search.text end, function() pause:restart() end)
+'''
+
+[[enum]]
+name = "log_level"
+summary = "How serious a message is."
+value = [
+  { name = "info", summary = "Good to know." },
+  { name = "warning", summary = "Something is not as it should be." },
+  { name = "error", summary = "Something does not work." },
+]

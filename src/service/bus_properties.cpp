@@ -238,8 +238,15 @@ Message set_property(Bus &bus, const Mirror::Target &target, const char *name) {
 ObjectList::ObjectList(Bus &bus, std::string owner, std::string root, Update update, Done done)
     : bus_(bus), owner_(std::move(owner)), root_(std::move(root)), update_(std::move(update)),
       done_(std::move(done)) {
-    signals_ = bus_.match({.sender = owner_, .path = root_, .below = true},
-                          [this](const Message &signal) { receive(signal); });
+    const auto receive = [this](const Message &signal) { this->receive(signal); };
+    objects_ =
+        bus_.match({.sender = owner_, .path = root_, .interface = manager_interface}, receive);
+    changes_ = bus_.match({.sender = owner_,
+                           .path = root_,
+                           .below = true,
+                           .interface = properties_interface,
+                           .member = "PropertiesChanged"},
+                          receive);
     load();
 }
 
@@ -266,15 +273,14 @@ void ObjectList::receive(const Message &signal) {
         return;
     }
     auto reader = signal.read();
-    const bool from_root = signal.path() == root_ && signal.interface() == manager_interface;
-    if (from_root && signal.member() == "InterfacesAdded") {
+    if (signal.member() == "InterfacesAdded") {
         std::string_view path;
         if (reader.read(path)) {
             reader.dictionary([&](std::string_view interface, Reader &) {
                 update_(path, interface, &reader, true);
             });
         }
-    } else if (from_root && signal.member() == "InterfacesRemoved") {
+    } else if (signal.member() == "InterfacesRemoved") {
         std::string_view path;
         if (reader.read(path)) {
             reader.array([&](Reader &) {
@@ -285,8 +291,7 @@ void ObjectList::receive(const Message &signal) {
                 }
             });
         }
-    } else if (signal.interface() == properties_interface &&
-               signal.member() == "PropertiesChanged") {
+    } else if (signal.member() == "PropertiesChanged") {
         std::string_view interface;
         if (!reader.read(interface)) {
             return;

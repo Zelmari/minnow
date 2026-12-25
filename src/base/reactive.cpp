@@ -531,6 +531,10 @@ void Reactor::stop_unused_services() noexcept {
     graph.stop_unused();
 }
 
+bool Reactor::tracking() noexcept {
+    return graph.current != nullptr;
+}
+
 std::size_t Reactor::edges() noexcept {
     return graph.edge_count;
 }

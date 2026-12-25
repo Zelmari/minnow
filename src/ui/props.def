@@ -1,0 +1,222 @@
+// Every property an element can have, in one table. Included several times
+// with different macros. The script part builds its checks from it, so a config
+// can use a property as soon as it has a row here.
+//
+// CHOICES(Name, words...)
+//     The words a property accepts. A trailing underscore only avoids a C++
+//     keyword and is not part of the word.
+//
+// ELEMENT(name)
+//     An element type, called ui.name in a config.
+//
+// PROPERTY(name, kinds, initial, effect, elements, low, high, choices)
+//     name      In a config, and as Prop::name.
+//     kinds     What kinds of Value it accepts.
+//     initial   Its value if nobody set it. "automatic" means that it depends
+//               on the element, see initial_value() in props.cpp.
+//     effect    What has to be done after a change:
+//               layout  measure and arrange again
+//               text    shape the text of the element and everything inside it
+//                       again, which may change the layout
+//               color   draw the element and everything inside it again
+//               place   move without a new layout
+//               paint   draw again
+//               input   nothing to draw, but it matters for pointer and keyboard
+//               none    nothing
+//     elements  Which element types accept it.
+//     low, high Numbers outside of this range are moved to its nearest end.
+//     choices   Which CHOICES it accepts, or none.
+//
+// Sizes are logical pixels.
+
+#ifndef CHOICES
+#define CHOICES(...)
+#endif
+#ifndef ELEMENT
+#define ELEMENT(...)
+#endif
+#ifndef PROPERTY
+#define PROPERTY(...)
+#endif
+
+CHOICES(Align, stretch, start, center, end, baseline)
+CHOICES(Justify, start, center, end, space_between, space_around, space_evenly)
+CHOICES(Position, relative, absolute)
+CHOICES(Overflow, visible, hidden)
+CHOICES(TextAlign, start, center, end, left, right)
+CHOICES(Wrap, none, word, anywhere)
+CHOICES(Shorten, none, end, middle, start)
+CHOICES(Fit, contain, cover, fill, none)
+CHOICES(Cursor, default_, none, pointer, text, vertical_text, crosshair, move, grab, grabbing,
+        not_allowed, no_drop, copy, alias, wait, progress, help, context_menu, cell, all_scroll,
+        zoom_in, zoom_out, ew_resize, ns_resize, nesw_resize, nwse_resize, col_resize, row_resize)
+CHOICES(Role, none, alert, button, checkbox, dialog, group, heading, image, link, list, list_item,
+        menu, menu_item, progress, radio, search, separator, slider, status, switch_, tab, tab_list,
+        text, text_entry, toolbar)
+
+// Containers
+ELEMENT(row)
+ELEMENT(column)
+ELEMENT(box) // children on top of each other
+ELEMENT(button)
+ELEMENT(scroll)
+ELEMENT(list) // creates only the rows that can be seen
+// Content
+ELEMENT(text)
+ELEMENT(icon)
+ELEMENT(image)
+ELEMENT(spacer)
+ELEMENT(separator)
+ELEMENT(progress)
+ELEMENT(ring)
+ELEMENT(graph)
+// Controls
+ELEMENT(slider)
+ELEMENT(switch_)
+ELEMENT(entry)
+
+// Size and position
+PROPERTY(width, number | percent | automatic, Value::automatic(), layout, all, 0, 32768, none)
+PROPERTY(height, number | percent | automatic, Value::automatic(), layout, all, 0, 32768, none)
+PROPERTY(min_width, number | percent, Value(), layout, all, 0, 32768, none)
+PROPERTY(min_height, number | percent, Value(), layout, all, 0, 32768, none)
+PROPERTY(max_width, number | percent, Value(), layout, all, 0, 32768, none)
+PROPERTY(max_height, number | percent, Value(), layout, all, 0, 32768, none)
+PROPERTY(aspect_ratio, number, Value(), layout, all, 0.001f, 1000, none)
+PROPERTY(margin, number | percent | automatic | edges, Value::number(0), layout, all, -32768, 32768, none)
+PROPERTY(margin_top, number | percent | automatic, Value(), layout, all, -32768, 32768, none)
+PROPERTY(margin_right, number | percent | automatic, Value(), layout, all, -32768, 32768, none)
+PROPERTY(margin_bottom, number | percent | automatic, Value(), layout, all, -32768, 32768, none)
+PROPERTY(margin_left, number | percent | automatic, Value(), layout, all, -32768, 32768, none)
+PROPERTY(padding, number | percent | edges, Value::number(0), layout, all, 0, 32768, none)
+PROPERTY(padding_top, number | percent, Value(), layout, all, 0, 32768, none)
+PROPERTY(padding_right, number | percent, Value(), layout, all, 0, 32768, none)
+PROPERTY(padding_bottom, number | percent, Value(), layout, all, 0, 32768, none)
+PROPERTY(padding_left, number | percent, Value(), layout, all, 0, 32768, none)
+PROPERTY(grow, number, Value::automatic(), layout, all, 0, 10000, none)
+PROPERTY(shrink, number, Value::automatic(), layout, all, 0, 10000, none)
+PROPERTY(basis, number | percent | automatic, Value::automatic(), layout, all, 0, 32768, none)
+PROPERTY(align_self, choice, Value(), layout, all, 0, 0, Align)
+PROPERTY(position, choice, Value::choice(Position::relative), layout, all, 0, 0, Position)
+PROPERTY(top, number | percent, Value(), layout, all, -32768, 32768, none)
+PROPERTY(right, number | percent, Value(), layout, all, -32768, 32768, none)
+PROPERTY(bottom, number | percent, Value(), layout, all, -32768, 32768, none)
+PROPERTY(left, number | percent, Value(), layout, all, -32768, 32768, none)
+PROPERTY(translate_x, number, Value::number(0), place, all, -32768, 32768, none)
+PROPERTY(translate_y, number, Value::number(0), place, all, -32768, 32768, none)
+PROPERTY(visible, boolean, Value::boolean(true), layout, all, 0, 0, none)
+
+// Children
+PROPERTY(gap, number, Value::number(0), layout, containers, 0, 32768, none)
+PROPERTY(row_gap, number, Value(), layout, containers, 0, 32768, none)
+PROPERTY(column_gap, number, Value(), layout, containers, 0, 32768, none)
+PROPERTY(align, choice, Value::automatic(), layout, containers, 0, 0, Align)
+PROPERTY(justify, choice, Value::automatic(), layout, containers, 0, 0, Justify)
+PROPERTY(overflow, choice, Value::choice(Overflow::visible), paint, containers, 0, 0, Overflow)
+
+// Looks
+PROPERTY(background, color | gradient, Value(), paint, all, 0, 0, none)
+PROPERTY(radius, number | corners, Value::number(0), paint, all, 0, 32768, none)
+PROPERTY(border_width, number | edges, Value::number(0), layout, all, 0, 1000, none)
+PROPERTY(border_color, color, Value(), paint, all, 0, 0, none)
+PROPERTY(shadow, shadows, Value(), paint, all, 0, 0, none)
+PROPERTY(opacity, number, Value::number(1), paint, all, 0, 1, none)
+PROPERTY(transition, number | transitions, Value::number(0), none, all, 0, 60, none)
+
+// Text. Everything from color to text_align also counts for the elements inside.
+PROPERTY(color, color, Value::color({255, 255, 255, 255}), color, all, 0, 0, none)
+PROPERTY(font, text, Value(), text, all, 0, 0, none)
+PROPERTY(size, number, Value::automatic(), text, all, 1, 1000, none)
+PROPERTY(weight, number, Value::number(400), text, all, 100, 900, none)
+PROPERTY(italic, boolean, Value::boolean(false), text, all, 0, 0, none)
+PROPERTY(underline, boolean, Value::boolean(false), text, all, 0, 0, none)
+PROPERTY(strikethrough, boolean, Value::boolean(false), text, all, 0, 0, none)
+PROPERTY(letter_spacing, number, Value::number(0), text, all, -100, 1000, none)
+PROPERTY(line_height, number, Value::number(0), text, all, 0, 100, none)
+PROPERTY(text_align, choice, Value::choice(TextAlign::start), text, all, 0, 0, TextAlign)
+PROPERTY(text, text, Value(), text, labels | of(Type::entry), 0, 0, none)
+PROPERTY(wrap, boolean | choice, Value::boolean(false), text, all, 0, 0, Wrap)
+PROPERTY(max_lines, number, Value::number(0), text, labels, 0, 10000, none)
+PROPERTY(shorten, choice, Value::choice(Shorten::end), text, labels, 0, 0, Shorten)
+
+// Icons and pictures. An icon's size is its width and height.
+PROPERTY(name, text, Value(), layout, of(Type::icon), 0, 0, none)
+PROPERTY(source, text, Value(), layout, of(Type::image), 0, 0, none)
+PROPERTY(fit, choice, Value::choice(Fit::contain), paint, of(Type::image), 0, 0, Fit)
+
+// Values. A slider, a progress bar and a ring go from min to max.
+PROPERTY(value, number, Value::number(0), paint, meters, -1e9f, 1e9f, none)
+PROPERTY(min, number, Value::number(0), paint, meters | of(Type::graph), -1e9f, 1e9f, none)
+PROPERTY(max, number, Value::number(100), paint, meters | of(Type::graph), -1e9f, 1e9f, none)
+PROPERTY(step, number, Value::number(1), input, of(Type::slider), 0, 1e9f, none)
+PROPERTY(vertical, boolean, Value::boolean(false), layout, bars, 0, 0, none)
+PROPERTY(points, numbers, Value(), paint, of(Type::graph), -1e9f, 1e9f, none)
+PROPERTY(checked, boolean, Value::boolean(false), paint, of(Type::switch_), 0, 0, none)
+PROPERTY(thickness, number, Value::automatic(), layout, bars | of(Type::ring, Type::graph, Type::separator), 0, 1000, none)
+PROPERTY(track_color, color | gradient, Value::color({255, 255, 255, 48}), paint, meters | of(Type::switch_), 0, 0, none)
+PROPERTY(fill_color, color | gradient, Value(), paint, meters | of(Type::switch_, Type::graph), 0, 0, none)
+PROPERTY(knob_color, color, Value::color({255, 255, 255, 255}), paint, of(Type::slider, Type::switch_), 0, 0, none)
+PROPERTY(knob_size, number, Value::automatic(), layout, of(Type::slider), 0, 1000, none)
+PROPERTY(start_angle, number, Value::number(0), paint, of(Type::ring), -360, 360, none)
+PROPERTY(sweep_angle, number, Value::number(360), paint, of(Type::ring), -360, 360, none)
+PROPERTY(round_ends, boolean, Value::boolean(true), paint, of(Type::ring), 0, 0, none)
+
+// Text entry
+PROPERTY(placeholder, text, Value(), paint, of(Type::entry), 0, 0, none)
+PROPERTY(placeholder_color, color, Value(), paint, of(Type::entry), 0, 0, none)
+PROPERTY(selection_color, color, Value::color({80, 128, 208, 160}), paint, of(Type::entry), 0, 0, none)
+PROPERTY(caret_color, color, Value(), paint, of(Type::entry), 0, 0, none)
+PROPERTY(password, boolean, Value::boolean(false), layout, of(Type::entry), 0, 0, none)
+PROPERTY(read_only, boolean, Value::boolean(false), input, of(Type::entry), 0, 0, none)
+PROPERTY(max_length, number, Value::number(4096), input, of(Type::entry), 1, 65536, none)
+
+// Scrolling
+PROPERTY(horizontal, boolean, Value::boolean(false), layout, of(Type::scroll), 0, 0, none)
+PROPERTY(scrollbar, boolean, Value::boolean(true), paint, scrollers, 0, 0, none)
+PROPERTY(scrollbar_color, color, Value::color({255, 255, 255, 96}), paint, scrollers, 0, 0, none)
+PROPERTY(count, number, Value::number(0), layout, of(Type::list), 0, 1e7f, none)
+PROPERTY(row_height, number, Value::number(32), layout, of(Type::list), 1, 32768, none)
+PROPERTY(row_height_varies, boolean, Value::boolean(false), layout, of(Type::list), 0, 0, none)
+
+// Behaviour
+PROPERTY(enabled, boolean, Value::boolean(true), input, all, 0, 0, none)
+PROPERTY(focusable, boolean, Value::automatic(), input, all, 0, 0, none)
+PROPERTY(autofocus, boolean, Value::boolean(false), input, all, 0, 0, none)
+PROPERTY(cursor, choice, Value(), input, all, 0, 0, Cursor)
+PROPERTY(tooltip, text, Value(), input, all, 0, 0, none)
+PROPERTY(id, text, Value(), none, all, 0, 0, none)
+PROPERTY(role, choice, Value::automatic(), none, all, 0, 0, Role)
+PROPERTY(label, text, Value(), none, all, 0, 0, none)
+
+// Other values for some properties while an element is in this state. In C++
+// they are set one by one with Node::set(prop, value, State::hover).
+PROPERTY(hover, style, Value(), none, all, 0, 0, none)
+PROPERTY(pressed, style, Value(), none, all, 0, 0, none)
+PROPERTY(focused, style, Value(), none, all, 0, 0, none)
+PROPERTY(disabled, style, Value(), none, all, 0, 0, none)
+PROPERTY(enter, style, Value(), none, all, 0, 0, none)
+PROPERTY(leave, style, Value(), none, all, 0, 0, none)
+
+// Handlers. See Event in tree.hpp for what each one gets.
+PROPERTY(on_click, callback, Value(), input, all, 0, 0, none)
+PROPERTY(on_double_click, callback, Value(), input, all, 0, 0, none)
+PROPERTY(on_right_click, callback, Value(), input, all, 0, 0, none)
+PROPERTY(on_middle_click, callback, Value(), input, all, 0, 0, none)
+PROPERTY(on_long_press, callback, Value(), input, all, 0, 0, none)
+PROPERTY(on_press, callback, Value(), input, all, 0, 0, none)
+PROPERTY(on_release, callback, Value(), input, all, 0, 0, none)
+PROPERTY(on_drag, callback, Value(), input, all, 0, 0, none)
+PROPERTY(on_scroll, callback, Value(), input, all, 0, 0, none)
+PROPERTY(on_enter, callback, Value(), input, all, 0, 0, none)
+PROPERTY(on_leave, callback, Value(), input, all, 0, 0, none)
+PROPERTY(on_key, callback, Value(), input, all, 0, 0, none)
+PROPERTY(on_key_release, callback, Value(), input, all, 0, 0, none)
+PROPERTY(on_focus, callback, Value(), input, all, 0, 0, none)
+PROPERTY(on_blur, callback, Value(), input, all, 0, 0, none)
+PROPERTY(on_change, callback, Value(), input, of(Type::slider, Type::switch_, Type::entry), 0, 0, none)
+PROPERTY(on_submit, callback, Value(), input, of(Type::entry), 0, 0, none)
+PROPERTY(on_row, callback, Value(), layout, of(Type::list), 0, 0, none)
+
+#undef CHOICES
+#undef ELEMENT
+#undef PROPERTY

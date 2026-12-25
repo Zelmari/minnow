@@ -1,4 +1,18 @@
-foreach name : ['apps', 'battery', 'brightness', 'bus', 'desktop_entry', 'power', 'settings', 'system']
+foreach name : [
+  'airplane',
+  'apps',
+  'battery',
+  'bluetooth',
+  'brightness',
+  'bus',
+  'desktop_entry',
+  'media',
+  'network',
+  'power',
+  'settings',
+  'system',
+  'tray',
+]
   test(name, executable('test-' + name, name + '_test.cpp', dependencies: [service, gtest]),
     suite: 'unit', timeout: 120,
   )

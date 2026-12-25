@@ -83,11 +83,10 @@ class Daemon {
         }
     }
 
-    // Lets the bus start a program for a name.
+    // Lets the bus start a program for a name, once ReloadConfig is called.
     void add_service(const std::string &name, const std::string &command) {
         std::ofstream(folder_ + "/" + name + ".service")
             << "[D-BUS Service]\nName=" << name << "\nExec=" << command << "\n";
-        kill(pid_, SIGHUP);
     }
 
   private:
@@ -262,6 +261,10 @@ class Peer {
             sd_bus_message *raw = nullptr;
             const int result = sd_bus_process(bus_, &raw);
             const auto message = Message::adopt(raw);
+            if (result < 0) {
+                // The connection is closed, and its number may soon belong to another.
+                watch_ = {};
+            }
             if (result <= 0) {
                 break;
             }

@@ -1,0 +1,272 @@
+name = "minnow.tray"
+summary = "Icons that running programs put into the bar, and their menus."
+description = """
+Minnow makes the differences between programs invisible: `click` does what the program expects, and asks you to show its menu if that is what the click should do.
+"""
+example = '''
+local minnow = require("minnow")
+local ui = require("minnow.ui")
+local tray = require("minnow.tray")
+
+-- The icon whose menu is open.
+local state = minnow.state { item = nil }
+tray.on_menu(function(item) state.item = item end)
+
+local function icon(item)
+  return ui.button {
+    visible = function() return item.status ~= "passive" end,
+    ui.icon { name = function() return item.icon end },
+    ui.icon { name = function() return item.overlay end, width = 8, height = 8 },
+    ui.text { function() return item.label end },
+    tooltip = function() return item.tooltip or item.name end,
+    on_click = function() item:click() end,
+    on_right_click = function() item:click("right") end,
+    on_scroll = function(steps) item:scroll(steps) end,
+  }
+end
+
+-- Shows an open menu below the entry that opens it.
+local function entries(owner)
+  return ui.each {
+    items = function() return owner.menu end,
+    key = "id",
+    function(entry)
+      if entry.separator then return ui.box { height = 1, background = "#ffffff20" } end
+      local mark = function()
+        if entry.toggle == "none" or not entry.checked then return "" end
+        return entry.toggle == "check" and "✓ " or "• "
+      end
+      return ui.button {
+        ui.icon { name = function() return entry.icon end },
+        ui.text { function() return mark() .. entry.label .. (entry.has_menu and " ›" or "") end },
+        disabled = function() return not entry.enabled end,
+        on_click = function()
+          if entry.has_menu then state.item = entry else entry:click(); state.item = nil end
+        end,
+      }
+    end,
+  }
+end
+
+ui.bar {
+  id = "tray",
+  content = function()
+    return ui.row {
+      ui.each { items = function() return tray.items end, key = "id", icon },
+      ui.each {
+        items = function() return state.item and { state.item } or {} end,
+        key = "id",
+        function(open) return ui.column { entries(open) } end,
+      },
+    }
+  end,
+}
+'''
+
+[[field]]
+name = "items"
+type = "tray_item[]"
+summary = "All icons, in an order that stays the same."
+synonyms = ["icons", "all", "list"]
+
+[[event]]
+name = "on_menu"
+summary = "Someone clicked an icon in a way that should open its menu. Show `item.menu` in a popup."
+parameters = [{ name = "item", type = "tray_item", summary = "The icon." }]
+example = '''
+local tray = require("minnow.tray")
+tray.on_menu(function(item) print(item.name, item.id, "wants to show its menu") end)
+'''
+
+[[object]]
+name = "tray_item"
+summary = "The icon of a program."
+samples = 3
+
+[[object.field]]
+name = "id"
+type = "string"
+summary = "Different for every icon. It stays the same while the program runs."
+samples = [":1.50/StatusNotifierItem", ":1.51/StatusNotifierItem", ":1.52/StatusNotifierItem"]
+
+[[object.field]]
+name = "app_id"
+type = "string"
+summary = "What the program calls itself. Some programs share the same text."
+samples = ["nm-applet", "steam", "discord"]
+
+[[object.field]]
+name = "name"
+type = "string"
+summary = "The name to show."
+synonyms = ["title"]
+samples = ["Network", "Steam", "Discord"]
+
+[[object.field]]
+name = "tooltip"
+type = "string?"
+absent = "The program has no tooltip."
+summary = "Text to show while the pointer is over the icon."
+samples = ["Connected", "Steam", "3 new messages"]
+
+[[object.field]]
+name = "icon"
+type = "string"
+summary = "The icon to show now. Use it like the name of any other icon. Empty if the program has none."
+synonyms = ["image"]
+samples = ["network-wireless", "steam", "discord"]
+
+[[object.field]]
+name = "overlay"
+type = "string"
+summary = "A small icon to show in a corner of the icon, or empty."
+sample = ""
+
+[[object.field]]
+name = "label"
+type = "string"
+summary = "Text to show next to the icon. Few programs have one."
+sample = ""
+
+[[object.field]]
+name = "status"
+type = "tray_status"
+summary = "How much attention the program wants."
+sample = "active"
+
+[[object.field]]
+name = "has_menu"
+type = "boolean"
+summary = "Whether `menu` can be shown."
+sample = true
+
+[[object.field]]
+name = "menu"
+type = "menu_entry[]"
+summary = "The entries of the menu. They are loaded when something first shows them, so the list is empty for a moment."
+
+[[object.function]]
+name = "click"
+summary = "Passes a click to the program, or raises `on_menu`."
+parameters = [
+  { name = "button", type = "mouse_button", default = "left", summary = "Which button was used." },
+  { name = "x", type = "integer", default = 0, summary = "Where on the screen. Only programs that draw their own menu use it." },
+  { name = "y", type = "integer", default = 0, summary = "Where on the screen." },
+]
+example = '''
+local tray = require("minnow.tray")
+for _, item in ipairs(tray.items) do
+  if item.app_id == "discord" and not item.has_menu then item:click("middle") end
+end
+'''
+
+[[object.function]]
+name = "scroll"
+summary = "Passes a turn of the mouse wheel to the program."
+parameters = [
+  { name = "steps", type = "number", low = -100, high = 100, summary = "Down is positive, up is negative." },
+  { name = "sideways", type = "boolean", default = false, summary = "Whether the wheel was moved sideways. Then right is positive." },
+]
+example = '''
+local tray = require("minnow.tray")
+for _, item in ipairs(tray.items) do item:scroll(-1) end
+'''
+
+[[object]]
+name = "menu_entry"
+summary = "A line in the menu of a tray icon."
+samples = 3
+
+[[object.field]]
+name = "id"
+type = "string"
+summary = "Different for every entry of a menu."
+samples = ["1", "2", "3"]
+
+[[object.field]]
+name = "separator"
+type = "boolean"
+summary = "Whether this is a line between other entries. Then it has no text."
+samples = [false, true, false]
+
+[[object.field]]
+name = "label"
+type = "string"
+summary = "The text to show."
+synonyms = ["text", "name"]
+samples = ["Open", "", "Quit"]
+
+[[object.field]]
+name = "icon"
+type = "string"
+summary = "Its icon, or empty."
+sample = ""
+
+[[object.field]]
+name = "enabled"
+type = "boolean"
+summary = "Whether it can be clicked."
+sample = true
+
+[[object.field]]
+name = "toggle"
+type = "menu_toggle"
+summary = "Whether to show a check mark or a dot."
+sample = "none"
+
+[[object.field]]
+name = "checked"
+type = "boolean"
+summary = "Whether the check mark or dot is on."
+sample = false
+
+[[object.field]]
+name = "has_menu"
+type = "boolean"
+summary = "Whether it opens another menu."
+sample = false
+
+[[object.field]]
+name = "menu"
+type = "menu_entry[]"
+summary = "The entries of the menu it opens. They are loaded when something first shows them."
+
+[[object.function]]
+name = "click"
+summary = "Does what the entry says. Close your popup afterwards."
+example = '''
+local tray = require("minnow.tray")
+tray.on_menu(function(item)
+  for _, entry in ipairs(item.menu) do
+    print(entry.id, entry.label)
+    if entry.label == "Quit" and entry.enabled then entry:click() end
+  end
+end)
+'''
+
+[[enum]]
+name = "tray_status"
+summary = "How much attention a program wants."
+value = [
+  { name = "passive", summary = "None. Many bars hide such icons." },
+  { name = "active", summary = "The usual." },
+  { name = "attention", summary = "Something happened. The icon may be another one." },
+]
+
+[[enum]]
+name = "menu_toggle"
+summary = "What a menu entry shows besides its text."
+value = [
+  { name = "none", summary = "Nothing." },
+  { name = "check", summary = "A check mark that can be on or off." },
+  { name = "radio", summary = "A dot. One of several entries has it." },
+]
+
+[[enum]]
+name = "mouse_button"
+summary = "A button of the mouse."
+value = [
+  { name = "left", summary = "Usually opens the program." },
+  { name = "middle", summary = "Something extra, if the program has it." },
+  { name = "right", summary = "Opens the menu." },
+]

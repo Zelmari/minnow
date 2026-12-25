@@ -13,22 +13,29 @@ audio_library = static_library(
 )
 service_library = static_library(
   'minnow-service',
+  'airplane.cpp',
   'app_search.cpp',
   'apps.cpp',
   'battery.cpp',
+  'bluetooth.cpp',
   'brightness.cpp',
   'bus.cpp',
   'bus_properties.cpp',
   'desktop_entry.cpp',
   'device_events.cpp',
+  'media.cpp',
+  'menu.cpp',
+  'network.cpp',
   'power.cpp',
   'settings.cpp',
   'system.cpp',
+  'tray.cpp',
+  'wifi.cpp',
   include_directories: include,
-  dependencies: [base, systemd, yyjson],
+  dependencies: [base, api, systemd, yyjson],
 )
 service = declare_dependency(
   include_directories: include,
-  dependencies: [base, systemd, yyjson],
+  dependencies: [base, api, systemd, yyjson],
   link_with: [service_library, audio_library],
 )
