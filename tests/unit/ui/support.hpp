@@ -476,7 +476,9 @@ class Window final : public Host {
     const Damage &frame(Clock::duration later = 0ms) {
         now += later;
         frame_wanted = false;
+        const int before = text.layouts;
         const Damage &damage = tree.update(now);
+        measured = text.layouts - before;
         tree.paint(canvas, damage.areas());
         EXPECT_FALSE(canvas.open());
         return damage;
@@ -602,6 +604,7 @@ class Window final : public Host {
     Context context;
     bool frame_wanted = false;
     int frames_requested = 0;
+    int measured = 0; // texts that had to be laid out for the last frame
     std::vector<std::function<bool(Node &, const Event &)>> callbacks;
     std::vector<std::string> log;
     std::function<void(Node &, std::size_t, Node &)> fill;

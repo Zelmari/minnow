@@ -139,7 +139,7 @@ struct Yoga {
                 const auto text = tree.context_.text().layout("x", tree.text_style(node), {});
                 return finite(top + text->baseline());
             }
-            return finite(top + tree.text_layout(node, std::fmax(width - left, 1.F))->baseline());
+            return finite(top + tree.measure_text(node, std::fmax(width - left, 1.F)).baseline);
         } catch (...) {
             return height;
         }
@@ -162,10 +162,10 @@ struct Yoga {
         switch (node.type_) {
         case Type::text:
         case Type::button: {
-            const text::Layout *text =
-                tree.text_layout(node, width_mode == YGMeasureModeUndefined ? undefined : width);
+            const TextPart &text =
+                tree.measure_text(node, width_mode == YGMeasureModeUndefined ? undefined : width);
             // Whole pixels, so that rounding never takes away room from a letter.
-            return {std::ceil(text->width() - 1.F / 64), std::ceil(text->height() - 1.F / 64)};
+            return {std::ceil(text.width - 1.F / 64), std::ceil(text.height - 1.F / 64)};
         }
         case Type::icon:
             return {number(Prop::size), number(Prop::size)};
@@ -301,37 +301,55 @@ std::unique_ptr<text::Layout> Tree::make_layout(const Node &node, float width) c
     return context_.text().layout(node.text(), text_style(node), options);
 }
 
-// The shaped text for this much room. An undefined width means any.
-text::Layout *Tree::text_layout(Node &node, float width) {
+void Tree::remember(TextPart &text, std::unique_ptr<text::Layout> layout, float limit) const {
+    text.layout = std::move(layout);
+    text.limit = limit;
+    text.width = text.layout->width();
+    text.height = text.layout->height();
+    text.baseline = text.layout->baseline();
+    text.shortened = text.layout->shortened();
+    text.one_line = text.layout->lines() <= 1;
+    text.measured = true;
+    text.ink_stale = true;
+}
+
+// The size of the text in this much room. An undefined width means any.
+TextPart &Tree::measure_text(Node &node, float width) {
     const float limit = std::isfinite(width) ? std::fmax(std::floor(width + 1.F / 64), 1.F) : 0;
     if (node.part_ == nullptr) {
         node.part_ = std::make_unique<TextPart>();
     }
     auto &text = node.part<TextPart>();
-    if (text.layout != nullptr && text.limit != limit) {
+    if (text.measured && text.limit != limit) {
         // It often comes out the same for another width.
-        const bool fits = limit == 0 || text.layout->width() <= limit;
-        const bool whole = !text.layout->shortened() && text.layout->lines() <= 1;
-        const bool narrower = limit != 0 && limit < text.limit && !text.layout->shortened();
-        if (!fits || !(text.limit == 0 || whole || narrower)) {
-            text.layout.reset();
-        }
+        const bool fits = limit == 0 || text.width <= limit;
+        const bool whole = !text.shortened && text.one_line;
+        const bool narrower = limit != 0 && limit < text.limit && !text.shortened;
+        text.measured = fits && (text.limit == 0 || whole || narrower);
     }
-    if (text.layout == nullptr &&
-        (limit == 0 || text_wrap(node.get(Prop::wrap)) == text::Wrap::none)) {
+    if (!text.measured && (limit == 0 || text_wrap(node.get(Prop::wrap)) == text::Wrap::none)) {
         // Most labels fit, and then they never have to be made again when the
         // room around them changes.
-        text.layout = make_layout(node, 0);
-        text.limit = 0;
-        if (limit != 0 && text.layout->width() > limit) {
-            text.layout.reset();
-        }
+        remember(text, make_layout(node, 0), 0);
+        text.measured = limit == 0 || text.width <= limit;
     }
-    if (text.layout == nullptr) {
-        text.layout = make_layout(node, limit);
-        text.limit = limit;
+    if (!text.measured) {
+        remember(text, make_layout(node, limit), limit);
     }
-    return text.layout.get();
+    return text;
+}
+
+// Whether the letters may cover another area than when they were drawn last.
+bool Tree::ink_stale(const Node &node) const noexcept {
+    if (!uses_text(node)) {
+        return false;
+    }
+    if (node.part_ == nullptr) {
+        return true;
+    }
+    const auto &text = node.part<TextPart>();
+    return text.ink_stale || text.ink_width != node.box_.width ||
+           text.ink_height != node.box_.height;
 }
 
 // The text or its font changed. If it takes the same room as before, nothing
@@ -343,26 +361,27 @@ void Tree::check_text(Node &node) {
         if (!uses_text(node)) {
             return;
         }
-        if (node.part_ != nullptr && node.part<TextPart>().layout != nullptr &&
-            !YGNodeIsDirty(node.yoga_)) {
+        if (node.part_ != nullptr && node.part<TextPart>().measured && !YGNodeIsDirty(node.yoga_)) {
             auto &text = node.part<TextPart>();
-            const auto old = std::exchange(text.layout, make_layout(node, text.limit));
+            const bool simple = text.one_line && !text.shortened;
+            const float width = text.width;
+            const float height = text.height;
+            const float baseline = text.baseline;
             damage(node);
-            const auto simple = [](const text::Layout &layout) {
-                return layout.lines() <= 1 && !layout.shortened();
-            };
+            remember(text, make_layout(node, text.limit), text.limit);
+            mark(node, flag::moved, flag::moved_inside);
             const auto same = [](float a, float b) {
                 return std::ceil(a - 1.F / 64) == std::ceil(b - 1.F / 64);
             };
-            if (simple(*old) && simple(*text.layout) && same(old->width(), text.layout->width()) &&
-                same(old->height(), text.layout->height()) &&
-                old->baseline() == text.layout->baseline()) {
+            if (simple && text.one_line && !text.shortened && same(width, text.width) &&
+                same(height, text.height) && baseline == text.baseline) {
                 return;
             }
             YGNodeMarkDirty(node.yoga_);
             return;
         }
         if (node.part_ != nullptr) {
+            node.part<TextPart>().measured = false;
             node.part<TextPart>().layout.reset();
         }
     }
@@ -536,10 +555,10 @@ void Tree::sync_children(Node &node) {
         YGNodeSetBaselineFunc(yoga, node.type_ == Type::button ? Yoga::baseline : nullptr);
     } else {
         if (node.type_ == Type::button && YGNodeHasMeasureFunc(yoga)) {
+            damage(node); // its own text is gone
             YGNodeSetMeasureFunc(yoga, nullptr);
             YGNodeSetBaselineFunc(yoga, nullptr);
             node.part_.reset();
-            damage(node); // its own text is gone
         }
         YGNodeSetChildren(yoga, list.data(), list.size());
         return;
@@ -752,18 +771,29 @@ void Tree::place(Node &node, double x, double y, const paint::Area &clip, bool m
         const double width = static_cast<double>(finite(YGNodeLayoutGetWidth(yoga)));
         const double height = static_cast<double>(finite(YGNodeLayoutGetHeight(yoga)));
         const paint::Area box{left, top, to_pixel(x + width) - left, to_pixel(y + height) - top};
-        if (!node.has(flag::placed) || !(box == node.box_)) {
+        const bool changed = !node.has(flag::placed) || !(box == node.box_);
+        // The box can stay while the room inside changes.
+        const bool other_room = fresh && !changed && has_percent_padding(node);
+        if (changed || other_room) {
             if (node.has(flag::placed) && !covered) {
                 add_damage(intersection(drawn_area(node), clip));
             }
             node.box_ = box;
             node.flags_ |= flag::placed;
-            if (!covered) {
-                add_damage(intersection(drawn_area(node), clip));
-            }
             hover_stale_ = true;
-        } else if (fresh && !covered && has_percent_padding(node)) {
-            // The box stayed, but maybe not the room inside.
+        }
+        // Letters far outside of what can be seen can wait until they are near.
+        const int near = box.height + static_cast<int>(64 * scale_);
+        const bool can_wait = empty(intersection(
+            clip, {box.x - near, box.y - near, box.width + 2 * near, box.height + 2 * near}));
+        const bool other_ink = ink_stale(node) && !can_wait;
+        if (can_wait && uses_text(node) && node.part_ != nullptr) {
+            node.part<TextPart>().drop_layout(node.text());
+        }
+        if (other_ink) {
+            find_ink(node);
+        }
+        if ((changed || other_room || other_ink) && !covered) {
             add_damage(intersection(drawn_area(node), clip));
         }
     }

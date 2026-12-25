@@ -22,9 +22,6 @@ namespace minnow::text {
 
 namespace {
 
-// Fontconfig reads every font once after fonts were installed, which can take
-// long with thousands of them.
-constexpr int answer_timeout_ms = 60'000;
 constexpr std::uint32_t largest_message = 16U << 20;
 constexpr std::size_t most_matches = 4;
 
@@ -89,11 +86,15 @@ bool receive_all(int socket, char *data, std::size_t size, int timeout_ms) {
         const int count = poll(&ready, 1, timeout_ms);
         if (count < 0 && errno == EINTR)
             continue;
+        if (count == 0)
+            errno = ETIMEDOUT;
         if (count <= 0)
             return false;
         const auto received = recv(socket, data, size, 0);
         if (received < 0 && errno == EINTR)
             continue;
+        if (received == 0)
+            errno = ECONNRESET;
         if (received <= 0)
             return false;
         data += received;
@@ -480,12 +481,20 @@ bool FontFinder::start() {
 }
 
 std::string FontFinder::ask(std::string_view request) {
-    if (!start())
-        return {};
-    if (send_message(socket_, request))
-        if (auto answer = receive_message(socket_, answer_timeout_ms))
-            return std::move(*answer);
-    close();
+    // Something may have ended the child since the last question, such as the
+    // kernel when memory ran out. Then a new one gets the question.
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        if (!start())
+            return {};
+        errno = 0;
+        if (send_message(socket_, request))
+            if (auto answer = receive_message(socket_, timeout_ms_))
+                return std::move(*answer);
+        const bool too_slow = errno == ETIMEDOUT;
+        close();
+        if (too_slow)
+            break;
+    }
     return {};
 }
 
