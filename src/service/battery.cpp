@@ -163,6 +163,13 @@ void Battery::stop() noexcept {
 }
 
 void Battery::update() {
+    // With only one of them, a battery in use would look plugged in for a moment.
+    const auto waiting = [](const std::optional<Mirror> &mirror) {
+        return mirror && !mirror->loaded() && !mirror->error();
+    };
+    if (waiting(total_) || waiting(source_)) {
+        return;
+    }
     Values next;
     next.plugged_in = !daemon_.on_battery;
     if (raw_.present && (raw_.type == battery || raw_.type == ups)) {

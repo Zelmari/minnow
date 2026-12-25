@@ -150,6 +150,67 @@ TEST_F(Ui, EachFollowsRandomChanges) {
     EXPECT_EQ(all_problems(), "");
 }
 
+TEST_F(Ui, EachGoesOnWhenAnEntryIsBroken) {
+    show_content("shared = minnow.state { { n = 1 }, { n = 'x' }, { n = 3 } }", R"(ui.row {
+        ui.each { items = function() return shared end, function(item)
+            return ui.text { item.n + 1 }
+        end } })");
+    EXPECT_EQ(content(), "row[text'2' text'4']");
+    EXPECT_NE(all_problems().find("attempt to add a 'string' with a 'number'"), std::string::npos)
+        << all_problems();
+    then("shared[2].n = 2");
+    EXPECT_EQ(content(), "row[text'2' text'3' text'4']");
+}
+
+TEST_F(Ui, EachKeepsItsElementsWhenTheListIsBroken) {
+    show_content("shared = minnow.state { list = { 1, 2 } }", R"(ui.row {
+        ui.each { items = function() return shared.list end, function(n) return ui.text { n } end }
+    })");
+    EXPECT_EQ(content(), "row[text'1' text'2']");
+    then("shared.list = 5");
+    EXPECT_EQ(content(), "row[text'1' text'2']");
+    then("shared.list = { 3 }");
+    EXPECT_EQ(content(), "row[text'3']");
+    then("shared.list = nil");
+    EXPECT_EQ(content(), "row");
+    then("shared.list = { a = 1 }");
+    EXPECT_EQ(content(), "row");
+    EXPECT_EQ(problem_lines(), R"(4:19 'items' must return a list, got a number
+4:19 'items' must return a list, but the first key of this table is 'a'. Go through it with pairs() and put what you need into a list
+)");
+}
+
+TEST_F(Ui, EachWarnsAboutEqualKeysAndTooManyEntries) {
+    show_content(
+        "shared = minnow.state { list = { { id = 1 }, { id = 2 }, { id = 1 } }, size = 1 }",
+        R"(ui.row {
+        ui.each { items = function() return shared.list end, key = "id",
+                  function(item) return ui.text { item.id } end },
+        ui.each { items = function() return {} end,
+                  key = "id", function() end },
+    })");
+    EXPECT_EQ(content(), "row[text'1' text'2' text'1']");
+    then("shared.list = { { id = 1 }, { id = 1 }, { id = 2 }, {} }");
+    EXPECT_EQ(content(), "row[text'1' text'1' text'2' text'']");
+    EXPECT_EQ(
+        problem_lines(),
+        R"(4:62 entries 1 and 3 of the list have the same 'key', 1. Choose a field that is different for each
+4:62 entries 1 and 2 of the list have the same 'key', 1. Choose a field that is different for each
+4:62 entry 4 of the list has no value for 'key'
+)");
+}
+
+TEST_F(Ui, EachShowsAtMostTenThousandEntries) {
+    show_content("shared = {} for i = 1, 10001 do shared[i] = 1 end", R"(ui.row { id = "long",
+        ui.each { items = function() return shared end,
+                  function() return ui.text { "" } end } })");
+    EXPECT_EQ(node("long").child_count(), 10000U);
+    EXPECT_EQ(
+        problem_lines(),
+        R"(4:0 this list has 10001 entries, and only the first 10000 are shown. For long lists, use ui.list
+)");
+}
+
 TEST_F(Ui, WhenCreatesAndRemoves) {
     show_content("shared = minnow.state { on = false, n = 1 }", R"(ui.row {
         ui.when { condition = function() return shared.on end,
@@ -186,6 +247,18 @@ TEST_F(Ui, InvisibleElementsCostNothing) {
     EXPECT_EQ(content(), "row[-column#c[text'1']]");
     then("shared.open = true");
     EXPECT_EQ(content(), "row[column#c[text'5']]");
+}
+
+TEST_F(Ui, SidesCanHaveNames) {
+    show_content("", R"(ui.row {
+        ui.text { "a", id = "a", padding = { x = 12, y = 4 } },
+        ui.text { "b", id = "b", margin = { x = 12, left = 2 } },
+        ui.text { "c", padding = { z = 1 } },
+    })");
+    EXPECT_EQ(node("a").get(ui::Prop::padding).edges(), (paint::Edges{4, 12, 4, 12}));
+    EXPECT_EQ(node("b").get(ui::Prop::margin).edges(), (paint::Edges{0, 12, 0, 2}));
+    EXPECT_NE(all_problems().find("'padding' has an unknown entry 'z'"), std::string::npos)
+        << all_problems();
 }
 
 TEST_F(Ui, StylesAreMerged) {
@@ -443,15 +516,10 @@ ui.panel { id = "a", open = true, content = function() return ui.text { "still t
            on_open = 3, margin = "big", gap = 2, value = 3 }
 ui.panel { id = "a", content = {} })");
     EXPECT_EQ(content("a"), "text'still there'");
-    std::string all;
     std::ranges::sort(problems, {}, [](const Problem &problem) {
         return std::pair(problem.line, problem.message);
     });
-    for (const auto &problem : problems) {
-        all += std::to_string(problem.line) + ":" + std::to_string(problem.column) + " " +
-               problem.message + "\n";
-    }
-    EXPECT_EQ(all,
+    EXPECT_EQ(problem_lines(),
               R"(2:10 Unknown option 'anchor' for ui.bar. Did you mean 'position'?
 2:45 Unknown option 'heigth' for ui.bar. Did you mean 'height'?
 2:0 ui.bar cannot have elements directly inside. Return them from 'content': content = function() return ui.row { ... } end

@@ -193,7 +193,7 @@ int read_member(lua_State *state) {
         const auto missing = engine.options().missing;
         const bool left_out = missing != Missing::nothing &&
                               (missing == Missing::modules) == (type.module != nullptr);
-        type.sample(state, number, left_out ? missing_sample : instance.sample);
+        type.sample(state, number, instance.sample | (left_out ? missing_sample : 0U));
         if (left_out && lua_isnil(state, -1)) {
             engine.left_out(std::string(type.name) + "." + member_name(type, number));
         }
@@ -353,6 +353,7 @@ void push_object(lua_State *state, const Type &type, Object *object) {
     }
     lua_pop(state, 1);
     push_instance(state, type, object);
+    object->belong_to(Engine::from(state).scope());
     lua_pushvalue(state, -1);
     lua_rawsetp(state, -3, object);
     lua_remove(state, -2);

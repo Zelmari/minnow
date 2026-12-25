@@ -7,16 +7,17 @@ The Bluetooth radio and the devices that are paired with it.
 Pair new devices with another program, such as `bluetoothctl`. They appear here right away.
 
 ```lua
+local minnow = require("minnow")
 local ui = require("minnow.ui")
 local bluetooth = require("minnow.bluetooth")
 
 ui.popup {
   id = "bluetooth",
-  visible = function() return bluetooth.available end,
   content = function()
     return ui.column {
       ui.switch {
-        value = function() return bluetooth.enabled end,
+        visible = function() return bluetooth.available end,
+        checked = function() return bluetooth.enabled end,
         on_change = function(value) bluetooth.enabled = value end,
       },
       ui.each {
@@ -39,10 +40,12 @@ ui.popup {
   end,
 }
 
--- Connects the headphones without a click.
-for _, device in ipairs(bluetooth.devices) do
-  if device.id == "00:00:5E:00:53:01" then device:connect(function(problem) print(problem or "Connected") end) end
-end
+-- For a key: minnowctl headphones
+minnow.command("headphones", function()
+  for _, device in ipairs(bluetooth.devices) do
+    if device.id == "00:00:5E:00:53:01" then device:connect(function(problem) print(problem or "Connected") end) end
+  end
+end)
 ```
 
 ## Values of minnow.bluetooth

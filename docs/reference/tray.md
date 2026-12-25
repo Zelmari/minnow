@@ -24,7 +24,7 @@ local function icon(item)
     tooltip = function() return item.tooltip or item.name end,
     on_click = function() item:click() end,
     on_right_click = function() item:click("right") end,
-    on_scroll = function(steps) item:scroll(steps) end,
+    on_scroll = function(event) item:scroll(event.steps_y) end,
   }
 end
 
@@ -42,7 +42,7 @@ local function entries(owner)
       return ui.button {
         ui.icon { name = function() return entry.icon end },
         ui.text { function() return mark() .. entry.label .. (entry.has_menu and " ›" or "") end },
-        disabled = function() return not entry.enabled end,
+        enabled = function() return entry.enabled end,
         on_click = function()
           if entry.has_menu then state.item = entry else entry:click(); state.item = nil end
         end,
@@ -106,9 +106,12 @@ Passes a click to the program, or raises `on_menu`.
 
 ```lua
 local tray = require("minnow.tray")
-for _, item in ipairs(tray.items) do
-  if item.app_id == "discord" and not item.has_menu then item:click("middle") end
-end
+local minnow = require("minnow")
+minnow.command("discord", function()
+  for _, item in ipairs(tray.items) do
+    if item.app_id == "discord" and not item.has_menu then item:click("middle") end
+  end
+end)
 ```
 
 ### `tray_item:scroll(steps, [sideways])`
@@ -120,7 +123,10 @@ Passes a turn of the mouse wheel to the program.
 
 ```lua
 local tray = require("minnow.tray")
-for _, item in ipairs(tray.items) do item:scroll(-1) end
+local minnow = require("minnow")
+minnow.command("louder", function()
+  for _, item in ipairs(tray.items) do item:scroll(-1) end
+end)
 ```
 
 ## menu_entry

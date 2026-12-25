@@ -1,12 +1,19 @@
 # C++ interfaces for the modules described in api/, see docs/adding-a-module.md.
 api_modules = [
+  'apps',
+  'audio',
   'battery',
   'bluetooth',
+  'brightness',
+  'files',
   'media',
   'minnow',
   'network',
   'notifications',
   'power',
+  'process',
+  'settings',
+  'system',
   'time',
   'tray',
   'ui',
@@ -16,8 +23,10 @@ generate_api = files('../../tools/generate-api')
 generate_api_parts = files('../../tools/api/cpp.py', '../../tools/api/docs.py',
   '../../tools/api/examples.py',  '../../tools/api/model.py', '../../tools/api/properties.py', '../../tools/api/words.py')
 # Pages with Lua code that a test runs.
-doc_pages = files('../../README.md', '../../docs/adding-a-module.md', '../../docs/architecture.md',
-  '../../share/minnow/AGENTS.md')
+doc_pages = files('../../README.md', '../../share/minnow/AGENTS.md')
+foreach page : ['adding-a-module', 'architecture', 'files', 'layout', 'recipes', 'styling', 'values']
+  doc_pages += files('../../docs' / page + '.md')
+endforeach
 api_descriptions = []
 api_header_names = []
 foreach name : api_modules

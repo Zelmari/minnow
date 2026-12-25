@@ -264,7 +264,7 @@ def binding_call(owner, member):
             names.append(entry.cpp)
     text += "if (!self) {\n"
     if member.returns:
-        text += f"    {sample_value(member.returns, member.table.get('sample'))};\n    return 1;\n}}\n"
+        text += f"    {api_name(member.returns, sample_value(member.returns, member.table.get('sample')))};\n    return 1;\n}}\n"
     else:
         text += "    return 0;\n}\n"
     call = f"self->{member.cpp}({', '.join(f'std::move({name})' for name in names)})"
@@ -315,7 +315,7 @@ def binding_type(owner, module, full):
         for number, member in fields:
             table = member.table
             if "samples" in table:
-                body = "switch (which) {\n"
+                body = "switch (which & ~missing_sample) {\n"
                 for which, value in enumerate(table["samples"]):
                     body += (f"case {which + 1}:\n    return "
                              f"{api_name(member.type, sample_value(member.type, value))};\n")
@@ -324,7 +324,7 @@ def binding_type(owner, module, full):
                 body = f"return {api_name(member.type, sample_value(member.type, table.get('sample')))};\n"
             missing = without_value(member)
             if missing:
-                body = f"if (which == missing_sample) {{\n    return {missing};\n}}\n" + body
+                body = f"if ((which & missing_sample) != 0) {{\n    return {missing};\n}}\n" + body
             bodies.append((number, member.name, body))
         text += "    static_cast<void>(which);\n" + cases(bodies) + "}\n\n"
     writable = [(number, member) for number, member in fields if member.table.get("writable")]

@@ -28,8 +28,10 @@ struct Check {
     std::string json() const;
 };
 
-// A config from a folder. extra: modules besides those in api/, for tests.
-Check check_folder(Loop &loop, const std::string &folder, std::span<const Type *const> extra = {});
+// A config from a folder, and the file in it that Minnow would run. extra: modules
+// besides those in api/, for tests.
+Check check_file(Loop &loop, const std::string &folder, const std::string &file,
+                 std::span<const Type *const> extra = {});
 // A config from a text. files: more files that require() finds, with their names.
 struct SourceFile {
     std::string name, text;

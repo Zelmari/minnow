@@ -1,16 +1,18 @@
 # Writing a Minnow config
 
-Minnow is a desktop shell for Wayland: bars, menus, launchers, notifications and widgets. It runs `~/.config/minnow/config.lua`, which is written in Lua 5.5. This page is for people and AI agents who write or change that config.
+Minnow is a desktop shell for Wayland: bars, menus, launchers, notifications and widgets. It runs `~/.config/minnow/init.lua`, which is written in Lua 5.5. This page is for people and AI agents who write or change that config.
 
 ## How to work
 
 1. **Look names up, never guess them.** `minnow doc` prints the whole reference, which you can read in one go. `minnow doc ui.text` or `minnow doc battery` prints one part.
-2. **Change the config.** `config.lua` may load other files of its folder: `require("theme")` loads `theme.lua`.
+2. **Change the config.** `init.lua` may load other files of its folder: `require("theme")` loads `theme.lua`.
 3. **Run `minnow check`.** It runs the config with sample values and without a window, and lists every mistake with its file, line and a suggestion. Go on until it finds nothing. `minnow check --json` is for tools.
 
 Minnow notices changed files and reloads by itself. If the new config has a mistake, the old one keeps running.
 
 <!-- guide -->
+Minnow draws bars, menus and popups on the CPU. It loads the graphics driver only when something on screen needs it, and `minnow check` tells you which line of your config caused that.
+
 ## How a config works
 
 ```lua
@@ -62,12 +64,19 @@ ui.bar {
 <!-- modules -->
 - `minnow`: Values that update what is shown, timers, and control over Minnow itself.
 - `minnow.ui`: Windows, and the elements inside them.
+- `minnow.apps`: Installed apps: search them and start them.
+- `minnow.audio`: The volume of speakers, microphones and programs.
 - `minnow.battery`: The battery of this computer, and those of mice, headsets and other devices.
 - `minnow.bluetooth`: The Bluetooth radio and the devices that are paired with it.
+- `minnow.brightness`: The brightness of built-in monitors and of keyboards.
+- `minnow.files`: Read, write and watch files.
 - `minnow.media`: What music and video players are playing, and buttons to control them.
 - `minnow.network`: The connection in use, Wi-Fi networks, VPNs and airplane mode.
 - `minnow.notifications`: Receives notifications from programs, for you to show.
 - `minnow.power`: Suspend, restart, turn off, and how the computer trades speed for power.
+- `minnow.process`: Run programs, read what they print, and start others that stay.
+- `minnow.settings`: Values that your config remembers after a restart.
+- `minnow.system`: How busy the computer is: processor, memory, disks, network and temperatures.
 - `minnow.time`: The time and date, updated by one clock for the whole shell.
 - `minnow.tray`: Icons that running programs put into the bar, and their menus.
 <!-- /modules -->

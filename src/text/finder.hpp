@@ -53,7 +53,9 @@ struct FontAnswer {
 
 class FontFinder {
   public:
-    FontFinder() = default;
+    // Fontconfig reads every font once after fonts were installed, which can take
+    // long with thousands of them. After the timeout there is no answer.
+    explicit FontFinder(int timeout_ms = 60'000) : timeout_ms_(timeout_ms) {}
     ~FontFinder() { close(); }
     FontFinder(const FontFinder &) = delete;
     FontFinder &operator=(const FontFinder &) = delete;
@@ -72,6 +74,7 @@ class FontFinder {
     bool start();
     std::string ask(std::string_view request);
 
+    int timeout_ms_;
     int socket_ = -1;
     pid_t child_ = -1;
 };

@@ -7,7 +7,7 @@ test_lamp = declare_dependency(
   link_with: static_library('test-lamp', 'lamp.cpp', test_api,
     include_directories: include_directories('.'), dependencies: script),
 )
-foreach name : ['engine', 'binding', 'state', 'services', 'shelf', 'time', 'ui', 'check']
+foreach name : ['engine', 'binding', 'computer', 'state', 'services', 'shelf', 'time', 'ui', 'check']
   test('script-' + name,
     executable('test-script-' + name, name + '_test.cpp', dependencies: [test_lamp, gtest]),
     suite: 'unit',
@@ -26,3 +26,10 @@ test('docs-examples',
     include_directories: include_directories('.'), dependencies: [script, gtest]),
   suite: 'docs', timeout: 120,
 )
+test('script-doc',
+  executable('test-script-doc', 'doc_test.cpp', dependencies: [script, gtest],
+    cpp_args: '-DMINNOW_DATA="' + meson.project_source_root() / 'share/minnow' + '"'),
+  suite: 'unit',
+)
+# To look at the windows of a config, see the top of the file.
+executable('draw-config', 'draw_config.cpp', dependencies: [script, text, picture, gtest])

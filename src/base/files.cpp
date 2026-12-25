@@ -4,6 +4,7 @@
 #include <array>
 #include <cerrno>
 #include <csignal>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <fcntl.h>
@@ -57,6 +58,17 @@ int make_folders(const std::string &folder) {
 }
 
 } // namespace
+
+Result<std::string> full_path(std::string_view path) {
+    if (path.starts_with('/')) {
+        return std::string(path);
+    }
+    const char *home = std::getenv("HOME");
+    if (home && (path == "~" || path.starts_with("~/"))) {
+        return home + std::string(path.substr(1));
+    }
+    return failure("A path has to begin with / or ~/, not '" + std::string(path) + "'", EINVAL);
+}
 
 Result<std::string> read_file(const std::string &path, std::size_t limit) {
     const Fd file(open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOCTTY));

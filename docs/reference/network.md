@@ -50,7 +50,7 @@ ui.popup {
   content = function()
     return ui.column {
       ui.switch {
-        value = function() return network.wifi_enabled end,
+        checked = function() return network.wifi_enabled end,
         on_change = function(value) network.wifi_enabled = value end,
       },
       ui.each {
@@ -82,7 +82,9 @@ ui.popup {
 }
 
 -- Shows what there is.
-for _, wifi in ipairs(network.wifi_networks) do print(wifi.id, wifi.name) end
+minnow.command("networks", function()
+  for _, wifi in ipairs(network.wifi_networks) do print(wifi.id, wifi.name) end
+end)
 ```
 
 ## Values of minnow.network

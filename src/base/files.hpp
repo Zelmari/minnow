@@ -11,6 +11,10 @@
 
 namespace minnow {
 
+// The full path of what a person wrote: "~/notes" is in the home folder. Fails
+// if it begins with neither / nor ~/, because Minnow has no folder to start from.
+Result<std::string> full_path(std::string_view path);
+
 // Reads a whole file, also from /proc and /sys. Refuses files over the limit
 // and everything that is not a plain file, because a pipe could wait forever.
 Result<std::string> read_file(const std::string &path, std::size_t limit = limits::file);

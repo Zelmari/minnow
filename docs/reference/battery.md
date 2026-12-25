@@ -5,6 +5,7 @@
 The battery of this computer, and those of mice, headsets and other devices.
 
 ```lua
+local minnow = require("minnow")
 local ui = require("minnow.ui")
 local battery = require("minnow.battery")
 
@@ -43,7 +44,9 @@ ui.bar {
 }
 
 -- Shows what there is, for finding out more about a device.
-for _, device in ipairs(battery.devices) do print(device.id, device.name) end
+minnow.command("batteries", function()
+  for _, device in ipairs(battery.devices) do print(device.id, device.name) end
+end)
 ```
 
 ## Values of minnow.battery

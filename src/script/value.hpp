@@ -30,6 +30,8 @@ std::expected<ui::Value, ValueError> read_value(lua_State *state, int index, ui:
 // "#rgb", "#rgba", "#rrggbb" or "#rrggbbaa"
 std::optional<paint::Color> parse_color(std::string_view text) noexcept;
 
+// The value at an index, for an error message: "'top'", "5" or "a table".
+std::string shown_value(lua_State *state, int index);
 // "a number", "'top' or 'bottom'" and so on, for an error message.
 std::string accepted_values(ui::Prop prop);
 

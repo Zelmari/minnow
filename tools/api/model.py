@@ -15,7 +15,7 @@ class Type:
              "integer": ("std::int64_t", "whole number"), "string": ("std::string", "string"),
              "data": ("Data", "any value"),
              # For windows, see src/api/values.hpp.
-             "edges": ("Edges", "number, `{ 4, 8 }` or `{ 1, 2, 3, 4 }`"),
+             "edges": ("Edges", "number, `{ 4, 8 }` or `{ x = 8 }`"),
              "length": ("Length", 'number or `"fill"`'),
              "monitor_choice": ("MonitorChoice", '`"all"`, `"focused"`, a name such as `"DP-1"`, '
                                                  'or a list of names')}
@@ -77,7 +77,7 @@ class Type:
             result = "fun(" + ", ".join(f"{name}: {kind.hint()}"
                                         for name, kind in self.arguments) + ")"
         elif self.kind == "basic":
-            result = {"data": "any", "edges": "number|number[]", "length": 'number|"fill"',
+            result = {"data": "any", "edges": "number|number[]|table", "length": 'number|"fill"',
                       "monitor_choice": "string|string[]"}.get(self.base, self.base)
         else:
             result = "minnow." + self.base

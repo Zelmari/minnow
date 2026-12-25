@@ -5,6 +5,7 @@
 What music and video players are playing, and buttons to control them.
 
 ```lua
+local minnow = require("minnow")
 local ui = require("minnow.ui")
 local media = require("minnow.media")
 
@@ -41,7 +42,9 @@ end
 ui.popup {
   id = "media",
   content = function()
-    return ui.each { items = function() return media.players end, key = "id", player }
+    return ui.column {
+      ui.each { items = function() return media.players end, key = "id", player },
+    }
   end,
 }
 
@@ -53,12 +56,14 @@ ui.bar {
 }
 
 -- Makes room for one song: it starts again, and the browser is quiet.
-for _, item in ipairs(media.players) do
-  print(item.id, item.app_id, item.track)
-  if item.app_id == "firefox" then item:pause() end
-  if item.app_id == "mpv" then item:stop() end
-  if item.app_id == "spotify" then item:seek(0); item:play() end
-end
+minnow.command("only-music", function()
+  for _, item in ipairs(media.players) do
+    print(item.id, item.app_id, item.track)
+    if item.app_id == "firefox" then item:pause() end
+    if item.app_id == "mpv" then item:stop() end
+    if item.app_id == "spotify" then item:seek(0); item:play() end
+  end
+end)
 ```
 
 ## Values of minnow.media

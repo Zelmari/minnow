@@ -4,11 +4,18 @@
 
 - [minnow](minnow.md): Values that update what is shown, timers, and control over Minnow itself.
 - [minnow.ui](ui.md): Windows, and the elements inside them.
+- [minnow.apps](apps.md): Installed apps: search them and start them.
+- [minnow.audio](audio.md): The volume of speakers, microphones and programs.
 - [minnow.battery](battery.md): The battery of this computer, and those of mice, headsets and other devices.
 - [minnow.bluetooth](bluetooth.md): The Bluetooth radio and the devices that are paired with it.
+- [minnow.brightness](brightness.md): The brightness of built-in monitors and of keyboards.
+- [minnow.files](files.md): Read, write and watch files.
 - [minnow.media](media.md): What music and video players are playing, and buttons to control them.
 - [minnow.network](network.md): The connection in use, Wi-Fi networks, VPNs and airplane mode.
 - [minnow.notifications](notifications.md): Receives notifications from programs, for you to show.
 - [minnow.power](power.md): Suspend, restart, turn off, and how the computer trades speed for power.
+- [minnow.process](process.md): Run programs, read what they print, and start others that stay.
+- [minnow.settings](settings.md): Values that your config remembers after a restart.
+- [minnow.system](system.md): How busy the computer is: processor, memory, disks, network and temperatures.
 - [minnow.time](time.md): The time and date, updated by one clock for the whole shell.
 - [minnow.tray](tray.md): Icons that running programs put into the bar, and their menus.

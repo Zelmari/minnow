@@ -162,8 +162,12 @@ const Value &initial_value(Type type, Prop prop) noexcept {
     static constinit const Value hairline = Value::number(1);
     static constinit const Value bar = Value::number(4);
     static constinit const Value knob = Value::number(14);
+    static constinit const Value blue = Value::color({72, 132, 240, 255});
 
     switch (prop) {
+    case Prop::fill_color:
+        // The knob is white, as text usually is.
+        return type == Type::switch_ ? blue : initial_values[number_of(prop)];
     case Prop::grow:
         return type == Type::spacer ? one : zero;
     case Prop::shrink:

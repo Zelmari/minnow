@@ -301,5 +301,33 @@ TEST(Paint, BordersAndFocusRing) {
     window.check_picture();
 }
 
+TEST(Damage, KnobStaysInsideOfNarrowSlider) {
+    Window window(60, 30);
+    Node *slider = window.add(Type::slider);
+    slider->set(Prop::width, px(4));
+    slider->set(Prop::height, px(20));
+    slider->set(Prop::align_self, Value::choice(Align::start));
+    slider->set(Prop::value, px(50));
+    window.settle();
+    slider->set(Prop::knob_color, Value::color({255, 0, 0, 255}));
+    window.frame();
+    window.check_picture();
+}
+
+TEST(Damage, HugeShadowsReachEverywhere) {
+    Window window(60, 30);
+    Node *box = window.add(Type::box);
+    box->set(Prop::height, px(5));
+    window.settle();
+    for (const paint::Shadow &shadow :
+         {paint::Shadow{.spread = 1e30F, .color = {255, 0, 0, 255}},
+          paint::Shadow{.y = -1e30F, .spread = 1e30F, .color = {0, 255, 0, 255}},
+          paint::Shadow{.blur = 1e30F, .color = {0, 0, 255, 255}}}) {
+        box->set(Prop::shadow, Value::shadows({&shadow, 1}));
+        window.frame();
+        window.check_picture();
+    }
+}
+
 } // namespace
 } // namespace minnow::ui

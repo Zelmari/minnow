@@ -12,7 +12,8 @@
 #include <vector>
 
 // Text in any language. Positions inside a text are byte offsets into its UTF-8.
-// Sizes are in real pixels. Broken UTF-8 is shown as replacement characters.
+// Sizes are in real pixels. Broken UTF-8 is shown as replacement characters, and
+// only the first 256 KiB of a text are used.
 //
 //   auto engine = Engine::create();
 //   auto title = (*engine)->layout("main.cpp", {.size = 13}, {.max_width = 200});
@@ -54,8 +55,8 @@ enum class Shorten : std::uint8_t { none, end, middle, start };
 enum class Align : std::uint8_t { start, center, end, left, right };
 
 struct Options {
-    // 0: no limit. Lines are aligned within this width, or without a limit within
-    // the widest line.
+    // 0: no limit. Below 0: no room at all. Lines are aligned within this width, or
+    // without a limit within the widest line.
     float max_width = 0;
     int max_lines = 0; // 0: no limit
     Wrap wrap = Wrap::none;
