@@ -269,8 +269,7 @@ Result<std::vector<std::vector<std::string>>> expand_exec(std::string_view exec,
     }
     const auto uses = [&](std::string_view codes) {
         return std::ranges::any_of(*parts, [&](const std::string &part) {
-            for (auto at = part.find('%');
-                 at != std::string::npos && at + 1 < part.size();
+            for (auto at = part.find('%'); at != std::string::npos && at + 1 < part.size();
                  at = part.find('%', at + 2)) {
                 if (codes.contains(part[at + 1])) {
                     return true;

@@ -42,7 +42,8 @@ class SystemModule final : public api::System {
     double swap_used() override { return size(system_.swap(every(5s)).used); }
     double swap_total() override { return size(system_.swap(every(5s)).total); }
     double uptime() override {
-        return static_cast<double>(system_.uptime(std::max<Loop::Duration>(every(1min), 1min)).count());
+        return static_cast<double>(
+            system_.uptime(std::max<Loop::Duration>(every(1min), 1min)).count());
     }
 
     std::optional<double> download() override {
