@@ -5,6 +5,7 @@ api_modules = [
   'media',
   'minnow',
   'network',
+  'notifications',
   'power',
   'time',
   'tray',

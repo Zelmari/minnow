@@ -8,6 +8,7 @@
 - [minnow.bluetooth](bluetooth.md): The Bluetooth radio and the devices that are paired with it.
 - [minnow.media](media.md): What music and video players are playing, and buttons to control them.
 - [minnow.network](network.md): The connection in use, Wi-Fi networks, VPNs and airplane mode.
+- [minnow.notifications](notifications.md): Receives notifications from programs, for you to show.
 - [minnow.power](power.md): Suspend, restart, turn off, and how the computer trades speed for power.
 - [minnow.time](time.md): The time and date, updated by one clock for the whole shell.
 - [minnow.tray](tray.md): Icons that running programs put into the bar, and their menus.
