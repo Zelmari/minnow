@@ -539,7 +539,7 @@ class CountingBuffers final : public Buffers {
     explicit CountingBuffers(Connection &connection, std::string &log)
         : inner_(shared_memory_buffers(connection)), log_(log) {}
     ~CountingBuffers() override { log_ += "destroy "; }
-    bool ready(Size size) const noexcept override { return inner_->ready(size); }
+    bool ready(Size size) const noexcept override { return !blocked && inner_->ready(size); }
     Result<void> begin(Frame &frame) override {
         if (fail) {
             return failure("no memory");
@@ -559,6 +559,7 @@ class CountingBuffers final : public Buffers {
         inner_->clear();
     }
     bool fail = false;
+    bool blocked = false; // like a GPU that is still busy
 
   private:
     std::unique_ptr<Buffers> inner_;
@@ -588,6 +589,32 @@ TEST_F(WindowTest, BuffersCanBeReplaced) {
     window->set_buffers(nullptr);
     settle();
     EXPECT_EQ(log, "begin commit begin commit destroy ");
+    expect_picture(surface(), owner);
+}
+
+TEST_F(WindowTest, ANewSizeIsConfirmedTogetherWithItsPicture) {
+    Owner owner;
+    std::string log;
+    const auto window = show(owner, bar());
+    auto mine = std::make_unique<CountingBuffers>(*connection, log);
+    auto *buffers = mine.get();
+    window->set_buffers(std::move(mine));
+    settle();
+    const int confirmed = surface().acknowledgements;
+    buffers->blocked = true;
+    surface().configure({640, 30});
+    settle();
+    // Something else is sent in the meantime.
+    window->set_opaque_area({{0, 0, 5, 5}});
+    settle();
+    EXPECT_EQ(surface().opaque.size(), 1U);
+    EXPECT_EQ(surface().acknowledgements, confirmed);
+    EXPECT_EQ(surface().size(), (Size{1920, 30}));
+    buffers->blocked = false;
+    buffers->available();
+    settle();
+    EXPECT_EQ(surface().acknowledgements, confirmed + 1);
+    EXPECT_EQ(surface().size(), (Size{640, 30}));
     expect_picture(surface(), owner);
 }
 
@@ -841,6 +868,20 @@ TEST_F(WindowTest, PopupsCloseWithTheirParentInTheRightOrder) {
     EXPECT_FALSE(a->show());
     a.reset();
     EXPECT_FALSE(b->show());
+}
+
+TEST_F(WindowTest, TheNewestPopupOfAWindowClosesFirst) {
+    std::vector<std::string> order;
+    Owner owner, first, second;
+    first.on_closed = [&] { order.emplace_back("first"); };
+    second.on_closed = [&] { order.emplace_back("second"); };
+    const auto window = show(owner, bar());
+    const auto a = popup(*window, first, menu());
+    const auto b = popup(*window, second, menu());
+    settle();
+    window->hide();
+    settle();
+    EXPECT_EQ(order, (std::vector<std::string>{"second", "first"}));
 }
 
 TEST_F(WindowTest, AnOwnerMayDestroyThePopupWhenItCloses) {

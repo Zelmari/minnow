@@ -17,7 +17,7 @@ jobs:
         run: >-
           pacman -Syu --noconfirm --needed git clang meson ninja gtest python wayland
           wayland-protocols wlr-protocols libxkbcommon harfbuzz freetype2 fontconfig yyjson lua
-          librsvg libpng libjpeg-turbo libwebp pipewire systemd-libs pam libglvnd cairo pango sway
+          librsvg libpng libjpeg-turbo libwebp pipewire systemd-libs pam libglvnd cairo pango grim sway
           labwc ttf-dejavu noto-fonts noto-fonts-cjk noto-fonts-emoji
       - uses: actions/checkout@v4
       - name: Trust the checkout
@@ -42,7 +42,7 @@ jobs:
         run: >-
           pacman -Syu --noconfirm --needed git meson ninja gtest python wayland
           wayland-protocols wlr-protocols libxkbcommon harfbuzz freetype2 fontconfig yyjson lua
-          librsvg libpng libjpeg-turbo libwebp pipewire systemd-libs pam libglvnd cairo pango sway
+          librsvg libpng libjpeg-turbo libwebp pipewire systemd-libs pam libglvnd cairo pango grim sway
           labwc ttf-dejavu noto-fonts noto-fonts-cjk noto-fonts-emoji
       - uses: actions/checkout@v4
       - name: Test with memory checks

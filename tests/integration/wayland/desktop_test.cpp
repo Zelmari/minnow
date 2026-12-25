@@ -14,6 +14,7 @@
 #include <stdexcept>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <wayland-client-protocol.h>
 
 namespace minnow::wayland {
 namespace {
@@ -354,6 +355,28 @@ TEST_P(DesktopTest, SurvivesACompositorThatHangs) {
     EXPECT_EQ(owner.painted, painted);
     desktop->signal(SIGCONT);
     expect_color("HEADLESS-1", 99, 0, green);
+}
+
+TEST_P(DesktopTest, SendsTheRestAsSoonAsThereIsRoom) {
+    Owner owner;
+    const auto window = show(owner, bar(), red);
+    desktop->signal(SIGSTOP);
+    // More than a socket holds, and nothing that gets an answer.
+    for (int i = 0; i < 100000; ++i) {
+        wl_surface_damage_buffer(window->surface(), 0, 0, 1, 1);
+    }
+    bool answered = false;
+    connection->after_sync([&] { answered = true; });
+    loop->turn(0ms);
+    EXPECT_FALSE(answered);
+    desktop->signal(SIGCONT);
+    // Only the socket can wake the loop up.
+    const auto before = Loop::Clock::now();
+    while (!answered && Loop::Clock::now() - before < 10s) {
+        loop->turn(10s);
+    }
+    EXPECT_TRUE(answered);
+    EXPECT_LT(Loop::Clock::now() - before, 9s);
 }
 
 TEST_P(DesktopTest, NoticesTheEndOfTheCompositor) {
