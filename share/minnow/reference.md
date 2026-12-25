@@ -1882,7 +1882,7 @@ Why connecting to a Wi-Fi network did not work.
 
 Receives notifications from programs, for you to show.
 
-Minnow keeps the list and handles time limits, replies and broken programs. How a popup looks is up to you: it is made of ordinary elements. The example is a complete one.
+Minnow keeps the list and handles time limits, replies and broken programs. How a popup looks is up to you: it is made of ordinary elements. The [recipe](../recipes.md#notifications) has buttons, pictures and answers too.
 
 Notifications arrive as long as something reads this module, such as a `minnow.watch` that opens the panel with the popups. Only one program can receive them. If another one does, `available` is false and `blocked_by` says which. Minnow takes over as soon as that program ends.
 
@@ -1891,106 +1891,29 @@ A popup goes away after some time, but the notification stays in `all` until the
 ```lua
 local minnow = require("minnow")
 local ui = require("minnow.ui")
-local process = require("minnow.process")
 local notifications = require("minnow.notifications")
 
 notifications.timeout = 6
-notifications.shows_links = true
-notifications.takes_replies = true
-
-local colors = { low = "#808890", normal = "#5080d0", critical = "#e05050" }
-
-local function button(label, on_click)
-  return ui.button {
-    label,
-    grow = 1, padding = { 6, 10 }, radius = 6, justify = "center",
-    background = "#ffffff18", hover = { background = "#ffffff30" },
-    on_click = on_click,
-  }
-end
-
-local function card(n)
-  local typing = false
-  return ui.button {
-    -- A click does what the program wants, usually to open its window.
-    on_click = function() n:activate() end,
-    on_middle_click = function() n:dismiss() end,
-    -- It stays while the pointer is on it, and while somebody types an answer.
-    on_enter = function() n.paused = true end,
-    on_leave = function() n.paused = typing end,
-    padding = 12, radius = 12, background = "#181820f0",
-    border_width = 1, border_color = function() return colors[n.urgency] end,
-    ui.column {
-      gap = 8, grow = 1,
-      ui.row {
-        gap = 10, align = "start",
-        ui.icon {
-          visible = function() return n.image ~= "" or n.icon ~= "" end,
-          name = function() return n.image ~= "" and n.image or n.icon end,
-          size = 40,
-        },
-        ui.column {
-          gap = 2, grow = 1, shrink = 1,
-          ui.text { function() return n.app_name end, size = 11, color = "#ffffff90" },
-          ui.text { function() return n.title end, weight = 700, wrap = true, max_lines = 2 },
-          ui.text {
-            visible = function() return n.body ~= "" end,
-            function() return n.body end,
-            wrap = true, max_lines = 6,
-          },
-        },
-        ui.button { "×", padding = { 0, 6 }, on_click = function() n:dismiss() end },
-      },
-      ui.progress {
-        visible = function() return n.percent ~= nil end,
-        value = function() return n.percent or 0 end,
-      },
-      ui.row {
-        gap = 8,
-        ui.each {
-          items = function() return n.links end,
-          function(link)
-            return button("Open link", function()
-              process.launch { command = { "xdg-open", link } }
-            end)
-          end,
-        },
-        ui.each {
-          items = function() return n.actions end,
-          key = "id",
-          function(action)
-            local label = action.icon ~= "" and ui.icon { name = action.icon } or action.label
-            return button(label, function() n:invoke(action.id) end)
-          end,
-        },
-      },
-      ui.entry {
-        visible = function() return n.can_reply end,
-        placeholder = function() return n.reply_placeholder end,
-        padding = 8, radius = 6, background = "#ffffff18",
-        on_focus = function() typing = true; n.paused = true end,
-        on_blur = function() typing = false; n.paused = false end,
-        on_submit = function(text) n:reply(text) end,
-      },
-    },
-  }
-end
 
 local popups = ui.panel {
-  id = "notifications",
-  position = "top_right",
-  layer = "overlay",
-  width = 380,
-  margin = 12,
-  keyboard = "on_demand",
+  id = "notifications", position = "top_right", layer = "overlay", margin = 12, width = 360,
   content = function()
     return ui.column {
       gap = 8,
       ui.each {
-        -- More than these wait their turn in the list.
-        items = function() return { table.unpack(notifications.popups, 1, 5) } end,
+        items = function() return notifications.popups end,
         key = "id",
-        card,
+        function(n)
+          return ui.button {
+            -- A click does what the program wants, usually to open its window.
+            on_click = function() n:activate() end,
+            padding = 12, radius = 12, background = "#181820f0", color = "#ffffff",
+            ui.column {
+              ui.text { function() return n.title end, weight = 700 },
+              ui.text { function() return n.body end, wrap = true, max_lines = 6 },
+            },
+          }
+        end,
       },
     }
   end,

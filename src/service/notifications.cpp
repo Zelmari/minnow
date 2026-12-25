@@ -3,12 +3,12 @@
 #include "base/picture.hpp"
 #include "base/utf8.hpp"
 #include "image/raw.hpp"
+#include "service/log_problem.hpp"
 #include "service/markup.hpp"
 #include "service/set_field.hpp"
 
 #include <algorithm>
 #include <array>
-#include <cstdio>
 #include <cstdlib>
 #include <ranges>
 #include <utility>
@@ -1007,9 +1007,7 @@ class NotificationsModule final : SharedBus, public Notifications {
   public:
     explicit NotificationsModule(Loop &loop)
         : SharedBus{Bus::shared(loop, Bus::Kind::session)}, Notifications(*bus) {
-        on_problem = [](const Error &error) {
-            std::fprintf(stderr, "minnow: %s\n", error.message.c_str());
-        };
+        on_problem = log_problem;
     }
 };
 

@@ -7,6 +7,7 @@ Each recipe is a whole config. Copy it into `~/.config/minnow/init.lua`, or into
 - [A taskbar](#a-taskbar)
 - [An app launcher](#an-app-launcher)
 - [A popup when the volume changes](#a-popup-when-the-volume-changes)
+- [Notifications](#notifications)
 - [A power menu](#a-power-menu)
 - [Music in the bar](#music-in-the-bar)
 - [How busy the computer is](#how-busy-the-computer-is)
@@ -312,6 +313,127 @@ minnow.watch(
     hide:restart()
   end
 )
+```
+
+## Notifications
+
+Popups in a corner, with everything that programs send: pictures, progress, links, buttons and answers. They stay while the pointer is on them. `minnowctl quiet` turns "do not disturb" on and off.
+
+```lua
+local minnow = require("minnow")
+local ui = require("minnow.ui")
+local process = require("minnow.process")
+local notifications = require("minnow.notifications")
+
+notifications.timeout = 6
+-- Programs ask what they can use, so only say this if your popups have it.
+notifications.shows_links = true
+notifications.takes_replies = true
+
+local border = { low = "#45475a", normal = "#89b4fa", critical = "#f38ba8" }
+
+local small_button = {
+  grow = 1, padding = { x = 10, y = 6 }, radius = 6, justify = "center",
+  background = "#ffffff18", hover = { background = "#ffffff30" },
+}
+
+local function card(n)
+  local typing = false
+  return ui.button {
+    -- A click does what the program wants, usually to open its window.
+    on_click = function() n:activate() end,
+    on_middle_click = function() n:dismiss() end,
+    on_enter = function() n.paused = true end,
+    on_leave = function() n.paused = typing end,
+    padding = 12, radius = 12, background = "#1e1e2ef0", border_width = 1,
+    border_color = function() return border[n.urgency] end,
+    ui.column {
+      gap = 8, grow = 1,
+      ui.row {
+        gap = 10, align = "start",
+        ui.icon {
+          visible = function() return n.image ~= "" or n.icon ~= "" end,
+          name = function() return n.image ~= "" and n.image or n.icon end,
+          size = 40,
+        },
+        ui.column {
+          gap = 2, grow = 1, shrink = 1,
+          ui.text { function() return n.app_name end, size = 11, opacity = 0.6 },
+          ui.text { function() return n.title end, weight = 700, wrap = true, max_lines = 2 },
+          ui.text {
+            visible = function() return n.body ~= "" end,
+            function() return n.body end,
+            wrap = true, max_lines = 6,
+          },
+        },
+        ui.button { "×", padding = { x = 6 }, on_click = function() n:dismiss() end },
+      },
+      ui.progress {
+        visible = function() return n.percent ~= nil end,
+        value = function() return n.percent or 0 end,
+      },
+      ui.each {
+        -- The address itself, because the text of a link may promise something else.
+        items = function() return n.links end,
+        function(link)
+          return ui.button {
+            link, color = "#89b4fa",
+            on_click = function() process.launch { command = { "xdg-open", link } } end,
+          }
+        end,
+      },
+      ui.row {
+        visible = function() return #n.actions > 0 end,
+        gap = 8,
+        ui.each {
+          items = function() return { table.unpack(n.actions, 1, 3) } end,
+          key = "id",
+          function(action)
+            return ui.button {
+              style = small_button,
+              on_click = function() n:invoke(action.id) end,
+              action.icon ~= "" and ui.icon { name = action.icon } or ui.text { action.label },
+            }
+          end,
+        },
+      },
+      ui.entry {
+        visible = function() return n.can_reply end,
+        placeholder = function() return n.reply_placeholder end,
+        padding = 8, radius = 6, background = "#ffffff18",
+        -- It also stays while you type.
+        on_focus = function() typing = true; n.paused = true end,
+        on_blur = function() typing = false; n.paused = false end,
+        on_submit = function(text) n:reply(text) end,
+      },
+    },
+  }
+end
+
+local popups = ui.panel {
+  id = "notifications", position = "top_right", layer = "overlay", margin = 12, width = 380,
+  keyboard = "on_click", color = "#cdd6f4",
+  content = function()
+    return ui.column {
+      gap = 8,
+      ui.each {
+        -- The others wait until there is room.
+        items = function() return { table.unpack(notifications.popups, 1, 5) } end,
+        key = "id",
+        card,
+      },
+    }
+  end,
+}
+
+-- The panel exists only while there is something to show.
+minnow.watch(function()
+  if #notifications.popups > 0 then popups:open() else popups:close() end
+end)
+
+minnow.command("quiet", function()
+  notifications.do_not_disturb = not notifications.do_not_disturb
+end)
 ```
 
 ## A power menu
