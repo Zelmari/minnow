@@ -1,0 +1,10 @@
+# One folder for each part of src.
+subdir('base')
+subdir('paint')
+subdir('text')
+subdir('image')
+subdir('ui')
+subdir('wayland')
+subdir('desktop')
+subdir('service')
+subdir('script')
