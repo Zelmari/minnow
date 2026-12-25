@@ -1,6 +1,6 @@
 # Minnow design doc
 
-Minnow is a desktop shell you script in Lua: bars, taskbars, menus, launchers, notifications. It is written in C++23, built for Seaside first, and uses as little memory and power as possible. **Status:** Seaside steps 1 to 5 are done and merged into its local `main`, not pushed. Nothing of Minnow itself is built yet. Updated 25 December 2026.
+Minnow is a desktop shell you script in Lua: bars, taskbars, menus, launchers, notifications. It is written in C++23, built for Seaside first, and uses as little memory and power as possible. **Status:** Seaside steps 1 to 6 and 8 are done and merged into its local `main`, not pushed. Steps 7 and 9 are being built. Minnow's base is in its local `main`, and its parts are being built on their own branches. Updated 25 December 2026.
 
 **Order of work:** Seaside changes (Part 1), then Minnow (Part 4), then both tested together. **In a hurry?** Read [the short version](#part-6-the-short-version) at the end.
 
@@ -22,9 +22,9 @@ These exist so Minnow can work well, but all except step 4 help any shell on Sea
 | 3 (done) | Standard workspaces (`ext_workspace_v1`) | Medium | Workspace buttons on every compositor |
 | 4 (done) | Fill the gaps in Seaside's own IPC and document it | Medium | Live titles, and linking windows to workspaces and thumbnails |
 | 5 (done) | Idle notifications (`ext_idle_notify_v1`) | Small | Dimming, auto-lock |
-| 6 | A setting that lets overlays show above fullscreen windows, off by default | Small | Volume and notification popups |
+| 6 (done) | A setting that lets overlays show above fullscreen windows, off by default | Small | Volume and notification popups |
 | 7 | Blur behind bars and panels (`ext_background_effect_v1`) | Medium | Blur without loading the GPU in Minnow |
-| 8 | Remove the 100 ms timer | Medium | A desktop that truly sleeps |
+| 8 (done) | Remove the 100 ms timer | Medium | A desktop that truly sleeps |
 | 9 | Session lock (`ext_session_lock_v1`) | Large | Lock screen |
 
 Step 1 comes first because steps 2 to 4 all use it. Lock comes last because it must also block everything the earlier steps add. Each addition gets its own branch, with tests and documentation, and is merged when it passes.
@@ -125,10 +125,14 @@ No standard says which workspace a window is on, so Minnow gets that from Seasid
 - Auto-lock itself needs step 9.
 
 ### Step 6: overlays above fullscreen
-- **Today:** a fullscreen app hides every layer unless that layer has taken the keyboard (`set_visibility` in `src/layer_scene.cpp`), so volume popups are invisible in games and films.
-- **Change:** add a setting, **off by default**, that keeps the `overlay` layer visible. Bars on the `top` layer hide either way.
-- **Why off:** tearing pauses while an overlay is on screen, and direct scanout probably does too. Games come first unless the user says otherwise. Sway and niri always show overlays, so Minnow's docs must explain this setting.
-- **Done when:** nothing changes with the setting off. With it on, a popup shows over a fullscreen window and tearing returns after it closes, which needs real hardware to check.
+**Status:** done and merged.
+
+- **The setting:** `render.overlays_over_fullscreen`, **off by default**. It applies at once, from the config file or with `seasidectl settings set render.overlays_over_fullscreen true`.
+- **What it shows:** only the `overlay` layer. Bars on the `top` layer hide either way. A layer that takes the keyboard, such as a launcher, shows with either setting, as before.
+- **The app keeps control:** a popup never takes the keyboard by itself. A game that holds the mouse pointer keeps it, so mouse look goes on under a popup.
+- **Why off:** tearing and direct scanout pause on that monitor while an overlay is open, and return when it closes. Games come first unless the user says otherwise.
+- **For Minnow:** volume and notification popups go on the `overlay` layer. A popup must unmap when it is not showing, because an empty, transparent overlay pauses tearing and scanout too. Sway and niri always show overlays, so Minnow's docs must explain this setting.
+- **Not tested yet:** real tearing and adaptive sync, which need real hardware. In the VM, a fullscreen video went back to direct scanout after the popup closed.
 
 ### Step 7: blur behind bars and panels
 - **Why it matters:** Seaside already has the GPU running. If it does the blur, a blurred Minnow bar can still be drawn on the CPU.
@@ -138,11 +142,14 @@ No standard says which workspace a window is on, so Minnow gets that from Seasid
 - **Watch for:** with OpenGL ES drawn by the CPU, a new see-through window sometimes showed its text a second or more late, and once kept unblurred scraps. It came and went, never appeared with the graphics card or Pixman, and the cause is not known.
 
 ### Step 8: remove the 100 ms timer
-- **Today:** `Session::on_tick` (`src/session_entry.cpp`) wakes Seaside 10 times a second forever.
-- **Change:** give each job it does its own event or deadline: failure checks, pending monitors, reconnecting services, clipboard history, power, and cleaning up finished commands.
-- **Risk:** something may quietly rely on the timer. Move one job at a time, each with a test.
-- **Watch:** without this timer, the helper from step 5 makes one system call per input event. It is small (0.14% of a core at 8000 Hz), and can be avoided by storing the time of the last input and checking it only when a timer fires.
-- **Done when:** Seaside has no regular wakeups on an idle desktop.
+**Status:** done and merged.
+
+- **Result:** on an idle desktop in the VM, Seaside went from 343 wakeups in 35 seconds to none. The timer is gone, and so is a check of the power profile every 3 seconds.
+- **How:** each job the timer did now has its own event or a timer that fires once (`src/deadline.hpp`). Failures, new monitors and seat changes ask for one `Session::update()`.
+- **Services that fail:** the pause between attempts grows from 1 second to 1 minute, and to 5 minutes for the clipboard history. After a long outage it can take that long until Seaside notices that a service is back.
+- **Rule from now on:** nothing in Seaside may count on being called regularly. New work needs its own event.
+- **Left as it is:** the helper from step 5 makes one system call per input event (0.14% of a core at 8000 Hz).
+- **Not traced:** one wakeup in 10 seconds without any monitor.
 
 ### Step 9: session lock
 A mistake here exposes someone's desktop, so it gets the most testing.
@@ -386,7 +393,7 @@ Starts after Part 1. **A feature is finished only when** it has a description, a
 
 | Step | Build | Done when |
 |---|---|---|
-| 1 | **Base:** project setup, checks on every push, memory and wakeup measuring, headless test setup | An empty program is measured automatically |
+| 1 (nearly done) | **Base:** project setup, checks on every push, memory and wakeup measuring, headless test setup | An empty program is measured automatically |
 | 2 | **One bar, no Lua:** layer shell window, our painter, one-line text in every language with fallback, emoji and "...", redraw only what changed, the interface the GPU backend will use later | Memory close to the prototype's (2.3), no wakeups when idle, and tests match Cairo and Pango |
 | 3 | **Lua and docs together:** function descriptions that generate bindings, editor hints and docs; `minnow check`, `minnow shot`, `minnow doc`; stopping runaway scripts; boxes, rows, text, buttons, icons through `minnow-image` | A clock bar in Lua, and an AI agent can write one from the docs alone |
 | 4 | **Reload:** check, then swap | A broken config never closes the shell |
@@ -397,6 +404,13 @@ Starts after Part 1. **A feature is finished only when** it has a description, a
 | 9 | **GPU module:** loaded on demand, unloaded when quiet; shaders, live previews | A config without GPU features never loads it |
 | 10 | **Lock screen and idle** | Every lock test passes in the VM |
 | 11 | **More compositors and services:** Hyprland, niri and Sway IPC, Bluetooth pairing, admin password prompts, clipboard history, still window previews | **1.0** |
+
+**Step 1, where it stands**
+- In `main`: the event loop, the CPU painter, icons and pictures through `minnow-image`, the interface for text, `tools/measure`, and a memory and wakeup limit that fails the tests when a number gets worse.
+- The empty program uses 240 KiB of private memory, one thread, and never wakes up. That is the first baseline.
+- [`docs/architecture.md`](docs/architecture.md) says what each part of the code does and what it may use. Read it before changing Minnow.
+- Still open: the headless compositor tests, which come with the Wayland part. The checks for every push are written but have never run, because nothing is pushed.
+- The parts behind steps 2 to 6 are built at the same time, each on its own branch. They are still merged and tested in the order of this table.
 
 **Why this order**
 - Memory limits come before features, because they are very hard to win back later.
@@ -695,9 +709,13 @@ We have reported nothing. The strongest candidates are the two lock-screen reloa
 5. **Idle notifications,** for dimming and auto-lock (**done**)
    - Programs learn when you are away and when you return. Fullscreen apps and playing videos hold it back, just like display sleep
    - Sandboxed apps can't see when you are away
-6. **A setting for popups above fullscreen apps,** off by default
+6. **A setting for popups above fullscreen apps,** off by default (**done**)
+   - Turn it on with `seasidectl settings set render.overlays_over_fullscreen true`
+   - A game keeps the keyboard and mouse. Tearing pauses only while a popup is open
 7. **Blur behind bars,** done by Seaside so Minnow does not need the GPU for it
-8. **Remove the timer that wakes Seaside 10 times a second**
+8. **Remove the timer that wakes Seaside 10 times a second** (**done**)
+   - An idle desktop now causes no wakeups in Seaside at all
+   - A service that keeps failing is tried less and less often, up to once a minute
 9. **Session lock.** Largest and riskiest, so it goes last
 
 **Don't:** invent Minnow-only protocols, put shell features in Seaside, announce features that don't work, or ship half a lock.

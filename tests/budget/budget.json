@@ -6,6 +6,13 @@
     "wakeups_per_minute": 0,
     "cpu_ms_per_minute": 0
   },
+  "icons": {
+    "private_kib": 450,
+    "threads": 1,
+    "open_files": 5,
+    "wakeups_per_minute": 0,
+    "cpu_ms_per_minute": 0
+  },
   "text": {
     "private_kib": 1000,
     "threads": 1,
