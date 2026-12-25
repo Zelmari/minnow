@@ -1118,16 +1118,18 @@ ui.bar {
   id = "taskbar",
   position = "bottom",
   content = function()
-    return ui.each {
-      items = function() return windows.all end,
-      key = "id",
-      function(window)
-        return ui.button {
-          function() return window.title end,
-          background = function() return window.active and "#5080d0" or "#00000000" end,
-          on_click = function() window:focus() end,
-        }
-      end,
+    return ui.row {
+      ui.each {
+        items = function() return windows.all end,
+        key = "id",
+        function(window)
+          return ui.button {
+            function() return window.title end,
+            background = function() return window.active and "#5080d0" or "#00000000" end,
+            on_click = function() window:focus() end,
+          }
+        end,
+      },
     }
   end,
 }
@@ -1258,19 +1260,21 @@ local workspaces = require("minnow.workspaces")
 ui.bar {
   id = "workspaces",
   content = function(monitor)
-    return ui.each {
-      items = function() return workspaces.on(monitor.name) end,
-      key = "id",
-      function(workspace)
-        return ui.button {
-          function() return workspace.name end,
-          background = function()
-            if workspace.urgent then return "#c04040" end
-            return workspace.active and "#5080d0" or "#00000000"
-          end,
-          on_click = function() workspace:activate() end,
-        }
-      end,
+    return ui.row {
+      ui.each {
+        items = function() return workspaces.on(monitor.name) end,
+        key = "id",
+        function(workspace)
+          return ui.button {
+            function() return workspace.name end,
+            background = function()
+              if workspace.urgent then return "#c04040" end
+              return workspace.active and "#5080d0" or "#00000000"
+            end,
+            on_click = function() workspace:activate() end,
+          }
+        end,
+      },
     }
   end,
 }

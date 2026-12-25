@@ -13,19 +13,21 @@ local workspaces = require("minnow.workspaces")
 ui.bar {
   id = "workspaces",
   content = function(monitor)
-    return ui.each {
-      items = function() return workspaces.on(monitor.name) end,
-      key = "id",
-      function(workspace)
-        return ui.button {
-          function() return workspace.name end,
-          background = function()
-            if workspace.urgent then return "#c04040" end
-            return workspace.active and "#5080d0" or "#00000000"
-          end,
-          on_click = function() workspace:activate() end,
-        }
-      end,
+    return ui.row {
+      ui.each {
+        items = function() return workspaces.on(monitor.name) end,
+        key = "id",
+        function(workspace)
+          return ui.button {
+            function() return workspace.name end,
+            background = function()
+              if workspace.urgent then return "#c04040" end
+              return workspace.active and "#5080d0" or "#00000000"
+            end,
+            on_click = function() workspace:activate() end,
+          }
+        end,
+      },
     }
   end,
 }

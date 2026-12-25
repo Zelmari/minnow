@@ -23,16 +23,18 @@ ui.bar {
   id = "taskbar",
   position = "bottom",
   content = function()
-    return ui.each {
-      items = function() return windows.all end,
-      key = "id",
-      function(window)
-        return ui.button {
-          function() return window.title end,
-          background = function() return window.active and "#5080d0" or "#00000000" end,
-          on_click = function() window:focus() end,
-        }
-      end,
+    return ui.row {
+      ui.each {
+        items = function() return windows.all end,
+        key = "id",
+        function(window)
+          return ui.button {
+            function() return window.title end,
+            background = function() return window.active and "#5080d0" or "#00000000" end,
+            on_click = function() window:focus() end,
+          }
+        end,
+      },
     }
   end,
 }
@@ -180,9 +182,13 @@ end)
 `window.sandbox`:
 
 ```lua
+local minnow = require("minnow")
 local windows = require("minnow.windows")
-local window = windows.active
-if window then print(window.sandbox or "not sandboxed, or unknown") end
+
+minnow.watch(function()
+  local window = windows.active
+  if window then print(window.sandbox or "not sandboxed, or unknown") end
+end)
 ```
 
 ### `window:focus()`
