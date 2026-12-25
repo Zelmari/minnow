@@ -43,6 +43,11 @@ struct Part {
 struct TextPart : Part {
     std::unique_ptr<text::Layout> layout;
     float limit = 0; // the width it was made for, 0 for any
+    // Letters may stick out of their line, such as an italic f. This is where
+    // they are drawn, from the top left of the element.
+    paint::Area ink;
+    int ink_width = 0, ink_height = 0; // the box it was found out for
+    bool ink_stale = true;
 };
 
 // Flexbox cannot put children on top of each other and still take their size.

@@ -444,10 +444,16 @@ paint::Area Tree::clip_around(const Node &node) const noexcept {
     return clip;
 }
 
-// The box together with its shadow.
+// The box together with its shadow and the letters that stick out.
 paint::Area Tree::drawn_area(const Node &node) const noexcept {
     const paint::Area &box = node.box_;
     paint::Area area = box;
+    if (uses_text(node) && node.part_ != nullptr) {
+        paint::Area ink = node.part<TextPart>().ink;
+        ink.x += box.x;
+        ink.y += box.y;
+        area = bounds(area, ink);
+    }
     for (const paint::Shadow &shadow : node.get(Prop::shadow).shadows()) {
         if (shadow.inside) {
             continue;

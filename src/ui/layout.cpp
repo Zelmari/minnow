@@ -323,6 +323,7 @@ text::Layout *Tree::text_layout(Node &node, float width) {
         // room around them changes.
         text.layout = make_layout(node, 0);
         text.limit = 0;
+        text.ink_stale = true;
         if (limit != 0 && text.layout->width() > limit) {
             text.layout.reset();
         }
@@ -330,8 +331,22 @@ text::Layout *Tree::text_layout(Node &node, float width) {
     if (text.layout == nullptr) {
         text.layout = make_layout(node, limit);
         text.limit = limit;
+        text.ink_stale = true;
     }
     return text.layout.get();
+}
+
+// Whether the letters may cover another area than when they were drawn last.
+bool Tree::ink_stale(const Node &node) const noexcept {
+    if (!uses_text(node)) {
+        return false;
+    }
+    if (node.part_ == nullptr) {
+        return true;
+    }
+    const auto &text = node.part<TextPart>();
+    return text.ink_stale || text.ink_width != node.box_.width ||
+           text.ink_height != node.box_.height;
 }
 
 // The text or its font changed. If it takes the same room as before, nothing
@@ -348,6 +363,8 @@ void Tree::check_text(Node &node) {
             auto &text = node.part<TextPart>();
             const auto old = std::exchange(text.layout, make_layout(node, text.limit));
             damage(node);
+            text.ink_stale = true;
+            mark(node, flag::moved, flag::moved_inside);
             const auto simple = [](const text::Layout &layout) {
                 return layout.lines() <= 1 && !layout.shortened();
             };
@@ -536,10 +553,10 @@ void Tree::sync_children(Node &node) {
         YGNodeSetBaselineFunc(yoga, node.type_ == Type::button ? Yoga::baseline : nullptr);
     } else {
         if (node.type_ == Type::button && YGNodeHasMeasureFunc(yoga)) {
+            damage(node); // its own text is gone
             YGNodeSetMeasureFunc(yoga, nullptr);
             YGNodeSetBaselineFunc(yoga, nullptr);
             node.part_.reset();
-            damage(node); // its own text is gone
         }
         YGNodeSetChildren(yoga, list.data(), list.size());
         return;
@@ -752,18 +769,27 @@ void Tree::place(Node &node, double x, double y, const paint::Area &clip, bool m
         const double width = static_cast<double>(finite(YGNodeLayoutGetWidth(yoga)));
         const double height = static_cast<double>(finite(YGNodeLayoutGetHeight(yoga)));
         const paint::Area box{left, top, to_pixel(x + width) - left, to_pixel(y + height) - top};
-        if (!node.has(flag::placed) || !(box == node.box_)) {
+        const bool changed = !node.has(flag::placed) || !(box == node.box_);
+        // The box can stay while the room inside changes.
+        const bool other_room = fresh && !changed && has_percent_padding(node);
+        if (changed || other_room) {
             if (node.has(flag::placed) && !covered) {
                 add_damage(intersection(drawn_area(node), clip));
             }
             node.box_ = box;
             node.flags_ |= flag::placed;
-            if (!covered) {
-                add_damage(intersection(drawn_area(node), clip));
-            }
             hover_stale_ = true;
-        } else if (fresh && !covered && has_percent_padding(node)) {
-            // The box stayed, but maybe not the room inside.
+        }
+        // Letters far outside of what can be seen can wait until they are near.
+        const int near = box.height + static_cast<int>(64 * scale_);
+        const bool other_ink =
+            ink_stale(node) &&
+            !empty(intersection(
+                clip, {box.x - near, box.y - near, box.width + 2 * near, box.height + 2 * near}));
+        if (other_ink) {
+            find_ink(node);
+        }
+        if ((changed || other_room || other_ink) && !covered) {
             add_damage(intersection(drawn_area(node), clip));
         }
     }

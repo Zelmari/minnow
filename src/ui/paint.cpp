@@ -54,6 +54,60 @@ paint::Fill solid(paint::Color color) noexcept {
             .stops = {}};
 }
 
+// Draws nothing, but remembers where something would have been drawn.
+class Ink final : public paint::Canvas {
+  public:
+    paint::Area area;
+
+    void push_clip(const paint::Rect & /*rect*/, const paint::Corners & /*corners*/) override {}
+    void push_opacity(const paint::Rect & /*bounds*/, float /*opacity*/) override {}
+    void pop() override {}
+    void clear(const paint::Area & /*area*/, paint::Color /*color*/) override {}
+    void box(const paint::Rect &rect, const paint::Corners & /*corners*/,
+             const paint::Fill & /*fill*/) override {
+        add(rect, 0);
+    }
+    void border(const paint::Rect &rect, const paint::Corners & /*corners*/,
+                const paint::Border & /*border*/) override {
+        add(rect, 0);
+    }
+    void shadow(const paint::Rect & /*rect*/, const paint::Corners & /*corners*/,
+                const paint::Shadow & /*shadow*/) override {}
+    void glyphs(std::span<const paint::PlacedGlyph> glyphs, paint::Color /*color*/) override {
+        for (const paint::PlacedGlyph &glyph : glyphs) {
+            area = bounds(area, {glyph.x, glyph.y, glyph.image->width, glyph.image->height});
+        }
+    }
+    void image(const paint::Image & /*image*/, const paint::Rect &rect,
+               const paint::Corners & /*corners*/, float /*opacity*/,
+               const paint::Color * /*tint*/) override {
+        add(rect, 0);
+    }
+    void line(std::span<const paint::Point> points, float width, paint::Color /*color*/) override {
+        for (const paint::Point &point : points) {
+            add({point.x, point.y, 0, 0}, width / 2 + 1);
+        }
+    }
+    void area_below(std::span<const paint::Point> points, float base,
+                    const paint::Fill & /*fill*/) override {
+        for (const paint::Point &point : points) {
+            add({point.x, std::fmin(point.y, base), 0, std::abs(point.y - base)}, 1);
+        }
+    }
+    void arc(paint::Point center, float radius, float width, float /*from*/, float /*sweep*/,
+             bool /*round_ends*/, paint::Color /*color*/) override {
+        add({center.x, center.y, 0, 0}, radius + width / 2 + 1);
+    }
+
+  private:
+    void add(const paint::Rect &rect, float more) {
+        const int left = to_pixel(std::floor(rect.x - more));
+        const int top = to_pixel(std::floor(rect.y - more));
+        area = bounds(area, {left, top, to_pixel(std::ceil(rect.x + rect.width + more)) - left,
+                             to_pixel(std::ceil(rect.y + rect.height + more)) - top});
+    }
+};
+
 } // namespace
 
 // Real pixels. If two corners do not fit next to each other, all of them get
@@ -323,6 +377,22 @@ void Tree::paint_text(paint::Canvas &canvas, Node &node, paint::Color color) {
         y += across == Align::center ? spare / 2 : across == Align::end ? spare : 0;
     }
     layout->draw(canvas, {std::round(x), std::round(y)}, color);
+}
+
+// Finds out where the letters are drawn, which can be outside of the element.
+void Tree::find_ink(Node &node) {
+    Ink ink;
+    paint_text(ink, node, {0, 0, 0, 255});
+    if (node.part_ == nullptr) {
+        node.part_ = std::make_unique<TextPart>();
+    }
+    auto &text = node.part<TextPart>();
+    text.ink = ink.area;
+    text.ink.x -= node.box_.x;
+    text.ink.y -= node.box_.y;
+    text.ink_width = node.box_.width;
+    text.ink_height = node.box_.height;
+    text.ink_stale = false;
 }
 
 // Asks for the pixels in the size they are shown in.

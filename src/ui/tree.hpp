@@ -367,6 +367,7 @@ class Tree {
     text::Layout *text_layout(Node &node, float width);
     paint::Rect content_box(const Node &node) const noexcept;
     bool uses_text(const Node &node) const noexcept;
+    bool ink_stale(const Node &node) const noexcept;
     void request_picture(Node &node);
     void arrange_stack(Node &node);
     float border(float width) const noexcept;
@@ -390,6 +391,7 @@ class Tree {
     void paint_box(paint::Canvas &canvas, const Node &node);
     void paint_content(paint::Canvas &canvas, Node &node, float opacity);
     void paint_text(paint::Canvas &canvas, Node &node, paint::Color color);
+    void find_ink(Node &node);
     void paint_picture(paint::Canvas &canvas, Node &node, float opacity);
     void paint_graph(paint::Canvas &canvas, const Node &node, paint::Color color);
     void paint_entry(paint::Canvas &canvas, Node &node);
