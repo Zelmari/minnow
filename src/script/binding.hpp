@@ -1,5 +1,6 @@
 #pragma once
 
+#include "api/values.hpp"
 #include "base/data.hpp"
 #include "base/object.hpp"
 #include "base/signal.hpp"
@@ -204,6 +205,17 @@ template <> struct Convert<Data> {
     }
     static void push(lua_State *state, const Data &value) { push_data(state, value); }
     static void sample(lua_State *state) { lua_pushliteral(state, "text"); }
+};
+
+// For options of windows.
+template <> struct Convert<api::Edges> {
+    static api::Edges get(lua_State *state, int index, const Expected &expected);
+};
+template <> struct Convert<api::Length> {
+    static api::Length get(lua_State *state, int index, const Expected &expected);
+};
+template <> struct Convert<api::MonitorChoice> {
+    static api::MonitorChoice get(lua_State *state, int index, const Expected &expected);
 };
 
 template <typename T> struct Convert<std::optional<T>> {

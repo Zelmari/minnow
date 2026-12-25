@@ -10,13 +10,20 @@
 #include <functional>
 #include <lua.hpp>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
+namespace minnow::ui {
+class Context;
+}
+
 namespace minnow::script {
 
+class Elements;
 class Modules;
+class WindowHost;
 
 // Where a function came from, for error messages. Costs nothing until needed.
 struct Origin {
@@ -24,6 +31,7 @@ struct Origin {
     std::string_view element = {}; // "ui.button"
     std::uint16_t file = 0;        // a number from Engine::file_number()
     std::uint32_t line = 0;
+    bool repeats = false; // runs by itself, so the same problem is only reported once
     std::string text(const class Engine &engine) const;
 };
 
@@ -85,6 +93,10 @@ class Engine {
         std::string folder = {};
         // What require("minnow...") finds. It must be there and outlive the engine.
         Modules *modules = nullptr;
+        // What elements are made with, and who shows windows. Without them, a
+        // config with windows only gets an error.
+        ui::Context *elements = nullptr;
+        WindowHost *windows = nullptr;
         // Shows sample values instead of real ones and does nothing that has an
         // effect outside of Minnow. For checking a config.
         bool simulate = false;
@@ -123,8 +135,13 @@ class Engine {
     static int handle_error(lua_State *state);
     // The same for C++ code that uses Lua without having been called by it.
     bool protect(const Origin &origin, const std::function<void(lua_State *)> &work);
+    // Runs C++ code that may raise an error, and returns the error instead of
+    // reporting it.
+    std::optional<Fault> attempt(const std::function<void(lua_State *)> &work);
 
     lua_State *state() const noexcept { return state_; }
+    // Null if there are no windows.
+    Elements *elements() const noexcept { return elements_.get(); }
     bool simulated() const noexcept { return options_.simulate; }
     const Options &options() const noexcept { return options_; }
 
@@ -147,6 +164,24 @@ class Engine {
     Loop &loop() const noexcept;
 
     void report(Problem problem);
+    // Reports a mistake that need not stop anything, such as an unknown option.
+    void complain(const Origin &origin, Fault fault,
+                  Problem::Severity severity = Problem::Severity::error);
+    // While checking a config, some of it is tried although it would not run
+    // now. Then only mistakes in the use of Minnow count, but not that something
+    // is nil.
+    class Doubt {
+      public:
+        explicit Doubt(Engine &engine) noexcept
+            : engine_(engine), previous_(std::exchange(engine.doubt_, true)) {}
+        ~Doubt() { engine_.doubt_ = previous_; }
+        Doubt(const Doubt &) = delete;
+        Doubt &operator=(const Doubt &) = delete;
+
+      private:
+        Engine &engine_;
+        bool previous_;
+    };
     void log(Level level, std::string_view text) const;
 
     // What the config added with minnow.command().
@@ -155,6 +190,23 @@ class Engine {
     std::vector<std::string> command_names() const;
     // Takes the function at 2 of the stack. False: the name is taken.
     bool add_command(const std::string &name, lua_State *state);
+
+    // While checking a config: whether the content of a window is being made.
+    // What it reads outside of a function makes all of it again.
+    bool reads_directly() const noexcept { return direct_reads_; }
+    class DirectReads {
+      public:
+        DirectReads(Engine &engine, bool on) noexcept
+            : engine_(engine),
+              previous_(std::exchange(engine.direct_reads_, on && engine.options_.simulate)) {}
+        ~DirectReads() { engine_.direct_reads_ = previous_; }
+        DirectReads(const DirectReads &) = delete;
+        DirectReads &operator=(const DirectReads &) = delete;
+
+      private:
+        Engine &engine_;
+        bool previous_;
+    };
 
     // Files that were loaded, so that an element can remember its place in a
     // few bytes. Number 0 is no file.
@@ -186,6 +238,9 @@ class Engine {
     // While simulating: remembers a callback, to try it out after loading.
     void rehearse(std::function<void()> callback) { rehearsals_.push_back(std::move(callback)); }
     std::vector<std::function<void()>> take_rehearsals() { return std::exchange(rehearsals_, {}); }
+    // Runs those that were remembered after there were this many.
+    void rehearse_since(std::size_t count);
+    std::size_t rehearsal_count() const noexcept { return rehearsals_.size(); }
 
     // Points to this, and to null once it is gone.
     std::shared_ptr<Engine *> self();
@@ -196,11 +251,12 @@ class Engine {
 
   private:
     friend void raise(lua_State *state, Fault fault);
-    explicit Engine(Options options) noexcept : options_(std::move(options)) {}
+    explicit Engine(Options options) noexcept;
 
     static void *allocate(void *engine, void *block, std::size_t old_size,
                           std::size_t new_size) noexcept;
     void finish(int status, const Origin &origin, std::string message);
+    bool is_new(const Problem &problem);
     bool run(std::string_view text, const std::string &name);
     // Leaves the function or an error on the stack. An empty error has been
     // reported already.
@@ -229,7 +285,12 @@ class Engine {
     std::vector<Command> commands_;
     std::vector<std::function<void()>> rehearsals_;
     std::shared_ptr<Engine *> self_;
+    std::vector<std::size_t> reported_; // hashes of problems from code that repeats
+    int calls_ = 0;                     // how many call() are running
     bool read_only_ = false;
+    bool doubt_ = false;
+    bool direct_reads_ = false;
+    std::unique_ptr<Elements> elements_;
 };
 
 } // namespace minnow::script

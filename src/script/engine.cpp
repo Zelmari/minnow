@@ -1,6 +1,7 @@
 #include "script/engine.hpp"
 
 #include "script/binding.hpp"
+#include "script/element.hpp"
 #include "script/sandbox.hpp"
 #include "script/state.hpp"
 #include "script/suggest.hpp"
@@ -12,6 +13,8 @@
 #include <charconv>
 #include <cstdio>
 #include <cstdlib>
+#include <iterator>
+#include <ranges>
 #include <sys/random.h>
 #include <sys/stat.h>
 
@@ -19,7 +22,7 @@ namespace minnow::script {
 
 namespace {
 
-constexpr std::size_t max_file_size = std::size_t{4} << 20;
+constexpr off_t max_file_size = off_t{4} << 20;
 
 Result<std::string> read_file(const std::string &path, const std::string &name) {
     const std::unique_ptr<std::FILE, int (*)(std::FILE *)> file(std::fopen(path.c_str(), "rbe"),
@@ -31,13 +34,13 @@ Result<std::string> read_file(const std::string &path, const std::string &name) 
     if (!S_ISREG(info.st_mode)) {
         return failure("Could not read " + name + ": it is not a file");
     }
-    std::string text;
-    std::array<char, 4096> buffer;
-    while (const auto size = std::fread(buffer.data(), 1, buffer.size(), file.get())) {
-        text.append(buffer.data(), size);
-        if (text.size() > max_file_size) {
-            return failure("Could not read " + name + ": it is larger than 4 MiB");
-        }
+    if (info.st_size > max_file_size) {
+        return failure("Could not read " + name + ": it is larger than 4 MiB");
+    }
+    std::string text(static_cast<std::size_t>(info.st_size), '\0');
+    text.resize(std::fread(text.data(), 1, text.size(), file.get()));
+    if (std::ferror(file.get()) != 0) {
+        return system_failure("Could not read " + name, errno);
     }
     return text;
 }
@@ -98,6 +101,8 @@ std::string Origin::text(const Engine &engine) const {
     return result;
 }
 
+Engine::Engine(Options options) noexcept : options_(std::move(options)) {}
+
 Result<std::unique_ptr<Engine>> Engine::create(Options options) {
     std::unique_ptr<Engine> engine(new Engine(std::move(options)));
     unsigned seed = 0;
@@ -123,11 +128,15 @@ Result<std::unique_ptr<Engine>> Engine::create(Options options) {
     if (!opened) {
         return failure("Could not start Lua");
     }
+    if (engine->options_.elements) {
+        engine->elements_ = std::make_unique<Elements>(*engine, *engine->options_.elements);
+    }
     return engine;
 }
 
 Engine::~Engine() {
     config_scope_.clear();
+    elements_.reset();
     rehearsals_.clear();
     if (self_) {
         *self_ = nullptr;
@@ -148,7 +157,10 @@ void *Engine::allocate(void *engine, void *block, std::size_t old_size,
         self.memory_ -= old_size;
         return nullptr;
     }
-    if (new_size > old_size && self.memory_ + (new_size - old_size) > self.options_.memory_limit) {
+    // Only code of the config is refused memory, because only there it is an
+    // error that can be caught.
+    if (self.calls_ > 0 && new_size > old_size &&
+        self.memory_ + (new_size - old_size) > self.options_.memory_limit) {
         return nullptr;
     }
     void *result = std::realloc(block, new_size);
@@ -312,7 +324,9 @@ bool Engine::call(int arguments, int results, const Origin &origin) {
     int status;
     {
         const watchdog::Guard guard(state_, options_.time_limit);
+        ++calls_;
         status = lua_pcall(state_, arguments, results, handler);
+        --calls_;
     }
     lua_remove(state_, handler);
     if (status == LUA_OK) {
@@ -325,17 +339,40 @@ bool Engine::call(int arguments, int results, const Origin &origin) {
     return false;
 }
 
-bool Engine::protect(const Origin &origin, const std::function<void(lua_State *)> &work) {
-    lua_checkstack(state_, LUA_MINSTACK);
-    lua_pushcfunction(state_, [](lua_State *state) {
+namespace {
+
+void push_work(lua_State *state, const std::function<void(lua_State *)> &work) {
+    lua_checkstack(state, LUA_MINSTACK);
+    lua_pushcfunction(state, [](lua_State *inner) {
         const auto &function =
-            *static_cast<const std::function<void(lua_State *)> *>(lua_touserdata(state, 1));
-        lua_settop(state, 0);
-        function(state);
+            *static_cast<const std::function<void(lua_State *)> *>(lua_touserdata(inner, 1));
+        lua_settop(inner, 0);
+        function(inner);
         return 0;
     });
-    lua_pushlightuserdata(state_, const_cast<std::function<void(lua_State *)> *>(&work));
+    lua_pushlightuserdata(state, const_cast<std::function<void(lua_State *)> *>(&work));
+}
+
+} // namespace
+
+bool Engine::protect(const Origin &origin, const std::function<void(lua_State *)> &work) {
+    push_work(state_, work);
     return call(1, 0, origin);
+}
+
+std::optional<Fault> Engine::attempt(const std::function<void(lua_State *)> &work) {
+    push_work(state_, work);
+    if (lua_pcall(state_, 1, 0, 0) == LUA_OK) {
+        return std::nullopt;
+    }
+    const char *text = lua_tostring(state_, -1);
+    Fault fault{.message = text ? text : "unknown error"};
+    lua_pop(state_, 1);
+    if (const auto raised = std::exchange(fault_, nullptr);
+        raised && raised->message == fault.message) {
+        fault = std::move(*raised);
+    }
+    return fault;
 }
 
 void Engine::finish(int status, const Origin &origin, std::string message) {
@@ -344,7 +381,7 @@ void Engine::finish(int status, const Origin &origin, std::string message) {
     const bool known = fault && message == fault->message;
     traced_message_.clear();
     last_message_ = message;
-    if ((known && fault->silent) || message.empty()) {
+    if ((known && fault->silent) || message.empty() || (doubt_ && !known)) {
         trace_.clear();
         return;
     }
@@ -376,7 +413,46 @@ void Engine::finish(int status, const Origin &origin, std::string message) {
     } else {
         explain(problem, text);
     }
-    report(std::move(problem));
+    if (!origin.repeats || is_new(problem)) {
+        report(std::move(problem));
+    }
+}
+
+bool Engine::is_new(const Problem &problem) {
+    constexpr std::size_t most = 200;
+    const auto hash = std::hash<std::string>{}(problem.text());
+    if (reported_.size() == most || std::ranges::contains(reported_, hash)) {
+        return false;
+    }
+    reported_.push_back(hash);
+    return true;
+}
+
+void Engine::complain(const Origin &origin, Fault fault, Problem::Severity severity) {
+    Problem problem{.severity = severity,
+                    .file = std::string(file_name(origin.file)),
+                    .line = static_cast<int>(origin.line),
+                    .message = std::move(fault.message),
+                    .suggestion = std::move(fault.suggestion),
+                    .trace = {}};
+    if (auto place = origin.text(*this); !place.empty()) {
+        problem.trace.push_back(std::move(place));
+    }
+    if (!fault.word.empty()) {
+        locate_option(problem, source(problem.file), fault.call, fault.word);
+    }
+    if (!origin.repeats || is_new(problem)) {
+        report(std::move(problem));
+    }
+}
+
+void Engine::rehearse_since(std::size_t count) {
+    std::vector<std::function<void()>> late;
+    std::ranges::move(rehearsals_ | std::views::drop(count), std::back_inserter(late));
+    rehearsals_.resize(std::min(count, rehearsals_.size()));
+    for (const auto &rehearsal : late) {
+        rehearsal();
+    }
 }
 
 Loop &Engine::loop() const noexcept {

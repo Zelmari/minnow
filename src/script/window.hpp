@@ -1,0 +1,96 @@
+#pragma once
+
+#include "api/ui.hpp"
+#include "base/reactive.hpp"
+#include "script/element.hpp"
+#include "script/types.hpp"
+
+#include <functional>
+#include <memory>
+#include <string>
+#include <variant>
+#include <vector>
+
+namespace minnow::script {
+
+// A window as a config describes it with ui.bar, ui.panel, ui.popup or
+// ui.window. A WindowHost turns it into real ones, for example a bar into one on
+// each monitor.
+class Window final : public api::WindowHandle, public Owned {
+  public:
+    using Options =
+        std::variant<api::BarOptions, api::PanelOptions, api::PopupOptions, api::WindowOptions>;
+
+    // Takes the table with options at 1 of the stack.
+    Window(Elements &elements, lua_State *state, WindowKind kind);
+    ~Window() override;
+
+    WindowKind kind() const noexcept { return static_cast<WindowKind>(options_.index()); }
+    // What the options are right now, also those that are functions.
+    const Options &options() const noexcept { return options_; }
+
+    std::string id() override { return id_; }
+    bool is_open() override;
+    // They take effect a little later, at the end of the loop turn.
+    Result<void> open() override;
+    Result<void> close() override;
+    Result<void> toggle() override;
+    // The user wants to close it, with Escape for example. If the option 'open'
+    // is a function, the config decides.
+    void dismiss();
+
+    // Popups: the element it belongs to, or null if there is none now.
+    ui::Node *anchor() const;
+    // Puts the content into the root of a tree, and keeps it up to date for as
+    // long as the result exists. push_monitor: pushes the argument of the
+    // function for the content and returns 1.
+    std::unique_ptr<Content> fill(ui::Node &root,
+                                  std::function<int(lua_State *)> push_monitor = {}) const;
+
+  private:
+    class Update;
+    struct Dynamic {
+        unsigned member;
+        Reference function;
+    };
+    void retire() noexcept override;
+    Origin origin(std::string_view role = {}) const;
+    void complain(std::string message, std::string word, std::string suggestion = {}) const;
+    void read_options(lua_State *state, int table);
+    void check_names(lua_State *state, int table) const;
+    void read(lua_State *state, unsigned member, Options &into) const;
+    void choose_id(lua_State *state, int table);
+    void update();
+    void notify(const Reference &handler, std::string_view name) const;
+    Result<void> set_open(bool open);
+
+    Elements &elements_;
+    Options options_;
+    std::string id_;
+    Reference table_, content_, open_function_, on_open_, on_close_;
+    std::vector<Dynamic> dynamic_;
+    ui::Handle opened_at_;
+    std::uint32_t line_ = 0;
+    std::uint16_t file_ = 0;
+    bool open_ = false;
+    bool shown_ = false; // what the host was told
+    bool added_ = false;
+    bool dismissed_ = false; // on_close has already run
+    Scope scope_;
+};
+
+// Implemented by the shell.
+class WindowHost {
+  public:
+    virtual ~WindowHost() = default;
+    // The config described a window, which is often still closed. Comes while
+    // the config runs, so call fill() later.
+    virtual void added(Window &window) = 0;
+    // Other options, or it should open or close. Never comes inside of a handler
+    // of an element.
+    virtual void changed(Window &window) = 0;
+    // Every Content of the window must be destroyed in here.
+    virtual void removed(Window &window) noexcept = 0;
+};
+
+} // namespace minnow::script

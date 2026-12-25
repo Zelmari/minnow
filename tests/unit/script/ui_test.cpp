@@ -1,0 +1,488 @@
+#include "stage.hpp"
+
+#include <gtest/gtest.h>
+
+namespace minnow::script {
+namespace {
+
+using Ui = Stage;
+
+TEST_F(Ui, BuildsNestedElements) {
+    EXPECT_TRUE(show_content("local extra = false", R"(ui.row {
+        id = "main", gap = 4,
+        ui.text { "one", color = "#ff0000", size = 20 },
+        extra and ui.text { "never" },
+        nil,
+        { ui.text { "two" }, { "three" } },
+        ui.button { "four", id = "b" },
+        ui.spacer(),
+        ui.column { ui.text("five") },
+    })"));
+    EXPECT_EQ(content(), "row#main[text'one' text'two' text'three' button#b'four' spacer "
+                         "column[text'five']]");
+    EXPECT_EQ(all_problems(), "");
+    EXPECT_EQ(node("main").get(ui::Prop::gap).number(), 4);
+    EXPECT_EQ(node("main").child(0)->get(ui::Prop::color).color(), (paint::Color{255, 0, 0, 255}));
+}
+
+TEST_F(Ui, FunctionsKeepOptionsUpToDate) {
+    show_content(R"(shared = minnow.state { name = "Ada", wide = false })", R"(ui.row {
+        ui.text { function() return "Hello " .. shared.name end, id = "t",
+                  width = function() return shared.wide and 200 or nil end,
+                  hover = { color = function() return shared.wide and "#00ff00" or "#0000ff" end } },
+    })");
+    EXPECT_EQ(content(), "row[text#t'Hello Ada']");
+    auto &text = node("t");
+    const auto width = text.get(ui::Prop::width);
+    then("shared.name = 'Grace' shared.wide = true");
+    EXPECT_EQ(content(), "row[text#t'Hello Grace']");
+    EXPECT_EQ(&node("t"), &text);
+    EXPECT_EQ(text.get(ui::Prop::width).number(), 200);
+    then("shared.wide = false");
+    update();
+    EXPECT_EQ(text.get(ui::Prop::width), width);
+    EXPECT_EQ(all_problems(), "");
+}
+
+TEST_F(Ui, EachKeepsAndMovesElements) {
+    show_content(R"(
+        shared = minnow.state { { id = 1, name = "a" }, { id = 2, name = "b" }, { id = 3, name = "c" } }
+        made = 0)",
+                 R"(ui.row {
+        ui.text { "first" },
+        ui.each { items = function() return shared end, key = "id", function(item, position)
+            made = made + 1
+            return ui.text { function() return item.name end, id = "item-" .. item.id }
+        end },
+        ui.text { "last" },
+    })");
+    EXPECT_EQ(content(),
+              "row[text'first' text#item-1'a' text#item-2'b' text#item-3'c' text'last']");
+    const auto *a = &node("item-1");
+    const auto *c = &node("item-3");
+    then("local x = table.remove(shared, 3) table.insert(shared, 1, x)");
+    EXPECT_EQ(content(),
+              "row[text'first' text#item-3'c' text#item-1'a' text#item-2'b' text'last']");
+    EXPECT_EQ(&node("item-1"), a);
+    EXPECT_EQ(&node("item-3"), c);
+    then("table.remove(shared, 2) table.insert(shared, { id = 4, name = 'd' })");
+    EXPECT_EQ(content(),
+              "row[text'first' text#item-3'c' text#item-2'b' text#item-4'd' text'last']");
+    then("shared[2].name = 'B' print(made)");
+    EXPECT_EQ(content(),
+              "row[text'first' text#item-3'c' text#item-2'B' text#item-4'd' text'last']");
+    EXPECT_EQ(printed, "4\n");
+    then("while #shared > 0 do table.remove(shared) end");
+    EXPECT_EQ(content(), "row[text'first' text'last']");
+    EXPECT_EQ(all_problems(), "");
+}
+
+// Lists that are made new each time are common.
+TEST_F(Ui, EachRecognisesEntriesByKey) {
+    show_content(R"(
+        shared = minnow.state { order = { "x", "y" }, suffix = "" }
+        made = 0
+        function helper()
+            local list = {}
+            for _, name in ipairs(shared.order) do
+                list[#list + 1] = { id = name, label = name .. (name == "x" and shared.suffix or "") }
+            end
+            return list
+        end)",
+                 R"(ui.row { ui.each { items = helper, key = "id", function(item)
+        made = made + 1
+        return ui.text { item.label, id = item.id }
+    end } })");
+    EXPECT_EQ(content(), "row[text#x'x' text#y'y']");
+    const auto *y = &node("y");
+    then("shared.order = { 'y', 'x' }");
+    EXPECT_EQ(content(), "row[text#y'y' text#x'x']");
+    EXPECT_EQ(&node("y"), y);
+    then("print(made) shared.suffix = '!'");
+    EXPECT_EQ(content(), "row[text#y'y' text#x'x!']");
+    EXPECT_EQ(&node("y"), y);
+    then("print(made)");
+    EXPECT_EQ(printed, "2\n3\n");
+    EXPECT_EQ(all_problems(), "");
+}
+
+// Compares with the obvious way of doing it.
+TEST_F(Ui, EachFollowsRandomChanges) {
+    show_content(R"(
+        shared = minnow.state { list = {} }
+        math.randomseed(7)
+        function helper()
+            local list, used = {}, {}
+            for i = 1, math.random(0, 12) do
+                local n = math.random(1, 15)
+                if not used[n] then used[n] = true list[#list + 1] = n end
+            end
+            shared.list = list
+            return table.concat(list, " ")
+        end)",
+                 R"(ui.row {
+        "<",
+        ui.each { items = function() return shared.list end, function(n)
+            if n == 13 then return nil end
+            if n % 5 == 0 then
+                return ui.each { items = function() return { n, n } end, key = function() return {} end,
+                                 function(m) return ui.text { m } end }
+            end
+            return ui.text { n }
+        end },
+        ui.each { items = function() return shared.list end, function(n) return ui.text { -n } end },
+        ">",
+    })");
+    for (int i = 0; i < 300; ++i) {
+        printed.clear();
+        then("print(helper())");
+        std::string wanted = "row[text'<'", second;
+        for (std::size_t at = 0; at + 1 < printed.size();) {
+            const auto end = printed.find_first_of(" \n", at);
+            const auto n = std::stoi(printed.substr(at, end - at));
+            const auto text = " text'" + std::to_string(n) + "'";
+            wanted += n == 13 ? "" : n % 5 == 0 ? text + text : text;
+            second += " text'-" + std::to_string(n) + "'";
+            at = end + 1;
+        }
+        ASSERT_EQ(content(), wanted + second + " text'>']") << i;
+    }
+    EXPECT_EQ(all_problems(), "");
+}
+
+TEST_F(Ui, WhenCreatesAndRemoves) {
+    show_content("shared = minnow.state { on = false, n = 1 }", R"(ui.row {
+        ui.when { condition = function() return shared.on end,
+                  function() return ui.text { function() return shared.n end } end,
+                  otherwise = function() return ui.text { "off" } end },
+        ui.when { condition = function() return shared.on end, function() return ui.icon {} end },
+        ui.text { "end" },
+    })");
+    EXPECT_EQ(content(), "row[text'off' text'end']");
+    then("shared.on = true");
+    EXPECT_EQ(content(), "row[text'1' icon text'end']");
+    then("shared.n = 2");
+    EXPECT_EQ(content(), "row[text'2' icon text'end']");
+    then("shared.on = nil");
+    EXPECT_EQ(content(), "row[text'off' text'end']");
+    EXPECT_EQ(all_problems(), "");
+}
+
+// What is not visible is not made, and does not follow changes.
+TEST_F(Ui, InvisibleElementsCostNothing) {
+    show_content(R"(
+        shared = minnow.state { open = false, n = 1 }
+        made = 0)",
+                 R"(ui.row {
+        ui.column { id = "c", visible = function() return shared.open end, gap = 9,
+            ui.text { function() made = 1 return shared.n end } },
+    })");
+    EXPECT_EQ(content(), "row[-column]");
+    then("shared.open = true");
+    EXPECT_EQ(content(), "row[column#c[text'1']]");
+    then("shared.open = false");
+    EXPECT_EQ(content(), "row[-column#c[text'1']]");
+    then("shared.n = 5");
+    EXPECT_EQ(content(), "row[-column#c[text'1']]");
+    then("shared.open = true");
+    EXPECT_EQ(content(), "row[column#c[text'5']]");
+}
+
+TEST_F(Ui, StylesAreMerged) {
+    show_content(R"(
+        local base = { color = "#111111", padding = 3, hover = { color = "#222222", opacity = 0.5 } }
+        local loud = { color = "#333333", hover = { color = "#444444" } })",
+                 R"(ui.row {
+        ui.text { "a", id = "a", style = base },
+        ui.text { "b", id = "b", style = { base, false, loud }, padding = 7 },
+    })");
+    update();
+    EXPECT_EQ(all_problems(), "");
+    EXPECT_EQ(node("a").get(ui::Prop::padding).number(), 3);
+    EXPECT_EQ(node("b").get(ui::Prop::padding).number(), 7);
+    EXPECT_EQ(node("b").get(ui::Prop::color).color().red, 0x33);
+    const auto box = node("b").box();
+    node("b").tree()->pointer_move({box.x + 1, box.y + 1}, now);
+    update();
+    EXPECT_EQ(node("b").get(ui::Prop::color).color().red, 0x44);
+    EXPECT_EQ(node("b").get(ui::Prop::opacity).number(), 0.5F);
+}
+
+TEST_F(Ui, HandlersRunAndMayRemoveTheirElement) {
+    show_content("shared = minnow.state { { id = 'x' }, { id = 'y' } }", R"(ui.column {
+        ui.each { items = function() return shared end, function(item)
+            return ui.button { item.id, id = item.id, width = 50, height = 20, on_click = function(event)
+                print(item.id, event.button, event.clicks)
+                for i, other in ipairs(shared) do
+                    if other == item then table.remove(shared, i) break end
+                end
+            end }
+        end },
+    })");
+    click("x");
+    EXPECT_EQ(printed, "x\tleft\t1\n");
+    EXPECT_EQ(content(), "column[button#y'y']");
+    click("y");
+    EXPECT_EQ(content(), "column");
+    EXPECT_EQ(all_problems(), "");
+}
+
+TEST_F(Ui, ABrokenHandlerStopsNothing) {
+    show_content("shared = minnow.state { n = 0 }", R"(ui.row {
+        ui.button { "bad", id = "bad", width = 50, height = 20, on_click = function()
+            shared.n = shared.n + 1
+            local nothing
+            nothing.field = 1
+        end },
+        ui.text { function() return shared.n end },
+    })");
+    click("bad");
+    click("bad");
+    EXPECT_EQ(content(), "row[button#bad'bad' text'2']");
+    ASSERT_EQ(problems.size(), 2U);
+    EXPECT_NE(problems[0].text().find("in on_click of ui.button"), std::string::npos)
+        << problems[0].text();
+}
+
+TEST_F(Ui, ReportsWrongOptionsAndGoesOn) {
+    show_content("", R"(ui.row {
+        ui.text { "a", colour = "#ff0000" },
+        ui.text { "b", color = "red", size = "large" },
+        ui.text { "c", on_clik = function() end, grow = -5 },
+        ui.slider { valu = 3 },
+        ui.icon { "firefox" },
+        ui.row { gap = 3, { gap = 4 } },
+        ui.text { "d", items = {} },
+    })");
+    EXPECT_EQ(content(), "row[text'a' text'b' text'c' slider icon row text'd']");
+    std::vector<std::string> messages;
+    for (const auto &problem : problems) {
+        messages.push_back(std::to_string(problem.line) + ":" + std::to_string(problem.column) +
+                           " " + problem.message);
+    }
+    std::ranges::sort(messages);
+    std::string all;
+    for (const auto &message : messages) {
+        all += message + "\n";
+    }
+    EXPECT_EQ(all,
+              R"(10:24 Unknown option 'items' for ui.text.
+4:24 Unknown option 'colour' for ui.text. Did you mean 'color'?
+5:33 ui.text: 'color' must be written like "#ff8800", got 'red'. Did you mean '#ff0000'?
+5:39 ui.text: 'size' must be a number, got 'large'
+6:24 Unknown option 'on_clik' for ui.text. Did you mean 'on_click'?
+6:50 ui.text: 'grow' must be from 0 to 10000, got -5
+7:21 Unknown option 'valu' for ui.slider. Did you mean 'value'?
+8:0 ui.icon cannot have anything inside. Write ui.icon { name = ... }
+9:0 entry 1 of ui.row is a plain table, not an element. Is there a ui.row or something like it missing before it?
+)");
+}
+
+TEST_F(Ui, ListsMakeVisibleRowsOnly) {
+    show_content("shared = minnow.state {} for i = 1, 1000 do shared[i] = { n = i } end made = 0",
+                 R"(ui.list { id = "l", height = 100, width = 100, row_height = 20,
+        items = function() return shared end,
+        function(item, position)
+            made = made + 1
+            return ui.text { function() return position .. ":" .. item.n end }
+        end,
+    })");
+    update();
+    EXPECT_EQ(all_problems(), "");
+    EXPECT_EQ(node("l").get(ui::Prop::count).number(), 1000);
+    then("print(made < 20)");
+    EXPECT_EQ(printed, "true\n");
+    const auto text = [&](std::size_t row) {
+        const auto json = node("l").tree()->dump();
+        return json.find("\"" + std::to_string(row) + ":") != std::string::npos;
+    };
+    EXPECT_TRUE(text(1));
+    EXPECT_FALSE(text(500));
+    then("ui.find('l'):scroll_to_row(500)");
+    EXPECT_TRUE(text(500));
+    EXPECT_FALSE(text(1));
+    then("shared[500].n = 'changed'");
+    EXPECT_NE((update(), node("l").tree()->dump()).find("500:changed"), std::string::npos);
+    then("while #shared > 3 do shared[#shared] = nil end");
+    update();
+    EXPECT_EQ(node("l").get(ui::Prop::count).number(), 3);
+    EXPECT_TRUE(text(3));
+    EXPECT_EQ(all_problems(), "");
+}
+
+TEST_F(Ui, FindGivesElementsThatCanGoAway) {
+    show_content("shared = minnow.state { on = true }", R"(ui.row {
+        ui.when { condition = function() return shared.on end,
+                  function() return ui.entry { id = "e", width = 100, text = "typed" } end },
+    })");
+    update();
+    then("made = ui.find('e') print(made.text, made == ui.find('e'), ui.find('x')) made:clear() "
+         "made:focus()");
+    EXPECT_EQ(printed, "typed\ttrue\tnil\n");
+    EXPECT_EQ(node("e").text(), "");
+    EXPECT_EQ(node("e").tree()->focused(), &node("e"));
+    then("shared.on = false");
+    update();
+    EXPECT_FALSE(run(globals + std::string("made:clear()"), "later.lua"));
+    ASSERT_EQ(problems.size(), 1U);
+    EXPECT_NE(problems[0].message.find("no longer on screen"), std::string::npos)
+        << problems[0].message;
+}
+
+TEST_F(Ui, PiecesAreMadeAgainWhenTheyReadDirectly) {
+    show_content("shared = minnow.state { tab = 'a', n = 1 }", R"(
+        shared.tab == "a" and ui.text { function() return "a" .. shared.n end }
+        or ui.row { ui.text { "other" } })");
+    EXPECT_EQ(content(), "text'a1'");
+    then("shared.tab = 'b'");
+    EXPECT_EQ(content(), "row[text'other']");
+    then("shared.tab = 'a' shared.n = 3");
+    EXPECT_EQ(content(), "text'a3'");
+    EXPECT_EQ(all_problems(), "");
+}
+
+TEST_F(Ui, ContentExistsForEachMonitor) {
+    monitors = {"DP-1", "DP-2"};
+    show(R"(ui.bar { height = 30, background = "#112233", padding = 5, content = function(monitor)
+        return ui.text { monitor.name }
+    end })");
+    EXPECT_EQ(content("bar"), "text'DP-1'");
+    EXPECT_EQ(outline(*find("bar", 1)->tree.root().child(0)), "text'DP-2'");
+    EXPECT_EQ(find("bar")->tree.root().get(ui::Prop::padding).number(), 5);
+    EXPECT_EQ(std::get<api::BarOptions>(find("bar")->window.options()).height, 30.0);
+    EXPECT_EQ(all_problems(), "");
+}
+
+TEST_F(Ui, WindowsOpenAndClose) {
+    show(R"(
+        shared = minnow.state { height = 30 }
+        helper = ui.panel { id = "p", position = "top_right", margin = { 1, 2 }, width = "fill",
+            monitor = "DP-1", height = function() return shared.height end,
+            on_open = function() print("open") end, on_close = function() print("close") end,
+            content = function() return ui.text { "x" } end }
+        print(helper.id, helper.is_open)
+        minnow.watch(function() print("now", helper.is_open) end))");
+    EXPECT_EQ(content("p"), "closed");
+    EXPECT_EQ(printed, "p\tfalse\nnow\tfalse\n");
+    printed.clear();
+    then("helper:open()");
+    EXPECT_EQ(content("p"), "text'x'");
+    EXPECT_EQ(printed, "now\ttrue\nopen\n");
+    const auto &window = find("p")->window;
+    const auto &options = std::get<api::PanelOptions>(window.options());
+    EXPECT_EQ(options.margin, (api::Edges{1, 2, 1, 2}));
+    EXPECT_EQ(options.position, api::PanelPosition::top_right);
+    EXPECT_EQ(options.width, (api::Length{.fill = true}));
+    EXPECT_EQ(options.monitor.names, std::vector<std::string>{"DP-1"});
+    EXPECT_EQ(options.height, (api::Length{.pixels = 30}));
+    log.clear();
+    then("shared.height = 50");
+    update();
+    EXPECT_EQ(log, "~p ");
+    EXPECT_EQ(options.height, (api::Length{.pixels = 50}));
+    then("shared.height = 'high'");
+    update();
+    ASSERT_EQ(problems.size(), 1U);
+    EXPECT_NE(problems[0].message.find("'height' must be a number or \"fill\""), std::string::npos)
+        << problems[0].message;
+    EXPECT_EQ(options.height, (api::Length{.pixels = 50}));
+    printed.clear();
+    then("helper:toggle()");
+    EXPECT_EQ(content("p"), "closed");
+    then("helper:toggle()");
+    EXPECT_EQ(content("p"), "text'x'");
+    find("p")->window.dismiss();
+    EXPECT_EQ(content("p"), "closed");
+    EXPECT_EQ(printed, "now\tfalse\nclose\nnow\ttrue\nopen\nnow\tfalse\nclose\n");
+}
+
+TEST_F(Ui, OpenCanBeAFunction) {
+    show(R"(
+        shared = minnow.state { on = false }
+        helper = ui.panel { open = function() return shared.on end,
+            on_close = function() print("close") shared.on = false end,
+            content = function() return ui.text { "x" } end })");
+    EXPECT_EQ(content("panel"), "closed");
+    then("shared.on = 1");
+    EXPECT_EQ(content("panel"), "text'x'");
+    find("panel")->window.dismiss();
+    EXPECT_EQ(content("panel"), "closed");
+    then("shared.on = true");
+    update();
+    then("shared.on = false");
+    EXPECT_EQ(content("panel"), "closed");
+    EXPECT_EQ(printed, "close\nclose\n");
+    EXPECT_FALSE(run(globals + std::string("helper:open()"), "later.lua"));
+    ASSERT_EQ(problems.size(), 1U);
+    EXPECT_NE(problems[0].message.find("it alone decides"), std::string::npos);
+}
+
+TEST_F(Ui, PopupsAppearAtTheElementThatOpenedThem) {
+    show(R"(
+        helper = ui.popup { id = "menu", content = function() return ui.text { "menu" } end }
+        ui.bar { content = function() return ui.row {
+            ui.button { "m", id = "m", width = 30, height = 20,
+                        on_click = function() helper:toggle() end },
+            ui.text { "t", id = "t" } } end }
+        ui.popup { id = "fixed", attach_to = "t", content = function() return ui.text { "f" } end })");
+    click("m");
+    ASSERT_TRUE(find("menu"));
+    EXPECT_EQ(find("menu")->window.anchor(), &node("m"));
+    click("m");
+    EXPECT_FALSE(find("menu"));
+    EXPECT_EQ(engine->elements()->find_window("fixed")->anchor(), &node("t"));
+    EXPECT_FALSE(run(globals + std::string("helper:open()"), "later.lua"));
+    ASSERT_EQ(problems.size(), 1U);
+    EXPECT_NE(problems[0].message.find("set 'attach_to'"), std::string::npos)
+        << problems[0].message;
+}
+
+TEST_F(Ui, ReportsWrongWindowOptions) {
+    show(R"(ui.bar { anchor = "top", position = "topp", heigth = 3, ui.text { "x" } }
+ui.panel { id = "a", open = true, content = function() return ui.text { "still there" } end,
+           on_open = 3, margin = "big", gap = 2, value = 3 }
+ui.panel { id = "a", content = {} })");
+    EXPECT_EQ(content("a"), "text'still there'");
+    std::string all;
+    std::ranges::sort(problems, {}, [](const Problem &problem) {
+        return std::pair(problem.line, problem.message);
+    });
+    for (const auto &problem : problems) {
+        all += std::to_string(problem.line) + ":" + std::to_string(problem.column) + " " +
+               problem.message + "\n";
+    }
+    EXPECT_EQ(all,
+              R"(2:10 Unknown option 'anchor' for ui.bar. Did you mean 'position'?
+2:45 Unknown option 'heigth' for ui.bar. Did you mean 'height'?
+2:0 ui.bar cannot have elements directly inside. Return them from 'content': content = function() return ui.row { ... } end
+2:38 ui.bar: 'position' must be 'top', 'bottom', 'left' or 'right', got 'topp'
+4:12 'on_open' must be a function
+4:50 Unknown option 'value' for ui.panel. It is for elements, so give it to one in 'content'
+4:25 ui.panel: 'margin' must be a number or a list such as { 4, 8 }, got 'big'
+5:22 'content' must be a function that returns an element: content = function() return ui.row { ... } end
+5:18 there is already a window with the id 'a'
+)");
+}
+
+// A popup in the content of a bar on two monitors.
+TEST_F(Ui, WindowsInContentEndWithIt) {
+    monitors = {"DP-1", "DP-2"};
+    show(R"(
+        shared = minnow.state { on = true }
+        ui.bar { content = function() return ui.row { ui.when {
+            condition = function() return shared.on end,
+            function()
+                ui.panel { id = "inner", open = true, content = function() return ui.text { "i" } end }
+                return ui.text { "x" }
+            end } } end })");
+    EXPECT_EQ(content("inner"), "text'i'");
+    EXPECT_EQ(content("inner-2"), "text'i'");
+    then("shared.on = false");
+    EXPECT_EQ(content("inner"), "closed");
+    EXPECT_EQ(content("inner-2"), "closed");
+    EXPECT_EQ(content("bar"), "row");
+    EXPECT_EQ(all_problems(), "");
+}
+
+} // namespace
+} // namespace minnow::script
