@@ -1,8 +1,13 @@
+# Only its headers are needed. The program loads librsvg when it meets an SVG file.
+rsvg = dependency('librsvg-2.0', version: '>=2.52').partial_dependency(compile_args: true)
+
 image_program = declare_dependency(
   include_directories: include,
-  link_with: static_library('minnow-image-parts', 'icon_theme.cpp',
+  link_with: static_library('minnow-image-parts', 'bitmap.cpp', 'decode.cpp', 'icon_theme.cpp', 'svg.cpp',
     include_directories: include,
-    dependencies: image,
+    dependencies: [image, rsvg, dependency('libpng'), dependency('libturbojpeg'),
+      dependency('libwebp'), dependency('libwebpdemux')],
   ),
-  dependencies: image,
+  dependencies: [image, dependency('libpng'), dependency('libturbojpeg'), dependency('libwebp'),
+    dependency('libwebpdemux')],
 )
