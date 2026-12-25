@@ -92,14 +92,39 @@ Installing or changing icons goes unnoticed until somebody calls `refresh()`, be
 
 ## Elements
 
-`ui::Node` is one element. It knows nothing about Lua. Properties are set by a number generated from `api/` (`Prop::background`), with a small `Value` type. The tree marks what a change affects: paint only, or layout as well. Nothing is measured, laid out or painted until the window is about to draw a frame, and hidden trees do nothing at all.
+`ui::Node` in `src/ui/node.hpp` is one element, and `ui::Tree` in `src/ui/tree.hpp` holds the elements of one window. They know nothing about Lua or Wayland: a `Host` asks for frames, passes on input and gets the events. `ui::Handle` remembers an element without keeping it alive.
+
+**Properties** are all in one table, `src/ui/props.def`: name, kinds of value, range, first value, which elements have it, and what a change affects. The script part reads the same table for its checks. Setting a property only marks what has to be done. Nothing is measured, arranged or painted until the window is about to draw a frame, and a hidden tree does nothing at all.
+
+**States** such as `hover` and `pressed` are partial sets of properties. If several apply, the last in this list wins: normal, `hover`, `focused`, `pressed`, `disabled`, `enter`, `leave`. Handlers and properties that change how an element reacts, such as `focusable`, have no states. Otherwise an element could switch itself on and off forever.
+
+| File | Job |
+|---|---|
+| `node`, `props`, `value` | Elements and their properties |
+| `tree` | Frames, focus, what has to be drawn again |
+| `layout` | Yoga, sizes of texts, whole pixels |
+| `paint` | Draws elements on a `Canvas` |
+| `input`, `scroll`, `animate` | Pointer, touch and keys, scroll areas and lists, transitions |
+| `edit`, `edit_buffer`, `secret` | Text entries, their history, and passwords |
+| `dump` | The tree as JSON for `minnow tree --json` |
+
+Good to know before changing something:
+
+- **Edges are rounded, not sizes.** Neighbours share an edge, so there is never a gap between them, at any scale. Borders and separators are whole pixels and at least one.
+- **What is drawn depends only on whole pixels.** An element that keeps its box does not have to be drawn again. `tests/unit/ui/tree_test.cpp` changes elements at random and compares every partial redraw with a full one.
+- **A list only has the rows that can be seen,** and a few more. It guesses the height of the others.
+- **A password** exists once, in memory that is never swapped out and is wiped after use. `text()` is empty and events do not contain it.
+- **Elements can be nested 256 deep.**
+- **Yoga differs from browsers in one case:** with `aspect_ratio` and `min_width`, it computes the height before `min_width` applies.
+
+A button with its own style and a label takes about 900 bytes on screen and 300 in a hidden window. The largest part is Yoga's node with 416 bytes. That is after our patch in `subprojects/packagefiles/yoga`, which gives a node room for only the sizes it has measured. Another 100 bytes could be saved there by leaving out edges and callbacks that Minnow does not use, but the patch would be harder to carry to a new version. `tests/bench/ui_bench.cpp` measures memory and speed.
 
 ## Reactive values
 
 A property in a config can be a value or a function:
 
 ```lua
-ui.text { function() return battery.percent .. "%" end }
+ui.text { function() return (battery.percent or 0) .. "%" end }
 ```
 
 Minnow runs the function once and remembers what it read. When `battery.percent` changes, it runs that function again and updates that one property. It never rebuilds the whole tree.
@@ -166,7 +191,7 @@ ui.bar {
       ui.spacer(),
       ui.text {
         visible = function() return battery.available end,
-        function() return battery.percent .. "%" end,
+        function() return (battery.percent or 0) .. "%" end,
       },
     }
   end,

@@ -67,8 +67,8 @@ std::string without_mnemonic(const std::string &label) {
 } // namespace
 
 struct Menu::Level final : Service {
-    Level(Menu &owner, std::int32_t number) : menu(owner), id(number) {}
-    ~Level() override { std::erase(menu.open_, this); }
+    Level(Menu &owner, std::int32_t number);
+    ~Level() override;
 
     void start() override;
     void stop() noexcept override { close(); }
@@ -151,6 +151,12 @@ class Menu::Entry final : public api::MenuEntry {
     bool has_menu_ = false;
     Level level_;
 };
+
+Menu::Level::Level(Menu &owner, std::int32_t number) : menu(owner), id(number) {}
+
+Menu::Level::~Level() {
+    std::erase(menu.open_, this);
+}
 
 void Menu::Level::start() {
     if (menu.open_.empty()) {

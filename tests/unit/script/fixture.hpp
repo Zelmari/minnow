@@ -56,6 +56,15 @@ class ScriptTest : public testing::Test {
         return problems.empty() ? Problem{} : problems.front();
     }
     std::string message(std::string_view text) { return problem(text).message; }
+    // "3:14 message", one line for each.
+    std::string problem_lines() const {
+        std::string all;
+        for (const auto &entry : problems) {
+            all += std::to_string(entry.line) + ":" + std::to_string(entry.column) + " " +
+                   entry.message + "\n";
+        }
+        return all;
+    }
     // All problems as text, for tests that expect none.
     std::string all_problems() const {
         std::string text;

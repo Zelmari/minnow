@@ -57,7 +57,8 @@ class LuaComputed final : public Computed {
         auto *state = engine_.state();
         lua_checkstack(state, 4);
         function_.push(state);
-        failed_ = !engine_.call(0, 1, {.role = "minnow.computed", .file = file_, .line = line_});
+        failed_ = !engine_.call(
+            0, 1, {.role = "minnow.computed", .file = file_, .line = line_, .repeats = true});
         if (failed_) {
             lua_pushnil(state);
         }
@@ -103,7 +104,9 @@ class Watch final : public Effect {
     }
 
   private:
-    Origin origin() const { return {.role = "minnow.watch", .file = file_, .line = line_}; }
+    Origin origin() const {
+        return {.role = "minnow.watch", .file = file_, .line = line_, .repeats = true};
+    }
 
     void run() override {
         auto *state = engine_.state();
@@ -205,9 +208,11 @@ class LuaTimer final : public Owned, public api::Timer {
         const Engine::InScope scope(engine_, engine_.config_scope());
         lua_checkstack(state, 4);
         function_.push(state);
-        engine_.call(
-            0, 0,
-            {.role = repeat_ ? "minnow.every" : "minnow.after", .file = file_, .line = line_});
+        engine_.call(0, 0,
+                     {.role = repeat_ ? "minnow.every" : "minnow.after",
+                      .file = file_,
+                      .line = line_,
+                      .repeats = repeat_});
         ringing_ = holding;
         if (!held()) {
             let_go();

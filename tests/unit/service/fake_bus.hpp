@@ -365,9 +365,13 @@ class BusTest : public testing::Test {
         // They use variables of the test, which are gone.
         effects.clear();
         if (quiet) {
-            // When nothing changes, nothing happens.
+            // When nothing changes, nothing happens. But programs of the test have
+            // just ended, and the bus may tell the services a little later.
             settle();
-            EXPECT_EQ(wakeups(50ms), 0);
+            const auto deadline = Loop::Clock::now() + 10s;
+            for (auto time = 50ms; wakeups(time) != 0; time = 500ms) {
+                ASSERT_LT(Loop::Clock::now(), deadline) << "something happens again and again";
+            }
         }
     }
 

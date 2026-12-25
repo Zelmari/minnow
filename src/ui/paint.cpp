@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <string_view>
 #include <vector>
 
 namespace minnow::ui {
@@ -53,6 +54,68 @@ paint::Fill solid(paint::Color color) noexcept {
             .angle = 0,
             .stops = {}};
 }
+
+// Whether the first line starts on the right. Texts without any letter from a
+// script that does, which is nearly all, need no closer look.
+bool starts_right(std::string_view text, const text::Layout &layout) {
+    const bool possible = std::ranges::any_of(
+        text, [](char byte) { return static_cast<unsigned char>(byte) >= 0xd6; });
+    return possible && layout.caret(0).x > 0;
+}
+
+// Draws nothing, but remembers where something would have been drawn.
+class Ink final : public paint::Canvas {
+  public:
+    paint::Area area;
+
+    void push_clip(const paint::Rect & /*rect*/, const paint::Corners & /*corners*/) override {}
+    void push_opacity(const paint::Rect & /*bounds*/, float /*opacity*/) override {}
+    void pop() override {}
+    void clear(const paint::Area & /*area*/, paint::Color /*color*/) override {}
+    void box(const paint::Rect &rect, const paint::Corners & /*corners*/,
+             const paint::Fill & /*fill*/) override {
+        add(rect, 0);
+    }
+    void border(const paint::Rect &rect, const paint::Corners & /*corners*/,
+                const paint::Border & /*border*/) override {
+        add(rect, 0);
+    }
+    void shadow(const paint::Rect & /*rect*/, const paint::Corners & /*corners*/,
+                const paint::Shadow & /*shadow*/) override {}
+    void glyphs(std::span<const paint::PlacedGlyph> glyphs, paint::Color /*color*/) override {
+        for (const paint::PlacedGlyph &glyph : glyphs) {
+            area = bounds(area, {glyph.x, glyph.y, glyph.image->width, glyph.image->height});
+        }
+    }
+    void image(const paint::Image & /*image*/, const paint::Rect &rect,
+               const paint::Corners & /*corners*/, float /*opacity*/,
+               const paint::Color * /*tint*/) override {
+        add(rect, 0);
+    }
+    void line(std::span<const paint::Point> points, float width, paint::Color /*color*/) override {
+        for (const paint::Point &point : points) {
+            add({point.x, point.y, 0, 0}, width / 2 + 1);
+        }
+    }
+    void area_below(std::span<const paint::Point> points, float base,
+                    const paint::Fill & /*fill*/) override {
+        for (const paint::Point &point : points) {
+            add({point.x, std::fmin(point.y, base), 0, std::abs(point.y - base)}, 1);
+        }
+    }
+    void arc(paint::Point center, float radius, float width, float /*from*/, float /*sweep*/,
+             bool /*round_ends*/, paint::Color /*color*/) override {
+        add({center.x, center.y, 0, 0}, radius + width / 2 + 1);
+    }
+
+  private:
+    void add(const paint::Rect &rect, float more) {
+        const int left = to_pixel(std::floor(rect.x - more));
+        const int top = to_pixel(std::floor(rect.y - more));
+        area = bounds(area, {left, top, to_pixel(std::ceil(rect.x + rect.width + more)) - left,
+                             to_pixel(std::ceil(rect.y + rect.height + more)) - top});
+    }
+};
 
 } // namespace
 
@@ -295,21 +358,22 @@ void Tree::paint_text(paint::Canvas &canvas, Node &node, paint::Color color) {
     // up, there is never less room than it counted on.
     const float width = std::ceil(box.width - 1.F / 64);
     const text::Align align = text_alignment(node);
-    text::Layout *layout = text_layout(node, width);
-    const auto &part = node.part<TextPart>();
-    // Right-to-left text starts on the right.
-    if (part.limit != 0 && part.limit != width &&
-        (align != text::Align::start || layout->caret(0).x > 0)) {
-        // The lines were aligned for another width.
-        node.part<TextPart>().layout.reset();
-        layout = text_layout(node, width);
+    TextPart &part = measure_text(node, width);
+    if (part.layout == nullptr) {
+        part.layout = make_layout(node, part.limit);
     }
+    if (part.limit != 0 && part.limit != width &&
+        (align != text::Align::start || starts_right(node.text(), *part.layout))) {
+        // The lines were aligned for another width.
+        remember(part, make_layout(node, width), width);
+    }
+    text::Layout *layout = part.layout.get();
     float x = box.x;
     if (const float room = box.width - layout->width(); part.limit == 0 && room > 0) {
         if (align == text::Align::center) {
             x += room / 2;
         } else {
-            const bool reversed = layout->caret(0).x > 0;
+            const bool reversed = starts_right(node.text(), *layout);
             const bool right = align == text::Align::right ||
                                (align == text::Align::start && reversed) ||
                                (align == text::Align::end && !reversed);
@@ -323,6 +387,24 @@ void Tree::paint_text(paint::Canvas &canvas, Node &node, paint::Color color) {
         y += across == Align::center ? spare / 2 : across == Align::end ? spare : 0;
     }
     layout->draw(canvas, {std::round(x), std::round(y)}, color);
+    part.drop_layout(node.text());
+}
+
+// Finds out where the letters are drawn, which can be outside of the element.
+void Tree::find_ink(Node &node) {
+    Ink ink;
+    paint_text(ink, node, {0, 0, 0, 255});
+    if (node.part_ == nullptr) {
+        node.part_ = std::make_unique<TextPart>();
+    }
+    auto &text = node.part<TextPart>();
+    text.drop_layout(node.text());
+    text.ink = ink.area;
+    text.ink.x -= node.box_.x;
+    text.ink.y -= node.box_.y;
+    text.ink_width = node.box_.width;
+    text.ink_height = node.box_.height;
+    text.ink_stale = false;
 }
 
 // Asks for the pixels in the size they are shown in.
@@ -453,10 +535,10 @@ Tree::Bar Tree::bar(const Node &node) const noexcept {
     const bool vertical = node.get(Prop::vertical).boolean();
     const float length = vertical ? box.height : box.width;
     const float room = vertical ? box.width : box.height;
-    const float knob =
-        node.type_ == Type::slider
-            ? std::fmin(std::round(node.get(Prop::knob_size).number() * scale_), room)
-            : 0;
+    const float knob = node.type_ == Type::slider
+                           ? std::fmin(std::round(node.get(Prop::knob_size).number() * scale_),
+                                       std::fmin(room, length))
+                           : 0;
     const float thick =
         std::fmin(std::fmax(std::round(node.get(Prop::thickness).number() * scale_), 1.F), room);
     const float along = std::round(std::fmax(length - knob, 0.F) * fraction(node));

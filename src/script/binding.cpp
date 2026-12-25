@@ -94,7 +94,7 @@ Instance *instance_at(lua_State *state, int index, const Type &type) {
 Source *source_of(lua_State *state, Instance &instance) {
     const auto &type = *instance.type;
     auto &engine = Engine::from(state);
-    if (engine.simulated() && !type.always_real) {
+    if (instance.sample != 0 || (engine.simulated() && !type.always_real)) {
         return nullptr;
     }
     if (type.module) {
@@ -181,11 +181,22 @@ int read_member(lua_State *state) {
         return 1;
     }
     const auto number = static_cast<unsigned>(lua_tointeger(state, -1));
+    auto &engine = Engine::from(state);
+    if (engine.simulated() && type.module) {
+        engine.check_read(state, std::string(type.name) + "." + member_name(type, number), true);
+    }
     if (auto *source = source_of(state, instance)) {
         source->read(number);
         type.get(state, *source, number);
     } else {
-        type.sample(state, number, instance.sample);
+        using Missing = Engine::Options::Missing;
+        const auto missing = engine.options().missing;
+        const bool left_out = missing != Missing::nothing &&
+                              (missing == Missing::modules) == (type.module != nullptr);
+        type.sample(state, number, instance.sample | (left_out ? missing_sample : 0U));
+        if (left_out && lua_isnil(state, -1)) {
+            engine.left_out(std::string(type.name) + "." + member_name(type, number));
+        }
     }
     return 1;
 }

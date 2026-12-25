@@ -87,7 +87,10 @@ void Tree::paint_entry(paint::Canvas &canvas, Node &node) {
     const float left = edit_left(node);
     const paint::Color color = node.get(Prop::color).color();
     const bool focus = focused() == &node && has_keyboard_;
-    canvas.push_clip(box, {});
+    // Accents may be higher than the line, but stay inside of the entry.
+    canvas.push_clip(
+        {box.x, static_cast<float>(node.box_.y), box.width, static_cast<float>(node.box_.height)},
+        {});
     if (edit.buffer.selected() && !edit.placeholder && edit.composition.empty()) {
         const paint::Fill fill = node.get(Prop::selection_color).fill();
         for (paint::Rect part : layout.selection(edit.buffer.to_shown(edit.buffer.begin()),

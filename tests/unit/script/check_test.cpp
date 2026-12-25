@@ -1,0 +1,159 @@
+#include "script/check.hpp"
+
+#include "base/loop.hpp"
+#include "script/binding.hpp"
+
+#include <gtest/gtest.h>
+#include <memory>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace minnow::script {
+
+std::span<const Type *const> test_modules() noexcept;
+
+namespace {
+
+class CheckTest : public testing::Test {
+  protected:
+    Check check(const std::string &text, std::span<const SourceFile> files = {}) {
+        return check_text(*loop, text, files, test_modules());
+    }
+    // "3:14 error message", one line for each.
+    std::string problems(const std::string &text) {
+        std::string all;
+        for (const auto &problem : check(text).problems) {
+            all += std::to_string(problem.line) + ":" + std::to_string(problem.column) +
+                   (problem.severity == Problem::Severity::error ? " error " : " warning ") +
+                   problem.message + "\n";
+        }
+        return all;
+    }
+    std::unique_ptr<Loop> loop = Loop::create().value();
+    std::unique_ptr<Reactor> reactor = std::make_unique<Reactor>(*loop);
+};
+
+constexpr const char *start = "local minnow, ui, lamp = "
+                              "require('minnow'), require('minnow.ui'), require('minnow.lamp')\n";
+
+TEST_F(CheckTest, AcceptsAGoodConfig) {
+    const auto result = check(std::string(start) + R"(
+local state = minnow.state { open = false }
+ui.bar { content = function(monitor)
+  return ui.row {
+    ui.text { monitor.name },
+    ui.text { visible = function() return lamp.available end,
+              function() return lamp.percent .. "%" end },
+    ui.button { "x", on_click = function(event) state.open = event.x > 1 lamp.blink(2) end },
+  }
+end }
+print("loaded"))");
+    EXPECT_EQ(result.text(), "No problems. Tried 1 window with 5 elements.\n");
+    EXPECT_EQ(result.output, "loaded\n");
+    EXPECT_FALSE(result.failed());
+}
+
+TEST_F(CheckTest, FindsMistakesInWhatIsNotShown) {
+    EXPECT_EQ(problems(std::string(start) + R"(
+local state = minnow.state { open = false }
+ui.panel { content = function() return ui.row {
+  ui.when { condition = function() return state.open end,
+            function() return ui.text { "a", colour = "#ffffff" } end,
+            otherwise = function() return ui.text { "b", sise = 3 } end },
+  ui.column { visible = function() return false end, ui.text { "c", colr = "#ffffff" } },
+  ui.button { on_click = function() state.opne.x = 3 end },
+  ui.list { items = function() return { 1 } end, function() return ui.text { "d", widht = 1 } end },
+} end }
+minnow.after(5, function() lamp.blnk() end)
+minnow.command("x", function() lamp.percent = 500 end))"),
+              R"(6:46 error Unknown option 'colour' for ui.text. Did you mean 'color'?
+7:58 error Unknown option 'sise' for ui.text. Did you mean 'size'?
+8:69 error Unknown option 'colr' for ui.text. Did you mean 'color'?
+9:0 error attempt to index a nil value (field 'opne')
+10:83 error Unknown option 'widht' for ui.text. Did you mean 'width'?
+12:33 error lamp has no 'blnk'. Did you mean 'blink'?
+13:37 error 'percent' must be from 0 to 100, got 500
+)");
+}
+
+TEST_F(CheckTest, FindsWhatIsForgottenWhenSomethingIsMissing) {
+    EXPECT_EQ(
+        problems(std::string(start) + R"(
+ui.bar { content = function() return ui.text { function() return lamp.percent .. "%" end } end })"),
+        R"(3:0 warning lamp.percent can be nil, and then this fails: attempt to concatenate a nil value (field 'percent')
+)");
+}
+
+TEST_F(CheckTest, KeepsWhatObjectsAlwaysHave) {
+    EXPECT_EQ(
+        problems(std::string(start) + R"(
+local shelf = require('minnow.shelf')
+ui.bar { content = function() return ui.row {
+  ui.each { items = function() return shelf.books end, key = "id", function(book)
+    return ui.text { function() return book.title .. ", " .. book.kind end,
+                     tooltip = function() return "by " .. book.author end }
+  end },
+} end })"),
+        R"(7:0 warning book.author can be nil, and then this fails: attempt to concatenate a nil value (field 'author')
+)");
+}
+
+TEST_F(CheckTest, WarnsAboutValuesThatDoNotUpdate) {
+    EXPECT_EQ(
+        problems(std::string(start) + R"(
+local state = minnow.state { name = "x", list = { 1 } }
+local level = lamp.percent
+ui.bar { content = function() return ui.row {
+  ui.text { state.name },
+  ui.text { lamp.color, visible = function() return state.name == "x" end },
+} end })"),
+        R"(4:0 warning lamp.percent is read only once here, while the config loads, and often before its value is known. Read it inside of a function, so that it stays up to date
+6:0 warning 'name' is read while 'content' runs, so the whole content is made again each time it changes. To update only one option, give that option a function: function() return ... end
+7:0 warning lamp.color is read while 'content' runs, so the whole content is made again each time it changes. To update only one option, give that option a function: function() return ... end
+)");
+}
+
+TEST_F(CheckTest, FindsMissingReturnsAndElements) {
+    EXPECT_EQ(
+        problems(std::string(start) + R"(
+ui.bar { content = function() ui.row {} end }
+ui.popup { attach_to = "nowhere", content = function() return ui.text { "x" } end }
+local menu = ui.popup { content = function() return ui.text { "x" } end }
+minnow.command("menu", function() menu:open() end))"),
+        R"(3:10 error the function for 'content' returned nothing. Is 'return' missing before the element?
+4:12 error no element has the id 'nowhere'
+6:0 error the popup 'popup-2' appears next to the element whose handler opens it. To open it from anywhere else, set 'attach_to' to the 'id' of an element
+)");
+}
+
+TEST_F(CheckTest, StopsConfigsThatNeverEnd) {
+    const auto result = check(std::string(start) + "while true do end");
+    ASSERT_EQ(result.problems.size(), 1U) << result.text();
+    EXPECT_NE(result.problems[0].message.find("a loop that never ends"), std::string::npos)
+        << result.text();
+}
+
+TEST_F(CheckTest, FindsMistakesInOtherFiles) {
+    const std::vector<SourceFile> files{{"parts/theme.lua", "local theme = {}\nreturn thme"}};
+    const auto result = check("local theme = require('parts.theme')", files);
+    ASSERT_EQ(result.problems.size(), 1U) << result.text();
+    EXPECT_EQ(result.problems[0].file, "parts/theme.lua");
+    EXPECT_EQ(result.problems[0].line, 2);
+    EXPECT_EQ(result.problems[0].suggestion, "theme");
+}
+
+TEST_F(CheckTest, WritesJson) {
+    const auto json = check("print('a\"\\n\\xff')\nlocal x = lampp.y").json();
+    EXPECT_EQ(json, R"({"ok": false, "problems": [
+  {"severity": "error", "file": "init.lua", "line": 2, "column": 11, "message": "'lampp' is not declared.", "suggestion": null, "trace": []}
+], "output": ""}
+)");
+    EXPECT_EQ(check("print('a\"\\n\\xff')").json(),
+              "{\"ok\": true, \"problems\": [\n], \"output\": \"a\\\"\\n\uFFFD\\n\"}\n");
+    EXPECT_EQ(check("print(1)").json(),
+              "{\"ok\": true, \"problems\": [\n], \"output\": \"1\\n\"}\n");
+}
+
+} // namespace
+} // namespace minnow::script

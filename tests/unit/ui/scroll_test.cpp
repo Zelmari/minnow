@@ -65,10 +65,9 @@ TEST(Scroll, OnlyMovedPartsAreDrawnAndNothingIsMeasured) {
     }
     window.add(Type::text)->set(Prop::text, Value::text("below"));
     window.frame();
-    const int layouts = window.text.layouts;
     area.node->scroll_to(10);
     const Damage &damage = window.frame();
-    EXPECT_EQ(window.text.layouts, layouts);
+    EXPECT_EQ(window.measured, 0);
     for (const paint::Area &part : damage.areas()) {
         EXPECT_LE(part.x + part.width, 60);
         EXPECT_LE(part.y + part.height, 60);

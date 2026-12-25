@@ -19,6 +19,7 @@ namespace {
 constexpr std::uint32_t no_font = FontRange::none;
 // Fonts at different sizes that stay open although nothing uses them.
 constexpr std::size_t most_idle_fonts = 32;
+constexpr std::size_t most_idle_families = 32;
 
 float pixels(hb_position_t value) {
     return static_cast<float>(value) * Font::unit;
@@ -179,6 +180,7 @@ class FontFamily {
         std::uint32_t slot;
     };
     std::vector<Range> ranges;
+    std::uint32_t used = 0;
 };
 
 FontBook::FontBook() = default;
@@ -246,15 +248,18 @@ bool FontBook::ready() {
 }
 
 FontFamily &FontBook::family(std::string_view names, int weight, bool italic) {
+    ++clock_;
     for (const auto &known : families_)
-        if (known->weight == weight && known->italic == italic && known->names == names)
+        if (known->weight == weight && known->italic == italic && known->names == names) {
+            known->used = clock_;
             return *known;
+        }
     auto primary =
         first_usable({.family = names, .language = {}, .weight = weight, .italic = italic}, false);
     if (primary == no_font && (names != "sans-serif" || weight != 400 || italic))
         primary = any_family().primary;
-    families_.push_back(
-        std::make_unique<FontFamily>(FontFamily{std::string(names), weight, italic, primary, {}}));
+    families_.push_back(std::make_unique<FontFamily>(
+        FontFamily{std::string(names), weight, italic, primary, {}, clock_}));
     return *families_.back();
 }
 
@@ -322,6 +327,9 @@ void FontBook::shrink() noexcept {
             }))
             file->rest();
     }
+    // Finding the fonts for a style again takes long, so a few are kept.
+    if (families_.size() > most_idle_families)
+        std::erase_if(families_, [&](const auto &family) { return family->used <= last_shrink_; });
     last_shrink_ = clock_;
 }
 

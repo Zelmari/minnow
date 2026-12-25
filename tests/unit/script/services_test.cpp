@@ -286,7 +286,7 @@ TEST_F(ServicesTest, Power) {
 TEST_F(ServicesTest, Tray) {
     constexpr const char *watcher = "org.kde.StatusNotifierWatcher";
     constexpr const char *item = "org.kde.StatusNotifierItem";
-    constexpr const char *menu = "com.canonical.dbusmenu";
+    static constexpr const char *menu = "com.canonical.dbusmenu";
     start("local tray = require('minnow.tray')\n"
           "minnow.watch(function()\n"
           "  for _, i in ipairs(tray.items) do print(i.name, i.icon, i.status, i.has_menu) end\n"

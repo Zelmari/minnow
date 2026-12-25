@@ -103,7 +103,7 @@ class FontBook {
 
     // False if this computer has no usable font at all.
     bool ready();
-    // Stays valid until forget().
+    // Stays valid until shrink() or forget().
     FontFamily &family(std::string_view names, int weight, bool italic);
     std::shared_ptr<const Font> primary(FontFamily &family, float size);
     // A font that has the character, or nothing.

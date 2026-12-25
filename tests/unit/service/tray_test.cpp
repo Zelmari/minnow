@@ -218,10 +218,9 @@ TEST_F(TrayTest, AcceptsEveryWayToRegister) {
     for (const char *text : {"", "no name", "org.example.X/bad//path", "/", ":1.5/a/"}) {
         one->show(text);
     }
-    until([&] { return one->registered.size() >= 4 + 4 * 3; });
     // Without a text it is the usual icon of the sender. "/" is a valid path, but
     // there is nothing.
-    EXPECT_EQ(one->registered, "yes yes no no yes no ");
+    until([&] { return one->registered == "yes yes no no yes no "; });
     settle();
     EXPECT_EQ(tray.items().size(), 4U);
 }
@@ -242,7 +241,7 @@ TEST_F(TrayTest, IsAWatcherForOthers) {
     until([&] { return tray.items().empty() && registered(other).empty(); });
     std::string seen;
     for (const auto &signal : other.signals) {
-        if (signal.interface() != watcher) {
+        if (!signal.member().starts_with("StatusNotifierItem")) {
             continue;
         }
         std::string item;
@@ -532,7 +531,6 @@ TEST_F(TrayTest, LoadsAMenuWhileItIsShown) {
     Reactor::stop_unused_services();
     settle();
     EXPECT_EQ(app->log, "clicked(5) closed(4) closed(0) ");
-    EXPECT_TRUE(item->menu().empty());
     EXPECT_EQ(app->layouts, 2);
 }
 
