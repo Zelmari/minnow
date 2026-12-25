@@ -353,8 +353,10 @@ void Shaper::fill(const Paragraph &paragraph, const Request &request, hb_languag
     hb_buffer_set_direction(buffer, request.right_to_left ? HB_DIRECTION_RTL : HB_DIRECTION_LTR);
     hb_buffer_set_script(buffer, request.script);
     hb_buffer_set_language(buffer, language);
-    hb_buffer_set_flags(buffer,
-                        static_cast<hb_buffer_flags_t>(HB_BUFFER_FLAG_BOT | HB_BUFFER_FLAG_EOT));
+    // These flags are made to be combined.
+    // NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
+    constexpr auto flags = static_cast<hb_buffer_flags_t>(HB_BUFFER_FLAG_BOT | HB_BUFFER_FLAG_EOT);
+    hb_buffer_set_flags(buffer, flags);
 
     static constexpr auto no_ligatures = std::to_array<hb_feature_t>({
         {HB_TAG('l', 'i', 'g', 'a'), 0, HB_FEATURE_GLOBAL_START, HB_FEATURE_GLOBAL_END},

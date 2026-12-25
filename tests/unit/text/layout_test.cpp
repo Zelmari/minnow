@@ -195,8 +195,8 @@ TEST_F(LayoutTest, JoinedLettersAreNotCut) {
     const std::string text = "لالالالالالا";
     if (lay("لا")->width() >= lay("ل")->width() + lay("ا")->width())
         GTEST_SKIP() << "the Arabic font does not join them";
-    for (float width = 8; width < 60; width += 1)
-        for (const auto start : starts(*wrapped(text, width, Wrap::anywhere)))
+    for (int width = 8; width < 60; ++width)
+        for (const auto start : starts(*wrapped(text, static_cast<float>(width), Wrap::anywhere)))
             EXPECT_EQ(start % 4, 0U) << width;
 }
 
@@ -283,8 +283,9 @@ TEST_F(LayoutTest, ShorteningKeepsCharactersWhole) {
     std::string text;
     for (int i = 0; i < 6; ++i)
         text += family_emoji;
-    const float all = lay(text)->width();
-    for (float width = 1; width < all; width += 3) {
+    const auto all = static_cast<int>(lay(text)->width());
+    for (int most = 1; most < all; most += 3) {
+        const auto width = static_cast<float>(most);
         const auto layout = lay(text, {.max_width = width});
         EXPECT_LE(layout->width(), width + 0.1F);
         for (const auto offset : walk(*layout, 0, Move::right))
