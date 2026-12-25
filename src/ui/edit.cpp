@@ -65,9 +65,8 @@ void Tree::show_caret(Node &node) {
 }
 
 // Where the text begins, in real pixels.
-float Tree::edit_left(Node &node) {
+float Tree::edit_left(const Node &node, const text::Layout &layout) const {
     const auto &edit = node.part<EditPart>();
-    const text::Layout &layout = edit_layout(node);
     const paint::Rect box = content_box(node);
     const float spare = box.width - layout.width() - std::fmax(std::round(scale_), 1.F);
     // Right-to-left text starts on the right.
@@ -77,14 +76,14 @@ float Tree::edit_left(Node &node) {
 
 void Tree::paint_entry(paint::Canvas &canvas, Node &node) {
     auto &edit = node.part<EditPart>();
-    text::Layout &layout = edit_layout(node);
     show_caret(node);
+    text::Layout &layout = edit_layout(node);
     const paint::Rect box = content_box(node);
     if (box.width <= 0 || box.height <= 0) {
         return;
     }
     const float top = box.y + std::round(std::fmax(box.height - layout.height(), 0.F) / 2);
-    const float left = edit_left(node);
+    const float left = edit_left(node, layout);
     const paint::Color color = node.get(Prop::color).color();
     const bool focus = focused() == &node && has_keyboard_;
     // Accents may be higher than the line, but stay inside of the entry.
@@ -149,7 +148,7 @@ void Tree::edit_press(Node &node, int clicks, bool extend) {
     std::size_t at = 0;
     if (!edit.placeholder && edit.composition.empty()) {
         at = edit.buffer.from_shown(
-            layout.offset_at({pointer_.x * scale_ - edit_left(node), layout.height() / 2}));
+            layout.offset_at({pointer_.x * scale_ - edit_left(node, layout), layout.height() / 2}));
     }
     if (extend) {
         edit.buffer.select(edit.buffer.anchor(), at);
@@ -359,13 +358,13 @@ void Tree::refresh_text_input() {
         node->part<EditPart>().buffer.secret() == nullptr &&
         !node->get(Prop::read_only).boolean()) {
         auto &edit = node->part<EditPart>();
-        const text::Layout &layout = edit_layout(*node);
         show_caret(*node);
+        const text::Layout &layout = edit_layout(*node);
         const paint::Rect box = content_box(*node);
         const paint::Rect caret =
             layout.caret(edit.placeholder ? 0 : edit.buffer.caret() + edit.composition_cursor);
         state.active = true;
-        state.caret = {(edit_left(*node) + caret.x) / scale_, box.y / scale_, 1,
+        state.caret = {(edit_left(*node, layout) + caret.x) / scale_, box.y / scale_, 1,
                        box.height / scale_};
         // Cut between characters.
         const std::string_view text = edit.buffer.text();
