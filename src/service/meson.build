@@ -20,6 +20,7 @@ service_library = static_library(
   'device_events.cpp',
   'power.cpp',
   'settings.cpp',
+  'system.cpp',
   include_directories: include,
   dependencies: [base, systemd, yyjson],
 )
