@@ -1,0 +1,579 @@
+#include "files.hpp"
+#include "image/cache.hpp"
+#include "image/protocol.hpp"
+
+#include <algorithm>
+#include <cerrno>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <gtest/gtest.h>
+#include <optional>
+#include <string>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <vector>
+
+namespace minnow::image {
+namespace {
+
+using namespace std::chrono_literals;
+
+class CacheTest : public testing::Test {
+  protected:
+    CacheTest() {
+        setenv("HOME", files.path().c_str(), 1);
+        setenv("XDG_CACHE_HOME", (files.path() + "/cache").c_str(), 1);
+        setenv("XDG_DATA_HOME", (files.path() + "/data").c_str(), 1);
+        setenv("XDG_DATA_DIRS", (files.path() + "/usr").c_str(), 1);
+        // Counts how often it is started.
+        script("exec \"" MINNOW_IMAGE "\"");
+    }
+
+    void script(const std::string &commands) {
+        options.helper = files.write("helper.sh", "#!/bin/sh\necho start >> \"" + files.path() +
+                                                      "/starts\"\n" + commands + "\n");
+        ASSERT_EQ(chmod(options.helper.c_str(), 0700), 0);
+    }
+    int starts() const {
+        std::ifstream log(files.path() + "/starts");
+        int count = 0;
+        for (std::string line; std::getline(log, line);) {
+            ++count;
+        }
+        return count;
+    }
+
+    Cache &cache() {
+        if (!cache_) {
+            cache_.emplace(*loop, options);
+        }
+        return *cache_;
+    }
+    Handle request(const Request &request) {
+        return cache().request(request, [this] { ++changes; });
+    }
+    Handle request(const std::string &source, int size = 24) {
+        return request({.source = source, .width = size});
+    }
+
+    // Runs the loop until the condition holds.
+    void until(const std::function<bool()> &condition) {
+        const auto deadline = Loop::Clock::now() + 60s;
+        while (!condition()) {
+            ASSERT_LT(Loop::Clock::now(), deadline);
+            loop->turn(20ms);
+        }
+    }
+    void until_loaded(const Handle &handle) {
+        until([&] { return handle.state() != State::loading; });
+    }
+    void until_helper_gone() {
+        until([this] { return !cache().usage().helper_running; });
+    }
+    static std::uint32_t middle(const Handle &handle) {
+        const auto *picture = handle.picture();
+        return picture == nullptr
+                   ? 0
+                   : picture->pixels[picture->height / 2 * picture->stride + picture->width / 2];
+    }
+
+    // A theme with one folder, for icons of 24 pixels.
+    void theme(const std::string &name, const std::string &parents = "") {
+        files.write("usr/icons/" + name + "/index.theme",
+                    "[Icon Theme]\nInherits=" + parents +
+                        "\nDirectories=s\n[s]\nSize=24\nType=Fixed\n");
+    }
+
+    TemporaryFolder files;
+    CacheOptions options;
+    std::unique_ptr<Loop> loop = std::move(*Loop::create());
+    int changes = 0;
+
+  private:
+    std::optional<Cache> cache_;
+};
+
+TEST_F(CacheTest, LoadsAFile) {
+    const auto handle = request(files.write("red.png", make_png(48, 48, 0xffff0000)));
+    EXPECT_EQ(handle.state(), State::loading);
+    EXPECT_EQ(handle.picture(), nullptr);
+    EXPECT_EQ(changes, 0) << "never from inside of request()";
+    until_loaded(handle);
+    ASSERT_EQ(handle.state(), State::ready) << handle.error();
+    EXPECT_EQ(changes, 1);
+    EXPECT_EQ(handle.picture()->width, 24);
+    EXPECT_EQ(handle.natural_width(), 48);
+    EXPECT_EQ(middle(handle), 0xffff0000U);
+    EXPECT_EQ(cache().usage().bytes, 24U * 24 * 4);
+}
+
+TEST_F(CacheTest, LoadsAddresses) {
+    files.write("a b%c.png", make_png(8, 8, 0xffff0000));
+    const auto good = request("file://" + files.path() + "/a%20b%25c.png");
+    const auto host = request("file://localhost" + files.path() + "/a%20b%25c.png");
+    const auto odd = request("file://" + files.path() + "/a b%c.png");
+    until([&] {
+        return good.state() != State::loading && host.state() != State::loading &&
+               odd.state() != State::loading;
+    });
+    EXPECT_EQ(good.state(), State::ready);
+    EXPECT_EQ(host.state(), State::ready);
+    EXPECT_EQ(odd.state(), State::ready);
+    for (const auto *nonsense : {"file://", "file://x", "", "a/b", "../a", "%", "file:///%", "/"}) {
+        const auto handle = request(nonsense);
+        until_loaded(handle);
+        EXPECT_NE(handle.state(), State::ready) << nonsense;
+    }
+    EXPECT_EQ(request(std::string("/a\0b", 4)).state(), State::missing);
+    EXPECT_EQ(request(std::string(1 << 20, 'x')).state(), State::missing);
+    EXPECT_EQ(request("/" + std::string(1 << 20, 'x')).state(), State::missing);
+}
+
+TEST_F(CacheTest, EverybodySharesTheSamePixelsAndOneStart) {
+    const auto file = files.write("red.svg", make_svg("red"));
+    const auto first = request(file);
+    const auto second = request(file);
+    const auto larger = request(file, 48);
+    until([&] { return changes == 3; });
+    const auto third = request(file);
+    EXPECT_EQ(third.state(), State::ready) << "at once";
+    EXPECT_EQ(first.picture(), second.picture());
+    EXPECT_EQ(first.picture(), third.picture());
+    EXPECT_NE(first.picture()->id, larger.picture()->id);
+    EXPECT_EQ(cache().usage().pictures, 2U);
+    until_helper_gone();
+    EXPECT_EQ(changes, 3);
+    EXPECT_EQ(starts(), 1);
+}
+
+TEST_F(CacheTest, NoProcessStaysBehind) {
+    const auto handle = request(files.write("red.svg", make_svg("red")));
+    until_loaded(handle);
+    until_helper_gone();
+    EXPECT_EQ(waitpid(-1, nullptr, WNOHANG), -1);
+    EXPECT_EQ(errno, ECHILD);
+    // It starts again when needed.
+    const auto next = request(files.write("blue.svg", make_svg("blue")));
+    until_loaded(next);
+    EXPECT_EQ(next.state(), State::ready);
+    EXPECT_EQ(starts(), 2);
+}
+
+TEST_F(CacheTest, LoadsMoreThanFitsIntoTheSocket) {
+    std::vector<Handle> handles;
+    for (int i = 0; i < 1000; ++i) {
+        handles.push_back(
+            request(files.write("many/" + std::to_string(i) + ".png",
+                                make_png(1, 1, 0xff000000U + static_cast<unsigned>(i)))));
+    }
+    until([&] { return changes == 1000; });
+    for (int i = 0; i < 1000; ++i) {
+        ASSERT_EQ(middle(handles[static_cast<std::size_t>(i)]),
+                  0xff000000U + static_cast<unsigned>(i));
+    }
+    EXPECT_EQ(starts(), 1);
+}
+
+TEST_F(CacheTest, WaitsWhileTheSocketIsFull) {
+    // 64 requests with a path this long are more than the kernel buffers.
+    std::string path = "deep/";
+    while (files.path().size() + path.size() < 3700) {
+        path += std::string(200, 'x') + "/";
+    }
+    const auto file = files.write(path + "red.png", make_png(8, 8, 0xffff0000));
+    std::vector<Handle> handles;
+    for (int i = 1; i <= 100; ++i) {
+        handles.push_back(request(file, i));
+    }
+    until([&] { return changes == 100; });
+    EXPECT_TRUE(std::ranges::all_of(
+        handles, [](const auto &handle) { return handle.state() == State::ready; }));
+    EXPECT_EQ(starts(), 1);
+}
+
+TEST_F(CacheTest, NothingStartsForRequestsThatWereGivenUp) {
+    {
+        const auto handle = request(files.write("red.png", make_png(8, 8, 0xffff0000)));
+    }
+    EXPECT_EQ(cache().usage().pictures, 0U);
+    for (int i = 0; i < 5; ++i) {
+        loop->turn(1ms);
+    }
+    EXPECT_EQ(starts(), 0);
+    EXPECT_EQ(changes, 0);
+}
+
+TEST_F(CacheTest, UnusedPicturesStayForAWhile) {
+    options.unused = 300ms;
+    const auto file = files.write("red.png", make_png(8, 8, 0xffff0000));
+    const auto used = request(file, 48);
+    std::optional<Handle> handle = request(file);
+    until([&] { return changes == 2; });
+    const auto dropped = Loop::Clock::now();
+    handle.reset();
+    EXPECT_EQ(cache().usage().unused, 1U);
+    until([&] { return cache().usage().unused == 0; });
+    EXPECT_GE(Loop::Clock::now() - dropped, 300ms);
+    EXPECT_EQ(used.state(), State::ready);
+    EXPECT_EQ(cache().usage().bytes, 48U * 48 * 4);
+}
+
+TEST_F(CacheTest, ShrinkKeepsWhatIsInUse) {
+    const auto file = files.write("red.png", make_png(8, 8, 0xffff0000));
+    const auto used = request(file, 48);
+    {
+        const auto unused = request(file);
+        until_loaded(unused);
+    }
+    until_loaded(used);
+    EXPECT_EQ(cache().usage().pictures, 2U);
+    cache().shrink();
+    EXPECT_EQ(cache().usage().pictures, 1U);
+    EXPECT_EQ(cache().usage().bytes, 48U * 48 * 4);
+    EXPECT_EQ(middle(used), 0xffff0000U);
+}
+
+TEST_F(CacheTest, TheLongestUnusedGoFirst) {
+    options.bytes = 3 * 24 * 24 * 4;
+    std::vector<std::string> file;
+    for (unsigned i = 0; i <= 4; ++i) {
+        file.push_back(files.write(std::to_string(i) + ".png", make_png(24, 24, 0xff000000U + i)));
+    }
+    const auto used = request(file[0]);
+    until_loaded(used);
+    for (unsigned i = 1; i <= 4; ++i) {
+        until_loaded(request(file[i]));
+    }
+    EXPECT_EQ(cache().usage().pictures, 3U);
+    EXPECT_EQ(cache().usage().bytes, options.bytes);
+    EXPECT_EQ(middle(used), 0xff000000U);
+    EXPECT_EQ(request(file[4]).state(), State::ready);
+    EXPECT_EQ(request(file[3]).state(), State::ready);
+    EXPECT_EQ(request(file[1]).state(), State::loading);
+}
+
+TEST_F(CacheTest, PicturesInUseHaveALimitToo) {
+    options.total_bytes = 2 * 24 * 24 * 4;
+    const auto file = files.write("red.svg", make_svg("red"));
+    const auto one = request({.source = file, .width = 24, .height = 24, .fit = Fit::contain});
+    until_loaded(one);
+    const auto two = request(file);
+    until_loaded(two);
+    const auto three = request(file, 23);
+    until_loaded(three);
+    EXPECT_EQ(one.state(), State::ready);
+    EXPECT_EQ(two.state(), State::ready);
+    EXPECT_EQ(three.state(), State::failed);
+    EXPECT_EQ(cache().usage().bytes, options.total_bytes);
+}
+
+TEST_F(CacheTest, FindsIconsByName) {
+    theme("hicolor");
+    theme("fancy", "hicolor");
+    files.write("usr/icons/hicolor/s/app.svg", make_svg("red"));
+    files.write("usr/icons/fancy/s/app.svg", make_svg("blue"));
+    files.write("usr/icons/hicolor/s/other-symbolic.svg", make_svg("black"));
+    const auto app = request("app");
+    const auto symbolic = request("other-symbolic");
+    until([&] { return changes == 2; });
+    EXPECT_EQ(middle(app), 0xffff0000U);
+    EXPECT_FALSE(app.symbolic());
+    EXPECT_TRUE(symbolic.symbolic());
+
+    // The old picture stays until the new one is there.
+    cache().set_icon_theme("fancy");
+    EXPECT_EQ(app.state(), State::loading);
+    EXPECT_EQ(middle(app), 0xffff0000U);
+    until([&] { return changes == 4; });
+    EXPECT_EQ(middle(app), 0xff0000ffU);
+    EXPECT_EQ(symbolic.state(), State::ready);
+    cache().set_icon_theme("fancy");
+    EXPECT_EQ(app.state(), State::ready) << "it is the same theme";
+}
+
+TEST_F(CacheTest, MissingIconsAreRemembered) {
+    options.missing = 1h;
+    options.linger = 1ms;
+    theme("hicolor");
+    const auto handle = request("app");
+    until_loaded(handle);
+    EXPECT_EQ(handle.state(), State::missing);
+    EXPECT_EQ(request("app").state(), State::missing);
+    until_helper_gone();
+    EXPECT_EQ(starts(), 1);
+    // Then the program is installed.
+    files.write("usr/icons/hicolor/s/app.svg", make_svg("red"));
+    EXPECT_EQ(request("app").state(), State::missing);
+    cache().refresh();
+    until_loaded(handle);
+    EXPECT_EQ(middle(handle), 0xffff0000U);
+    EXPECT_EQ(changes, 2);
+    // And removed again.
+    std::filesystem::remove(files.path() + "/usr/icons/hicolor/s/app.svg");
+    cache().refresh();
+    until_loaded(handle);
+    EXPECT_EQ(handle.state(), State::missing);
+    EXPECT_EQ(handle.picture(), nullptr);
+    EXPECT_EQ(cache().usage().bytes, 0U);
+}
+
+TEST_F(CacheTest, MissingIconsAreLookedUpAgainLater) {
+    options.missing = 0s;
+    theme("hicolor");
+    const auto handle = request("app");
+    until_loaded(handle);
+    EXPECT_EQ(handle.state(), State::missing);
+    files.write("usr/icons/hicolor/s/app.svg", make_svg("red"));
+    const auto again = request("app");
+    until_loaded(again);
+    EXPECT_EQ(again.state(), State::ready);
+    EXPECT_EQ(handle.picture(), again.picture());
+}
+
+TEST_F(CacheTest, NoticesChangedFiles) {
+    const auto old = request(files.write("a.png", make_png(8, 8, 0xffff0000)));
+    until_loaded(old);
+    files.write("a.png", make_png(9, 9, 0xff0000ff));
+    const auto fresh = request(files.path() + "/a.png");
+    until_loaded(fresh);
+    EXPECT_EQ(middle(fresh), 0xff0000ffU);
+    EXPECT_EQ(middle(old), 0xffff0000U);
+}
+
+TEST_F(CacheTest, DrawnIconsComeFromTheDiskNextTime) {
+    theme("hicolor");
+    options.linger = 1ms;
+    const auto icon = files.write("usr/icons/hicolor/s/app.svg", make_svg("red"));
+    const auto load = [&] {
+        cache().shrink();
+        const auto handle = request("app");
+        until_loaded(handle);
+        until_helper_gone();
+        return middle(handle);
+    };
+    EXPECT_EQ(load(), 0xffff0000U);
+    const auto folder = files.path() + "/cache/minnow/images";
+    ASSERT_FALSE(std::filesystem::is_empty(folder));
+    // The stored picture is what counts now. Its last pixel is not the middle.
+    const auto stored = std::filesystem::directory_iterator(folder)->path();
+    const auto written = std::filesystem::last_write_time(stored);
+    EXPECT_EQ(load(), 0xffff0000U);
+    EXPECT_EQ(std::filesystem::last_write_time(stored), written) << "it was drawn again";
+    // A new version of the icon is drawn again.
+    files.write("usr/icons/hicolor/s/app.svg", make_svg("#0000ff"));
+    EXPECT_EQ(load(), 0xff0000ffU);
+}
+
+TEST_F(CacheTest, DrawnIconsAreKeptForEachColorOnlyIfItMatters) {
+    options.linger = 1ms;
+    const auto plain = files.write("plain.svg", make_svg("red"));
+    const auto follows = files.write(
+        "follows.svg", make_svg("<style>.ColorScheme-Text{color:#112233;}</style><rect width='9' "
+                                "height='9' class='ColorScheme-Text' style='fill:currentColor'/>",
+                                "viewBox='0 0 9 9'"));
+    const auto kept = [&](const std::string &file, std::uint8_t red) {
+        cache().shrink();
+        const auto handle =
+            request({.source = file, .width = 24, .color = paint::Color{.red = red}});
+        until_loaded(handle);
+        until_helper_gone();
+        EXPECT_EQ(middle(handle), file == plain ? 0xffff0000U : 0xff000000U + (red << 16));
+        const std::filesystem::directory_iterator all(files.path() + "/cache/minnow/images");
+        return std::distance(begin(all), end(all));
+    };
+    EXPECT_EQ(kept(plain, 1), 1);
+    EXPECT_EQ(kept(plain, 2), 1);
+    EXPECT_EQ(kept(follows, 1), 2);
+    EXPECT_EQ(kept(follows, 2), 3);
+    EXPECT_EQ(kept(follows, 1), 3);
+}
+
+TEST_F(CacheTest, IconsWithAColorScheme) {
+    const auto drawing = [](const std::string &name) {
+        return make_svg("<style>." + name +
+                            "{color:#112233;}</style><rect width='9' height='9' "
+                            "class='" +
+                            name + "' style='fill:currentColor'/>",
+                        "viewBox='0 0 9 9'");
+    };
+    const auto follows = files.write("a.svg", drawing("ColorScheme-Text"));
+    const auto ignores = files.write("b.svg", drawing("Other"));
+    const paint::Color red{.red = 255};
+    const paint::Color green{.green = 255};
+    const auto with = [&](const std::string &file, std::optional<paint::Color> color) {
+        auto handle = request({.source = file, .width = 24, .color = color});
+        until_loaded(handle);
+        return handle;
+    };
+    const auto plain = with(follows, {});
+    EXPECT_EQ(middle(plain), 0xff112233U);
+    EXPECT_EQ(middle(with(follows, red)), 0xffff0000U);
+    EXPECT_EQ(middle(with(follows, green)), 0xff00ff00U);
+    const auto any = with(ignores, red);
+    EXPECT_EQ(middle(any), 0xff112233U);
+    EXPECT_EQ(with(ignores, green).picture(), any.picture()) << "the color makes no difference";
+    const auto symbolic = with(files.write("a-symbolic.svg", drawing("ColorScheme-Text")), red);
+    EXPECT_EQ(middle(symbolic), 0xff112233U) << "the tint comes later";
+    EXPECT_TRUE(symbolic.symbolic());
+    EXPECT_EQ(with(files.path() + "/a-symbolic.svg", green).picture(), symbolic.picture());
+}
+
+// Keeps librsvg busy for hours.
+std::string endless_svg() {
+    std::string content = "<filter id='a'>";
+    for (int i = 0; i < 3000; ++i) {
+        content += "<feTurbulence numOctaves='9'/>";
+    }
+    content += "</filter>";
+    for (int i = 0; i < 2000; ++i) {
+        content += "<rect width='9' height='9' filter='url(#a)'/>";
+    }
+    return make_svg(content, "viewBox='0 0 9 9'");
+}
+
+TEST_F(CacheTest, BrokenAndEndlessFilesDoNotHoldUpOthers) {
+    const auto endless = request(files.write("endless.svg", endless_svg()));
+    const auto broken = request(files.write("broken.svg", "<svg"));
+    std::vector<Handle> good;
+    for (int i = 0; i < 20; ++i) {
+        good.push_back(request(files.write(std::to_string(i) + ".svg", make_svg("red"))));
+    }
+    until([&] {
+        return broken.state() == State::failed && std::ranges::all_of(good, [](const auto &handle) {
+                   return handle.state() == State::ready;
+               });
+    });
+    EXPECT_FALSE(broken.error().empty());
+    EXPECT_EQ(endless.state(), State::loading);
+    until_loaded(endless);
+    EXPECT_EQ(endless.state(), State::failed);
+    EXPECT_NE(endless.error().find("too long"), std::string::npos) << endless.error();
+    until_helper_gone();
+    EXPECT_EQ(starts(), 1);
+}
+
+TEST_F(CacheTest, OddFilesAreErrors) {
+    const auto mode = [](const std::string &file) {
+        struct stat info;
+        return stat(file.c_str(), &info) == 0 ? info.st_mode : 0;
+    };
+    const auto pipe = files.path() + "/pipe.png";
+    ASSERT_EQ(mkfifo(pipe.c_str(), 0600), 0);
+    const auto closed = files.write("closed.png", make_png(8, 8, 0xffff0000));
+    ASSERT_EQ(chmod(closed.c_str(), 0), 0);
+    for (const auto &file : {pipe, closed, files.path(), files.write("empty.png", ""),
+                             files.write("text.png", "hello"), std::string("/dev/zero"),
+                             std::string("/proc/self/mem")}) {
+        const auto handle = request(file);
+        until_loaded(handle);
+        EXPECT_EQ(handle.state(), State::failed) << file;
+        EXPECT_NE(handle.error().find(file), std::string::npos) << handle.error();
+        EXPECT_EQ(handle.error().ends_with("It is not a file"), !S_ISREG(mode(file)))
+            << handle.error();
+    }
+    EXPECT_EQ(request("/does/not/exist.png").state(), State::missing);
+}
+
+TEST_F(CacheTest, WorksWithoutAHelper) {
+    options.helper = files.path() + "/nothing";
+    const auto handle = request(files.write("red.png", make_png(8, 8, 0xffff0000)));
+    until_loaded(handle);
+    EXPECT_EQ(handle.state(), State::failed);
+    EXPECT_NE(handle.error().find("nothing"), std::string::npos) << handle.error();
+    EXPECT_EQ(changes, 1);
+}
+
+TEST_F(CacheTest, AHelperThatMisbehavesIsAnError) {
+    const auto red = files.write("red.png", make_png(8, 8, 0xffff0000));
+    int size = 8;
+    options.patience = 300ms;
+    struct Case {
+        const char *commands;
+        const char *error;
+    };
+    for (const auto &[commands, error] :
+         {Case{"exit 0", "unexpectedly"}, Case{"kill -9 $$", "unexpectedly"},
+          Case{"echo nonsense >&0; exec sleep 1000", "unexpectedly"},
+          Case{"exec sleep 1000", "too long"},
+          // As long as an answer.
+          Case{"printf %0200d 0 >&0; exec sleep 1000", "another version"}}) {
+        SCOPED_TRACE(commands);
+        script(commands);
+        Cache bad(*loop, options);
+        std::vector<Handle> handles;
+        for (int i = 0; i < 100; ++i) {
+            handles.push_back(bad.request({.source = red, .width = ++size}, {}));
+        }
+        until([&] {
+            return std::ranges::all_of(
+                handles, [](const auto &handle) { return handle.state() == State::failed; });
+        });
+        EXPECT_NE(handles[0].error().find(error), std::string::npos) << handles[0].error();
+        until([&] { return !bad.usage().helper_running; });
+    }
+    EXPECT_EQ(waitpid(-1, nullptr, WNOHANG), -1);
+}
+
+TEST_F(CacheTest, StoppingTheShellStopsTheHelper) {
+    script("exec sleep 1000");
+    const auto red = files.write("red.png", make_png(8, 8, 0xffff0000));
+    {
+        Cache cache(*loop, options);
+        const auto handle = cache.request({.source = red, .width = 8}, {});
+        until([&] { return cache.usage().helper_running; });
+    }
+    EXPECT_EQ(waitpid(-1, nullptr, WNOHANG), -1);
+}
+
+TEST_F(CacheTest, CallbacksMayDoAnything) {
+    const auto red = files.write("red.png", make_png(8, 8, 0xffff0000));
+    const auto blue = files.write("blue.png", make_png(8, 8, 0xff0000ff));
+    std::vector<Handle> handles;
+    int runs = 0;
+    for (int i = 0; i < 5; ++i) {
+        handles.push_back(cache().request({.source = red, .width = 24}, [&] {
+            ++runs;
+            // This also ends the callbacks of all others.
+            handles.clear();
+            cache().shrink();
+            cache().refresh();
+            handles.push_back(request(blue));
+        }));
+    }
+    until([&] { return changes == 1; });
+    EXPECT_EQ(runs, 1);
+    EXPECT_EQ(middle(handles[0]), 0xff0000ffU);
+}
+
+TEST_F(CacheTest, HandlesCanMove) {
+    const auto red = files.write("red.png", make_png(8, 8, 0xffff0000));
+    auto one = request(red);
+    Handle two = std::move(one);
+    until_loaded(two);
+    EXPECT_EQ(changes, 1);
+    two = {};
+    EXPECT_FALSE(two);
+    EXPECT_EQ(cache().usage().unused, 1U);
+}
+
+TEST_F(CacheTest, TakesPixelsFromOtherPrograms) {
+    const std::vector<std::uint8_t> data(std::size_t{64} * 64 * 4, 0xff);
+    {
+        const auto good = cache().add({.data = data, .width = 64, .height = 64},
+                                      {.width = 24, .height = 24, .fit = Fit::icon});
+        EXPECT_EQ(good.state(), State::ready);
+        EXPECT_EQ(good.picture()->width, 24);
+        EXPECT_EQ(middle(good), 0xffffffffU);
+        const auto bad = cache().add({.data = data, .width = 65, .height = 64}, {});
+        EXPECT_EQ(bad.state(), State::failed);
+        EXPECT_FALSE(bad.error().empty());
+        EXPECT_EQ(cache().usage().bytes, 24U * 24 * 4);
+    }
+    EXPECT_EQ(cache().usage().pictures, 0U);
+    EXPECT_EQ(cache().usage().bytes, 0U);
+    EXPECT_EQ(starts(), 0);
+}
+
+} // namespace
+} // namespace minnow::image

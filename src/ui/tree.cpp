@@ -1,0 +1,535 @@
+#include "ui/tree.hpp"
+
+#include "ui/parts.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <utility>
+
+namespace minnow::ui {
+
+// --- Context ---
+
+Context::Context(text::Engine &text, Pictures *pictures)
+    : text_(text), pictures_(pictures), slots_(1), yoga_config_(YGConfigNew()) {
+    YGConfigSetUseWebDefaults(yoga_config_, true);
+    // Positions are rounded in Tree::place(), where all of them are known.
+    YGConfigSetPointScaleFactor(yoga_config_, 0);
+}
+
+Context::~Context() {
+    YGConfigFree(yoga_config_);
+}
+
+Node *Context::find(Handle handle) const noexcept {
+    return handle.slot < slots_.size() && slots_[handle.slot].generation == handle.generation
+               ? slots_[handle.slot].node
+               : nullptr;
+}
+
+std::uint32_t Context::take_slot(Node &node) {
+    std::uint32_t slot = free_;
+    if (slot != 0) {
+        free_ = slots_[slot].next_free;
+    } else {
+        slot = static_cast<std::uint32_t>(slots_.size());
+        slots_.emplace_back();
+    }
+    slots_[slot].node = &node;
+    ++count_;
+    return slot;
+}
+
+void Context::free_slot(std::uint32_t slot) noexcept {
+    Slot &freed = slots_[slot];
+    freed.node = nullptr;
+    --count_;
+    // A slot whose generations have run out is never used again.
+    if (++freed.generation != 0) {
+        freed.next_free = free_;
+        free_ = slot;
+    }
+}
+
+void Context::set_reduced_motion(bool on) {
+    reduced_motion_ = on;
+    if (on) {
+        // The next frame jumps to the end of everything that moves.
+        for (Tree *tree : trees_) {
+            if (!tree->animations_.empty() || !tree->scrolling_.empty()) {
+                tree->request_frame();
+            }
+        }
+    }
+}
+
+void Context::picture_changed(Handle element) {
+    Node *node = find(element);
+    if (node == nullptr || node->tree_ == nullptr ||
+        (node->type_ != Type::icon && node->type_ != Type::image)) {
+        return;
+    }
+    Tree &tree = *node->tree_;
+    auto &part = node->part<PicturePart>();
+    if (part.next != nullptr) {
+        // Also if there is no such picture.
+        part.picture = std::move(part.next);
+    }
+    tree.damage(*node);
+    if (node->type_ == Type::image) {
+        // A picture without a size of its own in the config only knows it now.
+        tree.mark(*node, flag::style, flag::inside);
+    }
+    tree.request_frame();
+}
+
+void Context::fonts_changed() {
+    for (Tree *tree : trees_) {
+        tree->invalidate(tree->root(), Prop::font);
+    }
+}
+
+// --- Tree ---
+
+Tree::Tree(Context &context, Host &host)
+    : context_(context), host_(host), root_(context.create(Type::column)) {
+    root_->enter_tree(this);
+    context_.trees_.push_back(this);
+}
+
+Tree::~Tree() {
+    shown_ = false;
+    animations_.clear();
+    root_.reset();
+    std::erase(context_.trees_, this);
+}
+
+Node *Tree::focused() const noexcept {
+    return context_.find(focus_);
+}
+
+void Tree::request_frame() {
+    if (!shown_ || frame_requested_) {
+        return;
+    }
+    frame_requested_ = true;
+    // During an update the answer is already on its way.
+    if (!updating_) {
+        host_.request_frame();
+    }
+}
+
+void Tree::resize(int width, int height, float scale) {
+    width = std::clamp(width, 0, 32768);
+    height = std::clamp(height, 0, 32768);
+    scale = std::isfinite(scale) ? std::clamp(scale, 0.25F, 16.F) : 1.F;
+    if (width == width_ && height == height_ && scale == scale_) {
+        return;
+    }
+    if (scale != scale_) {
+        scale_ = scale;
+        // Every size and every font is another number of pixels now.
+        sync_everything(*root_);
+        if (width_ != 0) {
+            pending_.add({0, 0, width_, height_});
+        }
+    }
+    width_ = width;
+    height_ = height;
+    resized_ = true;
+    pending_.add({0, 0, width_, height_});
+    request_frame();
+}
+
+// Everything about the layout is looked at again.
+void Tree::sync_everything(Node &node) noexcept {
+    node.flags_ |= flag::to_sync | flag::moved | flag::moved_inside;
+    for (const NodePtr &child : node.children_) {
+        sync_everything(*child);
+    }
+}
+
+void Tree::show() {
+    if (shown_) {
+        if (closing_) {
+            closing_ = false;
+            std::erase(leaving_, root_.get());
+            root_->set_state(State::leave, false);
+        }
+        return;
+    }
+    shown_ = true;
+    closing_ = false;
+    resized_ = true;
+    autofocus_ = true;
+    if (root_->yoga_ != nullptr) {
+        sync_everything(*root_);
+    }
+    pending_.clear();
+    pending_.add({0, 0, width_, height_});
+    request_frame();
+}
+
+void Tree::hide() {
+    if (!shown_) {
+        return;
+    }
+    cancel_press();
+    set_hover(nullptr);
+    set_focus(nullptr, false);
+    refresh_tooltip();
+    // Whatever was moving is where it was going now.
+    stop_animations(*root_, true);
+    scrolling_.clear();
+    leaving_.clear();
+    root_->set_state(State::leave, false);
+    forget_layout(*root_);
+    shown_ = false;
+    closing_ = false;
+    frame_requested_ = false;
+    pointer_inside_ = false;
+    animations_ = {};
+    pending_.clear();
+    damage_.clear();
+    refresh_timer();
+}
+
+void Tree::close() {
+    if (!shown_ || closing_) {
+        return;
+    }
+    closing_ = true;
+    cancel_press();
+    set_hover(nullptr);
+    refresh_tooltip();
+    set_focus(nullptr, false);
+    if (!start_leave(*root_)) {
+        host_.closed();
+    }
+}
+
+const Damage &Tree::update(Time now) {
+    damage_.clear();
+    frame_requested_ = false;
+    if (!shown_) {
+        return damage_;
+    }
+    now_ = now;
+    updating_ = true;
+    bool closed = false;
+    // Things that move under the pointer can run handlers, which can change the
+    // tree again. A few rounds are enough for everything that ever settles.
+    const auto unfinished = [&] {
+        return root_->has(flag::to_sync | flag::moved | flag::moved_inside) || hover_stale_ ||
+               autofocus_;
+    };
+    for (int round = 0; round < 4; ++round) {
+        advance(now);
+        advance_scrolling(now);
+        arrange();
+        use_autofocus();
+        follow_hover();
+        closed = closing_ && !root_->has(flag::animated);
+        if (!unfinished()) {
+            break;
+        }
+    }
+    refresh_text_input();
+    // Whatever else was asked for on the way is part of this frame.
+    frame_requested_ = unfinished() || !animations_.empty() || !scrolling_.empty();
+    std::swap(damage_, pending_);
+    pending_.clear();
+    updating_ = false;
+    if (frame_requested_) {
+        host_.request_frame();
+    }
+    if (closed) {
+        closing_ = false;
+        host_.closed();
+    }
+    return damage_;
+}
+
+// Notes that something has to be done for a node, and tells the ones around it
+// where to look. Everything above a node with the second flag has it too.
+void Tree::mark(Node &node, std::uint32_t self, std::uint32_t above) {
+    node.flags_ |= self;
+    content_known_ = content_known_ && above != flag::inside;
+    for (Node *parent = node.parent_; parent != nullptr && !parent->has(above);
+         parent = parent->parent_) {
+        parent->flags_ |= above;
+    }
+}
+
+void Tree::invalidate(Node &node, Prop prop) {
+    switch (info(prop).effect) {
+    case Effect::none:
+        return;
+    case Effect::input:
+        if (prop == Prop::focusable && focused() == &node && !node.get(prop).boolean()) {
+            set_focus(nullptr, false);
+        }
+        tooltip_stale_ |= prop == Prop::tooltip;
+        hover_stale_ = true;
+        request_frame();
+        return;
+    case Effect::paint:
+        if (prop == Prop::opacity || prop == Prop::overflow) {
+            damage_everything(node);
+        } else {
+            damage(node);
+        }
+        if (prop == Prop::placeholder) {
+            node.part<EditPart>().stale = true;
+        }
+        break;
+    case Effect::color:
+        damage_color(node);
+        break;
+    case Effect::place:
+        mark(node, flag::moved, flag::moved_inside);
+        break;
+    case Effect::text:
+        if (inherited(prop)) {
+            const auto again = [this](const auto &self, Node &element) -> void {
+                mark(element, flag::text, flag::inside);
+                for (const NodePtr &child : element.children_) {
+                    self(self, *child);
+                }
+            };
+            again(again, node);
+        } else {
+            mark(node, prop == Prop::wrap ? flag::text | flag::style : flag::text, flag::inside);
+        }
+        break;
+    case Effect::layout:
+        if (prop == Prop::visible) {
+            if (node.get(prop).boolean()) {
+                node.flags_ &= ~flag::hiding;
+                std::erase(leaving_, &node);
+                node.set_state(State::leave, false);
+                autofocus_ = true;
+            } else if (node.has(flag::placed) && start_leave(node)) {
+                node.flags_ |= flag::hiding;
+                break;
+            } else {
+                hide_now(node);
+            }
+        }
+        if ((prop == Prop::visible || prop == Prop::position) && node.parent_ != nullptr) {
+            mark(*node.parent_, flag::children, flag::inside);
+        }
+        if (is_scroller(node.type_)) {
+            mark(node, flag::moved, flag::moved_inside);
+        }
+        if (prop == Prop::align) {
+            for (const NodePtr &child : node.children_) {
+                mark(*child, flag::style, flag::inside);
+            }
+        }
+        if (prop == Prop::name || prop == Prop::source) {
+            // The old one stays until the new one has loaded.
+            node.part<PicturePart>().asked = false;
+        }
+        // Its own content or border may change without its box changing.
+        if (node.children_.empty() || prop == Prop::border_width) {
+            damage(node);
+        }
+        mark(node, flag::style, flag::inside);
+        break;
+    }
+    request_frame();
+}
+
+// Takes a node that is no longer visible out of the layout and off the screen.
+void Tree::hide_now(Node &node) {
+    damage_everything(node);
+    node.flags_ &= ~flag::hiding;
+    std::erase(leaving_, &node);
+    stop_animations(node, true);
+    node.set_state(State::leave, false);
+    if (Node *focus = focused()) {
+        for (const Node *up = focus; up != nullptr; up = up->parent_) {
+            if (up == &node) {
+                set_focus(nullptr, false);
+                break;
+            }
+        }
+    }
+    forget_layout(node);
+    if (node.parent_ != nullptr) {
+        mark(*node.parent_, flag::children, flag::inside);
+    }
+    hover_stale_ = true;
+    request_frame();
+}
+
+// Frees what is only needed on screen.
+void Tree::forget_layout(Node &node) noexcept {
+    for (const NodePtr &child : node.children_) {
+        forget_layout(*child);
+    }
+    if (node.type_ == Type::list) {
+        // The rows can be made again.
+        auto &list = node.part<ListPart>();
+        list.rows.clear();
+        node.children_.clear();
+    } else if (node.type_ == Type::entry) {
+        auto &edit = node.part<EditPart>();
+        edit.layout.reset();
+        edit.stale = true;
+    } else if (node.type_ == Type::icon || node.type_ == Type::image) {
+        node.part<PicturePart>() = {};
+    } else if (node.type_ == Type::box || node.type_ == Type::text || node.type_ == Type::button) {
+        node.part_.reset();
+    }
+    if (node.yoga_ != nullptr) {
+        YGNodeFree(node.yoga_);
+        node.yoga_ = nullptr;
+    }
+    node.flags_ &= ~(flag::placed | flag::entered | flag::stacked | flag::moved_inside);
+    node.flags_ |= flag::to_sync;
+}
+
+void Tree::destroy(Node &node) {
+    if (node.gone()) {
+        return;
+    }
+    if (shown_ && node.has(flag::placed) && start_leave(node)) {
+        // It loses the focus too, and with it the caret or the ring.
+        damage(node);
+        context_.free_slot(node.slot_);
+        node.slot_ = 0;
+        node.flags_ |= flag::leaving;
+        node.flags_ &= ~flag::hiding;
+        hover_stale_ = true;
+        return;
+    }
+    damage_everything(node);
+    node.parent_->erase(node);
+}
+
+// The node is about to be destroyed.
+void Tree::forget(Node &node) noexcept {
+    if (node.has(flag::animated)) {
+        std::erase_if(animations_,
+                      [&](const Animation &animation) { return animation.node == &node; });
+        std::erase(leaving_, &node);
+    }
+    hover_stale_ = true;
+    // Handles to it become invalid by themselves, but the pointer is still over
+    // whatever is around it.
+    for (const Node *up = context_.find(hovered_); up != nullptr; up = up->parent_) {
+        if (up == &node) {
+            hovered_ = node.parent_ != nullptr ? node.parent_->handle() : Handle{};
+            break;
+        }
+    }
+}
+
+// --- Damage ---
+
+void Tree::add_damage(const paint::Area &area) noexcept {
+    pending_.add(intersection(area, {0, 0, width_, height_}));
+}
+
+paint::Area Tree::clip_around(const Node &node) const noexcept {
+    paint::Area clip{0, 0, width_, height_};
+    for (const Node *parent = node.parent_; parent != nullptr; parent = parent->parent_) {
+        if (is_scroller(parent->type_) ||
+            parent->get(Prop::overflow).choice<Overflow>() == Overflow::hidden) {
+            clip = intersection(clip, parent->box_);
+        }
+    }
+    return clip;
+}
+
+// The box together with its shadow.
+paint::Area Tree::drawn_area(const Node &node) const noexcept {
+    const paint::Area &box = node.box_;
+    paint::Area area = box;
+    for (const paint::Shadow &shadow : node.get(Prop::shadow).shadows()) {
+        if (shadow.inside) {
+            continue;
+        }
+        const float reach = (shadow.blur * 1.5F + shadow.spread) * scale_ + 1;
+        const float left = static_cast<float>(box.x) + shadow.x * scale_ - reach;
+        const float top = static_cast<float>(box.y) + shadow.y * scale_ - reach;
+        const float right = static_cast<float>(box.x + box.width) + shadow.x * scale_ + reach;
+        const float bottom = static_cast<float>(box.y + box.height) + shadow.y * scale_ + reach;
+        const auto x = static_cast<int>(std::floor(left));
+        const auto y = static_cast<int>(std::floor(top));
+        area = bounds(area, {x, y, static_cast<int>(std::ceil(right)) - x,
+                             static_cast<int>(std::ceil(bottom)) - y});
+    }
+    return area;
+}
+
+// The node and everything inside it.
+paint::Area Tree::extent(const Node &node) const noexcept {
+    if (!node.has(flag::placed)) {
+        return {};
+    }
+    paint::Area area = drawn_area(node);
+    if (is_scroller(node.type_) ||
+        node.get(Prop::overflow).choice<Overflow>() == Overflow::hidden) {
+        return area;
+    }
+    for (const NodePtr &child : node.children_) {
+        area = bounds(area, extent(*child));
+    }
+    return area;
+}
+
+void Tree::damage(const Node &node) {
+    if (node.has(flag::placed)) {
+        add_damage(intersection(drawn_area(node), clip_around(node)));
+    }
+}
+
+void Tree::damage_everything(const Node &node) {
+    if (node.has(flag::placed)) {
+        add_damage(intersection(extent(node), clip_around(node)));
+    }
+}
+
+// Whatever is drawn in the color of the text.
+void Tree::damage_color(const Node &node) {
+    if (!holds_children(node.type_) || node.type_ == Type::button) {
+        damage(node);
+    }
+    for (const NodePtr &child : node.children_) {
+        if (child->effective(Prop::color, child->states_ | 1U << running) == nullptr) {
+            damage_color(*child);
+        }
+    }
+}
+
+void Tree::use_autofocus() {
+    if (!autofocus_) {
+        return;
+    }
+    autofocus_ = false;
+    if (focused() != nullptr) {
+        return;
+    }
+    const auto search = [](const auto &self, Node &node) -> Node * {
+        if (!node.has(flag::placed) || node.gone() || node.has(flag::hiding)) {
+            return nullptr;
+        }
+        if (node.get(Prop::autofocus).boolean() && node.enabled()) {
+            return &node;
+        }
+        for (const NodePtr &child : node.children_) {
+            if (Node *found = self(self, *child)) {
+                return found;
+            }
+        }
+        return nullptr;
+    };
+    if (Node *node = search(search, *root_)) {
+        set_focus(node, true);
+    }
+}
+
+} // namespace minnow::ui

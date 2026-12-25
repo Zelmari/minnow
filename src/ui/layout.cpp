@@ -1,0 +1,821 @@
+#include "ui/parts.hpp"
+#include "ui/tree.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <utility>
+#include <vector>
+
+namespace minnow::ui {
+namespace {
+
+using Kind = Value::Kind;
+
+constexpr float undefined = YGUndefined;
+
+float finite(float value) noexcept {
+    return std::isfinite(value) ? std::clamp(value, -1e6F, 1e6F) : 0;
+}
+
+YGAlign align_of(const Value &value) noexcept {
+    switch (value.choice<Align>()) {
+    case Align::stretch:
+        return YGAlignStretch;
+    case Align::start:
+        return YGAlignFlexStart;
+    case Align::center:
+        return YGAlignCenter;
+    case Align::end:
+        return YGAlignFlexEnd;
+    case Align::baseline:
+        return YGAlignBaseline;
+    }
+    return YGAlignStretch;
+}
+
+YGJustify justify_of(const Value &value) noexcept {
+    switch (value.choice<Justify>()) {
+    case Justify::start:
+        return YGJustifyFlexStart;
+    case Justify::center:
+        return YGJustifyCenter;
+    case Justify::end:
+        return YGJustifyFlexEnd;
+    case Justify::space_between:
+        return YGJustifySpaceBetween;
+    case Justify::space_around:
+        return YGJustifySpaceAround;
+    case Justify::space_evenly:
+        return YGJustifySpaceEvenly;
+    }
+    return YGJustifyFlexStart;
+}
+
+bool wraps(const Value &value) noexcept {
+    return value.boolean() || (value.kind() == Kind::choice && value.choice<Wrap>() != Wrap::none);
+}
+
+text::Wrap text_wrap(const Value &value) noexcept {
+    if (value.kind() == Kind::choice) {
+        return static_cast<text::Wrap>(value.index());
+    }
+    return value.boolean() ? text::Wrap::word : text::Wrap::none;
+}
+
+struct Side {
+    YGEdge edge;
+    float paint::Edges::*value;
+};
+constexpr std::array<Side, 4> sides{{{YGEdgeTop, &paint::Edges::top},
+                                     {YGEdgeRight, &paint::Edges::right},
+                                     {YGEdgeBottom, &paint::Edges::bottom},
+                                     {YGEdgeLeft, &paint::Edges::left}}};
+
+// The layout sizes that a row or a column gives to its children.
+bool is_row(const Node &node) noexcept {
+    return node.type() == Type::row || node.type() == Type::button ||
+           (node.type() == Type::scroll && node.get(Prop::horizontal).boolean());
+}
+
+bool has_percent_padding(const Node &node) noexcept {
+    constexpr Prop paddings[] = {Prop::padding, Prop::padding_top, Prop::padding_right,
+                                 Prop::padding_bottom, Prop::padding_left};
+    return std::ranges::any_of(paddings,
+                               [&](Prop prop) { return node.get(prop).kind() == Kind::percent; });
+}
+
+} // namespace
+
+text::Align text_alignment(const Node &node) noexcept {
+    if (node.type() != Type::button) {
+        return static_cast<text::Align>(node.get(Prop::text_align).index());
+    }
+    switch (node.get(Prop::justify).choice<Justify>()) {
+    case Justify::start:
+    case Justify::space_between:
+        return text::Align::start;
+    case Justify::end:
+        return text::Align::end;
+    default:
+        return text::Align::center;
+    }
+}
+
+// What Yoga calls.
+struct Yoga {
+    static YGSize measure(YGNodeConstRef yoga, float width, YGMeasureMode width_mode, float height,
+                          YGMeasureMode height_mode) noexcept {
+        try {
+            Node &node = *static_cast<Node *>(YGNodeGetContext(yoga));
+            Tree &tree = *node.tree_;
+            const paint::Point size =
+                node.has(flag::stacked)
+                    ? stack_size(tree, node, width, width_mode, height, height_mode)
+                    : size_of(tree, node, width, width_mode, height, height_mode);
+            const auto limit = [](float wanted, float room, YGMeasureMode mode) {
+                return mode == YGMeasureModeExactly  ? room
+                       : mode == YGMeasureModeAtMost ? std::fmin(wanted, room)
+                                                     : wanted;
+            };
+            return {limit(finite(size.x), width, width_mode),
+                    limit(finite(size.y), height, height_mode)};
+        } catch (...) {
+            return {0, 0};
+        }
+    }
+
+    static float baseline(YGNodeConstRef yoga, float width, float height) noexcept {
+        try {
+            Node &node = *static_cast<Node *>(YGNodeGetContext(yoga));
+            Tree &tree = *node.tree_;
+            const float top =
+                YGNodeLayoutGetPadding(yoga, YGEdgeTop) + YGNodeLayoutGetBorder(yoga, YGEdgeTop);
+            const float left = YGNodeLayoutGetPadding(yoga, YGEdgeLeft) +
+                               YGNodeLayoutGetBorder(yoga, YGEdgeLeft) +
+                               YGNodeLayoutGetPadding(yoga, YGEdgeRight) +
+                               YGNodeLayoutGetBorder(yoga, YGEdgeRight);
+            if (node.type_ == Type::entry) {
+                const auto text = tree.context_.text().layout("x", tree.text_style(node), {});
+                return finite(top + text->baseline());
+            }
+            return finite(top + tree.text_layout(node, std::fmax(width - left, 1.F))->baseline());
+        } catch (...) {
+            return height;
+        }
+    }
+
+    // A child of a stack got dirty. Its holder is not part of the same tree of
+    // Yoga nodes, so the box has to be told.
+    static void dirtied(YGNodeConstRef holder) noexcept {
+        Node &node = *static_cast<Node *>(YGNodeGetContext(holder));
+        if (!node.part<StackPart>().busy && node.yoga_ != nullptr) {
+            YGNodeMarkDirty(node.yoga_);
+        }
+    }
+
+    // How large content without children wants to be, in real pixels.
+    static paint::Point size_of(Tree &tree, Node &node, float width, YGMeasureMode width_mode,
+                                float height, YGMeasureMode height_mode) {
+        const float scale = tree.scale_;
+        const auto number = [&](Prop prop) { return node.get(prop).number() * scale; };
+        switch (node.type_) {
+        case Type::text:
+        case Type::button: {
+            const text::Layout *text =
+                tree.text_layout(node, width_mode == YGMeasureModeUndefined ? undefined : width);
+            // Whole pixels, so that rounding never takes away room from a letter.
+            return {std::ceil(text->width() - 1.F / 64), std::ceil(text->height() - 1.F / 64)};
+        }
+        case Type::icon:
+            return {number(Prop::size), number(Prop::size)};
+        case Type::image: {
+            if (!node.part<PicturePart>().asked) {
+                tree.request_picture(node);
+            }
+            const auto &picture = node.part<PicturePart>().picture;
+            const paint::Point natural =
+                picture != nullptr ? picture->natural_size() : paint::Point{};
+            if (!(natural.x > 0) || !(natural.y > 0)) {
+                return {};
+            }
+            // Keeps its shape if only one side is given.
+            const bool wide = width_mode == YGMeasureModeExactly;
+            const bool tall = height_mode == YGMeasureModeExactly;
+            if (wide && !tall) {
+                return {width, width * natural.y / natural.x};
+            }
+            if (tall && !wide) {
+                return {height * natural.x / natural.y, height};
+            }
+            const float shrink =
+                width_mode == YGMeasureModeAtMost ? std::fmin(width / (natural.x * scale), 1.F) : 1;
+            return {natural.x * scale * shrink, natural.y * scale * shrink};
+        }
+        case Type::slider:
+        case Type::progress: {
+            const float across = std::fmax(
+                number(Prop::thickness), node.type_ == Type::slider ? number(Prop::knob_size) : 0);
+            return node.get(Prop::vertical).boolean() ? paint::Point{across, 100 * scale}
+                                                      : paint::Point{100 * scale, across};
+        }
+        case Type::switch_:
+            return {36 * scale, 20 * scale};
+        case Type::ring:
+            return {32 * scale, 32 * scale};
+        case Type::graph:
+            return {100 * scale, 32 * scale};
+        case Type::entry: {
+            const auto text = tree.context_.text().layout("x", tree.text_style(node), {});
+            return {150 * scale, std::ceil(text->height() - 1.F / 64)};
+        }
+        case Type::separator: {
+            const float line = tree.border(node.get(Prop::thickness).number());
+            return {line, line};
+        }
+        case Type::list: {
+            const auto &list = node.part<ListPart>();
+            const auto count = std::floor(node.get(Prop::count).number());
+            const float gap = node.get(Prop::gap).number();
+            const float row = list.seen != 0 && node.get(Prop::row_height_varies).boolean()
+                                  ? list.average
+                                  : node.get(Prop::row_height).number() + gap;
+            return {0, std::fmax(count * row - gap, 0.F) * scale};
+        }
+        default:
+            return {};
+        }
+    }
+
+    // As large as the largest child.
+    static paint::Point stack_size(Tree &tree, Node &node, float width, YGMeasureMode width_mode,
+                                   float height, YGMeasureMode height_mode) {
+        auto &stack = node.part<StackPart>();
+        const auto extra = [&](YGEdge a, YGEdge b) {
+            return YGNodeLayoutGetPadding(node.yoga_, a) + YGNodeLayoutGetPadding(node.yoga_, b) +
+                   YGNodeLayoutGetBorder(node.yoga_, a) + YGNodeLayoutGetBorder(node.yoga_, b);
+        };
+        const float across = extra(YGEdgeLeft, YGEdgeRight);
+        const float down = extra(YGEdgeTop, YGEdgeBottom);
+        paint::Point size;
+        stack.busy = true;
+        for (const YGNodeRef holder : stack.holders) {
+            pad(node, holder);
+            const auto room = [](float value, YGMeasureMode mode, YGMeasureMode wanted) {
+                return mode == wanted ? value : undefined;
+            };
+            YGNodeStyleSetWidth(holder, room(width + across, width_mode, YGMeasureModeExactly));
+            YGNodeStyleSetHeight(holder, room(height + down, height_mode, YGMeasureModeExactly));
+            YGNodeStyleSetMaxWidth(holder, room(width + across, width_mode, YGMeasureModeAtMost));
+            YGNodeStyleSetMaxHeight(holder, room(height + down, height_mode, YGMeasureModeAtMost));
+            YGNodeCalculateLayout(holder, undefined, undefined, YGDirectionLTR);
+            size.x = std::fmax(size.x, YGNodeLayoutGetWidth(holder) - across);
+            size.y = std::fmax(size.y, YGNodeLayoutGetHeight(holder) - down);
+        }
+        stack.busy = false;
+        static_cast<void>(tree);
+        return size;
+    }
+
+    // Gives a holder the same room inside as the box has.
+    static void pad(const Node &node, YGNodeRef holder) {
+        for (const Side &side : sides) {
+            YGNodeStyleSetPadding(holder, side.edge, YGNodeLayoutGetPadding(node.yoga_, side.edge));
+            YGNodeStyleSetBorder(holder, side.edge, YGNodeLayoutGetBorder(node.yoga_, side.edge));
+        }
+        YGNodeStyleSetAlignItems(holder, align_of(node.get(Prop::align)));
+        YGNodeStyleSetJustifyContent(holder, justify_of(node.get(Prop::justify)));
+    }
+};
+
+// --- Text ---
+
+// Whether the element shows its own `text`. A button with children does not.
+bool Tree::uses_text(const Node &node) const noexcept {
+    return node.type_ == Type::text || (node.type_ == Type::button && node.yoga_ != nullptr &&
+                                        YGNodeHasMeasureFunc(node.yoga_));
+}
+
+text::Style Tree::text_style(const Node &node) const {
+    text::Style style;
+    if (const std::string_view family = node.get(Prop::font).text(); !family.empty()) {
+        style.family = family;
+    }
+    style.size = node.get(Prop::size).number() * scale_;
+    style.weight = static_cast<int>(node.get(Prop::weight).number());
+    style.italic = node.get(Prop::italic).boolean();
+    style.underline = node.get(Prop::underline).boolean();
+    style.strikethrough = node.get(Prop::strikethrough).boolean();
+    style.letter_spacing = node.get(Prop::letter_spacing).number() * scale_;
+    return style;
+}
+
+std::unique_ptr<text::Layout> Tree::make_layout(const Node &node, float width) const {
+    text::Options options;
+    options.max_width = width;
+    options.max_lines = static_cast<int>(node.get(Prop::max_lines).number());
+    options.wrap = text_wrap(node.get(Prop::wrap));
+    options.shorten = static_cast<text::Shorten>(node.get(Prop::shorten).index());
+    options.align = text_alignment(node);
+    options.line_height = node.get(Prop::line_height).number();
+    return context_.text().layout(node.text(), text_style(node), options);
+}
+
+// The shaped text for this much room. An undefined width means any.
+text::Layout *Tree::text_layout(Node &node, float width) {
+    const float limit = std::isfinite(width) ? std::fmax(std::floor(width + 1.F / 64), 1.F) : 0;
+    if (node.part_ == nullptr) {
+        node.part_ = std::make_unique<TextPart>();
+    }
+    auto &text = node.part<TextPart>();
+    if (text.layout != nullptr && text.limit != limit) {
+        // It often comes out the same for another width.
+        const bool fits = limit == 0 || text.layout->width() <= limit;
+        const bool whole = !text.layout->shortened() && text.layout->lines() <= 1;
+        const bool narrower = limit != 0 && limit < text.limit && !text.layout->shortened();
+        if (!fits || !(text.limit == 0 || whole || narrower)) {
+            text.layout.reset();
+        }
+    }
+    if (text.layout == nullptr &&
+        (limit == 0 || text_wrap(node.get(Prop::wrap)) == text::Wrap::none)) {
+        // Most labels fit, and then they never have to be made again when the
+        // room around them changes.
+        text.layout = make_layout(node, 0);
+        text.limit = 0;
+        if (limit != 0 && text.layout->width() > limit) {
+            text.layout.reset();
+        }
+    }
+    if (text.layout == nullptr) {
+        text.layout = make_layout(node, limit);
+        text.limit = limit;
+    }
+    return text.layout.get();
+}
+
+// The text or its font changed. If it takes the same room as before, nothing
+// around it has to be arranged again.
+void Tree::check_text(Node &node) {
+    if (node.type_ == Type::entry) {
+        node.part<EditPart>().stale = true;
+    } else if (node.type_ != Type::icon) {
+        if (!uses_text(node)) {
+            return;
+        }
+        if (node.part_ != nullptr && node.part<TextPart>().layout != nullptr &&
+            !YGNodeIsDirty(node.yoga_)) {
+            auto &text = node.part<TextPart>();
+            const auto old = std::exchange(text.layout, make_layout(node, text.limit));
+            damage(node);
+            const auto simple = [](const text::Layout &layout) {
+                return layout.lines() <= 1 && !layout.shortened();
+            };
+            const auto same = [](float a, float b) {
+                return std::ceil(a - 1.F / 64) == std::ceil(b - 1.F / 64);
+            };
+            if (simple(*old) && simple(*text.layout) && same(old->width(), text.layout->width()) &&
+                same(old->height(), text.layout->height()) &&
+                old->baseline() == text.layout->baseline()) {
+                return;
+            }
+            YGNodeMarkDirty(node.yoga_);
+            return;
+        }
+        if (node.part_ != nullptr) {
+            node.part<TextPart>().layout.reset();
+        }
+    }
+    damage(node);
+    YGNodeMarkDirty(node.yoga_);
+}
+
+// --- Styles ---
+
+// Lines have the same width everywhere: whole pixels, and never none.
+float Tree::border(float width) const noexcept {
+    const float pixels = width * scale_;
+    return pixels <= 0 ? 0 : std::fmax(std::floor(pixels + 1.F / 64), 1.F);
+}
+
+paint::Edges Tree::borders(const Node &node) const noexcept {
+    const paint::Edges edges = node.get(Prop::border_width).edges();
+    return {border(edges.top), border(edges.right), border(edges.bottom), border(edges.left)};
+}
+
+void Tree::push_style(Node &node) {
+    // The value that counts for each property that has one, found in one pass.
+    std::array<const Value *, prop_count> own{};
+    const unsigned states = node.states_ | 1U << running;
+    for (const Value &value : node.values_) {
+        const Value *&best = own[static_cast<std::size_t>(value.prop_)];
+        if ((states >> value.state_ & 1U) != 0 &&
+            (best == nullptr || value.state_ > best->state_)) {
+            best = &value;
+        }
+    }
+    const auto get = [&](Prop prop) -> const Value & {
+        const Value *value = own[static_cast<std::size_t>(prop)];
+        return value != nullptr ? *value : initial_value(node.type_, prop);
+    };
+    const YGNodeRef yoga = node.yoga_;
+    const float scale = scale_;
+
+    const auto size = [&](Prop prop, auto points, auto percent, auto automatic) {
+        const Value &value = get(prop);
+        if (value.kind() == Kind::percent) {
+            percent(yoga, value.number());
+        } else if (value.kind() == Kind::number) {
+            points(yoga, value.number() * scale);
+        } else {
+            automatic(yoga);
+        }
+    };
+    const auto none = [](auto points) { return [points](YGNodeRef to) { points(to, undefined); }; };
+    size(Prop::width, YGNodeStyleSetWidth, YGNodeStyleSetWidthPercent, YGNodeStyleSetWidthAuto);
+    size(Prop::height, YGNodeStyleSetHeight, YGNodeStyleSetHeightPercent, YGNodeStyleSetHeightAuto);
+    size(Prop::min_width, YGNodeStyleSetMinWidth, YGNodeStyleSetMinWidthPercent,
+         none(YGNodeStyleSetMinWidth));
+    size(Prop::min_height, YGNodeStyleSetMinHeight, YGNodeStyleSetMinHeightPercent,
+         none(YGNodeStyleSetMinHeight));
+    size(Prop::max_width, YGNodeStyleSetMaxWidth, YGNodeStyleSetMaxWidthPercent,
+         none(YGNodeStyleSetMaxWidth));
+    size(Prop::max_height, YGNodeStyleSetMaxHeight, YGNodeStyleSetMaxHeightPercent,
+         none(YGNodeStyleSetMaxHeight));
+    size(Prop::basis, YGNodeStyleSetFlexBasis, YGNodeStyleSetFlexBasisPercent,
+         YGNodeStyleSetFlexBasisAuto);
+    const Value &ratio = get(Prop::aspect_ratio);
+    YGNodeStyleSetAspectRatio(yoga, ratio ? ratio.number() : undefined);
+
+    constexpr Prop margins[] = {Prop::margin_top, Prop::margin_right, Prop::margin_bottom,
+                                Prop::margin_left};
+    constexpr Prop paddings[] = {Prop::padding_top, Prop::padding_right, Prop::padding_bottom,
+                                 Prop::padding_left};
+    constexpr Prop insets[] = {Prop::top, Prop::right, Prop::bottom, Prop::left};
+    const paint::Edges line = get(Prop::border_width).edges();
+    for (std::size_t i = 0; i < sides.size(); ++i) {
+        const auto [edge, member] = sides[i];
+        const Value &margin = get(margins[i]) ? get(margins[i]) : get(Prop::margin);
+        if (margin.kind() == Kind::automatic) {
+            YGNodeStyleSetMarginAuto(yoga, edge);
+        } else if (margin.kind() == Kind::percent) {
+            YGNodeStyleSetMarginPercent(yoga, edge, margin.number());
+        } else {
+            YGNodeStyleSetMargin(yoga, edge, margin.edges().*member * scale);
+        }
+        const Value &padding = get(paddings[i]) ? get(paddings[i]) : get(Prop::padding);
+        if (padding.kind() == Kind::percent) {
+            YGNodeStyleSetPaddingPercent(yoga, edge, padding.number());
+        } else {
+            YGNodeStyleSetPadding(yoga, edge, padding.edges().*member * scale);
+        }
+        const Value &inset = get(insets[i]);
+        if (inset.kind() == Kind::percent) {
+            YGNodeStyleSetPositionPercent(yoga, edge, inset.number());
+        } else {
+            YGNodeStyleSetPosition(yoga, edge, inset ? inset.number() * scale : undefined);
+        }
+        YGNodeStyleSetBorder(yoga, edge, border(line.*member));
+    }
+
+    const bool in_scroll = node.parent_ != nullptr && node.parent_->type_ == Type::scroll;
+    YGNodeStyleSetFlexGrow(yoga, get(Prop::grow).number());
+    // Content that scrolls is as large as it wants to be.
+    YGNodeStyleSetFlexShrink(yoga,
+                             in_scroll && own[static_cast<std::size_t>(Prop::shrink)] == nullptr
+                                 ? 0
+                                 : get(Prop::shrink).number());
+    // These have a size of their own, which nothing around them changes.
+    const bool stays =
+        (node.type_ == Type::icon || node.type_ == Type::ring || node.type_ == Type::switch_) &&
+        node.parent_ != nullptr && node.parent_->get(Prop::align).choice<Align>() == Align::stretch;
+    const Value &self = get(Prop::align_self);
+    YGNodeStyleSetAlignSelf(yoga, self                            ? align_of(self)
+                                  : node.type_ == Type::separator ? YGAlignStretch
+                                  : stays                         ? YGAlignFlexStart
+                                                                  : YGAlignAuto);
+    YGNodeStyleSetPositionType(yoga, get(Prop::position).choice<Position>() == Position::absolute
+                                         ? YGPositionTypeAbsolute
+                                         : YGPositionTypeRelative);
+    if (!holds_children(node.type_)) {
+        return;
+    }
+    YGNodeStyleSetFlexDirection(yoga, is_row(node) ? YGFlexDirectionRow : YGFlexDirectionColumn);
+    YGNodeStyleSetFlexWrap(yoga, wraps(get(Prop::wrap)) ? YGWrapWrap : YGWrapNoWrap);
+    YGNodeStyleSetAlignItems(yoga, align_of(get(Prop::align)));
+    YGNodeStyleSetJustifyContent(yoga, justify_of(get(Prop::justify)));
+    YGNodeStyleSetOverflow(yoga, node.type_ == Type::scroll ? YGOverflowScroll
+                                 : get(Prop::overflow).choice<Overflow>() == Overflow::hidden
+                                     ? YGOverflowHidden
+                                     : YGOverflowVisible);
+    const Value &row_gap = get(Prop::row_gap) ? get(Prop::row_gap) : get(Prop::gap);
+    const Value &column_gap = get(Prop::column_gap) ? get(Prop::column_gap) : get(Prop::gap);
+    YGNodeStyleSetGap(yoga, YGGutterRow, row_gap.number() * scale);
+    YGNodeStyleSetGap(yoga, YGGutterColumn, column_gap.number() * scale);
+    if (node.has(flag::stacked) && !node.part<StackPart>().busy) {
+        YGNodeMarkDirty(yoga);
+    }
+}
+
+// --- From elements to Yoga nodes ---
+
+void Tree::sync_children(Node &node) {
+    if (!holds_children(node.type_)) {
+        return;
+    }
+    std::vector<YGNodeRef> list;
+    int in_flow = 0;
+    for (const NodePtr &child : node.children_) {
+        if (!child->has(flag::leaving | flag::hiding) && !child->get(Prop::visible).boolean()) {
+            if (child->yoga_ != nullptr) {
+                forget_layout(*child);
+            }
+            continue;
+        }
+        if (child->yoga_ == nullptr) {
+            child->yoga_ = YGNodeNewWithConfig(context_.yoga_config_);
+            YGNodeSetContext(child->yoga_, child.get());
+            child->flags_ |= flag::to_sync;
+        }
+        in_flow += child->get(Prop::position).choice<Position>() == Position::relative ? 1 : 0;
+        list.push_back(child->yoga_);
+    }
+
+    const YGNodeRef yoga = node.yoga_;
+    if (node.has(flag::stacked)) {
+        node.part_.reset();
+        node.flags_ &= ~flag::stacked;
+        YGNodeSetMeasureFunc(yoga, nullptr);
+    }
+    const bool stack = node.type_ == Type::box && in_flow > 1;
+    if (list.empty() || stack) {
+        YGNodeRemoveAllChildren(yoga);
+        if (stack || node.type_ == Type::button) {
+            YGNodeSetMeasureFunc(yoga, Yoga::measure);
+        }
+        YGNodeSetBaselineFunc(yoga, node.type_ == Type::button ? Yoga::baseline : nullptr);
+    } else {
+        if (node.type_ == Type::button && YGNodeHasMeasureFunc(yoga)) {
+            YGNodeSetMeasureFunc(yoga, nullptr);
+            YGNodeSetBaselineFunc(yoga, nullptr);
+            node.part_.reset();
+            damage(node); // its own text is gone
+        }
+        YGNodeSetChildren(yoga, list.data(), list.size());
+        return;
+    }
+    if (!stack) {
+        if (node.type_ == Type::button) {
+            YGNodeMarkDirty(yoga);
+            damage(node);
+        }
+        return;
+    }
+    node.part_ = std::make_unique<StackPart>();
+    node.flags_ |= flag::stacked;
+    auto &part = node.part<StackPart>();
+    part.busy = true;
+    for (const YGNodeRef child : list) {
+        const YGNodeRef holder = YGNodeNewWithConfig(context_.yoga_config_);
+        part.holders.push_back(holder);
+        YGNodeSetContext(holder, &node);
+        YGNodeStyleSetFlexDirection(holder, YGFlexDirectionColumn);
+        YGNodeSetDirtiedFunc(holder, Yoga::dirtied);
+        YGNodeInsertChild(holder, child, 0);
+    }
+    part.busy = false;
+    YGNodeMarkDirty(yoga);
+}
+
+void Tree::sync(Node &node) {
+    const std::uint32_t flags = node.flags_;
+    node.flags_ &= ~flag::to_sync;
+    if (!holds_children(node.type_) && !YGNodeHasMeasureFunc(node.yoga_)) {
+        YGNodeSetMeasureFunc(node.yoga_, Yoga::measure);
+        if (node.type_ == Type::text || node.type_ == Type::entry) {
+            YGNodeSetBaselineFunc(node.yoga_, Yoga::baseline);
+        }
+    }
+    if (shown_ && (flags & flag::entered) == 0) {
+        start_enter(node);
+    }
+    if ((flags & flag::children) != 0) {
+        sync_children(node);
+    }
+    if ((flags & flag::style) != 0) {
+        push_style(node);
+        if (YGNodeHasMeasureFunc(node.yoga_)) {
+            // Yoga does not know every property that counts for the size.
+            YGNodeMarkDirty(node.yoga_);
+        }
+    }
+    if ((flags & flag::text) != 0) {
+        check_text(node);
+    }
+    if (node.type_ == Type::list) {
+        sync_rows(node);
+        return;
+    }
+    for (const NodePtr &child : node.children_) {
+        if (child->yoga_ != nullptr && child->has(flag::to_sync)) {
+            sync(*child);
+        }
+    }
+}
+
+// --- Layout ---
+
+void Tree::calculate() {
+    const YGNodeRef yoga = root_->yoga_;
+    YGNodeStyleSetWidth(yoga, static_cast<float>(width_));
+    YGNodeStyleSetHeight(yoga, static_cast<float>(height_));
+    YGNodeStyleSetMinWidth(yoga, undefined);
+    YGNodeStyleSetMinHeight(yoga, undefined);
+    YGNodeStyleSetMaxWidth(yoga, undefined);
+    YGNodeStyleSetMaxHeight(yoga, undefined);
+    if (YGNodeIsDirty(yoga)) {
+        YGNodeCalculateLayout(yoga, undefined, undefined, YGDirectionLTR);
+    }
+}
+
+// Finds out where size transitions to "automatic" end.
+void Tree::measure_ends() {
+    if (std::ranges::none_of(animations_, &Animation::find_end)) {
+        return;
+    }
+    for (Animation &animation : animations_) {
+        if (animation.find_end) {
+            animation.node->discard(animation.prop, running);
+            if (animation.node->yoga_ != nullptr) {
+                push_style(*animation.node);
+            }
+        }
+    }
+    calculate();
+    for (Animation &animation : animations_) {
+        if (!animation.find_end) {
+            continue;
+        }
+        animation.find_end = false;
+        Node &node = *animation.node;
+        if (node.yoga_ != nullptr) {
+            const float size = animation.prop == Prop::width ? YGNodeLayoutGetWidth(node.yoga_)
+                                                             : YGNodeLayoutGetHeight(node.yoga_);
+            animation.to = Value::number(finite(size) / scale_);
+            node.store(animation.prop, running, animation.from);
+            push_style(node);
+        }
+    }
+}
+
+void Tree::arrange() {
+    if (root_->yoga_ == nullptr) {
+        root_->yoga_ = YGNodeNewWithConfig(context_.yoga_config_);
+        YGNodeSetContext(root_->yoga_, root_.get());
+        root_->flags_ |= flag::to_sync;
+    }
+    if (root_->has(flag::to_sync)) {
+        sync(*root_);
+    }
+    measure_ends();
+    calculate();
+    if (YGNodeGetHasNewLayout(root_->yoga_) || resized_ ||
+        root_->has(flag::moved | flag::moved_inside)) {
+        place(*root_, 0, 0, {0, 0, width_, height_}, resized_, false);
+    }
+    resized_ = false;
+}
+
+paint::Point Tree::content_size(float max_width, float max_height) {
+    const paint::Point limit{std::isfinite(max_width) ? std::fmax(max_width, 0.F) : 0,
+                             std::isfinite(max_height) ? std::fmax(max_height, 0.F) : 0};
+    if (content_known_ && limit.x == content_limit_.x && limit.y == content_limit_.y) {
+        return content_size_;
+    }
+    if (root_->yoga_ == nullptr) {
+        root_->yoga_ = YGNodeNewWithConfig(context_.yoga_config_);
+        YGNodeSetContext(root_->yoga_, root_.get());
+        root_->flags_ |= flag::to_sync;
+    }
+    sync(*root_);
+    const YGNodeRef yoga = root_->yoga_;
+    YGNodeStyleSetWidthAuto(yoga);
+    YGNodeStyleSetHeightAuto(yoga);
+    YGNodeStyleSetMaxWidth(yoga, limit.x > 0 ? limit.x * scale_ : undefined);
+    YGNodeStyleSetMaxHeight(yoga, limit.y > 0 ? limit.y * scale_ : undefined);
+    YGNodeCalculateLayout(yoga, undefined, undefined, YGDirectionLTR);
+    content_limit_ = limit;
+    // Rounded up to whole logical pixels, which is what windows are made of.
+    content_size_ = {std::ceil(finite(YGNodeLayoutGetWidth(yoga)) / scale_ - 1.F / 64),
+                     std::ceil(finite(YGNodeLayoutGetHeight(yoga)) / scale_ - 1.F / 64)};
+    content_known_ = true;
+    resized_ = true;
+    return content_size_;
+}
+
+// --- Places on screen ---
+
+// The room for text and pictures inside of a node. It comes from the box in
+// whole pixels, and not from the layout: whatever has the same box as before
+// also has to look the same.
+paint::Rect Tree::content_box(const Node &node) const noexcept {
+    const auto extra = [&](YGEdge edge) {
+        return finite(YGNodeLayoutGetPadding(node.yoga_, edge) +
+                      YGNodeLayoutGetBorder(node.yoga_, edge));
+    };
+    const float left = extra(YGEdgeLeft);
+    const float top = extra(YGEdgeTop);
+    const paint::Rect box = to_rect(node.box_);
+    return {box.x + static_cast<float>(to_pixel(left)), box.y + static_cast<float>(to_pixel(top)),
+            std::fmax(box.width - left - extra(YGEdgeRight), 0.F),
+            std::fmax(box.height - top - extra(YGEdgeBottom), 0.F)};
+}
+
+void Tree::arrange_stack(Node &node) {
+    auto &stack = node.part<StackPart>();
+    stack.busy = true;
+    for (const YGNodeRef holder : stack.holders) {
+        Yoga::pad(node, holder);
+        YGNodeStyleSetWidth(holder, finite(YGNodeLayoutGetWidth(node.yoga_)));
+        YGNodeStyleSetHeight(holder, finite(YGNodeLayoutGetHeight(node.yoga_)));
+        YGNodeStyleSetMaxWidth(holder, undefined);
+        YGNodeStyleSetMaxHeight(holder, undefined);
+        if (YGNodeIsDirty(holder)) {
+            YGNodeCalculateLayout(holder, undefined, undefined, YGDirectionLTR);
+        }
+    }
+    stack.busy = false;
+}
+
+// Turns the positions that Yoga worked out, which are relative to the parent,
+// into real pixels, and notes what has to be drawn again. Skips everything that
+// cannot have changed. Covered means that the area is going to be drawn anyway.
+void Tree::place(Node &node, double x, double y, const paint::Area &clip, bool moved,
+                 bool covered) {
+    const YGNodeRef yoga = node.yoga_;
+    if (yoga == nullptr) {
+        return;
+    }
+    const bool fresh = YGNodeGetHasNewLayout(yoga);
+    YGNodeSetHasNewLayout(yoga, false);
+    moved |= fresh || node.has(flag::moved);
+    if (!moved && !node.has(flag::moved_inside)) {
+        return;
+    }
+    x += static_cast<double>(finite(YGNodeLayoutGetLeft(yoga)) +
+                             node.get(Prop::translate_x).number() * scale_);
+    y += static_cast<double>(finite(YGNodeLayoutGetTop(yoga)) +
+                             node.get(Prop::translate_y).number() * scale_);
+    if (moved) {
+        const int left = to_pixel(x);
+        const int top = to_pixel(y);
+        const double width = static_cast<double>(finite(YGNodeLayoutGetWidth(yoga)));
+        const double height = static_cast<double>(finite(YGNodeLayoutGetHeight(yoga)));
+        const paint::Area box{left, top, to_pixel(x + width) - left, to_pixel(y + height) - top};
+        if (!node.has(flag::placed) || !(box == node.box_)) {
+            if (node.has(flag::placed) && !covered) {
+                add_damage(intersection(drawn_area(node), clip));
+            }
+            node.box_ = box;
+            node.flags_ |= flag::placed;
+            if (!covered) {
+                add_damage(intersection(drawn_area(node), clip));
+            }
+            hover_stale_ = true;
+        } else if (fresh && !covered && has_percent_padding(node)) {
+            // The box stayed, but maybe not the room inside.
+            add_damage(intersection(drawn_area(node), clip));
+        }
+    }
+    if (node.has(flag::stacked) && fresh) {
+        arrange_stack(node);
+    }
+    place_children(node, x, y, clip, moved, covered);
+    node.flags_ &= ~(flag::moved | flag::moved_inside);
+}
+
+void Tree::place_children(Node &node, double x, double y, const paint::Area &clip, bool moved,
+                          bool covered) {
+    if (node.type_ == Type::list) {
+        arrange_rows(node);
+    }
+    if (node.children_.empty()) {
+        return;
+    }
+    paint::Area inner = clip;
+    if (is_scroller(node.type_) ||
+        node.get(Prop::overflow).choice<Overflow>() == Overflow::hidden) {
+        inner = intersection(clip, node.box_);
+    }
+    if (is_scroller(node.type_)) {
+        auto &scroll = node.part<ScrollPart>();
+        if (node.type_ == Type::scroll) {
+            limit_scroll(node, content_length(node));
+        }
+        const bool sideways = node.get(Prop::horizontal).boolean();
+        // Whole pixels, so text stays sharp while it moves.
+        const double offset = round_pixel(scroll.position * static_cast<double>(scale_));
+        (sideways ? x : y) -= offset;
+        // Moving everything inside draws the whole area again.
+        if (node.has(flag::moved) && !covered) {
+            add_damage(inner);
+            covered = true;
+        }
+    }
+    if (node.type_ == Type::list) {
+        const auto &list = node.part<ListPart>();
+        const paint::Rect content = content_box(node);
+        const double left = static_cast<double>(content.x);
+        const double top = y + static_cast<double>(content.y) - node.box_.y;
+        for (std::size_t i = 0; i < node.children_.size(); ++i) {
+            place(*node.children_[i], left, top + list.rows[i].top * static_cast<double>(scale_),
+                  inner, moved, covered);
+        }
+        return;
+    }
+    for (const NodePtr &child : node.children_) {
+        place(*child, x, y, inner, moved, covered);
+    }
+}
+
+} // namespace minnow::ui
