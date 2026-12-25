@@ -204,5 +204,5 @@ ui.bar {
 - **Speed**: `tests/bench` has programs to run by hand from a release build.
 - **Integration tests** in `tests/integration` run real compositors without a screen: sway and labwc through wlroots' headless backend. `tests/support/desktop.hpp` starts them, moves the pointer, changes monitors and takes pictures.
 - **A compositor inside the test**, in `tests/support/compositor.hpp`, for everything that needs exact control. It checks clients as strictly as real ones, and also finds wrong damage and writes to buffers that are in use.
-- **Budgets**: `tools/measure` runs a program for a while and reports private memory, threads, open files and wakeups. `tests/budget.json` holds the accepted numbers. A higher number fails the test until the file is changed, together with the reason in the commit message.
+- **Budgets**: `tools/measure` runs a program for a while and reports its own memory, threads, open files and wakeups. Pages of files, such as fonts, are listed separately and have no limit, because the kernel can drop them. `tests/budget/budget.json` holds the accepted numbers. A higher number fails the test until the file is changed, together with the reason in the commit message.
 - **On Seaside**, in a virtual machine: see [`tools/vm`](../tools/vm/README.md).
