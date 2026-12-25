@@ -10,7 +10,7 @@ Each folder in `src/` is a library with a narrow job. A part may use only the pa
 
 | Folder | Job | May use |
 |---|---|---|
-| `base` | Event loop, timers, commands, files, logging, limits, UTF-8 | nothing |
+| `base` | Event loop, timers, reactive values, commands, files, logging, limits, UTF-8 | nothing |
 | `paint` | Fills a block of memory with shapes, images and glyphs (`Canvas`, `Raster`) | `base` |
 | `text` | Fonts, shaping, right-to-left order, wrapping, glyph cache | `base`, `paint` |
 | `image` | Asks `minnow-image` for icons and pictures and caches the pixels | `base`, `paint` |
@@ -70,7 +70,11 @@ ui.text { function() return battery.percent .. "%" end }
 
 Minnow runs the function once and remembers what it read. When `battery.percent` changes, it runs that function again and updates that one property. It never rebuilds the whole tree.
 
-In C++, everything that can be read this way is a `Source` with numbered fields. Services call `changed(field)` when a field got a new value. Functions that read are `Effect`s. Changes are collected, and each effect runs once per loop turn, before drawing.
+In C++, everything that can be read this way is a `Source` with numbered fields, from `src/base/reactive.hpp`. Services call `changed(field)` when a field got a new value. Functions that read are `Effect`s. Changes are collected, and each effect runs once per loop turn, before drawing.
+
+- A `Service` is a source that starts when its first reader comes and stops five seconds after the last one has gone.
+- A `Computed` is worked out when someone asks for it. Its readers run only if the result is different.
+- A `Scope` owns effects, timers and other scopes. When a popup or a list row goes away, its scope ends everything in it. A paused scope reads nothing, which is what happens inside elements that are not visible.
 
 ## Descriptions in `api/`
 
