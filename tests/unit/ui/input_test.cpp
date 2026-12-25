@@ -105,6 +105,25 @@ TEST(Input, HoverFollowsWhatMovesUnderThePointer) {
     EXPECT_FALSE(a->has_state(State::hover));
 }
 
+// Hovering moves it away, so it is no longer hovered and comes back.
+TEST(Input, HoverThatChasesItselfComesToRest) {
+    for (const float transition : {0.F, 0.05F}) {
+        Window window;
+        Node *node = box_at(window, 0, 0, 20, 20, "a");
+        node->set(Prop::transition, px(transition));
+        node->set(Prop::left, px(50), State::hover);
+        window.frame();
+        window.move(5, 5);
+        window.settle();
+        window.check_picture();
+        // The next movement counts again.
+        window.move(100, 50);
+        window.settle();
+        EXPECT_FALSE(node->has_state(State::hover));
+        EXPECT_EQ(node->box().x, 0);
+    }
+}
+
 TEST(Input, ClicksOfEveryKind) {
     Window window;
     Node *node = box_at(window, 0, 0, 40, 40, "a");

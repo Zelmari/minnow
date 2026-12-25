@@ -228,9 +228,7 @@ const Damage &Tree::update(Time now) {
         advance_scrolling(now);
         arrange();
         use_autofocus();
-        if (hover_stale_) {
-            refresh_hover();
-        }
+        follow_hover();
         closed = closing_ && !root_->has(flag::animated);
         if (!unfinished()) {
             break;
@@ -333,8 +331,8 @@ void Tree::invalidate(Node &node, Prop prop) {
             // The old one stays until the new one has loaded.
             node.part<PicturePart>().asked = false;
         }
-        // Its own content may move without its box changing.
-        if (node.children_.empty()) {
+        // Its own content or border may change without its box changing.
+        if (node.children_.empty() || prop == Prop::border_width) {
             damage(node);
         }
         mark(node, flag::style, flag::inside);

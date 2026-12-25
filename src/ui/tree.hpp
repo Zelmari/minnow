@@ -411,6 +411,7 @@ class Tree {
     bool emit(Handle node, Event event);
     void set_hover(Node *node);
     void refresh_hover();
+    void follow_hover();
     void refresh_cursor();
     void press(Button button, Modifiers modifiers, Time now);
     void release(Button button, Modifiers modifiers, Time now);
@@ -455,6 +456,7 @@ class Tree {
     paint::Point pointer_;
     bool pointer_inside_ = false;
     bool hover_stale_ = false;
+    int hover_changes_ = 0; // since the user last did something
     bool has_keyboard_ = false;
     bool focus_visible_ = false;
     bool uses_pointer_ = false; // the last thing the user did was not a key

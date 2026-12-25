@@ -132,6 +132,23 @@ void Tree::refresh_hover() {
     refresh_cursor();
 }
 
+// Elements can also move under a pointer that rests. If hovering moves an
+// element away from the pointer, that would go back and forth forever, so it
+// stops after a while and waits for the user.
+void Tree::follow_hover() {
+    constexpr int most_changes = 50;
+    if (!hover_stale_) {
+        return;
+    }
+    if (hover_changes_ >= most_changes) {
+        hover_stale_ = false;
+        return;
+    }
+    const Handle before = hovered_;
+    refresh_hover();
+    hover_changes_ += hovered_ == before ? 0 : 1;
+}
+
 void Tree::set_hover(Node *next) {
     Node *old = context_.find(hovered_);
     if (old == next) {
@@ -263,6 +280,7 @@ void Tree::pointer_move(paint::Point position, Time now) {
     now_ = now;
     pointer_ = position;
     pointer_inside_ = true;
+    hover_changes_ = 0;
     refresh_hover();
     drag(now);
 }
@@ -297,6 +315,7 @@ void Tree::pointer_button(Button button, bool pressed, Modifiers modifiers, Time
 
 void Tree::press(Button button, Modifiers modifiers, Time now) {
     uses_pointer_ = true;
+    hover_changes_ = 0;
     if (hover_stale_) {
         refresh_hover();
     }
@@ -580,6 +599,7 @@ void Tree::pointer_scroll(const ScrollInput &input, Modifiers modifiers, Time no
         !std::isfinite(input.notches.x) || !std::isfinite(input.notches.y)) {
         return;
     }
+    hover_changes_ = 0;
     if (hover_stale_) {
         refresh_hover();
     }
@@ -840,6 +860,7 @@ bool Tree::key_press(const KeyInput &input, Time now) {
     }
     now_ = now;
     uses_pointer_ = false;
+    hover_changes_ = 0;
     Node *focus = focused();
     // Letters typed into a password entry are nobody else's business.
     const bool secret = focus != nullptr && focus->type_ == Type::entry &&
