@@ -14,8 +14,10 @@ audio_library = static_library(
 service_library = static_library(
   'minnow-service',
   'battery.cpp',
+  'brightness.cpp',
   'bus.cpp',
   'bus_properties.cpp',
+  'device_events.cpp',
   'power.cpp',
   'settings.cpp',
   include_directories: include,
