@@ -193,6 +193,36 @@ TEST(Animate, EnteringAndLeaving) {
     window.check_picture();
 }
 
+TEST(Animate, ParentGoesWhileAChildFadesOut) {
+    Box box;
+    Window &window = box.window;
+    Node *child = window.add(Type::box, box.node);
+    child->set(Prop::height, px(5));
+    child->set(Prop::opacity, px(0), State::leave);
+    window.settle();
+    const std::size_t count = window.context.node_count();
+    child->remove();
+    window.frame(16ms);
+    box.node->set(Prop::visible, Value::boolean(false));
+    window.frame(16ms);
+    box.node->remove();
+    window.settle();
+    EXPECT_EQ(window.context.node_count(), count - 2);
+
+    // And at once, without a frame in between.
+    Node *parent = window.add(Type::box);
+    child = window.add(Type::box, parent);
+    child->set(Prop::height, px(5));
+    child->set(Prop::opacity, px(0), State::leave);
+    window.settle();
+    child->remove();
+    parent->set(Prop::visible, Value::boolean(false));
+    parent->remove();
+    window.settle();
+    EXPECT_EQ(window.context.node_count(), count - 2);
+    window.check_picture();
+}
+
 TEST(Animate, HidingFadesOutAndCanTurnAround) {
     Box box(0);
     Window &window = box.window;

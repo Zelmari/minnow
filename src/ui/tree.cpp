@@ -449,8 +449,9 @@ void Tree::forget(Node &node) noexcept {
     if (node.has(flag::animated)) {
         std::erase_if(animations_,
                       [&](const Animation &animation) { return animation.node == &node; });
-        std::erase(leaving_, &node);
     }
+    // Its fading may have been cut short, because something around it was hidden.
+    std::erase(leaving_, &node);
     hover_stale_ = true;
     // Handles to it become invalid by themselves, but the pointer is still over
     // whatever is around it.
