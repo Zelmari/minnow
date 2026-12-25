@@ -1067,6 +1067,18 @@ class Finder : public testing::Test {
     std::size_t files_ = 0;
 };
 
+TEST_F(Finder, SurvivesTheEndOfItsChild) {
+    FontFinder finder;
+    const auto expected = finder.match({.family = "sans-serif", .language = {}});
+    ASSERT_FALSE(expected.empty());
+    for (int i = 0; i < 20; ++i) {
+        ASSERT_EQ(children().size(), 1U);
+        kill(children().front(), SIGKILL);
+        // One failed question starts a new child for the same question.
+        EXPECT_EQ(finder.match({.family = "sans-serif", .language = {}}), expected);
+    }
+}
+
 TEST_F(Finder, SurvivesTheEndOfItsChildDuringAQuestion) {
     FontFinder finder;
     Random random(7);
@@ -1082,6 +1094,16 @@ TEST_F(Finder, SurvivesTheEndOfItsChildDuringAQuestion) {
         ASSERT_FALSE(answer.ranges.empty());
         finder.close();
     }
+}
+
+TEST_F(Finder, GivesUpOnAChildThatHangs) {
+    FontFinder finder(200);
+    ASSERT_FALSE(finder.match({.family = "sans-serif", .language = {}}).empty());
+    kill(children().front(), SIGSTOP);
+    const auto start = std::chrono::steady_clock::now();
+    EXPECT_TRUE(finder.match({.family = "sans-serif", .language = {}}).empty());
+    EXPECT_GE(std::chrono::steady_clock::now() - start, 199ms);
+    EXPECT_TRUE(children().empty());
 }
 
 TEST_F(Finder, AnswersThousandsOfQuestions) {
