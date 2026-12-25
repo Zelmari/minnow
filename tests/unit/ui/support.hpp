@@ -502,11 +502,16 @@ class Window final : public Host {
         FakeCanvas fresh(canvas.width, canvas.height);
         const paint::Area all{0, 0, canvas.width, canvas.height};
         tree.paint(fresh, {&all, 1});
+        // Asking GoogleTest about each of them would take most of the time.
+        const auto width = static_cast<std::size_t>(canvas.width);
         for (std::size_t i = 0; i < fresh.pixels.size(); ++i) {
             for (std::size_t channel = 0; channel < 4; ++channel) {
-                ASSERT_NEAR(canvas.pixels[i][channel], fresh.pixels[i][channel], 1e-3)
-                    << "at " << i % static_cast<std::size_t>(canvas.width) << ", "
-                    << i / static_cast<std::size_t>(canvas.width);
+                const float shown = canvas.pixels[i][channel];
+                const float right = fresh.pixels[i][channel];
+                if (!(std::abs(shown - right) <= 1e-3F)) {
+                    FAIL() << shown << " instead of " << right << " in channel " << channel
+                           << " at " << i % width << ", " << i / width;
+                }
             }
         }
     }
