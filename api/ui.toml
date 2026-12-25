@@ -12,7 +12,7 @@ ui.row { gap = 8, ui.icon { name = "go-home" }, ui.text { "Hello" } }
 **Options that change:** every option except handlers can be a function that returns the value. Minnow runs it again when something it read has changed, and updates that one option.
 
 ```lua
-ui.text { function() return battery.percent .. "%" end }
+ui.text { function() return (battery.percent or 0) .. "%" end }
 ```
 
 A value that you read outside of such a function is read once. If it changes later, Minnow builds the whole content around it again, which works but costs more.

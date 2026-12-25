@@ -143,7 +143,7 @@ A button with its own style and a label takes about 900 bytes on screen and 300 
 A property in a config can be a value or a function:
 
 ```lua
-ui.text { function() return battery.percent .. "%" end }
+ui.text { function() return (battery.percent or 0) .. "%" end }
 ```
 
 Minnow runs the function once and remembers what it read. When `battery.percent` changes, it runs that function again and updates that one property. It never rebuilds the whole tree.
@@ -210,7 +210,7 @@ ui.bar {
       ui.spacer(),
       ui.text {
         visible = function() return battery.available end,
-        function() return battery.percent .. "%" end,
+        function() return (battery.percent or 0) .. "%" end,
       },
     }
   end,
