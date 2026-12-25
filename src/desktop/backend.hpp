@@ -20,7 +20,7 @@ class WaylandBackend final : public Desktop::Backend {
   public:
     // The variables are those of the environment, unless a test says otherwise.
     WaylandBackend(Desktop &desktop, wayland::Connection &connection,
-                   Compositor::GetVariable variable = {});
+                   const Compositor::GetVariable &variable = {});
     ~WaylandBackend() override;
     WaylandBackend(const WaylandBackend &) = delete;
     WaylandBackend &operator=(const WaylandBackend &) = delete;

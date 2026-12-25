@@ -13,10 +13,10 @@
 namespace minnow::desktop {
 
 WaylandBackend::WaylandBackend(Desktop &desktop, wayland::Connection &connection,
-                               Compositor::GetVariable variable)
+                               const Compositor::GetVariable &variable)
     : desktop_(desktop), connection_(connection),
       addresses_(Compositor::addresses(
-          variable ? std::move(variable) : [](const char *name) { return std::getenv(name); })) {
+          variable ? variable : [](const char *name) { return std::getenv(name); })) {
     if (!addresses_.empty()) {
         compositor_ = addresses_.front();
     }

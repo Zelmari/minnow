@@ -87,9 +87,9 @@ pid_t RealCompositor::spawn(const std::vector<std::string> &command,
         // Nothing stays behind if the test crashes.
         prctl(PR_SET_PDEATHSIG, SIGKILL);
         const int log = open(output.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
-        dup2(log, STDOUT_FILENO);
-        dup2(log, STDERR_FILENO);
-        execvpe(arguments.front(), arguments.data(), pointers.data());
+        if (log >= 0 && dup2(log, STDOUT_FILENO) >= 0 && dup2(log, STDERR_FILENO) >= 0) {
+            execvpe(arguments.front(), arguments.data(), pointers.data());
+        }
         _exit(127);
     }
     return process;
