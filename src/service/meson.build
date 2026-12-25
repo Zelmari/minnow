@@ -4,6 +4,7 @@ service_library = static_library(
   'battery.cpp',
   'bus.cpp',
   'bus_properties.cpp',
+  'power.cpp',
   include_directories: include,
   dependencies: [base, systemd],
 )
