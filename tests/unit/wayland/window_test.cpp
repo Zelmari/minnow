@@ -437,6 +437,33 @@ TEST_F(WindowTest, MayHideWhileItPrepares) {
     EXPECT_EQ(owner.painted, 1);
 }
 
+TEST_F(WindowTest, MayHideAndReopenInTheMiddleOfAFrame) {
+    for (const bool paints : {false, true}) {
+        for (const bool reopens : {false, true}) {
+            Owner owner;
+            const auto window = show(owner, bar());
+            auto &hook = paints ? owner.on_paint : owner.on_prepare;
+            bool hidden = false;
+            hook = [&] {
+                if (std::exchange(hidden, true)) {
+                    return;
+                }
+                window->hide();
+                if (reopens) {
+                    EXPECT_TRUE(window->show());
+                }
+            };
+            owner.draw({0, 0, 5, 5}, 0xff00ff00);
+            settle();
+            EXPECT_EQ(window->visible(), reopens);
+            EXPECT_EQ(compositor->window_count(), reopens ? 1U : 0U);
+            if (reopens) {
+                expect_picture(surface(), owner);
+            }
+        }
+    }
+}
+
 TEST_F(WindowTest, MayBeDestroyedWhenItIsResized) {
     Owner owner;
     auto window = show(owner, bar());
@@ -512,7 +539,7 @@ class CountingBuffers final : public Buffers {
     explicit CountingBuffers(Connection &connection, std::string &log)
         : inner_(shared_memory_buffers(connection)), log_(log) {}
     ~CountingBuffers() override { log_ += "destroy "; }
-    bool ready(Size size) const noexcept override { return inner_->ready(size); }
+    bool ready(Size size) const noexcept override { return !blocked && inner_->ready(size); }
     Result<void> begin(Frame &frame) override {
         if (fail) {
             return failure("no memory");
@@ -532,6 +559,7 @@ class CountingBuffers final : public Buffers {
         inner_->clear();
     }
     bool fail = false;
+    bool blocked = false; // like a GPU that is still busy
 
   private:
     std::unique_ptr<Buffers> inner_;
@@ -555,12 +583,119 @@ TEST_F(WindowTest, BuffersCanBeReplaced) {
     expected_problems = {"no memory"};
     buffers->fail = false;
     owner.draw({5, 0, 1, 1}, 0xffffffff);
+    until([&] { return owner.painted == 3; });
     settle();
     EXPECT_TRUE(owner.repainted.contains({0, 0, 1920, 30}));
     expect_picture(surface(), owner);
     window->set_buffers(nullptr);
     settle();
     EXPECT_EQ(log, "begin commit begin commit destroy ");
+    expect_picture(surface(), owner);
+}
+
+// An animation asks for the next frame whether or not this one can be painted.
+TEST_F(WindowTest, WaitsBeforeItTriesAgainWithoutBuffers) {
+    Owner owner;
+    std::string log;
+    const auto window = show(owner, bar());
+    auto mine = std::make_unique<CountingBuffers>(*connection, log);
+    auto *buffers = mine.get();
+    window->set_buffers(std::move(mine));
+    settle();
+    buffers->fail = true;
+    std::vector<Loop::Clock::time_point> tries;
+    owner.on_prepare = [&] {
+        tries.push_back(Loop::Clock::now());
+        window->request_frame();
+    };
+    owner.draw({0, 0, 1, 1}, 0xff000001);
+    until([&] { return tries.size() == 3; });
+    EXPECT_GE(tries[1] - tries[0], 1s);
+    EXPECT_GE(tries[2] - tries[1], 1s);
+    settle();
+    EXPECT_EQ(tries.size(), 3U);
+    EXPECT_EQ(problems, (std::vector<std::string>{"no memory"})) << "once is enough";
+    // By itself it goes on when it can. Other buffers are tried at once.
+    owner.on_prepare = nullptr;
+    buffers->fail = false;
+    until([&] { return owner.painted == 3; });
+    settle();
+    expect_picture(surface(), owner);
+    buffers->fail = true;
+    owner.draw({0, 0, 1, 1}, 0xff000002);
+    settle();
+    EXPECT_EQ(owner.painted, 3);
+    window->set_buffers(nullptr);
+    settle();
+    EXPECT_EQ(owner.painted, 4);
+    expect_picture(surface(), owner);
+    expected_problems = {"no memory", "no memory"};
+}
+
+TEST_F(WindowTest, BuffersCanBeReplacedWhileAFrameWaitsForThem) {
+    for (const bool shared : {false, true}) {
+        compositor->release = shared ? Release::never : Release::when_replaced;
+        Owner owner;
+        std::string log;
+        const auto window = show(owner, bar());
+        if (!shared) {
+            auto mine = std::make_unique<CountingBuffers>(*connection, log);
+            mine->blocked = true;
+            window->set_buffers(std::move(mine));
+        }
+        owner.draw({0, 0, 1, 1}, 0xff000001);
+        settle();
+        owner.draw({0, 0, 1, 1}, 0xff000002);
+        settle();
+        const int painted = owner.painted;
+        EXPECT_EQ(painted, shared ? 2 : 1) << "it does not wait";
+        window->set_buffers(nullptr);
+        settle();
+        EXPECT_EQ(owner.painted, painted + 1);
+        expect_picture(surface(), owner);
+        compositor->release = Release::when_replaced;
+    }
+}
+
+TEST_F(WindowTest, ANewSizeIsConfirmedTogetherWithItsPicture) {
+    Owner owner;
+    std::string log;
+    const auto window = show(owner, bar());
+    auto mine = std::make_unique<CountingBuffers>(*connection, log);
+    auto *buffers = mine.get();
+    window->set_buffers(std::move(mine));
+    settle();
+    const int confirmed = surface().acknowledgements;
+    buffers->blocked = true;
+    surface().configure({640, 30});
+    settle();
+    // Something else is sent in the meantime.
+    window->set_opaque_area({{0, 0, 5, 5}});
+    settle();
+    EXPECT_EQ(surface().opaque.size(), 1U);
+    EXPECT_EQ(surface().acknowledgements, confirmed);
+    EXPECT_EQ(surface().size(), (Size{1920, 30}));
+    buffers->blocked = false;
+    buffers->available();
+    settle();
+    EXPECT_EQ(surface().acknowledgements, confirmed + 1);
+    EXPECT_EQ(surface().size(), (Size{640, 30}));
+    expect_picture(surface(), owner);
+}
+
+// As when the GPU is lost while it draws.
+TEST_F(WindowTest, BuffersCanBeReplacedInTheMiddleOfAFrame) {
+    Owner owner;
+    const auto window = show(owner, bar());
+    bool replaced = false;
+    owner.on_paint = [&] {
+        if (!std::exchange(replaced, true)) {
+            window->set_buffers(nullptr);
+        }
+    };
+    owner.draw({0, 0, 5, 5}, 0xff00ff00);
+    settle();
+    EXPECT_EQ(owner.painted, 3);
     expect_picture(surface(), owner);
 }
 
@@ -673,6 +808,32 @@ TEST_F(WindowTest, UsesWholeScalesOnOlderCompositors) {
         Owner owner;
         const auto window = show(owner, bar());
         EXPECT_EQ(surface().pixels, pixels);
+        EXPECT_EQ(surface().size(), (Size{1280, 30}));
+        expect_picture(surface(), owner);
+        window->hide();
+        settle();
+    }
+}
+
+TEST_F(WindowTest, FollowsTheScaleOfItsMonitorOnOlderCompositors) {
+    for (const bool viewports : {false, true}) {
+        std::vector<std::string> without{"wp_fractional_scale_manager_v1"};
+        if (!viewports) {
+            without.emplace_back("wp_viewporter");
+        }
+        start({.without = without, .versions = {{"wl_compositor", 5}}});
+        Owner owner;
+        auto options = bar();
+        options.monitor = "TEST-1";
+        const auto window = show(owner, options);
+        EXPECT_EQ(surface().pixels, (Size{1920, 30}));
+        auto &output = *compositor->outputs[0];
+        output.scale = 180;
+        output.send();
+        surface().configure({1280, 30});
+        settle();
+        EXPECT_DOUBLE_EQ(window->scale(), viewports ? 1.5 : 2);
+        EXPECT_EQ(surface().pixels, viewports ? (Size{1920, 45}) : (Size{2560, 60}));
         EXPECT_EQ(surface().size(), (Size{1280, 30}));
         expect_picture(surface(), owner);
         window->hide();
@@ -798,6 +959,20 @@ TEST_F(WindowTest, PopupsCloseWithTheirParentInTheRightOrder) {
     EXPECT_FALSE(a->show());
     a.reset();
     EXPECT_FALSE(b->show());
+}
+
+TEST_F(WindowTest, TheNewestPopupOfAWindowClosesFirst) {
+    std::vector<std::string> order;
+    Owner owner, first, second;
+    first.on_closed = [&] { order.emplace_back("first"); };
+    second.on_closed = [&] { order.emplace_back("second"); };
+    const auto window = show(owner, bar());
+    const auto a = popup(*window, first, menu());
+    const auto b = popup(*window, second, menu());
+    settle();
+    window->hide();
+    settle();
+    EXPECT_EQ(order, (std::vector<std::string>{"second", "first"}));
 }
 
 TEST_F(WindowTest, AnOwnerMayDestroyThePopupWhenItCloses) {

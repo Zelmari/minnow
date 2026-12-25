@@ -12,6 +12,9 @@
 #include <map>
 #include <random>
 #include <stdexcept>
+#include <sys/wait.h>
+#include <unistd.h>
+#include <wayland-client-protocol.h>
 
 namespace minnow::wayland {
 namespace {
@@ -354,6 +357,28 @@ TEST_P(DesktopTest, SurvivesACompositorThatHangs) {
     expect_color("HEADLESS-1", 99, 0, green);
 }
 
+TEST_P(DesktopTest, SendsTheRestAsSoonAsThereIsRoom) {
+    Owner owner;
+    const auto window = show(owner, bar(), red);
+    desktop->signal(SIGSTOP);
+    // More than a socket holds, and nothing that gets an answer.
+    for (int i = 0; i < 100000; ++i) {
+        wl_surface_damage_buffer(window->surface(), 0, 0, 1, 1);
+    }
+    bool answered = false;
+    connection->after_sync([&] { answered = true; });
+    loop->turn(0ms);
+    EXPECT_FALSE(answered);
+    desktop->signal(SIGCONT);
+    // Only the socket can wake the loop up.
+    const auto before = Loop::Clock::now();
+    while (!answered && Loop::Clock::now() - before < 10s) {
+        loop->turn(10s);
+    }
+    EXPECT_TRUE(answered);
+    EXPECT_LT(Loop::Clock::now() - before, 9s);
+}
+
 TEST_P(DesktopTest, NoticesTheEndOfTheCompositor) {
     expect_loss = true;
     for (const int signal : {SIGTERM, SIGKILL}) {
@@ -377,6 +402,36 @@ TEST_P(DesktopTest, NoticesTheEndOfTheCompositor) {
             until([&] { return connection->ready(); });
         }
     }
+}
+
+// The demo is a program of its own.
+TEST_P(DesktopTest, TheDemoFollowsThePointer) {
+    const pid_t program = fork();
+    if (program == 0) {
+        setenv("WAYLAND_DISPLAY", desktop->socket(), 1);
+        execl(MINNOW_DEMO, MINNOW_DEMO, nullptr);
+        _exit(127);
+    }
+    constexpr std::uint32_t ground = 0xff20242c, box = 0xff4ea1ff;
+    expect_color("HEADLESS-1", 640, 16, ground);
+    // One bar for each monitor, not two below each other.
+    for (const auto *monitor : {"HEADLESS-1", "HEADLESS-2"}) {
+        expect_color(monitor, 640, 31, ground);
+        EXPECT_NE(desktop->screenshot(monitor).at(640, 32), ground);
+    }
+    for (const int x : {300, 900, 5, 1279}) {
+        move_pointer(x, 16);
+        expect_color("HEADLESS-1", x, 16, box);
+        expect_color("HEADLESS-1", 640, 16, ground);
+    }
+    // The box stays inside of the bar.
+    expect_color("HEADLESS-1", 1257, 16, box);
+    move_pointer(600, 400);
+    expect_color("HEADLESS-1", 1279, 16, ground);
+    kill(program, SIGTERM);
+    int status = 0;
+    waitpid(program, &status, 0);
+    EXPECT_TRUE(WIFEXITED(status) && WEXITSTATUS(status) == 0);
 }
 
 INSTANTIATE_TEST_SUITE_P(Compositor, DesktopTest, testing::Values("sway", "labwc"),

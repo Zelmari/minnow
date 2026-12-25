@@ -34,11 +34,11 @@ endforeach
 
 # A compositor for tests that need to decide exactly what it does.
 test_compositor = declare_dependency(
-  include_directories: include_directories('..'),
+  include_directories: test_include,
   sources: server_headers,
   link_with: static_library('minnow-test-compositor', 'compositor.cpp', server_headers,
     dependencies: [base, protocols, wayland, wayland_server],
-    include_directories: [include, include_directories('..')],
+    include_directories: [include, test_include],
   ),
   dependencies: [base, protocols, wayland, wayland_server],
 )
@@ -55,9 +55,10 @@ foreach name : ['wlr-output-management-unstable-v1', 'wlr-virtual-pointer-unstab
   )
 endforeach
 test_desktop = declare_dependency(
-  include_directories: include_directories('..'),
+  include_directories: test_include,
   link_with: static_library('minnow-test-desktop', 'desktop.cpp', control_code,
     dependencies: wayland_client,
-    include_directories: include_directories('..'),
+    include_directories: test_include,
   ),
 )
+with_desktop = executable('with-desktop', 'with_desktop.cpp', dependencies: [test_desktop, wayland_client])

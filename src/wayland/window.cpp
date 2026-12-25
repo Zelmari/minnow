@@ -16,6 +16,8 @@ using namespace std::chrono_literals;
 // much later that may happen to share a wakeup.
 constexpr auto quiet_time = 5s;
 constexpr auto quiet_slack = 5s;
+// How long to wait after there was no buffer for a frame.
+constexpr auto retry_time = 1s;
 
 // Tells our windows from other surfaces on the same connection.
 const char *const window_tag = "minnow-window";
@@ -74,11 +76,13 @@ struct Window::Events {
 };
 
 Window::Window(Connection &connection, WindowOwner &owner)
-    : connection_(connection), owner_(owner), quiet_(connection.loop(), [this] {
-          if (buffers_ != nullptr) {
-              buffers_->trim();
-          }
-      }) {}
+    : connection_(connection), owner_(owner), quiet_(connection.loop(),
+                                                     [this] {
+                                                         if (buffers_ != nullptr) {
+                                                             buffers_->trim();
+                                                         }
+                                                     }),
+      retry_(connection.loop(), [this] { connection_.internal().schedule(*this); }) {}
 
 // Every kind of window has already called hide().
 Window::~Window() {
@@ -146,6 +150,8 @@ void Window::hide() noexcept {
         buffers_->clear();
     }
     quiet_.stop();
+    retry_.stop();
+    failing_ = false;
     entered_.clear();
     home_ = nullptr;
     size_ = drawn_size_ = {};
@@ -211,7 +217,8 @@ void Window::guess_scale() {
         }
     }
     if (scale == 0) {
-        scale = scale_ / 120.0;
+        const auto *monitor = home_ != nullptr ? connection_.monitor(home_) : nullptr;
+        scale = monitor != nullptr ? monitor->scale : scale_ / 120.0;
     }
     if (viewport_ == nullptr) {
         scale = std::ceil(scale);
@@ -269,7 +276,8 @@ void Window::update() {
     if (!visible()) {
         return;
     }
-    if (configured_ && (resized_ || (frame_wanted_ && frame_callback_ == nullptr))) {
+    if (configured_ && !retry_.running() &&
+        (resized_ || (frame_wanted_ && frame_callback_ == nullptr))) {
         draw();
     }
     // Before the first frame there is only the request for a size to send.
@@ -291,7 +299,8 @@ void Window::draw() {
     frame_wanted_ = false;
     Changes changes;
     owner_.prepare(changes);
-    if (!visible()) {
+    // Hidden, and perhaps shown again, in which case everything starts over.
+    if (!configured_) {
         return;
     }
     auto damage = changes.damage;
@@ -324,8 +333,15 @@ void Window::draw() {
     }
     Frame frame{.size = pixels, .pixels = nullptr, .stride = 0, .repaint = damage};
     if (auto begun = buffers_->begin(frame); !begun) {
+        // What was wanted still is, but trying again at once would keep the
+        // computer busy with failing.
+        resized_ = everything;
+        frame_wanted_ = true;
         drawn_size_ = {};
-        connection_.internal().problem(std::move(begun.error()));
+        retry_.start(retry_time);
+        if (!std::exchange(failing_, true)) {
+            connection_.internal().problem(std::move(begun.error()));
+        }
         return;
     }
     if (changes.solid && frame.pixels != nullptr) {
@@ -334,7 +350,11 @@ void Window::draw() {
                         *changes.solid);
         }
     } else {
+        const auto *buffers = buffers_.get();
         owner_.paint(frame);
+        if (!configured_ || buffers_.get() != buffers) {
+            return;
+        }
     }
     commit(damage, changes.solid);
 }
@@ -359,6 +379,7 @@ void Window::commit(const Damage &damage, std::optional<std::uint32_t> solid) {
         }
     }
     solid_ = solid;
+    failing_ = false;
     drawn_size_ = pixel_size();
     if (!std::exchange(mapped_, true)) {
         for (auto *popup : popups_) {
@@ -463,7 +484,13 @@ void Window::set_buffers(std::unique_ptr<Buffers> buffers) {
     buffers_ = buffers != nullptr ? std::move(buffers) : shared_memory_buffers(connection_);
     buffers_->available = [this] { buffer_available(); };
     drawn_size_ = {};
-    request_frame();
+    retry_.stop();
+    failing_ = false;
+    if (visible()) {
+        // A frame may be waiting for the old ones already, which will never call.
+        frame_wanted_ = true;
+        connection_.internal().schedule(*this);
+    }
 }
 
 } // namespace minnow::wayland

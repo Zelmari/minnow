@@ -113,7 +113,8 @@ class Connection {
     std::span<const std::unique_ptr<Monitor>> monitors() const noexcept { return monitors_; }
     const Monitor *monitor(std::string_view name) const noexcept;
     const Monitor *monitor(const wl_output *output) const noexcept;
-    // Added also runs for the monitors at the start, before on_ready. Removed
+    // Added also runs once for each monitor that is there at the start, before
+    // on_ready, so listening is enough to open a window on all of them. Removed
     // runs after windows on the monitor got closed(), and is the last chance to
     // use it.
     Signal<const Monitor &> on_monitor_added;

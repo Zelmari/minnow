@@ -20,6 +20,8 @@ using namespace std::chrono_literals;
 // How long another program may leave us waiting.
 constexpr auto patience = 5s;
 constexpr std::size_t most_types = 64;
+// Each paste that nobody reads holds a file descriptor until patience is over.
+constexpr std::size_t most_pastes = 16;
 
 // The best first.
 constexpr std::array<const char *, 5> text_types{"text/plain;charset=utf-8", "UTF8_STRING",
@@ -245,7 +247,8 @@ void Clipboard::clear() {
 }
 
 void Clipboard::send(Fd fd) {
-    if (text_ == nullptr || fcntl(fd.get(), F_SETFL, O_NONBLOCK) != 0) {
+    if (text_ == nullptr || sending_.size() >= most_pastes ||
+        fcntl(fd.get(), F_SETFL, O_NONBLOCK) != 0) {
         return;
     }
     const int pipe = fd.get();

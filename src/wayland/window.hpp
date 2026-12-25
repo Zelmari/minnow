@@ -52,8 +52,10 @@ struct Changes {
     std::optional<std::uint32_t> solid{};
 };
 
-// Whoever draws a window and handles its input. Calls may hide or destroy the
-// window, except in prepare() and paint(), which may only hide it.
+// Whoever draws a window and handles its input. All of this runs from the loop,
+// never inside a call that was made to a window. Calls may hide or destroy the
+// window, except in prepare() and paint(), which may only hide it. The frame is
+// over then, and its pixels are gone.
 class WindowOwner {
   public:
     // The compositor is ready for a frame that was asked for. Now is the time to
@@ -109,7 +111,8 @@ class Window {
     // The cursor while the pointer is in this window.
     void set_cursor(Cursor cursor);
     // The text field that has the focus, or none. Input methods and on-screen
-    // keyboards work while there is one.
+    // keyboards work while there is one. When the focus moves to another field,
+    // pass none first, so that they start over.
     void set_text_field(std::optional<TextField> field);
 
     // Where the window reacts to the pointer and touch, in logical pixels. The
@@ -121,7 +124,8 @@ class Window {
     void set_blur_area(std::vector<Area> areas);
 
     // Replaces shared memory, for example to draw with the GPU, or goes back to
-    // it with null. The next frame paints everything.
+    // it with null. The next frame paints everything. Allowed in paint(), which
+    // then has to stop painting.
     void set_buffers(std::unique_ptr<Buffers> buffers);
 
     Connection &connection() const noexcept { return connection_; }
@@ -137,6 +141,7 @@ class Window {
     virtual void destroy_role() noexcept = 0;
     virtual void acknowledge(std::uint32_t serial) = 0;
     virtual bool wants_keyboard() const noexcept = 0;
+    virtual bool can_have_popups() const noexcept { return true; }
     // Whether to ask for a size with a commit before the first frame.
     virtual bool asks_first() const noexcept { return true; }
     virtual zwlr_layer_surface_v1 *layer_surface() const noexcept { return nullptr; }
@@ -183,6 +188,7 @@ class Window {
     std::unique_ptr<Buffers> buffers_;
     Owned<wl_buffer> solid_buffer_;
     Loop::Timer quiet_;
+    Loop::Timer retry_;           // runs after a frame could not get a buffer
     std::vector<Popup *> popups_; // the newest last
     std::vector<wl_output *> entered_;
     wl_output *home_ = nullptr;
@@ -208,6 +214,7 @@ class Window {
     bool regions_changed_ = false;
     bool mapped_ = false; // has shown a frame
     bool scheduled_ = false;
+    bool failing_ = false; // the owner knows that there are no buffers
 };
 
 enum class Layer : std::uint8_t { background, bottom, top, overlay };
