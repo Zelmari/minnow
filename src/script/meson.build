@@ -3,7 +3,7 @@ api_bindings = custom_target('api-bindings',
   input: api_descriptions,
   output: ['bindings.cpp', 'types.hpp'],
   command: [python, generate_api, '--bindings', '@OUTPUT0@'],
-  depend_files: generate_api,
+  depend_files: generate_api_parts,
 )
 script_uses = [base, paint, text, image, ui, wayland, desktop, service, api, lua]
 script = declare_dependency(
