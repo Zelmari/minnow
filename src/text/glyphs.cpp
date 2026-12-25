@@ -26,7 +26,7 @@ namespace {
 // FreeType needs up to 1 MiB for a font with so many glyphs. Color fonts keep
 // their last picture, which can be large.
 constexpr FT_Long many_glyphs = 20'000;
-constexpr std::size_t most_faces = 6;
+constexpr std::size_t most_faces = 3;
 constexpr int most_pixels = 4096; // on each side of a glyph
 
 std::size_t cost(const Glyph &glyph) {
