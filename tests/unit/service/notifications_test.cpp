@@ -1,7 +1,7 @@
 #include "service/notifications.hpp"
 
 #include "base/picture.hpp"
-#include "fake_bus.hpp"
+#include "notifying_app.hpp"
 
 #include <atomic>
 #include <cstdio>
@@ -16,9 +16,6 @@ namespace {
 using namespace test;
 using api::NotificationEnd;
 using api::Urgency;
-
-constexpr const char *server = "org.freedesktop.Notifications";
-constexpr const char *path = "/org/freedesktop/Notifications";
 
 struct Raw {
     int width, height, stride;
@@ -45,71 +42,6 @@ Raw solid(int side, std::uint8_t red) {
     }
     return raw;
 }
-
-struct Note {
-    std::string app = "App";
-    std::uint32_t replaces = 0;
-    std::string icon = {};
-    std::string title = "Title";
-    std::string body = {};
-    std::vector<std::string> actions = {};
-    Properties hints = {};
-    std::int32_t timeout = -1;
-};
-
-// A program that sends notifications.
-class App : public Peer {
-  public:
-    using Peer::Peer;
-
-    void send_note(const Note &note) {
-        auto message = method(server, path, server, "Notify");
-        message.add("susss", note.app.c_str(), note.replaces, note.icon.c_str(), note.title.c_str(),
-                    note.body.c_str());
-        message.open('a', "s");
-        for (const auto &action : note.actions) {
-            message.add("s", action.c_str());
-        }
-        message.close();
-        append(message, note.hints);
-        call(message.add("i", note.timeout), [this](const Message &reply) {
-            std::uint32_t id = 0;
-            reply.read().read(id);
-            ids.push_back(id);
-            log += "id ";
-        });
-    }
-    void close(std::uint32_t id) {
-        call(method(server, path, server, "CloseNotification").add("u", id),
-             [this](const Message &reply) {
-                 const auto *error = sd_bus_message_get_error(reply.get());
-                 log += error ? std::string("error(") + error->message + ") " : "ok ";
-             });
-    }
-    // All signals that arrived, such as "ActionInvoked(open) ", with the replies.
-    std::string heard() {
-        std::string text = std::exchange(log, {});
-        for (const auto &signal : std::exchange(signals, {})) {
-            if (signal.interface() != server) {
-                continue;
-            }
-            auto reader = signal.read();
-            std::uint32_t id = 0;
-            std::uint32_t reason = 0;
-            std::string word;
-            EXPECT_TRUE(reader.read(id));
-            EXPECT_TRUE(std::ranges::contains(ids, id));
-            if (!reader.read(word) && reader.read(reason)) {
-                word = std::to_string(reason);
-            }
-            text += std::string(signal.member()) + "(" + word + ") ";
-        }
-        return text;
-    }
-
-    std::vector<std::uint32_t> ids;
-    std::string log;
-};
 
 class NotificationsTest : public BusTest {
   protected:
@@ -145,7 +77,7 @@ class NotificationsTest : public BusTest {
     // The bus keeps the order: once a new call is answered, all before it is there.
     std::string heard(App &from) {
         bool done = false;
-        from.call(from.method(server, path, server, "GetServerInformation"),
+        from.call(from.method(App::server, App::path, App::server, "GetServerInformation"),
                   [&](const Message &) { done = true; });
         until([&] { return done; });
         return from.heard();
@@ -154,10 +86,11 @@ class NotificationsTest : public BusTest {
     std::vector<std::string> capabilities() {
         std::vector<std::string> names;
         bool done = false;
-        app->call(app->method(server, path, server, "GetCapabilities"), [&](const Message &reply) {
-            EXPECT_TRUE(reply.read().read(names));
-            done = true;
-        });
+        app->call(app->method(App::server, App::path, App::server, "GetCapabilities"),
+                  [&](const Message &reply) {
+                      EXPECT_TRUE(reply.read().read(names));
+                      done = true;
+                  });
         until([&] { return done; });
         return names;
     }
@@ -170,13 +103,14 @@ class NotificationsTest : public BusTest {
 TEST_F(NotificationsTest, SaysWhatItIsAndCanDo) {
     std::vector<std::string> words(4);
     bool done = false;
-    app->call(app->method(server, path, server, "GetServerInformation"), [&](const Message &reply) {
-        auto reader = reply.read();
-        for (auto &word : words) {
-            EXPECT_TRUE(reader.read(word));
-        }
-        done = true;
-    });
+    app->call(app->method(App::server, App::path, App::server, "GetServerInformation"),
+              [&](const Message &reply) {
+                  auto reader = reply.read();
+                  for (auto &word : words) {
+                      EXPECT_TRUE(reader.read(word));
+                  }
+                  done = true;
+              });
     until([&] { return done; });
     EXPECT_EQ(words[0], "Minnow");
     EXPECT_FALSE(words[2].empty());
@@ -705,7 +639,7 @@ TEST_F(NotificationsTest, SurvivesAFlood) {
 
     // A program does not have to wait for answers.
     for (int i = 0; i < count; ++i) {
-        auto message = app->method(server, path, server, "Notify");
+        auto message = app->method(App::server, App::path, App::server, "Notify");
         message.add("susssasa{sv}i", "Flood", 0U, "", "quiet", "", 0, 0, -1);
         sd_bus_message_set_expect_reply(message.get(), 0);
         app->send(message);
@@ -862,7 +796,8 @@ TEST_F(NotificationsTest, WaitsForAnotherServer) {
     settle();
     std::string problems;
     notifications.on_problem = [&](const Error &error) { problems += error.message; };
-    auto mako = std::make_unique<Peer>(*loop, daemon.address(), std::vector<std::string>{server});
+    auto mako =
+        std::make_unique<Peer>(*loop, daemon.address(), std::vector<std::string>{App::server});
     mako->on_call = [&](const Message &call) {
         EXPECT_EQ(call.member(), "GetServerInformation");
         mako->send(Bus::answer(call).add("ssss", "mako", "x", "1", "1.2"));
@@ -887,7 +822,7 @@ TEST_F(NotificationsTest, NamesAServerThatDoesNotAnswer) {
     Reactor::stop_unused_services();
     settle();
     auto strange =
-        std::make_unique<Peer>(*loop, daemon.address(), std::vector<std::string>{server});
+        std::make_unique<Peer>(*loop, daemon.address(), std::vector<std::string>{App::server});
     hold.emplace(notifications);
     until([&] { return notifications.blocked_by().has_value(); });
     EXPECT_EQ(notifications.blocked_by(), "another program");
@@ -905,7 +840,7 @@ TEST_F(NotificationsTest, GivesTheNameBack) {
     EXPECT_TRUE(notifications.all().empty());
     // Now anybody else can have it. The peer checks that it got it.
     {
-        const Peer other(*loop, daemon.address(), {server});
+        const Peer other(*loop, daemon.address(), {App::server});
     }
     settle();
     hold.emplace(notifications);
