@@ -359,9 +359,31 @@ class Peer {
 class BusTest : public testing::Test {
   protected:
     void TearDown() override {
-        // Every test ends with nothing left to do.
-        EXPECT_LE(wakeups(50ms), 1);
+        // They use variables of the test, which are gone.
+        effects.clear();
+        if (quiet) {
+            // When nothing changes, nothing happens.
+            settle();
+            EXPECT_EQ(wakeups(50ms), 0);
+        }
     }
+
+    // Counts how often something that reads values has to run.
+    class Watch : public Effect {
+      public:
+        Watch(int &runs, std::function<void()> read) : runs_(runs), read_(std::move(read)) {}
+
+      private:
+        void run() override {
+            ++runs_;
+            read_();
+        }
+        int &runs_;
+        std::function<void()> read_;
+    };
+    Scope effects;
+    // False if a test ends while there is still something to wait for.
+    bool quiet = true;
 
     // Runs the loop until the condition holds.
     void until(const std::function<bool()> &condition) {

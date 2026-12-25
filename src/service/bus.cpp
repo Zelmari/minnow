@@ -367,6 +367,7 @@ struct Bus::Entry {
     virtual ~Entry() = default;
     Entry(const Entry &) = delete;
     Entry &operator=(const Entry &) = delete;
+    std::uint64_t id = 0;
     const Type type;
     bool stopped = false;
 };
@@ -404,7 +405,7 @@ struct Bus::Match final : Entry {
         add(rule.below ? "path_namespace" : "path", rule.path);
         add("interface", rule.interface);
         add("member", rule.member);
-        add("arg0", rule.argument);
+        add(rule.names_below ? "arg0namespace" : "arg0", rule.argument);
         return text;
     }
 
@@ -425,7 +426,10 @@ struct Bus::Match final : Entry {
         }
         std::string_view argument;
         return rule.argument.empty() ||
-               (message.read().read(argument) && argument == rule.argument);
+               (message.read().read(argument) &&
+                (argument == rule.argument ||
+                 (rule.names_below && argument.starts_with(rule.argument) &&
+                  argument[rule.argument.size()] == '.')));
     }
 };
 
@@ -476,22 +480,23 @@ Bus::Bus(Loop &loop, std::string address)
       idle_(loop, [this] { disconnect(); }), retry_(loop, [this] { connect(); }) {}
 
 Bus::~Bus() {
-    entries_.clear();
     disconnect();
+    // What callbacks captured may still drop handles.
+    const auto last = std::exchange(entries_, {});
 }
 
 Bus::Handle &Bus::Handle::operator=(Handle &&other) noexcept {
     if (this != &other) {
         reset();
         bus_ = other.bus_;
-        entry_ = std::exchange(other.entry_, nullptr);
+        id_ = std::exchange(other.id_, 0);
     }
     return *this;
 }
 
 void Bus::Handle::reset() noexcept {
-    if (auto *entry = std::exchange(entry_, nullptr)) {
-        bus_->drop(entry);
+    if (const auto id = std::exchange(id_, 0)) {
+        bus_->drop(id);
     }
 }
 
@@ -508,11 +513,18 @@ template <typename Kind, typename Each> void Bus::for_each(Each &&each) {
 
 Bus::Handle Bus::keep(std::unique_ptr<Entry> entry) {
     idle_.stop();
+    entry->id = ++last_id_;
     entries_.push_back(std::move(entry));
-    return {*this, entries_.back().get()};
+    return {*this, last_id_};
 }
 
-void Bus::drop(Entry *entry) noexcept {
+void Bus::drop(std::uint64_t id) noexcept {
+    const auto found =
+        std::ranges::lower_bound(entries_, id, {}, [](const auto &entry) { return entry->id; });
+    if (found == entries_.end() || (*found)->id != id || (*found)->stopped) {
+        return;
+    }
+    auto *entry = found->get();
     entry->stopped = true;
     if (entry->type == Match::kind && bus_) {
         if (const auto text = static_cast<const Match *>(entry)->text(); !text.empty()) {
@@ -781,6 +793,14 @@ Bus::Handle Bus::send_call(Message message, Duration limit, std::function<void(R
     return handle;
 }
 
+void Bus::run(Message message, Duration limit, Done done) {
+    call(std::move(message), limit, [done = std::move(done)](const Reply &reply) {
+        if (done) {
+            done(reply ? std::expected<void, BusError>() : std::unexpected(reply.error()));
+        }
+    }).detach();
+}
+
 void Bus::send(Message message) {
     if (message && bus_) {
         // A lost connection is noticed by the next read.
@@ -811,9 +831,10 @@ Bus::Handle Bus::match(Rule rule, std::function<void(const Message &)> callback)
     auto match = std::make_unique<Match>();
     match->rule = std::move(rule);
     match->callback = std::move(callback);
+    const auto &added = *match;
     auto handle = keep(std::move(match));
     if (bus_) {
-        add_rule(static_cast<const Match &>(*handle.entry_));
+        add_rule(added);
     } else {
         connect();
     }
@@ -833,9 +854,10 @@ Bus::Handle Bus::serve(const char *path, const char *interface, Object object) {
     served->path = path;
     served->interface = interface;
     served->object = std::move(object);
+    auto &added = *served;
     auto handle = keep(std::move(served));
     if (bus_) {
-        export_object(static_cast<Served &>(*handle.entry_));
+        export_object(added);
     } else {
         connect();
     }

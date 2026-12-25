@@ -63,14 +63,14 @@ class NameClaim {
 
 // Connects a property on the bus with a member of a struct. A property that is
 // missing or has another type gets the default value of the member.
-struct Field {
+struct Property {
     const char *name;
     // Without a value, resets it. Returns whether that changed something.
     bool (*update)(Reader *value, void *object);
 };
 
-template <auto Member> struct FieldOf;
-template <typename Class, typename Type, Type Class::*Member> struct FieldOf<Member> {
+template <auto Member> struct PropertyOf;
+template <typename Class, typename Type, Type Class::*Member> struct PropertyOf<Member> {
     static bool update(Reader *value, void *object) {
         Type next = std::move(Class{}.*Member);
         if (value) {
@@ -85,17 +85,18 @@ template <typename Class, typename Type, Type Class::*Member> struct FieldOf<Mem
     }
 };
 
-template <auto Member> constexpr Field field(const char *name) {
-    return {name, &FieldOf<Member>::update};
+template <auto Member> constexpr Property property(const char *name) {
+    return {name, &PropertyOf<Member>::update};
 }
 
-// Reads a dictionary of properties into an object. If they are all that exist,
-// the others are reset. At most 64 fields.
-struct FieldResult {
+struct PropertyResult {
     bool valid = false;
     bool changed = false;
 };
-FieldResult read_fields(Reader &properties, std::span<const Field> fields, void *object, bool all);
+// Reads a dictionary of properties into an object. If the message has all that
+// exist, the others are reset. At most 64 properties.
+PropertyResult read_properties(Reader &values, std::span<const Property> properties, void *object,
+                               bool all);
 
 // Keeps members of a struct equal to the properties of one interface.
 class Mirror {
@@ -107,7 +108,7 @@ class Mirror {
     };
     // The callback runs after the first answer, good or bad, and after changes.
     // The object must live longer than the mirror.
-    Mirror(Bus &bus, Target target, std::span<const Field> fields, void *object,
+    Mirror(Bus &bus, Target target, std::span<const Property> properties, void *object,
            std::function<void()> callback);
     // Whether the values are real.
     bool loaded() const noexcept { return loaded_; }
@@ -125,7 +126,7 @@ class Mirror {
 
     Bus &bus_;
     Target target_;
-    std::span<const Field> fields_;
+    std::span<const Property> properties_;
     void *object_;
     std::function<void()> callback_;
     bool loaded_ = false;

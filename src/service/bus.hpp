@@ -185,6 +185,8 @@ struct Rule {
     const char *member = "";
     // The first argument of the signal, if that is text.
     std::string argument = {};
+    // Also accept names below the argument: "a.b" accepts "a.b.c".
+    bool names_below = false;
 };
 
 // One connection to the session or system bus. It connects when something
@@ -204,25 +206,24 @@ class Bus {
     Loop &loop() const noexcept { return loop_; }
     bool connected() const noexcept { return bus_ != nullptr; }
 
-    struct Entry;
-    // Keeps a call, a signal rule or an exported object alive.
+    // Keeps a call, a signal rule or an exported object alive. Once a call has
+    // been answered, its handle does nothing.
     class Handle {
       public:
         Handle() noexcept = default;
-        Handle(Handle &&other) noexcept
-            : bus_(other.bus_), entry_(std::exchange(other.entry_, nullptr)) {}
+        Handle(Handle &&other) noexcept : bus_(other.bus_), id_(std::exchange(other.id_, 0)) {}
         Handle &operator=(Handle &&other) noexcept;
         ~Handle() { reset(); }
         void reset() noexcept;
         // Lets a call finish without the handle.
-        void detach() noexcept { entry_ = nullptr; }
-        explicit operator bool() const noexcept { return entry_ != nullptr; }
+        void detach() noexcept { id_ = 0; }
+        explicit operator bool() const noexcept { return id_ != 0; }
 
       private:
         friend Bus;
-        Handle(Bus &bus, Entry *entry) noexcept : bus_(&bus), entry_(entry) {}
+        Handle(Bus &bus, std::uint64_t id) noexcept : bus_(&bus), id_(id) {}
         Bus *bus_ = nullptr;
-        Entry *entry_ = nullptr;
+        std::uint64_t id_ = 0;
     };
 
     // Send the message at once. It is empty if there is no connection.
@@ -234,6 +235,10 @@ class Bus {
     // the answer or the reason why there is none. After the limit that is a
     // timeout. Destroying the handle forgets the call.
     [[nodiscard]] Handle call(Message message, Duration limit, std::function<void(Reply)> callback);
+    // Calls a method that only succeeds or fails. The callback may be empty. It
+    // runs even if the caller is gone by then, so it must not depend on it.
+    using Done = std::function<void(std::expected<void, BusError>)>;
+    void run(Message message, Duration limit, Done done);
     // Sends a message that needs no answer.
     void send(Message message);
 
@@ -278,6 +283,7 @@ class Bus {
     static constexpr Duration quick = std::chrono::seconds(2);
 
   private:
+    struct Entry;
     struct Call;
     struct Match;
     struct Served;
@@ -298,14 +304,16 @@ class Bus {
     Handle send_call(Message message, Duration limit, std::function<void(Reply)> callback,
                      int problem);
     Handle keep(std::unique_ptr<Entry> entry);
-    void drop(Entry *entry) noexcept;
+    void drop(std::uint64_t id) noexcept;
     void clean_up() noexcept;
     template <typename Kind, typename Each> void for_each(Each &&each);
 
     Loop &loop_;
     std::string address_;
     sd_bus *bus_ = nullptr;
+    // Sorted by id, because new ones are added at the end.
     std::vector<std::unique_ptr<Entry>> entries_;
+    std::uint64_t last_id_ = 0;
     Loop::Watch watch_;
     int fd_ = -1;
     std::uint32_t events_ = 0;

@@ -124,6 +124,18 @@ TEST_F(BusCallTest, ForgetsCallsWhoseHandleIsGone) {
     EXPECT_EQ(peer.calls.size(), 3U);
 }
 
+TEST_F(BusCallTest, HandlesOfAnsweredCallsDoNothing) {
+    Peer peer(*loop, daemon.address(), {thing});
+    int answers = 0;
+    const auto count = [&](const Bus::Reply &) { ++answers; };
+    auto done = bus.call(method("Work"), 20s, count);
+    until([&] { return answers == 1; });
+    // Takes the place of the first call in memory.
+    const auto next = bus.call(method("Work"), 20s, count);
+    done.reset();
+    until([&] { return answers == 2; });
+}
+
 TEST_F(BusCallTest, AnswersMayDestroyTheirHandleAndStartOthers) {
     Peer peer(*loop, daemon.address(), {thing});
     int answers = 0;
@@ -349,6 +361,8 @@ TEST_F(BusCallTest, FollowsTheOwnerOfAName) {
     daemon.stop();
     until([&] { return owners.size() == 3; });
     EXPECT_EQ(owners[2], "");
+    // It keeps trying to connect.
+    quiet = false;
 }
 
 TEST_F(BusCallTest, StartsAServiceIfAsked) {
@@ -380,16 +394,17 @@ struct Values {
     bool operator==(const Values &) const = default;
 };
 
-constexpr Field value_fields[] = {
-    field<&Values::name>("Name"), field<&Values::level>("Level"), field<&Values::size>("Size"),
-    field<&Values::open>("Open"), field<&Values::tags>("Tags"),   field<&Values::length>("Length"),
+constexpr Property value_table[] = {
+    property<&Values::name>("Name"), property<&Values::level>("Level"),
+    property<&Values::size>("Size"), property<&Values::open>("Open"),
+    property<&Values::tags>("Tags"), property<&Values::length>("Length"),
 };
 
 class MirrorTest : public BusTest {
   protected:
     void create() {
         mirror = std::make_unique<Mirror>(bus, Mirror::Target{peer.name(), thing_path, thing},
-                                          value_fields, &values, [this] { ++changes; });
+                                          value_table, &values, [this] { ++changes; });
     }
     Peer peer{*loop, daemon.address()};
     Values values;
@@ -525,7 +540,7 @@ TEST_F(MirrorTest, MayBeDestroyedByItsOwnCallback) {
         int calls = 0;
         auto own = std::make_unique<std::unique_ptr<Mirror>>();
         *own = std::make_unique<Mirror>(bus, Mirror::Target{peer.name(), thing_path, thing},
-                                        value_fields, &values, [&, when] {
+                                        value_table, &values, [&, when] {
                                             if (++calls == when) {
                                                 own.reset();
                                             }
@@ -553,7 +568,7 @@ TEST_F(MirrorTest, ObjectListsFollowEveryObject) {
             if (!properties) {
                 objects.erase(std::string(path));
             } else {
-                read_fields(*properties, value_fields, &objects[std::string(path)], all);
+                read_properties(*properties, value_table, &objects[std::string(path)], all);
             }
         },
         [&](bool loaded) {

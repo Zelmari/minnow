@@ -129,29 +129,30 @@ void NameClaim::set(bool owned) {
     }
 }
 
-FieldResult read_fields(Reader &properties, std::span<const Field> fields, void *object, bool all) {
+PropertyResult read_properties(Reader &values, std::span<const Property> properties, void *object,
+                               bool all) {
     std::uint64_t seen = 0;
     bool changed = false;
-    const bool valid = properties.dictionary([&](std::string_view key, Reader &value) {
-        for (std::size_t i = 0; i < fields.size(); ++i) {
-            if (key == fields[i].name) {
+    const bool valid = values.dictionary([&](std::string_view key, Reader &value) {
+        for (std::size_t i = 0; i < properties.size(); ++i) {
+            if (key == properties[i].name) {
                 seen |= std::uint64_t{1} << i;
-                changed |= fields[i].update(&value, object);
+                changed |= properties[i].update(&value, object);
                 return;
             }
         }
     });
-    for (std::size_t i = 0; valid && all && i < fields.size(); ++i) {
+    for (std::size_t i = 0; valid && all && i < properties.size(); ++i) {
         if ((seen >> i & 1) == 0) {
-            changed |= fields[i].update(nullptr, object);
+            changed |= properties[i].update(nullptr, object);
         }
     }
     return {valid, changed};
 }
 
-Mirror::Mirror(Bus &bus, Target target, std::span<const Field> fields, void *object,
+Mirror::Mirror(Bus &bus, Target target, std::span<const Property> properties, void *object,
                std::function<void()> callback)
-    : bus_(bus), target_(std::move(target)), fields_(fields), object_(object),
+    : bus_(bus), target_(std::move(target)), properties_(properties), object_(object),
       callback_(std::move(callback)) {
     // Listening before asking means that no change can be missed.
     signals_ = bus_.match({.sender = target_.owner,
@@ -180,7 +181,7 @@ void Mirror::receive(const Bus::Reply &reply) {
     bool changed = false;
     if (reply) {
         auto reader = reply->read();
-        const auto result = read_fields(reader, fields_, object_, true);
+        const auto result = read_properties(reader, properties_, object_, true);
         changed = result.changed || !loaded_;
         loaded_ = result.valid;
         error_.reset();
@@ -210,12 +211,13 @@ void Mirror::changed(const Message &signal) {
     if (!reader.read(interface)) {
         return;
     }
-    const auto result = read_fields(reader, fields_, object_, false);
+    const auto result = read_properties(reader, properties_, object_, false);
     bool invalidated = !loaded_ && !request_;
     reader.array([&](Reader &) {
         std::string_view name;
-        if (reader.read(name) &&
-            std::ranges::any_of(fields_, [&](const Field &field) { return name == field.name; })) {
+        if (reader.read(name) && std::ranges::any_of(properties_, [&](const Property &field) {
+                return name == field.name;
+            })) {
             invalidated = true;
         }
     });
