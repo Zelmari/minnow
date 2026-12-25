@@ -385,6 +385,9 @@ Glyph GlyphCache::draw(const std::shared_ptr<const Font> &font, std::uint32_t gl
         if (FT_Select_Size(face, best) != 0 || pixels_per_em(best) <= 0)
             return result;
         scale = font->size() / pixels_per_em(best);
+        // Old fonts made of black and white pixels stay sharp only at their own size.
+        if (!source.colored && scale > 0.8F && scale < 1.25F)
+            scale = 1;
     }
     if (source.colored) {
         flags |= FT_LOAD_COLOR;
