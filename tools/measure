@@ -1,0 +1,102 @@
+#!/usr/bin/env python3
+"""Measure what an idle program costs: memory, threads, open files and wakeups.
+
+Starts the command, waits until it has settled, watches it for a while and
+prints one JSON object. With --budget it compares the result with the accepted
+numbers in a file and fails if one got worse.
+"""
+
+import argparse
+import json
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import time
+
+
+def memory(pid):
+    """Private memory in KiB: what the computer gets back when the program ends."""
+    total = 0
+    for line in Path(f"/proc/{pid}/smaps_rollup").read_text().splitlines():
+        if line.startswith(("Private_Clean:", "Private_Dirty:", "SwapPss:")):
+            total += int(line.split()[1])
+    return total
+
+
+def wakeups(pid):
+    """How often its threads went to sleep, which is how often they had woken up."""
+    total = 0
+    for status in Path(f"/proc/{pid}/task").glob("*/status"):
+        for line in status.read_text().splitlines():
+            if line.startswith("voluntary_ctxt_switches:"):
+                total += int(line.split()[1])
+    return total
+
+
+def cpu_ms(pid):
+    return sum(int(path.read_text().split()[0])
+               for path in Path(f"/proc/{pid}/task").glob("*/schedstat")) / 1e6
+
+
+def measure(pid, seconds):
+    before, cpu, start = wakeups(pid), cpu_ms(pid), time.monotonic()
+    time.sleep(seconds)
+    took = time.monotonic() - start
+    return {
+        "private_kib": memory(pid),
+        "threads": len(list(Path(f"/proc/{pid}/task").iterdir())),
+        "open_files": len(list(Path(f"/proc/{pid}/fd").iterdir())),
+        "wakeups_per_minute": round((wakeups(pid) - before) * 60 / took, 1),
+        "cpu_ms_per_minute": round((cpu_ms(pid) - cpu) * 60 / took, 2),
+    }
+
+
+# How much worse a number may get before it counts. Memory varies a little
+# from run to run, because it is counted in whole pages.
+SLACK = {"private_kib": 48, "threads": 0, "open_files": 0, "wakeups_per_minute": 0,
+         "cpu_ms_per_minute": 2}
+
+
+def compare(result, budget):
+    return [f"{key} is {result[key]}, more than the accepted {accepted}"
+            for key, accepted in budget.items() if result[key] > accepted + SLACK[key]]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--settle", type=float, default=1, help="seconds to wait first")
+    parser.add_argument("--seconds", type=float, default=5, help="seconds to watch")
+    parser.add_argument("--pid", type=int, help="measure a running program instead")
+    parser.add_argument("--budget", metavar="FILE", help="JSON file with accepted numbers")
+    parser.add_argument("--name", help="which entry of the budget file to use")
+    parser.add_argument("command", nargs=argparse.REMAINDER)
+    options = parser.parse_args()
+    command = options.command[1:] if options.command[:1] == ["--"] else options.command
+    if bool(command) == bool(options.pid) or bool(options.budget) != bool(options.name):
+        parser.error("give a command or --pid, and --budget together with --name")
+
+    process = None if options.pid else subprocess.Popen(command)
+    pid = options.pid or process.pid
+    try:
+        time.sleep(options.settle)
+        if process and process.poll() is not None:
+            sys.exit(f"measure: the program ended by itself with code {process.returncode}")
+        result = measure(pid, options.seconds)
+    finally:
+        if process and process.poll() is None:
+            process.send_signal(signal.SIGTERM)
+            process.wait(10)
+    print(json.dumps(result))
+    if process and process.returncode != 0:
+        sys.exit(f"measure: the program did not end cleanly (code {process.returncode})")
+    if options.budget:
+        budget = json.loads(Path(options.budget).read_text())[options.name]
+        if worse := compare(result, budget):
+            sys.exit("measure: " + "; ".join(worse) +
+                     f"\nIf this is worth it, change '{options.name}' in {options.budget} and say "
+                     "why in the commit message.")
+
+
+if __name__ == "__main__":
+    main()

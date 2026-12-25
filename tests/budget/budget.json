@@ -1,0 +1,9 @@
+{
+  "empty": {
+    "private_kib": 240,
+    "threads": 1,
+    "open_files": 5,
+    "wakeups_per_minute": 0,
+    "cpu_ms_per_minute": 0
+  }
+}
