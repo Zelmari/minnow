@@ -7,15 +7,17 @@ service_library = static_library(
   'bus.cpp',
   'bus_properties.cpp',
   'media.cpp',
+  'menu.cpp',
   'network.cpp',
   'power.cpp',
   'settings.cpp',
+  'tray.cpp',
   'wifi.cpp',
   include_directories: include,
-  dependencies: [base, systemd, yyjson],
+  dependencies: [base, api, systemd, yyjson],
 )
 service = declare_dependency(
   include_directories: include,
-  dependencies: [base, systemd, yyjson],
+  dependencies: [base, api, systemd, yyjson],
   link_with: service_library,
 )
