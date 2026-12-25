@@ -148,6 +148,9 @@ TEST(Secret, WipesWhatIsRemoved) {
 
 // Looks at the flags of the memory: locked, and not part of a core dump.
 TEST(Secret, StaysOutOfSwapAndCoreDumps) {
+#ifdef __SANITIZE_ADDRESS__
+    GTEST_SKIP() << "the address sanitizer never locks memory";
+#endif
     Secret secret;
     ASSERT_TRUE(secret.insert(0, "x"));
     const auto address = reinterpret_cast<std::uintptr_t>(secret.bytes().data());

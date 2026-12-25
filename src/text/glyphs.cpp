@@ -27,7 +27,16 @@ namespace {
 // their last picture, which can be large.
 constexpr FT_Long many_glyphs = 20'000;
 constexpr std::size_t most_faces = 3;
-constexpr int most_pixels = 4096; // on each side of a glyph
+
+constexpr int largest_bitmap = 4096; // each side of the pictures in a font
+
+// Whether a glyph of so many pixels makes sense. The widest letters take about 10
+// times their size, more comes from broken fonts and would only waste memory.
+bool fits(const Font &font, float width, float height) {
+    constexpr float most_area = 4 << 20;
+    const float most = 64 + 16 * font.size();
+    return width <= most && height <= most && width * height <= most_area;
+}
 
 std::size_t cost(const Glyph &glyph) {
     // The entry in the map and its share of the table.
@@ -110,10 +119,10 @@ void allocate(Glyph &glyph, int width, int height, bool colored) {
 }
 
 // Copies what FreeType drew. `scale` is not 1 for fonts made of pictures.
-bool take_bitmap(FT_GlyphSlot slot, float scale, Glyph &glyph) {
+bool take_bitmap(FT_GlyphSlot slot, const Font &font, float scale, Glyph &glyph) {
     const auto &bitmap = slot->bitmap;
     const int width = static_cast<int>(bitmap.width), height = static_cast<int>(bitmap.rows);
-    if (width <= 0 || height <= 0 || width > most_pixels || height > most_pixels)
+    if (width <= 0 || height <= 0 || width > largest_bitmap || height > largest_bitmap)
         return false;
     const bool colored = bitmap.pixel_mode == FT_PIXEL_MODE_BGRA;
     const auto row = [&](int y) {
@@ -137,7 +146,7 @@ bool take_bitmap(FT_GlyphSlot slot, float scale, Glyph &glyph) {
         return std::max(1, static_cast<int>(std::lround(static_cast<float>(length) * scale)));
     };
     const int new_width = scaled(width), new_height = scaled(height);
-    if (new_width > most_pixels || new_height > most_pixels)
+    if (!fits(font, static_cast<float>(new_width), static_cast<float>(new_height)))
         return false;
     allocate(glyph, new_width, new_height, colored);
     if (new_width == width && new_height == height) {
@@ -408,11 +417,12 @@ Glyph GlyphCache::draw(const std::shared_ptr<const Font> &font, std::uint32_t gl
         FT_Outline_Translate(&slot->outline, static_cast<FT_Pos>(quarter * 16), 0);
         FT_BBox box{};
         FT_Outline_Get_CBox(&slot->outline, &box);
-        if ((box.xMax - box.xMin) / 64 > most_pixels || (box.yMax - box.yMin) / 64 > most_pixels ||
+        if (!fits(*font, static_cast<float>(box.xMax - box.xMin) / 64,
+                  static_cast<float>(box.yMax - box.yMin) / 64) ||
             FT_Render_Glyph(slot, FT_RENDER_MODE_NORMAL) != 0)
             return result;
     }
-    if (slot->format != FT_GLYPH_FORMAT_BITMAP || !take_bitmap(slot, scale, result))
+    if (slot->format != FT_GLYPH_FORMAT_BITMAP || !take_bitmap(slot, *font, scale, result))
         return {};
     return result;
 }
@@ -424,8 +434,8 @@ bool GlyphCache::draw_paint(const Font &font, std::uint32_t glyph, paint::Color 
     const auto &raster = *color_painter_;
     hb_glyph_extents_t extents{};
     if (!raster.complete || hb_font_get_glyph_extents(font.shaper(), glyph, &extents) == 0 ||
-        std::abs(static_cast<float>(extents.width)) * Font::unit > most_pixels ||
-        std::abs(static_cast<float>(extents.height)) * Font::unit > most_pixels)
+        !fits(font, std::abs(static_cast<float>(extents.width)) * Font::unit,
+              std::abs(static_cast<float>(extents.height)) * Font::unit))
         return false;
     const std::unique_ptr<hb_raster_paint_t, decltype(raster.paint_destroy)> paint(
         raster.paint_create_or_fail(), raster.paint_destroy);
@@ -443,8 +453,8 @@ bool GlyphCache::draw_paint(const Font &font, std::uint32_t glyph, paint::Color 
     hb_raster_extents_t area{};
     raster.image_get_extents(image.get(), &area);
     const auto *const pixels = raster.image_get_buffer(image.get());
-    if (pixels == nullptr || area.width == 0 || area.height == 0 || area.width > most_pixels ||
-        area.height > most_pixels)
+    if (pixels == nullptr || area.width == 0 || area.height == 0 ||
+        !fits(font, static_cast<float>(area.width), static_cast<float>(area.height)))
         return false;
     allocate(result, static_cast<int>(area.width), static_cast<int>(area.height), true);
     // HarfBuzz stores the lowest row first.

@@ -20,6 +20,8 @@ constexpr std::size_t most_text = std::size_t{256} << 10; // the rest is cut off
 constexpr std::size_t long_text = 512;                    // does not keep its working memory
 constexpr float smallest_size = 1, largest_size = 1024;
 constexpr float unlimited = std::numeric_limits<float>::infinity();
+// Beyond this, positions are no longer exact to a fraction of a pixel.
+constexpr float widest = 100'000;
 // Widths that were rounded on the way must still fit.
 constexpr float tolerance = 1.0F / 32;
 constexpr int spaces_per_tab = 8;
@@ -243,7 +245,7 @@ std::unique_ptr<Layout> TextEngine::layout(std::string_view text, const Style &s
     result->text_ = text;
     options_ = options;
     options_.line_height = finite(options.line_height, 0, 16, 0);
-    max_width_ = options.max_width == 0 || std::isnan(options.max_width)
+    max_width_ = options.max_width == 0 || !(options.max_width < widest)
                      ? unlimited
                      : std::max(options.max_width, 0.0F);
     pieces_.clear();

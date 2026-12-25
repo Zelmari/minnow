@@ -41,8 +41,25 @@ struct Part {
 };
 
 struct TextPart : Part {
+    // The shaped text. Labels only have it while they are measured or drawn: the
+    // text engine remembers the glyphs, and making the layout again takes less
+    // than a microsecond. Long texts keep it.
     std::unique_ptr<text::Layout> layout;
     float limit = 0; // the width it was made for, 0 for any
+    float width = 0, height = 0, baseline = 0;
+    bool measured = false; // whether all of these are right
+    bool shortened = false;
+    bool one_line = false;
+    // Letters may stick out of their line, such as an italic f. This is where
+    // they are drawn, from the top left of the element.
+    bool ink_stale = true;
+    void drop_layout(std::string_view content) noexcept {
+        if (one_line && content.size() <= 128) {
+            layout.reset();
+        }
+    }
+    int ink_width = 0, ink_height = 0; // the box it was found out for
+    paint::Area ink;
 };
 
 // Flexbox cannot put children on top of each other and still take their size.
