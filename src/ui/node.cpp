@@ -174,9 +174,9 @@ void Node::store(Prop prop, std::uint8_t state, Value value) {
             return;
         }
     }
-    // Grow by a few at a time: most elements have a handful of properties.
+    // Grow by two at a time: most elements have a handful of properties.
     if (values_.size() == values_.capacity()) {
-        values_.reserve(values_.size() + 4);
+        values_.reserve(values_.size() + 2);
     }
     values_.push_back(std::move(value));
 }
