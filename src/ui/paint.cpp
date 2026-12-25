@@ -523,10 +523,10 @@ Tree::Bar Tree::bar(const Node &node) const noexcept {
     const bool vertical = node.get(Prop::vertical).boolean();
     const float length = vertical ? box.height : box.width;
     const float room = vertical ? box.width : box.height;
-    const float knob =
-        node.type_ == Type::slider
-            ? std::fmin(std::round(node.get(Prop::knob_size).number() * scale_), room)
-            : 0;
+    const float knob = node.type_ == Type::slider
+                           ? std::fmin(std::round(node.get(Prop::knob_size).number() * scale_),
+                                       std::fmin(room, length))
+                           : 0;
     const float thick =
         std::fmin(std::fmax(std::round(node.get(Prop::thickness).number() * scale_), 1.F), room);
     const float along = std::round(std::fmax(length - knob, 0.F) * fraction(node));

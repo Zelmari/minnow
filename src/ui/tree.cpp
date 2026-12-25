@@ -463,10 +463,10 @@ paint::Area Tree::drawn_area(const Node &node) const noexcept {
         const float top = static_cast<float>(box.y) + shadow.y * scale_ - reach;
         const float right = static_cast<float>(box.x + box.width) + shadow.x * scale_ + reach;
         const float bottom = static_cast<float>(box.y + box.height) + shadow.y * scale_ + reach;
-        const auto x = static_cast<int>(std::floor(left));
-        const auto y = static_cast<int>(std::floor(top));
-        area = bounds(area, {x, y, static_cast<int>(std::ceil(right)) - x,
-                             static_cast<int>(std::ceil(bottom)) - y});
+        const int x = to_pixel(std::floor(left));
+        const int y = to_pixel(std::floor(top));
+        area =
+            bounds(area, {x, y, to_pixel(std::ceil(right)) - x, to_pixel(std::ceil(bottom)) - y});
     }
     return area;
 }
