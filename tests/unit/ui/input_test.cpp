@@ -138,6 +138,10 @@ TEST(Input, ClicksOfEveryKind) {
     window.button(false);
     EXPECT_FALSE(node->has_state(State::pressed));
     EXPECT_EQ(window.take_log(), "on_press a, on_release a, on_click a");
+    // Two slow clicks are not a double click.
+    window.now += 500ms;
+    window.click(10, 10);
+    EXPECT_EQ(window.take_log(), "on_press a, on_release a, on_click a");
     window.now += 100ms;
     window.click(11, 10);
     EXPECT_EQ(window.take_log(), "on_press a, on_release a, on_click a, on_double_click a");
@@ -549,7 +553,7 @@ TEST(Input, TouchClicksScrollsAndLeavesNoHover) {
         window.now += 10ms;
         window.tree.touch_move(7, {10, static_cast<float>(y)}, window.now);
     }
-    const float moved = area->scroll_position();
+    const double moved = area->scroll_position();
     EXPECT_GT(moved, 15);
     window.tree.touch_up(7, window.now);
     EXPECT_EQ(window.take_log(), "");
