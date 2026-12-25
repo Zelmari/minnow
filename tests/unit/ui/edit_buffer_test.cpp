@@ -9,6 +9,8 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <sys/wait.h>
+#include <unistd.h>
 #include <vector>
 
 namespace minnow::ui {
@@ -147,6 +149,23 @@ TEST(Secret, WipesWhatIsRemoved) {
 }
 
 // Looks at the flags of the memory: locked, and not part of a core dump.
+TEST(Secret, IsEmptyInChildProcesses) {
+    Secret secret;
+    ASSERT_TRUE(secret.insert(0, "password"));
+    const char *memory = secret.bytes().data();
+    const pid_t child = fork();
+    if (child == 0) {
+        const bool wiped = std::ranges::all_of(std::string_view(memory, Secret::limit),
+                                               [](char byte) { return byte == 0; });
+        _exit(wiped ? 0 : 1);
+    }
+    int status = -1;
+    ASSERT_EQ(waitpid(child, &status, 0), child);
+    EXPECT_TRUE(WIFEXITED(status));
+    EXPECT_EQ(WEXITSTATUS(status), 0);
+    EXPECT_EQ(std::string_view(secret.bytes().data(), secret.bytes().size()), "password");
+}
+
 TEST(Secret, StaysOutOfSwapAndCoreDumps) {
 #ifdef __SANITIZE_ADDRESS__
     GTEST_SKIP() << "the address sanitizer never locks memory";

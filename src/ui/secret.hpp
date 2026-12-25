@@ -7,8 +7,8 @@
 namespace minnow::ui {
 
 // Holds a password. The bytes exist only here: the memory is never swapped out,
-// is left out of core dumps, and is wiped as soon as something is removed. It
-// never grows, because growing would leave a copy behind.
+// is left out of core dumps, is empty in child processes, and is wiped as soon as
+// something is removed. It never grows, because growing would leave a copy behind.
 class Secret {
   public:
     static constexpr std::size_t limit = 1024; // bytes
@@ -20,7 +20,7 @@ class Secret {
 
     std::span<const char> bytes() const noexcept { return {data_, size_}; }
     // Returns false and changes nothing if there is no room, or no memory that
-    // cannot be swapped out.
+    // can be protected like this.
     bool insert(std::size_t at, std::string_view text) noexcept;
     void erase(std::size_t begin, std::size_t end) noexcept;
     void clear() noexcept { erase(0, size_); }

@@ -27,7 +27,10 @@ bool Secret::insert(std::size_t at, std::string_view text) noexcept {
         if (memory == MAP_FAILED) {
             return false;
         }
-        if (mlock(memory, size) != 0) {
+        // Finding fonts forks, and that child would keep a copy for a while.
+        const bool private_to_us = madvise(memory, size, MADV_WIPEONFORK) == 0 ||
+                                   madvise(memory, size, MADV_DONTFORK) == 0;
+        if (!private_to_us || mlock(memory, size) != 0) {
             munmap(memory, size);
             return false;
         }
