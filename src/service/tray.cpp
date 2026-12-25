@@ -2,6 +2,7 @@
 
 #include "base/picture.hpp"
 #include "service/menu.hpp"
+#include "service/module.hpp"
 #include "service/set_field.hpp"
 
 #include <algorithm>
@@ -680,13 +681,9 @@ void Tray::update() {
 
 namespace {
 
-struct SharedBus {
-    std::shared_ptr<Bus> bus;
-};
-class TrayModule final : SharedBus, public Tray {
+class TrayModule final : OnBus, public Tray {
   public:
-    explicit TrayModule(Loop &loop)
-        : SharedBus{Bus::shared(loop, Bus::Kind::session)}, Tray(*bus) {}
+    explicit TrayModule(Loop &loop) : OnBus{Bus::shared(loop, Bus::Kind::session)}, Tray(*bus) {}
 };
 
 } // namespace
