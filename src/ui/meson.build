@@ -11,6 +11,7 @@ ui = declare_dependency(
     'node.cpp',
     'paint.cpp',
     'props.cpp',
+    'scroll.cpp',
     'secret.cpp',
     'tree.cpp',
     'value.cpp',
