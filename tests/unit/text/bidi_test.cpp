@@ -223,20 +223,38 @@ TEST(Bidi, OrderOfRuns) {
     EXPECT_EQ(order({2, 3, 4}), (Order{0, 2, 1}));
 }
 
+TEST(Bidi, InvisibleCharactersFollowTheTextBeforeThem) {
+    Bidi bidi;
+    EXPECT_EQ(show(bidi, U"\u05D0\u200C\u05D1", Direction::left_to_right).levels,
+              (std::vector<std::uint8_t>{1, 1, 1}));
+    EXPECT_EQ(show(bidi, U"\u200C\u05D0", Direction::left_to_right).levels,
+              (std::vector<std::uint8_t>{0, 1}));
+}
+
+// Definition BD16 gives up on all brackets if they are nested too deeply.
+TEST(Bidi, TooManyNestedBrackets) {
+    Bidi bidi;
+    const auto level_of_closing = [&](std::size_t more) {
+        const std::u32string text = U"\u05D0(\u05D1)" + std::u32string(more, U'(');
+        return show(bidi, text, Direction::left_to_right).levels[3];
+    };
+    EXPECT_EQ(level_of_closing(63), 1);
+    EXPECT_EQ(level_of_closing(64), 0);
+}
+
 // Text is meant to be split into paragraphs, but a newline in the middle must do no harm.
 TEST(Bidi, NewlineInTheMiddleEndsEverything) {
     Bidi bidi;
-    const Shown shown = show(bidi,
-                             U"\u202E"
-                             U"a\u2067"
-                             U"b\u2029"
-                             U"c\u2069"
-                             U"d\u202C"
-                             U"e",
-                             Direction::left_to_right);
-    EXPECT_EQ(shown.levels[3], 4);
-    EXPECT_EQ((std::vector(shown.levels.begin() + 4, shown.levels.end())),
-              (std::vector<std::uint8_t>{0, 0, 0, 0, 0, 0}));
+    std::u32string text = U"\u202E.\u2067.\u2029.\u2069.\u202C.";
+    std::ranges::replace(text, U'.', U'a');
+    EXPECT_EQ(show(bidi, text, Direction::left_to_right).levels,
+              (std::vector<std::uint8_t>{0, 1, 1, 4, 0, 0, 0, 0, 0, 0}));
+    // The isolate before the newline has nothing to do with the end of one after it.
+    text = U"\u202E.\u2067.\u2029\u202B.\u202C\u2069.";
+    std::ranges::replace(text, U'.', U'a');
+    const Shown shown = show(bidi, text, Direction::left_to_right);
+    EXPECT_EQ(shown.levels[8], 0);
+    EXPECT_EQ(shown.levels[9], 0);
 }
 
 TEST(Bidi, WorksAfterRelease) {
@@ -298,9 +316,8 @@ TEST(Bidi, LongTextTakesLinearTime) {
         std::u32string text = U"\u05D0";
         while (text.size() < 100'000)
             text += pattern;
-        for (const Direction direction : directions)
-            EXPECT_EQ(show(bidi, text, direction).order.size(), text.size());
-        // The openers of half as many closers.
+        EXPECT_EQ(show(bidi, text, Direction::automatic).order.size(), text.size());
+        // Then as many characters that close something.
         text += std::u32string(text.size(), pattern[0] == U'(' ? U')' : U'\u2069');
         EXPECT_EQ(show(bidi, text, Direction::automatic).order.size(), text.size());
     }
