@@ -27,7 +27,7 @@ These exist so Minnow can work well, but all except step 4 help any shell on Sea
 | 8 | Remove the 100 ms timer | Medium | A desktop that truly sleeps |
 | 9 | Session lock (`ext_session_lock_v1`) | Large | Lock screen |
 
-Step 1 comes first because steps 2 to 4 all use it. Lock comes last because it must also block everything the earlier steps add. Each step is one branch with its own tests and user guide entry.
+Step 1 comes first because steps 2 to 4 all use it. Lock comes last because it must also block everything the earlier steps add. Each addition gets its own branch, with tests and documentation, and is merged when it passes.
 
 wlroots 0.20.2 already has helpers for steps 2, 3, 5 and 9. It has none for step 7, so Seaside writes that protocol itself.
 
