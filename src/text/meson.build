@@ -8,7 +8,7 @@ text = declare_dependency(
   include_directories: include,
   dependencies: [base, paint, harfbuzz, freetype],
   link_with: static_library('minnow-text',
-    'bidi.cpp', 'finder.cpp', 'font.cpp',
+    'bidi.cpp', 'finder.cpp', 'font.cpp', 'shaper.cpp',
     'unicode.cpp', 'unicode_data.cpp',
     include_directories: include,
     dependencies: [base, paint, harfbuzz, freetype, fontconfig_headers],
