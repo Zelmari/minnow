@@ -127,6 +127,7 @@ struct Fontconfig {
     MINNOW_FONTCONFIG(PatternCreate);
     MINNOW_FONTCONFIG(PatternDestroy);
     MINNOW_FONTCONFIG(PatternAddString);
+    MINNOW_FONTCONFIG(PatternAddBool);
     MINNOW_FONTCONFIG(PatternAddDouble);
     MINNOW_FONTCONFIG(PatternAddInteger);
     MINNOW_FONTCONFIG(PatternGetString);
@@ -160,6 +161,7 @@ struct Fontconfig {
         MINNOW_FONTCONFIG(PatternCreate);
         MINNOW_FONTCONFIG(PatternDestroy);
         MINNOW_FONTCONFIG(PatternAddString);
+        MINNOW_FONTCONFIG(PatternAddBool);
         MINNOW_FONTCONFIG(PatternAddDouble);
         MINNOW_FONTCONFIG(PatternAddInteger);
         MINNOW_FONTCONFIG(PatternGetString);
@@ -251,6 +253,8 @@ class Answerer {
         add_families(fc_, pattern_, query.family);
         fc_.PatternAddDouble(pattern_, FC_WEIGHT, fc_.WeightFromOpenTypeDouble(query.weight));
         fc_.PatternAddInteger(pattern_, FC_SLANT, query.italic ? FC_SLANT_ITALIC : FC_SLANT_ROMAN);
+        // Without this, Fontconfig rounds the weight of variable fonts to one with a name.
+        fc_.PatternAddBool(pattern_, FC_VARIABLE, FcDontCare);
         if (!query.language.empty())
             fc_.PatternAddString(pattern_, FC_LANG, fc_string(std::string(query.language)));
         fc_.ConfigSubstitute(fc_.config, pattern_, FcMatchPattern);
