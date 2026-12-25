@@ -127,7 +127,8 @@ struct Desktop::Events {
         .succeeded = applied<1>, .failed = applied<2>, .cancelled = applied<3>};
 };
 
-std::unique_ptr<Desktop> Desktop::start(const std::string &compositor, int monitors) {
+std::unique_ptr<Desktop> Desktop::start(const std::string &compositor, int monitors,
+                                        bool with_card) {
     if (!installed(compositor)) {
         return nullptr;
     }
@@ -151,7 +152,7 @@ std::unique_ptr<Desktop> Desktop::start(const std::string &compositor, int monit
     }
     config.close();
 
-    self->launch(compositor, monitors);
+    self->launch(compositor, monitors, with_card);
 
     const auto deadline = std::chrono::steady_clock::now() + 20s;
     while (self->display_ == nullptr) {
@@ -173,7 +174,7 @@ std::unique_ptr<Desktop> Desktop::start(const std::string &compositor, int monit
     return self;
 }
 
-void Desktop::launch(const std::string &compositor, int monitors) {
+void Desktop::launch(const std::string &compositor, int monitors, bool with_card) {
     const auto folder = folder_.string(), file = folder + "/config", log = folder + "/log";
     const auto count = std::to_string(monitors);
     int stop[2], started[2];
@@ -206,7 +207,7 @@ void Desktop::launch(const std::string &compositor, int monitors) {
                  {"XDG_RUNTIME_DIR", folder.c_str()},
                  {"HOME", folder.c_str()},
                  {"WLR_BACKENDS", "headless"},
-                 {"WLR_RENDERER", "pixman"},
+                 {"WLR_RENDERER", with_card ? "gles2" : "pixman"},
                  {"WLR_LIBINPUT_NO_DEVICES", "1"},
                  {"WLR_HEADLESS_OUTPUTS", count.c_str()}}) {
             setenv(name, value, 1);

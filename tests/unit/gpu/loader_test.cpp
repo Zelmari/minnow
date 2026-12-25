@@ -84,6 +84,10 @@ TEST_F(LoaderTest, KnowsWhyItWasLoaded) {
               "a shader (bar.lua:12) and blur inside a window (menu.lua:3)");
 }
 
+TEST(DefaultModule, IsWhereMinnowIsInstalled) {
+    EXPECT_TRUE(Gpu::default_module().ends_with("/minnow/minnow-gpu.so")) << Gpu::default_module();
+}
+
 TEST(Explain, ListsEveryReason) {
     EXPECT_EQ(explain({}), "");
     const std::vector<Reason> reasons{{Feature::live_window}, clock_shader, menu_blur};

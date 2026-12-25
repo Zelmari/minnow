@@ -1,10 +1,11 @@
 #include "gpu/gpu.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <dlfcn.h>
-#include <filesystem>
 #include <malloc.h>
+#include <unistd.h>
 #include <utility>
 
 namespace minnow::gpu {
@@ -51,12 +52,15 @@ std::string explain(std::span<const Reason> reasons) {
 }
 
 std::string Gpu::default_module() {
-    std::error_code ignored;
-    const auto program = std::filesystem::read_symlink("/proc/self/exe", ignored);
+    std::array<char, 4096> program{};
+    const ssize_t length = readlink("/proc/self/exe", program.data(), program.size());
+    std::string near(program.data(), static_cast<std::size_t>(std::max<ssize_t>(length, 0)));
     // As in a build folder: src/shell/minnow and src/gpu/minnow-gpu.so.
-    const auto near = program.parent_path().parent_path() / "gpu" / MINNOW_GPU_MODULE;
-    return std::filesystem::exists(near, ignored) ? near.string()
-                                                  : MINNOW_LIBRARIES "/" MINNOW_GPU_MODULE;
+    for (int i = 0; i < 2; i++) {
+        near.erase(std::min(near.rfind('/'), near.size()));
+    }
+    near += "/gpu/" MINNOW_GPU_MODULE;
+    return access(near.c_str(), R_OK) == 0 ? near : MINNOW_LIBRARIES "/" MINNOW_GPU_MODULE;
 }
 
 Gpu::Gpu(Loop &loop, Options options)
@@ -120,6 +124,9 @@ Result<Device *> Gpu::load(Use &use) {
         return failure("The GPU was reset");
     }
     if (device_ == nullptr) {
+        // Drivers have many threads. If each gets memory of its own, much of it is never
+        // given back.
+        mallopt(M_ARENA_MAX, 1);
         // Nothing of the module may be left when it is unloaded, and its names are of
         // no use to others.
         library_ = dlopen(options_.module.c_str(), RTLD_NOW | RTLD_LOCAL);

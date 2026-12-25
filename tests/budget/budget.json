@@ -1,8 +1,9 @@
 {
   "bar": {
-    "private_kib": 540,
+    "private_kib": 590,
     "threads": 1,
     "open_files": 6,
+    "gpu_libraries": 0,
     "wakeups_per_minute": 0,
     "cpu_ms_per_minute": 0
   },
@@ -10,6 +11,7 @@
     "private_kib": 240,
     "threads": 1,
     "open_files": 5,
+    "gpu_libraries": 0,
     "wakeups_per_minute": 0,
     "cpu_ms_per_minute": 0
   },
@@ -17,6 +19,7 @@
     "private_kib": 450,
     "threads": 1,
     "open_files": 5,
+    "gpu_libraries": 0,
     "wakeups_per_minute": 0,
     "cpu_ms_per_minute": 0
   }

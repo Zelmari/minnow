@@ -29,8 +29,10 @@ struct Screenshot {
 class Desktop {
   public:
     // Null if the compositor is not installed. Monitors are called HEADLESS-1 and
-    // so on, are 1280x720, and stand next to each other.
-    static std::unique_ptr<Desktop> start(const std::string &compositor, int monitors);
+    // so on, are 1280x720, and stand next to each other. It draws on the CPU, or with
+    // the graphics card.
+    static std::unique_ptr<Desktop> start(const std::string &compositor, int monitors,
+                                          bool with_card = false);
     ~Desktop();
     Desktop(const Desktop &) = delete;
     Desktop &operator=(const Desktop &) = delete;
@@ -52,7 +54,7 @@ class Desktop {
   private:
     struct Events;
     Desktop() = default;
-    void launch(const std::string &compositor, int monitors);
+    void launch(const std::string &compositor, int monitors, bool with_card);
     void connect();
     void sync() const;
 

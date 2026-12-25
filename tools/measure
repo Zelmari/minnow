@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measure what an idle program costs: memory, threads, open files and wakeups.
+"""Measure what an idle program costs: memory, threads, files, wakeups and drivers.
 
 Starts the command, waits until it has settled, watches it for a while and
 prints one JSON object. With --budget it compares the result with the accepted
@@ -25,6 +25,15 @@ def memory(pid):
     return total
 
 
+def gpu_libraries(pid):
+    """How many files of a graphics driver are in its memory. A simple bar needs none."""
+    names = ("libEGL", "libGL", "libOpenGL", "libgbm", "libdrm", "libgallium", "libLLVM",
+             "libvulkan", "libnvidia", "minnow-gpu")
+    files = {line.split(maxsplit=5)[5] for line in Path(f"/proc/{pid}/maps").read_text().splitlines()
+             if "/" in line}
+    return sum(Path(file).name.startswith(names) for file in files)
+
+
 def wakeups(pid):
     """How often its threads went to sleep, which is how often they had woken up."""
     total = 0
@@ -48,6 +57,7 @@ def measure(pid, seconds):
         "private_kib": memory(pid),
         "threads": len(list(Path(f"/proc/{pid}/task").iterdir())),
         "open_files": len(list(Path(f"/proc/{pid}/fd").iterdir())),
+        "gpu_libraries": gpu_libraries(pid),
         "wakeups_per_minute": round((wakeups(pid) - before) * 60 / took, 1),
         "cpu_ms_per_minute": round((cpu_ms(pid) - cpu) * 60 / took, 2),
     }
@@ -55,8 +65,8 @@ def measure(pid, seconds):
 
 # How much worse a number may get before it counts. Memory varies a little
 # from run to run, because it is counted in whole pages.
-SLACK = {"private_kib": 48, "threads": 0, "open_files": 0, "wakeups_per_minute": 0,
-         "cpu_ms_per_minute": 2}
+SLACK = {"private_kib": 48, "threads": 0, "open_files": 0, "gpu_libraries": 0,
+         "wakeups_per_minute": 0, "cpu_ms_per_minute": 2}
 
 
 def compare(result, budget):

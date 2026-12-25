@@ -1,21 +1,28 @@
-// with-desktop COMPOSITOR PROGRAM...  Runs a program on a compositor without a
-// screen, away from the session it is started in.
+// with-desktop [--card] COMPOSITOR PROGRAM...  Runs a program on a compositor
+// without a screen, away from the session it is started in. With --card, the
+// compositor uses the graphics card.
 
 #include "support/desktop.hpp"
 
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <exception>
 #include <sys/wait.h>
 #include <unistd.h>
 
 int main(int count, char **arguments) {
+    const bool with_card = count > 1 && std::strcmp(arguments[1], "--card") == 0;
+    if (with_card) {
+        arguments++;
+        count--;
+    }
     if (count < 3) {
-        std::fprintf(stderr, "Usage: with-desktop COMPOSITOR PROGRAM...\n");
+        std::fprintf(stderr, "Usage: with-desktop [--card] COMPOSITOR PROGRAM...\n");
         return 2;
     }
     try {
-        const auto desktop = minnow::test::Desktop::start(arguments[1], 1);
+        const auto desktop = minnow::test::Desktop::start(arguments[1], 1, with_card);
         if (desktop == nullptr) {
             std::fprintf(stderr, "%s is not installed\n", arguments[1]);
             return 77; // Meson counts this as skipped.

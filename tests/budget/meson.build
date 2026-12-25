@@ -6,7 +6,10 @@ icons = executable('icons', 'icons.cpp',
 )
 
 # To try it: with-desktop sway bar, or just bar in a Wayland session.
-bar = executable('bar', 'bar.cpp', dependencies: [wayland])
+bar = executable('bar', 'bar.cpp',
+  dependencies: [gpu],
+  cpp_args: '-DGPU_MODULE="@0@"'.format(gpu_module.full_path()),
+)
 
 if get_option('buildtype') == 'release'
   budget = [files('../../tools/measure'), '--budget', files('budget.json'), '--name']
