@@ -493,7 +493,7 @@ void GlyphCache::finish_drawing() noexcept {
 void GlyphCache::release() noexcept {
     for (const auto &face : faces_)
         FT_Done_Face(face.face);
-    faces_ = {};
+    std::vector<Face>().swap(faces_);
     freetype_.reset();
     color_painter_.reset();
 }

@@ -7,6 +7,7 @@
 #include <cmath>
 #include <iterator>
 #include <limits>
+#include <type_traits>
 #include <utility>
 
 #include <malloc.h>
@@ -16,6 +17,7 @@ namespace minnow::text {
 namespace {
 
 constexpr std::size_t most_text = std::size_t{256} << 10; // the rest is cut off
+constexpr std::size_t long_text = 512;                    // does not keep its working memory
 constexpr float smallest_size = 1, largest_size = 1024;
 constexpr float unlimited = std::numeric_limits<float>::infinity();
 // Widths that were rounded on the way must still fit.
@@ -48,7 +50,6 @@ class TextEngine final : public Engine {
 
     void shrink() noexcept override {
         shaper_.shrink();
-        styles_ = {};
         release_memory();
         shared_->glyphs.shrink();
         shared_->fonts.shrink();
@@ -57,7 +58,7 @@ class TextEngine final : public Engine {
 
     void fonts_changed() override {
         shaper_.shrink();
-        styles_ = {};
+        release_memory();
         shared_->glyphs.clear();
         shared_->fonts.forget();
     }
@@ -146,19 +147,12 @@ class TextEngine final : public Engine {
 };
 
 void TextEngine::release_memory() noexcept {
-    characters_ = {};
-    offsets_ = {};
-    bounds_ = {};
-    levels_ = {};
-    advances_ = {};
-    style_of_ = {};
-    items_ = {};
-    segments_ = {};
-    pieces_ = {};
-    sorted_ = {};
-    piece_levels_ = {};
-    order_ = {};
-    lines_ = {};
+    // Clearing a vector or assigning {} keeps its memory.
+    const auto release = [](auto &...vectors) {
+        (std::remove_reference_t<decltype(vectors)>().swap(vectors), ...);
+    };
+    release(characters_, offsets_, bounds_, levels_, advances_, styles_, style_of_, items_,
+            segments_, pieces_, sorted_, piece_levels_, order_, lines_);
     bidi_.release();
 }
 
@@ -282,9 +276,10 @@ std::unique_ptr<Layout> TextEngine::layout(std::string_view text, const Style &s
     pieces_.clear();
     items_.clear();
     segments_.clear();
-    // One long text must not hold on to its memory.
-    if (characters_.capacity() > 4096)
+    if (characters_.size() > long_text) {
         release_memory();
+        shaper_.release_memory();
+    }
     return result;
 }
 

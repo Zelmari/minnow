@@ -6,6 +6,7 @@
 #include <array>
 #include <cstdio>
 #include <memory>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -83,5 +84,12 @@ int main() {
     engine.shrink();
     engine.shrink();
     report("  after a quiet while", 250);
+    std::string long_text;
+    while (long_text.size() < 4096)
+        long_text += "Words and more words. ";
+    engine.layout(long_text, {}, {.max_width = 300, .wrap = text::Wrap::word});
+    engine.shrink();
+    engine.shrink();
+    report("  after a notification with 4096 letters", 260);
     return passed ? 0 : 1;
 }

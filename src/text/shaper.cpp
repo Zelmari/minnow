@@ -114,10 +114,14 @@ bool wants_emoji(std::span<const char32_t> cluster) {
 
 Shaper::Shaper(FontBook &fonts) : fonts_(fonts), buffer_(hb_buffer_create()) {}
 
+void Shaper::release_memory() noexcept {
+    std::vector<hb_script_t>().swap(scripts_);
+    buffer_.reset(hb_buffer_create());
+}
+
 void Shaper::shrink() noexcept {
     cache_.fill(nullptr);
-    scripts_ = {};
-    buffer_.reset(hb_buffer_create());
+    release_memory();
 }
 
 // Punctuation and marks belong to the script of the text before them. Closing

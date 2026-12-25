@@ -77,6 +77,8 @@ class Shaper {
                                                   std::span<const char32_t> characters,
                                                   std::span<const std::uint32_t> offsets,
                                                   const TextStyle &style, bool right_to_left);
+    // Frees the working memory, and with shrink() also the shaped runs.
+    void release_memory() noexcept;
     void shrink() noexcept;
 
   private:
