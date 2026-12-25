@@ -6,6 +6,7 @@ ui = declare_dependency(
   link_with: static_library('minnow-ui',
     'damage.cpp',
     'edit_buffer.cpp',
+    'layout.cpp',
     'node.cpp',
     'props.cpp',
     'secret.cpp',
