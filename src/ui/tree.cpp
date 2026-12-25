@@ -206,10 +206,20 @@ void Tree::hide() {
     // Whatever was moving is where it was going now.
     stop_animations(*root_, true);
     scrolling_.clear();
-    leaving_.clear();
     root_->set_state(State::leave, false);
     forget_layout(*root_);
     shown_ = false;
+    // What was fading out must not be there when the window is shown again.
+    // Each one can take others with it, which forget() takes off the list.
+    while (!leaving_.empty()) {
+        Node &node = *leaving_.back();
+        leaving_.pop_back();
+        if (node.gone()) {
+            node.parent_->erase(node);
+        } else if (node.has(flag::hiding)) {
+            hide_now(node);
+        }
+    }
     closing_ = false;
     frame_requested_ = false;
     pointer_inside_ = false;
