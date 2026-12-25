@@ -2,6 +2,8 @@
 api_modules = [
   'minnow',
   'time',
+  'windows',
+  'workspaces',
 ]
 
 generate_api = files('../../tools/generate-api')

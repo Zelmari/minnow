@@ -1,7 +1,7 @@
 yyjson = dependency('yyjson')
 desktop = declare_dependency(
   include_directories: include,
-  dependencies: [base, wayland],
+  dependencies: [api, base, wayland],
   link_with: static_library('minnow-desktop',
     'backend.cpp',
     'channel.cpp',
@@ -11,11 +11,12 @@ desktop = declare_dependency(
     'hyprland.cpp',
     'identifier_list.cpp',
     'matcher.cpp',
+    'modules.cpp',
     'niri.cpp',
     'seaside.cpp',
     'sway.cpp',
     'window_list.cpp',
     'workspace_list.cpp',
-    dependencies: [base, wayland, yyjson],
+    dependencies: [api, base, wayland, yyjson],
   ),
 )

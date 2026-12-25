@@ -2,6 +2,7 @@
 
 #include "base/error.hpp"
 #include "base/loop.hpp"
+#include "base/object.hpp"
 #include "base/reactive.hpp"
 
 #include <chrono>
@@ -59,6 +60,8 @@ struct Window : Source {
 
     // Title and app ID, if they changed and the readers do not know yet.
     std::uint8_t unreported = 0;
+    // What a config gets for it, once one has asked. See modules.hpp.
+    std::unique_ptr<Object> object;
 };
 
 struct Workspace : Source {
@@ -80,6 +83,7 @@ struct Workspace : Source {
     // What is on it, oldest first. Empty unless Feature::window_workspace is
     // supported.
     std::vector<WindowId> windows;
+    std::unique_ptr<Object> object;
 };
 
 // The number of a member as a Source::Field.

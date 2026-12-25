@@ -118,7 +118,7 @@ ui.bar {
     return ui.row {
       padding = { 0, 12 }, gap = 8, align = "center",
       ui.each {
-        items = function() return workspaces.on(monitor) end,
+        items = function() return workspaces.on(monitor.name) end,
         key = "id",
         function(workspace)
           return ui.button {
