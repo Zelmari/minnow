@@ -10,7 +10,7 @@ generate_api_parts = files('../../tools/api/cpp.py', '../../tools/api/docs.py',
   '../../tools/api/examples.py',  '../../tools/api/model.py', '../../tools/api/properties.py', '../../tools/api/words.py')
 # Pages with Lua code that a test runs.
 doc_pages = files('../../README.md', '../../share/minnow/AGENTS.md')
-foreach page : ['adding-a-module', 'architecture', 'layout', 'values']
+foreach page : ['adding-a-module', 'architecture', 'layout', 'styling', 'values']
   doc_pages += files('../../docs' / page + '.md')
 endforeach
 api_descriptions = []
