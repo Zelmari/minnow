@@ -507,6 +507,25 @@ TEST_F(InputTest, AWrongLayoutIsReportedAndKeysStillArrive) {
     EXPECT_EQ(owner.keys.size(), 2U);
 }
 
+TEST_F(InputTest, ALayoutShorterThanAnnouncedIsReported) {
+    Owner owner;
+    const auto window = show_focused(owner);
+    const auto map = keymap("us");
+    for (const std::size_t length : {std::size_t{0}, std::size_t{4096}, map.size()}) {
+        const Fd fd(memfd_create("keymap", MFD_CLOEXEC));
+        ASSERT_EQ(write(fd.get(), map.data(), length), static_cast<ssize_t>(length));
+        wl_keyboard_send_keymap(seat().keyboards.at(0), 1, fd.get(),
+                                static_cast<std::uint32_t>(map.size() + 8192));
+        seat().key(KEY_A, true);
+        seat().key(KEY_A, false);
+        settle();
+        expected_problems.emplace_back(
+            "The compositor has sent only a part of the keyboard layout");
+        EXPECT_EQ(problems, expected_problems);
+    }
+    EXPECT_EQ(owner.keys.size(), 6U) << "keys still arrive";
+}
+
 TEST_F(InputTest, TheLayoutChangesWhileTheWindowHasTheFocus) {
     Owner owner;
     const auto window = show_focused(owner);

@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstring>
 #include <sys/mman.h>
+#include <sys/stat.h>
 
 namespace minnow::wayland {
 namespace {
@@ -446,6 +447,11 @@ void Seat::load_keymap() {
     keys_.reset();
     if (!keymap_ || keymap_size_ == 0) {
         return;
+    }
+    // Reading behind the end of a file ends the program.
+    struct stat file{};
+    if (fstat(keymap_.get(), &file) != 0 || file.st_size < off_t{keymap_size_}) {
+        return internal_.problem({"The compositor has sent only a part of the keyboard layout", 0});
     }
     auto *data = mmap(nullptr, keymap_size_, PROT_READ, MAP_PRIVATE, keymap_.get(), 0);
     if (data == MAP_FAILED) {
