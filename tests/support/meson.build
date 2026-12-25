@@ -61,3 +61,4 @@ test_desktop = declare_dependency(
     include_directories: test_include,
   ),
 )
+with_desktop = executable('with-desktop', 'with_desktop.cpp', dependencies: [test_desktop, wayland_client])

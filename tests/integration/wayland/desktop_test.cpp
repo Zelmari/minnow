@@ -12,6 +12,8 @@
 #include <map>
 #include <random>
 #include <stdexcept>
+#include <sys/wait.h>
+#include <unistd.h>
 
 namespace minnow::wayland {
 namespace {
@@ -377,6 +379,31 @@ TEST_P(DesktopTest, NoticesTheEndOfTheCompositor) {
             until([&] { return connection->ready(); });
         }
     }
+}
+
+// The demo is a program of its own.
+TEST_P(DesktopTest, TheDemoFollowsThePointer) {
+    const pid_t program = fork();
+    if (program == 0) {
+        setenv("WAYLAND_DISPLAY", desktop->socket(), 1);
+        execl(MINNOW_DEMO, MINNOW_DEMO, nullptr);
+        _exit(127);
+    }
+    constexpr std::uint32_t ground = 0xff20242c, box = 0xff4ea1ff;
+    expect_color("HEADLESS-1", 640, 16, ground);
+    for (const int x : {300, 900, 5, 1279}) {
+        move_pointer(x, 16);
+        expect_color("HEADLESS-1", x, 16, box);
+        expect_color("HEADLESS-1", 640, 16, ground);
+    }
+    // The box stays inside of the bar.
+    expect_color("HEADLESS-1", 1257, 16, box);
+    move_pointer(600, 400);
+    expect_color("HEADLESS-1", 1279, 16, ground);
+    kill(program, SIGTERM);
+    int status = 0;
+    waitpid(program, &status, 0);
+    EXPECT_TRUE(WIFEXITED(status) && WEXITSTATUS(status) == 0);
 }
 
 INSTANTIATE_TEST_SUITE_P(Compositor, DesktopTest, testing::Values("sway", "labwc"),

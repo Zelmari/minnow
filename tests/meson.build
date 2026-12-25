@@ -1,6 +1,6 @@
 subdir('support')
 subdir('pictures')
 subdir('unit')
-subdir('integration')
 subdir('bench')
 subdir('budget')
+subdir('integration')

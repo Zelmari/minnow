@@ -5,6 +5,9 @@ icons = executable('icons', 'icons.cpp',
   cpp_args: '-DMINNOW_IMAGE="@0@"'.format(minnow_image.full_path()),
 )
 
+# To try it: with-desktop sway bar, or just bar in a Wayland session.
+bar = executable('bar', 'bar.cpp', dependencies: [wayland])
+
 if get_option('buildtype') == 'release'
   budget = [files('../../tools/measure'), '--budget', files('budget.json'), '--name']
   test('budget-empty', python, args: budget + ['empty', '--', minnow], suite: 'budget',
@@ -12,6 +15,10 @@ if get_option('buildtype') == 'release'
   )
   test('budget-icons', python, args: budget + ['icons', '--', icons], suite: 'budget',
     depends: minnow_image,
+    is_parallel: false,
+  )
+  test('budget-bar', with_desktop, args: ['sway', python] + budget + ['bar', '--', bar],
+    suite: 'budget',
     is_parallel: false,
   )
 endif
