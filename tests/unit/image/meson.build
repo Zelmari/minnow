@@ -1,5 +1,11 @@
-test('image', executable('test-image', 'pixels_test.cpp', dependencies: [image, gtest]),
-  suite: 'unit')
+test('image', executable('test-image', 'cache_test.cpp', 'pixels_test.cpp',
+    dependencies: [image, dependency('libpng'), gtest],
+    cpp_args: '-DMINNOW_IMAGE="@0@"'.format(minnow_image.full_path()),
+  ),
+  depends: minnow_image,
+  suite: 'unit',
+  timeout: 120,
+)
 test('image-program', executable('test-image-program', 'decode_test.cpp', 'disk_cache_test.cpp',
     'icon_theme_test.cpp', 'sandbox_test.cpp',
     dependencies: [image_program, dependency('libwebpmux'), gtest],
