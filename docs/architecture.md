@@ -58,6 +58,25 @@ The formulas for edges, gradients, shadows and scaled images are in `src/paint/s
 
 A window redraws only the area that changed. The UI collects damage in pixels, clips the canvas to it, and tells the compositor the same area.
 
+## Windows
+
+`src/wayland` knows nothing about elements. Whoever draws a window implements `WindowOwner` from `src/wayland/window.hpp`. There are four kinds of windows: `LayerWindow` for bars and panels, `Popup`, `Toplevel` for normal windows, and `LockWindow`.
+
+```cpp
+void prepare(Changes &changes) override;  // lay out, and say which pixels changed
+void paint(const Frame &frame) override;  // paint frame.repaint into frame.pixels
+window.request_frame();                   // calls both once the monitor is ready
+```
+
+- **Nothing changed, nothing sent.** Without damage there is no commit and no frame callback.
+- **One buffer when idle.** A second one exists only while a window changes, and goes a few seconds later. Old parts of a buffer are copied from the one on the screen, so owners only paint what they reported. With `Buffers` the GPU can take the place of shared memory. It may ask for a larger area.
+- **Changes in any order.** The owner may hide or destroy windows in every call, except that `prepare()` and `paint()` may only hide. `closed()` always comes from the loop, never from inside `hide()`.
+- **Nothing blocks.** `Connection::connect` returns at once, and `on_ready` follows. If the compositor is gone, `on_lost` says why.
+- **Protocols, not names.** `connection.supports(Protocol::layer_shell)` tells what works. Nothing asks which compositor is running.
+- **The keyboard costs memory**, about 400 KiB for the layout, so it is only loaded while one of our windows has the focus.
+
+Other parts bind their own protocols with `connection.bind<T>()`.
+
 ## Icons and pictures
 
 The shell never decodes a file. `image::Cache` sends requests to `minnow-image`, which finds icons in the theme, starts one process for each file and returns the pixels in sealed memory files. It exits 200 ms after the last answer.
@@ -163,6 +182,7 @@ ui.bar {
 - **Unit tests** in `tests/unit`, one file per source file, with GoogleTest.
 - **Pictures**: `tests/support/picture.hpp` compares what a test draws with an accepted picture in `tests/pictures`. Run the test with `MINNOW_UPDATE_PICTURES=1` to accept a change, and look at the picture before you commit it. `tests/pictures/scenes.hpp` has scenes that every `Canvas` must draw alike. Drawing tests also compare with Cairo and Pango, which only the tests link.
 - **Speed**: `tests/bench` has programs to run by hand from a release build.
-- **Integration tests** in `tests/integration` run real compositors without a screen: sway and labwc through wlroots' headless backend.
+- **Integration tests** in `tests/integration` run real compositors without a screen: sway and labwc through wlroots' headless backend. `tests/support/desktop.hpp` starts them, moves the pointer, changes monitors and takes pictures.
+- **A compositor inside the test**, in `tests/support/compositor.hpp`, for everything that needs exact control. It checks clients as strictly as real ones, and also finds wrong damage and writes to buffers that are in use.
 - **Budgets**: `tools/measure` runs a program for a while and reports private memory, threads, open files and wakeups. `tests/budget.json` holds the accepted numbers. A higher number fails the test until the file is changed, together with the reason in the commit message.
 - **On Seaside**, in a virtual machine: see [`tools/vm`](../tools/vm/README.md).
