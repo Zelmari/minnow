@@ -246,7 +246,7 @@ properties = [
 
 [[group]]
 name = "Children"
-summary = "For elements that contain others."
+summary = "How the elements inside are placed."
 properties = [
   { name = "gap", summary = "Space between the elements inside.", synonyms = ["spacing", "space_between"] },
   { name = "row_gap", summary = "Only between elements below each other." },
@@ -325,7 +325,7 @@ properties = [
 
 [[group]]
 name = "Text entry"
-summary = "For `ui.entry`."
+summary = "A line that the user can edit."
 properties = [
   { name = "placeholder", summary = "Shown while it is empty.", synonyms = ["placeholder_text", "hint"] },
   { name = "placeholder_color", summary = "Without it, the color of the text, but fainter." },
@@ -338,7 +338,7 @@ properties = [
 
 [[group]]
 name = "Scrolling"
-summary = "For `ui.scroll` and `ui.list`."
+summary = "Areas that are larger inside than outside."
 properties = [
   { name = "horizontal", summary = "Scrolls to the side." },
   { name = "scrollbar", summary = "Whether to show where you are.", synonyms = ["scroll_bar"] },
@@ -351,7 +351,7 @@ properties = [
 name = "Behaviour"
 summary = "Pointer, keyboard and accessibility."
 properties = [
-  { name = "id", summary = "A name for `ui.find`, `attach_to` of a popup, and `minnow tree`.", synonyms = ["key"] },
+  { name = "id", summary = "A name for `ui.find` and for `attach_to` of a popup.", synonyms = ["key"] },
   { name = "style", summary = "A table with options that several elements share, or a list of such tables. Options of the element itself win.", extra = true, type = "a table, or a list of tables", synonyms = ["class", "class_name", "css"] },
   { name = "enabled", summary = "`false` makes it and everything inside ignore the user.", synonyms = ["sensitive", "interactive"] },
   { name = "focusable", summary = "Whether the Tab key reaches it.", synonyms = ["can_focus"] },
@@ -605,7 +605,7 @@ properties = [
   "style", "on_key",
 ]
 options = [
-  { name = "id", type = "string", summary = "A name of its own, for messages and `minnow tree`. Without it, `bar`, `bar-2` and so on." },
+  { name = "id", type = "string", summary = "A name of its own, which appears in messages. Without it, `bar`, `bar-2` and so on." },
   { name = "content", type = "function(monitor: monitor)", summary = "Returns the element to show. It runs once for each monitor the window is on, and the monitor has a `name`.", synonyms = ["child", "children", "body", "render"] },
   { name = "open", type = "boolean", summary = "Whether it is on screen. A bar is by default. If this is a function, it decides alone, and the functions `open` and `close` cannot be used.", synonyms = ["visible", "show", "shown"] },
   { name = "blur", type = "boolean", default = false, summary = "Blurs what is behind the window, if the compositor can. Use it with a background that is not quite opaque." },

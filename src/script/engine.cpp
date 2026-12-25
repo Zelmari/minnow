@@ -261,7 +261,9 @@ void Engine::push_file(lua_State *state, const std::string &name) {
 }
 
 bool Engine::run_file(const std::string &name) {
-    const auto text = read_file(options_.folder + "/" + name, name);
+    const auto given = std::ranges::find(texts_, name, &std::pair<std::string, std::string>::first);
+    const auto text = given != texts_.end() ? Result<std::string>(given->second)
+                                            : read_file(options_.folder + "/" + name, name);
     if (!text) {
         report({.file = {}, .message = text.error().message, .suggestion = {}, .trace = {}});
         return false;
@@ -270,9 +272,13 @@ bool Engine::run_file(const std::string &name) {
 }
 
 bool Engine::run_text(std::string_view text, const std::string &name) {
+    add_text(text, name);
+    return run(text, name);
+}
+
+void Engine::add_text(std::string_view text, const std::string &name) {
     std::erase_if(texts_, [&](const auto &entry) { return entry.first == name; });
     texts_.emplace_back(name, text);
-    return run(text, name);
 }
 
 bool Engine::run(std::string_view text, const std::string &name) {
@@ -284,7 +290,29 @@ bool Engine::run(std::string_view text, const std::string &name) {
         }
         return false;
     }
-    return call(0, 0, {});
+    const bool previous = std::exchange(loading_, true);
+    const bool worked = call(0, 0, {});
+    loading_ = previous;
+    return worked;
+}
+
+void Engine::check_read(lua_State *state, const std::string &name, bool from_module) {
+    const auto *reader = Reactor::current();
+    std::string message;
+    if (loading_ && !reader && from_module) {
+        message = name +
+                  " is read only once here, while the config loads, and often before its "
+                  "value is known. Read it inside of a function, so that it stays up to date";
+    } else if (reader && reader == maker_) {
+        message = name + " is read while 'content' runs, so the whole content is made again each "
+                         "time it changes. To update only one option, give that option a function: "
+                         "function() return ... end";
+    } else {
+        return;
+    }
+    const auto [file, line] = place(state);
+    complain({.file = file, .line = line, .repeats = true}, {.message = std::move(message)},
+             Problem::Severity::warning);
 }
 
 int Engine::handle_error(lua_State *state) {
@@ -407,6 +435,9 @@ void Engine::finish(int status, const Origin &origin, std::string message) {
     }
     problem.message = std::move(message);
     const auto text = source(problem.file);
+    if (!left_out_.empty() && !known && problem.message.contains("nil")) {
+        problem.message = left_out_ + " can be nil, and then this fails: " + problem.message;
+    }
     if (known) {
         problem.suggestion = fault->suggestion;
         locate_option(problem, text, fault->call, fault->word);

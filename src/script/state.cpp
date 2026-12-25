@@ -57,7 +57,7 @@ Source *source_of(lua_State *state, int index) {
 
 // Tells the running effect that it depends on a field.
 void track(lua_State *state, int index, Source::Field field) {
-    if (!Reactor::tracking()) {
+    if (!Reactor::current()) {
         return;
     }
     auto *source = source_of(state, index);
@@ -71,8 +71,17 @@ void track(lua_State *state, int index, Source::Field field) {
     source->read(field);
 }
 
+// Warns if this is a slow way to use the value.
+void check_read(lua_State *state, const char *name) {
+    if (auto &engine = Engine::from(state); engine.simulated()) {
+        engine.check_read(state, name ? "'" + std::string(name) + "'" : "a list from minnow.state",
+                          false);
+    }
+}
+
 int read(lua_State *state) {
     track(state, 1, field_of(state, 2));
+    check_read(state, lua_type(state, 2) == LUA_TSTRING ? lua_tostring(state, 2) : nullptr);
     lua_rawgetp(state, 1, &contents_key);
     lua_pushvalue(state, 2);
     lua_rawget(state, -2);
@@ -145,6 +154,7 @@ int ipairs(lua_State *state) {
     luaL_checkany(state, 1);
     if (is_state(state, 1)) {
         track(state, 1, everything_field);
+        check_read(state, nullptr);
     }
     lua_pushcfunction(state, next_index);
     lua_pushvalue(state, 1);

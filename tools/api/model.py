@@ -13,9 +13,9 @@ class Type:
 
     BASIC = {"boolean": ("bool", "true or false"), "number": ("double", "number"),
              "integer": ("std::int64_t", "whole number"), "string": ("std::string", "string"),
-             "data": ("Data", "plain value"),
+             "data": ("Data", "any value"),
              # For windows, see src/api/values.hpp.
-             "edges": ("Edges", "number, or a list of them"),
+             "edges": ("Edges", "number, `{ 4, 8 }` or `{ 1, 2, 3, 4 }`"),
              "length": ("Length", 'number or `"fill"`'),
              "monitor_choice": ("MonitorChoice", '`"all"`, `"focused"`, a name such as `"DP-1"`, '
                                                  'or a list of names')}

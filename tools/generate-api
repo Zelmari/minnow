@@ -3,7 +3,7 @@
 
   generate-api --interfaces DIR   C++ interfaces, one header for each module
   generate-api --bindings FILE    C++ code that connects them with Lua
-  generate-api --examples FILE    C++ list of all examples, for a test
+  generate-api --examples FILE    C++ list of all Lua code in the docs, for a test
   generate-api --docs             reference docs and editor hints in this repository
   generate-api --docs --check     fails if those are out of date
 
@@ -17,7 +17,7 @@ import sys
 
 sys.dont_write_bytecode = True
 
-from api import cpp  # noqa: E402
+from api import cpp, docs, examples  # noqa: E402
 from api.model import ROOT, Api  # noqa: E402
 from api.words import Mistake  # noqa: E402
 
@@ -29,10 +29,20 @@ def with_files(text):
     return re.sub(r"(<!-- file: (\S+) -->\n```\w*\n).*?```", fill, text, flags=re.DOTALL)
 
 
-def docs(api):
+def generated(api):
     """All files in the repository that are generated, as (path, text)."""
     for path in sorted((ROOT / "docs").glob("*.md")):
         yield path, with_files(path.read_text())
+    for path, text in docs.files(api, ROOT):
+        yield ROOT / path, text
+
+
+def pages(api):
+    """Everything with Lua code in it."""
+    yield "README.md", (ROOT / "README.md").read_text()
+    for path, text in generated(api):
+        if path.suffix == ".md":
+            yield str(path.relative_to(ROOT)), text
 
 
 def write(path, text, check, stale):
@@ -54,6 +64,7 @@ def main():
                         help="how to include the header that is written next to the bindings")
     parser.add_argument("--entry-point", default="all_modules",
                         help="name of the C++ function that lists the modules")
+    parser.add_argument("--examples", type=Path, metavar="FILE")
     parser.add_argument("--docs", action="store_true",
                         help="write the docs and editor hints in this repository")
     parser.add_argument("--check", action="store_true",
@@ -70,8 +81,10 @@ def main():
             write(header, cpp.types(api), False, stale)
             write(options.bindings, cpp.bindings(api, options.entry_point, options.types), False,
                   stale)
+        if options.examples:
+            write(options.examples, examples.cpp(api, pages(api)), False, stale)
         if options.docs:
-            for path, text in docs(api):
+            for path, text in generated(api):
                 write(path, text, options.check, stale)
         if stale:
             names = ", ".join(str(path.relative_to(ROOT)) for path in stale)

@@ -233,8 +233,8 @@ class Reactor {
     // For tests and programs without a loop: does what the loop would do.
     static void run_effects();
     static void stop_unused_services() noexcept;
-    // Whether an effect is running, so that reads are remembered.
-    static bool tracking() noexcept;
+    // The effect that is running, so that reads are remembered, or null.
+    static const Effect *current() noexcept;
     // What the graph uses, for measuring.
     static std::size_t edges() noexcept;
 

@@ -6,8 +6,11 @@ api_modules = [
 ]
 
 generate_api = files('../../tools/generate-api')
-generate_api_parts = files('../../tools/api/cpp.py', '../../tools/api/model.py',
-  '../../tools/api/properties.py', '../../tools/api/words.py')
+generate_api_parts = files('../../tools/api/cpp.py', '../../tools/api/docs.py',
+  '../../tools/api/examples.py',  '../../tools/api/model.py', '../../tools/api/properties.py', '../../tools/api/words.py')
+# Pages with Lua code that a test runs.
+doc_pages = files('../../README.md', '../../docs/adding-a-module.md', '../../docs/architecture.md',
+  '../../share/minnow/AGENTS.md')
 api_descriptions = []
 api_header_names = []
 foreach name : api_modules
