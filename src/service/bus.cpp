@@ -355,6 +355,13 @@ Message &Message::may_ask() noexcept {
     return *this;
 }
 
+Message &Message::secret() noexcept {
+    if (message_) {
+        sd_bus_message_sensitive(message_);
+    }
+    return *this;
+}
+
 void Message::check(int result) noexcept {
     if (result < 0) {
         message_ = sd_bus_message_unref(message_);

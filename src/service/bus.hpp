@@ -168,6 +168,8 @@ class Message {
     Message &close();
     // Lets the service ask the user for a password first, if it needs one.
     Message &may_ask() noexcept;
+    // Overwrites the memory of the message when it is freed.
+    Message &secret() noexcept;
     void check(int result) noexcept;
 
   private:
