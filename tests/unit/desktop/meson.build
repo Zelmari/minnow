@@ -1,4 +1,4 @@
-foreach name : ['channel', 'matcher']
+foreach name : ['channel', 'desktop', 'matcher']
   test('desktop-' + name,
     executable('test-desktop-' + name, name + '_test.cpp', dependencies: [desktop, gtest]),
     suite: 'unit',
