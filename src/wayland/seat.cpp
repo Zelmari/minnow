@@ -134,6 +134,7 @@ struct Seat::Events {
                           std::uint32_t locked, std::uint32_t layout) {
         if (self.keys_ != nullptr) {
             self.keys_->set_modifiers(held, latched, locked, layout);
+            self.tell_state();
         }
     }
     static void repeat_info(Seat &self, std::int32_t rate, std::int32_t delay) {
@@ -473,6 +474,7 @@ void Seat::focus(Window *window) {
         return;
     }
     repeat_timer_.stop();
+    told_state_.reset();
     if (window == nullptr) {
         keys_.reset();
     } else {
@@ -519,10 +521,20 @@ void Seat::tell_key(KeyEvent &event) {
     // A copy, because the owner may give up the keyboard while it reads this.
     std::string text;
     if (keys_ != nullptr) {
-        text = keys_->translate(event, keyboard_window_->text_field_.has_value());
+        text = keys_->translate(event, keyboard_window_->composes());
     }
     event.text = text;
     keyboard_window_->owner_.key(event);
+    // It may be part of a password.
+    explicit_bzero(text.data(), text.size());
+}
+
+void Seat::tell_state() {
+    auto state = keys_->state();
+    if (keyboard_window_ != nullptr && told_state_ != state) {
+        told_state_ = state;
+        keyboard_window_->owner_.keyboard_state(state);
+    }
 }
 
 // Input methods

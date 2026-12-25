@@ -55,6 +55,14 @@ struct Modifiers {
     bool operator==(const Modifiers &) const = default;
 };
 
+// What somebody who cannot see what they type wants to know.
+struct KeyboardState {
+    bool caps_lock = false, num_lock = false;
+    std::string layout{}; // such as "English (US)"
+    int layouts = 0;      // how many there are to switch between
+    bool operator==(const KeyboardState &) const = default;
+};
+
 struct KeyEvent {
     bool pressed = false;
     bool repeated = false; // pressed again because it is held down

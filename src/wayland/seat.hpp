@@ -3,6 +3,7 @@
 #include "wayland/internal.hpp"
 #include "wayland/keyboard.hpp"
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -52,6 +53,7 @@ class Seat {
     void key(std::uint32_t serial, std::uint32_t time, std::uint32_t key, bool pressed);
     void repeat();
     void tell_key(KeyEvent &event);
+    void tell_state();
     bool others_focus(const Window *window) const noexcept;
 
     void touch_cancelled();
@@ -79,6 +81,7 @@ class Seat {
     Fd keymap_;
     std::uint32_t keymap_size_ = 0;
     std::unique_ptr<Keyboard> keys_; // only with the focus
+    std::optional<KeyboardState> told_state_;
     int repeat_rate_ = 25, repeat_delay_ = 600;
     std::uint32_t repeat_key_ = 0, repeat_serial_ = 0, repeat_time_ = 0;
     Loop::Timer repeat_timer_;

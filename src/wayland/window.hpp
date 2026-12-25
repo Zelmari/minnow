@@ -75,6 +75,8 @@ class WindowOwner {
     virtual void touch(const TouchEvent &) {}
     // Whether keys go to this window.
     virtual void keyboard_focus(bool) {}
+    // Comes after the focus, and whenever something in it changes.
+    virtual void keyboard_state(const KeyboardState &) {}
     virtual void key(const KeyEvent &) {}
     virtual void edit_text(const TextEdit &) {}
 
@@ -140,6 +142,8 @@ class Window {
     virtual void destroy_role() noexcept = 0;
     virtual void acknowledge(std::uint32_t serial) = 0;
     virtual bool wants_keyboard() const noexcept = 0;
+    // Whether dead keys and compose sequences make characters.
+    virtual bool composes() const noexcept { return text_field_.has_value(); }
     // Whether to ask for a size with a commit before the first frame.
     virtual bool asks_first() const noexcept { return true; }
     virtual zwlr_layer_surface_v1 *layer_surface() const noexcept { return nullptr; }
