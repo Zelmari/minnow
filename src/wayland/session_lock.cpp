@@ -8,12 +8,17 @@ namespace minnow::wayland {
 
 struct SessionLock::Events {
     static void locked(SessionLock &self) {
-        self.state_ = State::locked;
+        if (std::exchange(self.state_, State::locked) == State::unlocking) {
+            return self.unlocked();
+        }
         if (self.callbacks_.locked) {
             self.callbacks_.locked();
         }
     }
     static void finished(SessionLock &self) {
+        if (self.state_ == State::unlocking) {
+            return self.unlocked();
+        }
         self.release();
         // The callback may destroy the lock.
         if (const auto callback = std::move(self.callbacks_.finished)) {
@@ -44,7 +49,7 @@ Result<std::unique_ptr<SessionLock>> SessionLock::request(Connection &connection
 }
 
 SessionLock::~SessionLock() {
-    if (state_ == State::requested) {
+    if (state_ != State::locked) {
         release();
     } else if (lock_ != nullptr) {
         // Forgets the lock without a word to the compositor, which keeps the
@@ -70,8 +75,20 @@ void SessionLock::release() noexcept {
 }
 
 void SessionLock::unlock(std::function<void()> done) {
+    unlocked_ = std::move(done);
+    if (state_ == State::requested || state_ == State::unlocking) {
+        // The compositor may have locked the session already without us knowing.
+        // Taking the request back would then be an error, and the session would
+        // stay locked.
+        state_ = State::unlocking;
+    } else {
+        unlocked();
+    }
+}
+
+void SessionLock::unlocked() {
     release();
-    connection_.after_sync(std::move(done));
+    connection_.after_sync(std::move(unlocked_));
 }
 
 struct LockWindow::Events {
