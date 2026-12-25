@@ -20,6 +20,7 @@ cairo_canvas = declare_dependency(
   dependencies: [picture, paint, cairo],
 )
 
+libwayland_leak = files('libwayland_leak.cpp')
 wayland_server = dependency('wayland-server', version: '>=1.24')
 
 server_headers = []
@@ -40,4 +41,23 @@ test_compositor = declare_dependency(
     include_directories: [include, include_directories('..')],
   ),
   dependencies: [base, protocols, wayland, wayland_server],
+)
+
+# Real compositors without a screen.
+control_code = []
+foreach name : ['wlr-output-management-unstable-v1', 'wlr-virtual-pointer-unstable-v1']
+  file = wlr_protocols / 'unstable' / name + '.xml'
+  control_code += custom_target(name + '-client-header', input: file, output: name + '-client.h',
+    command: [wayland_scanner, 'client-header', '@INPUT@', '@OUTPUT@'],
+  )
+  control_code += custom_target(name + '-code', input: file, output: name + '-protocol.c',
+    command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
+  )
+endforeach
+test_desktop = declare_dependency(
+  include_directories: include_directories('..'),
+  link_with: static_library('minnow-test-desktop', 'desktop.cpp', control_code,
+    dependencies: wayland_client,
+    include_directories: include_directories('..'),
+  ),
 )

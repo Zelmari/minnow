@@ -310,6 +310,7 @@ class Popup final : public Window {
     // Moves or resizes a visible popup. The compositor decides on the final place.
     // grab only counts for the next show().
     Result<void> change(Options options);
+    const Options &options() const noexcept { return options_; }
     // Relative to the parent, once the compositor has decided.
     int x() const noexcept { return place_.x; }
     int y() const noexcept { return place_.y; }
@@ -352,6 +353,7 @@ class Toplevel final : public Window {
 
     // A new size only counts for the next show().
     Result<void> change(Options options);
+    const Options &options() const noexcept { return options_; }
     bool active() const noexcept { return active_; }
     bool fullscreen() const noexcept { return fullscreen_; }
 

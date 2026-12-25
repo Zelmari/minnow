@@ -4,3 +4,4 @@ test('desktop', executable('test-integration-desktop', 'compositor.cpp', 'deskto
     dependencies: [desktop, gtest], include_directories: include_directories('..')),
   suite: 'integration', timeout: 300, is_parallel: false,
 )
+subdir('wayland')
