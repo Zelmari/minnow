@@ -1,6 +1,6 @@
 # Minnow design doc
 
-Minnow is a desktop shell you script in Lua: bars, taskbars, menus, launchers, notifications. It is written in C++23, built for Seaside first, and uses as little memory and power as possible. **Status:** Seaside steps 1 to 3 are done on branches, not merged. Nothing of Minnow itself is built yet. Updated 25 December 2026.
+Minnow is a desktop shell you script in Lua: bars, taskbars, menus, launchers, notifications. It is written in C++23, built for Seaside first, and uses as little memory and power as possible. **Status:** Seaside steps 1 to 4 are done and merged into its local `main`, not pushed. Nothing of Minnow itself is built yet. Updated 25 December 2026.
 
 **Order of work:** Seaside changes (Part 1), then Minnow (Part 4), then both tested together. **In a hurry?** Read [the short version](#part-6-the-short-version) at the end.
 
@@ -20,7 +20,7 @@ These exist so Minnow can work well, but all except step 4 help any shell on Sea
 | 2 (done) | Standard window list (`zwlr_foreign_toplevel_management_v1`) | Medium | Taskbar on every compositor |
 | 2b (done) | Recognise sandboxed apps (`wp_security_context_v1`) | Small | Keeps shell powers away from Flatpak apps |
 | 3 (done) | Standard workspaces (`ext_workspace_v1`) | Medium | Workspace buttons on every compositor |
-| 4 | Fill the gaps in Seaside's own IPC and document it | Medium | Live titles, and linking windows to workspaces and thumbnails |
+| 4 (done) | Fill the gaps in Seaside's own IPC and document it | Medium | Live titles, and linking windows to workspaces and thumbnails |
 | 5 | Idle notifications (`ext_idle_notify_v1`) | Small | Dimming, auto-lock |
 | 6 | A setting that lets overlays show above fullscreen windows, off by default | Small | Volume and notification popups |
 | 7 | Blur behind bars and panels (`ext_background_effect_v1`) | Medium | Blur without loading the GPU in Minnow |
@@ -34,7 +34,7 @@ wlroots 0.20.2 already has helpers for steps 2, 3, 5 and 9. It has none for step
 ## 1.2 What each step involves
 
 ### Step 1: focus by ID, remember attention
-**Status:** committed on the Seaside branch `feature/focus-window-by-id` (`a555a84`), not merged. All headless tests and the VM checks in 1.4 pass.
+**Status:** done and merged. All headless tests and the VM checks in 1.4 pass.
 
 - **Command:** `seasidectl window focus 42`, or the IPC method `action.window_focus` with a `window_id`.
 - **What it does:** shows the window's workspace or the scratchpad if hidden, moves to its monitor, raises it and gives it the keyboard. It also takes the keyboard back from a panel, unless the panel asked for exclusive use, so clicking a taskbar button for the window you were already in works.
@@ -43,7 +43,7 @@ wlroots 0.20.2 already has helpers for steps 2, 3, 5 and 9. It has none for step
 - **For steps 2 and 3:** call `Desktop::focus_window` (`src/desktop.cpp`) directly. Do not write a second set of focus rules.
 
 ### Step 2: standard window list
-**Status:** built on the Seaside branch `feature/foreign-toplevel-list`, on top of step 1.
+**Status:** done and merged.
 
 - **Where it is:** `WindowList` in `src/window_list.cpp`. `sync()` runs after every projection and sends only what changed. Titles and app IDs arrive separately through `Desktop::on_metadata`, which step 4 can use too.
 - **What taskbars see:** title, app ID, parent, monitor, and whether a window is active, maximized or fullscreen. A window on a hidden workspace belongs to the monitor that owns the workspace.
@@ -54,17 +54,17 @@ wlroots 0.20.2 already has helpers for steps 2, 3, 5 and 9. It has none for step
 - **For steps 3 and 9:** taskbar requests are refused while the session starts or stops, through the `accepts_requests` check given to `WindowList`. Workspaces should use the same check, and so should the lock screen.
 
 ### Step 2b: recognise sandboxed apps
-**Status:** built on the same Seaside branch as step 2. Added because Flatpak apps could use every protocol, including screen recording, background clipboard access and the virtual keyboard.
+**Status:** done and merged. Added because Flatpak apps could use every protocol, including screen recording, background clipboard access and the virtual keyboard.
 
 - **How:** Seaside offers `wp_security_context_v1`. Flatpak uses it by itself to mark its apps' connections. The access check is `session_global_visible` in `src/output_capture.cpp`.
 - **Allow-list, not block-list:** sandboxed apps get only the protocols in `ordinary_app_globals()` and `sandboxed_app_globals()`. Everything added in later steps is hidden from them without extra work.
 - **Don't add shell protocols to those lists.** Workspaces, idle, lock screen, blur and capture are for Minnow and other trusted programs.
 - **Minnow must run outside a sandbox.** Inside a Flatpak it would get no bars, window list or capture on any compositor that does this.
 - **Not covered:** apps with X11 access, and sandboxes that pass on the normal Wayland socket, such as a plain `bwrap` command.
-- **Idea for step 4:** report the sandbox's app ID for each window. Unlike the ID an app sets itself, it can be trusted, so Minnow could mark sandboxed windows.
+- **Who is who:** step 4 reports the sandbox's app ID for each window. Unlike the ID an app sets itself, it can be trusted, so Minnow can mark sandboxed windows.
 
 ### Step 3: standard workspaces
-**Status:** built on the Seaside branch `feature/ext-workspace`, on top of steps 2 and 2b.
+**Status:** done and merged.
 
 - **Where it is:** `WorkspaceList` in `src/workspace_list.cpp`. `sync()` runs after every projection and sends only what changed. It also runs when a window asks for attention, because nothing on screen moves then and no projection follows.
 - **What bars see:** workspaces 1 to 10, always all ten, in one group per monitor. With two monitors the primary has 1 to 5 and the other 6 to 10. With one it has all ten, and with none they are in no group.
@@ -84,12 +84,28 @@ wlroots 0.20.2 already has helpers for steps 2, 3, 5 and 9. It has none for step
 - anything about the scratchpad. While it is open, no workspace of the primary monitor is active, and Minnow must not treat that as an error.
 
 ### Step 4: Seaside IPC
-No standard says which workspace a window is on, so Minnow gets that from Seaside's IPC, which already reports it. The rest of what a taskbar needs is missing.
-- **Window rows gain** the monitor and the `identifier` that links a window to its thumbnail. The attention flag is already there from step 1.
-- **Events:** send title, app and icon changes. Today `SessionControl::publish()` ignores them. Group rapid title changes so a busy terminal does not flood every listener, and do the same for the window list from step 2. In the VM, an app alternating long titles more than about 10,000 times a second got Waybar disconnected.
-- **`events.subscribe`** takes an optional list of event names, so Minnow only wakes for what it uses.
-- **`query.version`** returns the Seaside version and the methods it supports.
-- **Write `docs/ipc.md`.** The user guide points at the C++ source today. A test must fail if a method is missing from the page.
+**Status:** done and merged. The reference is `docs/ipc.md` in Seaside.
+
+No standard says which workspace a window is on, so Minnow gets that from Seaside's IPC.
+- **Window rows gained** `output_id` (the monitor), `identifier` (links a window to its live thumbnail) and `sandbox` (the Flatpak app it belongs to, or null).
+- **`window.mapped` carries the whole row,** so a new window needs no extra query.
+- **`window.metadata_changed`** reports a new title, app ID or icon. `UpdateLimiter` in `src/update_limiter.cpp` sends the first change at once, then at most one per 100 ms for each window, and always the last. The window lists for taskbars and thumbnails use it too. In the VM, 8 million titles in 4 seconds became 40 events, and Waybar stayed connected.
+- **`events.subscribe`** takes an optional list of event names. Seaside does not even build an event nobody asked for.
+- **`query.version`** returns the version and the methods and events it supports.
+- **A query never leaves a listener behind.** Before answering, Seaside reports every change the answer contains. Without that, a value that changed back was never corrected.
+- **`docs/ipc.md`** covers all 48 methods and 15 events. A test fails if a method, event or parameter is missing, or an example is invalid. It does not check the fields of results.
+
+**For Minnow:**
+- Subscribe first, then query, then apply events with a higher `seq`. The reference has a working example.
+- Subscribe only to what the config uses, so nothing else wakes Minnow.
+- Ask `query.version` at startup, and switch features off if a method or event is missing.
+- When a window leaves the scratchpad, drop its old `workspace_name`. Numbered workspaces don't send one.
+- A null `sandbox` does not prove an app is not sandboxed. Apps over X11 are not recognised.
+
+**Don't:**
+- query again after every event. The events carry enough.
+- trust a window's own `app_id` for anything about security. Use `sandbox`.
+- add a method or event to Seaside without its entry in `docs/ipc.md`.
 
 ### Step 5: idle notifications
 - **Change:** feed the wlroots helper from the places Seaside already tracks input and "keep awake" requests (`Session::input_activity` and `src/idle_power.cpp`).
@@ -151,7 +167,7 @@ Shortcut capture for a settings panel, keyboard layout events, and the monitor l
 - **Three ways of drawing** (`vm render N MODE`): `cpu` without OpenGL, `gl` with OpenGL ES drawn by the CPU, and `gpu` with OpenGL ES on the real graphics card. `gl` is enough for blur. `gpu` also covers apps that draw with the GPU, and direct scanout.
 - **Undo:** `vm reset` returns to a clean Arch, for when a lock test goes wrong.
 
-**Tested in the VMs so far:** the full `session-smoke` with input and display sleep, step 1 through the IPC on two monitors, and steps 2 and 3 with Waybar, real clicks, and monitors unplugged and plugged back in. All passed. Not covered: scrolling on the bar to switch workspaces. An app launched onto a hidden workspace with `seasidectl launch` cannot set the attention flag. That is Seaside's existing rule, not a fault.
+**Tested in the VMs so far:** the full `session-smoke` with input and display sleep, step 1 through the IPC on two monitors, step 4 with a program that follows every event and a real Flatpak app, and steps 2 and 3 with Waybar, real clicks, and monitors unplugged and plugged back in. All passed. Not covered: scrolling on the bar to switch workspaces. An app launched onto a hidden workspace with `seasidectl launch` cannot set the attention flag. That is Seaside's existing rule, not a fault.
 
 **Packages** (Arch), installed on the development machine:
 
@@ -656,7 +672,11 @@ We have reported nothing. The strongest candidates are the two lock-screen reloa
    - Flatpak and other sandboxed apps are recognised and can't record the screen, control windows or type into other apps (**done**)
 3. **Standard workspaces,** so workspace buttons work in any bar (**done**)
    - Bars can list and switch workspaces 1 to 10 and see which want attention. Which workspaces have windows still comes from Seaside's IPC
-4. **IPC gaps:** title changes, each window's monitor and thumbnail ID, and a written reference
+4. **IPC gaps** (**done**)
+   - Live title and icon changes, at most 10 a second per window, so a busy app can't flood a bar
+   - Each window's monitor, thumbnail ID and Flatpak app
+   - Programs choose which events wake them, and can ask what this Seaside supports
+   - A full written reference with examples, for people and AI agents. A test fails if it falls behind the code
 5. **Idle notifications,** for dimming and auto-lock
 6. **A setting for popups above fullscreen apps,** off by default
 7. **Blur behind bars,** done by Seaside so Minnow does not need the GPU for it
