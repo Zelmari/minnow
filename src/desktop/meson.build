@@ -7,6 +7,7 @@ desktop = declare_dependency(
     'compositor.cpp',
     'desktop.cpp',
     'matcher.cpp',
+    'niri.cpp',
     'seaside.cpp',
     'sway.cpp',
     dependencies: [base, wayland, yyjson],
