@@ -14,10 +14,12 @@
 // libwayland 1.26 never frees a wl_surface that is destroyed while an event that
 // names it is still waiting. These tests do that all the time. Windows that are
 // really left behind are found by the compositor in the fixture.
-extern "C" const char *__lsan_default_suppressions();  // NOLINT(bugprone-reserved-identifier)
-extern "C" const char *__lsan_default_suppressions() { // NOLINT(bugprone-reserved-identifier)
+// NOLINTBEGIN(bugprone-reserved-identifier)
+extern "C" [[gnu::visibility("default")]] const char *__lsan_default_suppressions();
+extern "C" const char *__lsan_default_suppressions() {
     return "leak:wl_compositor_create_surface";
 }
+// NOLINTEND(bugprone-reserved-identifier)
 
 namespace minnow::wayland {
 namespace {
