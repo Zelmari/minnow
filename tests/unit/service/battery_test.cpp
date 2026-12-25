@@ -106,9 +106,12 @@ TEST_F(BatteryTest, ShowsTheChargeAndItsChanges) {
 TEST_F(BatteryTest, KnowsWhenThereIsNoBattery) {
     start_upower(false);
     const Source::Hold hold(battery);
+    until([&] {
+        return peer->count("GetAll " + total) == 1 &&
+               peer->count("GetAll " + std::string(upower_path)) == 1;
+    });
     settle();
-    settle();
-    EXPECT_EQ(peer->count("GetAll " + total), 1U);
+    EXPECT_EQ(peer->calls.size(), 2U);
     EXPECT_FALSE(battery.available());
     EXPECT_EQ(battery.percent(), std::nullopt);
     EXPECT_EQ(battery.time_left(), std::nullopt);
