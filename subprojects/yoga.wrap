@@ -4,6 +4,7 @@
 directory = yoga-3.2.2
 source_filename = yoga-3.2.2.tar.gz
 source_hash = c3be76f38cdecb52f0462619f4df9e5c307da2faa4d22ed45c549d72eb9dcf0e
-# The measurement cache of a node grows when needed. Nodes get 168 bytes smaller.
+# The measurement cache of a node grows when needed. Nodes get 168 bytes smaller,
+# and deep trees do not take forever.
 patch_directory = yoga
 diff_files = yoga/smaller-nodes.patch

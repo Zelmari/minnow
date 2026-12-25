@@ -34,12 +34,22 @@
  
  #include <yoga/debug/AssertFatal.h>
  #include <yoga/enums/Dimension.h>
-@@ -34,7 +35,8 @@
+@@ -22,7 +23,7 @@
+ struct LayoutResults {
+   // This value was chosen based on empirical data:
+   // 98% of analyzed layouts require less than 8 entries.
+-  static constexpr int32_t MaxCachedMeasurements = 8;
++  static constexpr int32_t MaxCachedMeasurements = 256;
+ 
+   uint32_t computedFlexBasisGeneration = 0;
+   FloatOptional computedFlexBasis = {};
+@@ -34,7 +35,9 @@
    Direction lastOwnerDirection = Direction::Inherit;
  
    uint32_t nextCachedMeasurementsIndex = 0;
 -  std::array<CachedMeasurement, MaxCachedMeasurements> cachedMeasurements = {};
 +  // Grows up to MaxCachedMeasurements. Most nodes need only one or two entries.
++  // With too few, deeply nested nodes without room are measured again and again.
 +  std::vector<CachedMeasurement> cachedMeasurements;
  
    CachedMeasurement cachedLayout{};
