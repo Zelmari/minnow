@@ -194,8 +194,9 @@ std::vector<FinishedLayout::Stop> FinishedLayout::stops(const Line &line) const 
     }
     std::vector<Stop> result;
     result.reserve(offsets.size());
+    // The letter spacing at the edge is not part of the line.
     for (std::size_t i = 0; i < offsets.size(); ++i)
-        result.push_back({offsets[i], line.x + edges[i].x});
+        result.push_back({offsets[i], line.x + std::clamp(edges[i].x, 0.0F, line.width)});
     return result;
 }
 

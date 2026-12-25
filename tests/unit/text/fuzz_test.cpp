@@ -985,6 +985,19 @@ TEST(Found, LeftReachesAllOfTheLineBefore) {
         EXPECT_TRUE(seen.contains(stop)) << stop << describe(*layout);
 }
 
+TEST(Found, LetterSpacingAtTheEdgeHoldsNoCaret) {
+    const auto engine = std::move(*Engine::create());
+    Style style;
+    style.letter_spacing = 6;
+    const std::string text = "\x01\u0308אבג";
+    const auto layout = lay_out(*engine, text, {}, style);
+    ASSERT_EQ(layout->lines_[0].level, 1);
+    for (const auto stop : expected_stops(*layout, layout->lines_[0])) {
+        EXPECT_GE(layout->caret(stop).x, 0) << describe(*layout);
+        EXPECT_LE(layout->caret(stop).x, layout->width()) << describe(*layout);
+    }
+}
+
 std::vector<pid_t> children() {
     std::ifstream file("/proc/self/task/" + std::to_string(gettid()) + "/children");
     std::vector<pid_t> result;
