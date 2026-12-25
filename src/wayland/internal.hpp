@@ -5,6 +5,7 @@
 #include "wayland/window.hpp"
 
 #include <array>
+#include <deque>
 #include <functional>
 #include <memory>
 #include <string>
@@ -73,8 +74,8 @@ struct Connection::Internal {
     std::array<Manager, protocol_count> managers;
     std::vector<std::unique_ptr<Output>> outputs;
     std::vector<std::unique_ptr<Seat>> seats;
-    std::vector<std::unique_ptr<Sync>> syncs;
-    std::vector<Window *> windows; // visible ones
+    std::deque<std::unique_ptr<Sync>> syncs; // answered in this order
+    std::vector<Window *> windows;           // visible ones
     std::vector<Window *> scheduled, closed;
     Loop::Watch watch;
     Loop::Hook hook;

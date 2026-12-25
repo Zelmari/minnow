@@ -97,10 +97,10 @@ struct TextField {
     // The text around the cursor, and byte offsets in it. selection is the
     // other end of the selected text, or the same as cursor. Long text is
     // shortened. For passwords leave it empty.
-    std::string text;
+    std::string text{};
     int cursor = 0, selection = 0;
     // Where the cursor is in the window, so suggestions can appear next to it.
-    Area cursor_area;
+    Area cursor_area{};
 
     bool operator==(const TextField &) const = default;
 };
@@ -109,9 +109,9 @@ struct TextField {
 // preedit, delete around the cursor, insert, show the new preedit.
 struct TextEdit {
     std::uint32_t delete_before = 0, delete_after = 0; // bytes
-    std::string_view insert;
+    std::string_view insert{};
     // Unfinished text, shown underlined at the cursor and not yet part of the field.
-    std::string_view preedit;
+    std::string_view preedit{};
     // The cursor or a highlight in the preedit. Both are -1 if it is hidden.
     int preedit_begin = 0, preedit_end = 0;
 };

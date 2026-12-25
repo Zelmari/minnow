@@ -120,9 +120,9 @@ struct Connection::Internal::Events {
         auto &syncs = sync.internal.syncs;
         const auto found =
             std::ranges::find(syncs, &sync, [](const auto &item) { return item.get(); });
-        const auto finished = std::move(*found);
+        const auto callback = std::move(sync.callback);
         syncs.erase(found);
-        finished->callback();
+        callback();
     }
 
     static constexpr wl_registry_listener registry{

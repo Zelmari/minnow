@@ -37,18 +37,20 @@ class SessionLock {
     bool locked() const noexcept { return state_ == State::locked; }
     // Ends the lock and closes its windows. Exit only after done() has run:
     // before that the compositor may not have heard of it. Before locked() this
-    // takes the request back.
+    // waits for the compositor's decision first, and locked() no longer runs.
     void unlock(std::function<void()> done);
 
   private:
-    enum class State : std::uint8_t { requested, locked, over };
+    enum class State : std::uint8_t { requested, unlocking, locked, over };
     struct Events;
     friend class LockWindow;
     SessionLock(Connection &connection, Callbacks callbacks);
     void release() noexcept;
+    void unlocked();
 
     Connection &connection_;
     Callbacks callbacks_;
+    std::function<void()> unlocked_;
     ext_session_lock_v1 *lock_ = nullptr;
     State state_ = State::requested;
     std::vector<class LockWindow *> windows_;

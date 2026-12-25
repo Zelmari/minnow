@@ -15,14 +15,14 @@ class Connection;
 
 // A picture to paint, in real pixels.
 struct Frame {
-    Size size;
+    Size size{};
     // Premultiplied ARGB. Null if the pixels are not in memory, because the
     // window draws with the GPU.
     std::uint32_t *pixels = nullptr;
     int stride = 0; // pixels from one row to the next
     // Everything in here must be painted, starting with a clear. The rest is
     // already right and must not be touched.
-    Damage repaint;
+    Damage repaint{};
 };
 
 // Where the pixels of one window live. The window decides when to draw, this

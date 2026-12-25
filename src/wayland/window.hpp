@@ -46,10 +46,10 @@ class Popup;
 struct Changes {
     // In real pixels. Nothing here means that no frame is needed. For the first
     // frame and after resized() everything is painted, whatever this says.
-    Damage damage;
+    Damage damage{};
     // Set this if the whole window has a single color, premultiplied ARGB. It
     // then needs no memory for pixels, and paint() is not called.
-    std::optional<std::uint32_t> solid;
+    std::optional<std::uint32_t> solid{};
 };
 
 // Whoever draws a window and handles its input. Calls may hide or destroy the
@@ -232,13 +232,13 @@ class LayerWindow final : public Window {
         // Tells other programs what this is, for example "minnow-bar".
         std::string name = "minnow";
         // The name of the monitor. Empty lets the compositor choose.
-        std::string monitor;
+        std::string monitor{};
         Layer layer = Layer::top;
         // The edges it sticks to. Without any it is in the middle.
-        Anchors anchors;
-        Margins margins;
+        Anchors anchors{};
+        Margins margins{};
         // A width or height of 0 fills the space between two anchored edges.
-        Size size;
+        Size size{};
         // How much room other windows leave, usually the height of a bar. -1
         // ignores the room that others have reserved.
         int reserve = 0;
@@ -286,10 +286,10 @@ class Popup final : public Window {
     };
 
     struct Options {
-        Size size;
+        Size size{};
         // The part of the parent it belongs to, such as a button. In logical
         // pixels, and inside the parent.
-        Area anchor;
+        Area anchor{};
         // The point of the anchor it is attached to, and the direction it
         // extends to from there. {bottom, bottom} is a centered menu below.
         Side attach = Side::bottom;
@@ -300,7 +300,7 @@ class Popup final : public Window {
         // Set for menus: keys go to the popup, and a click outside closes it.
         // Use the action of the click or key press that opened it. The
         // compositor may refuse, and then closes it at once.
-        std::optional<UserAction> grab;
+        std::optional<UserAction> grab{};
         bool operator==(const Options &) const = default;
     };
 
@@ -338,12 +338,12 @@ class Popup final : public Window {
 class Toplevel final : public Window {
   public:
     struct Options {
-        std::string title;
+        std::string title{};
         std::string app_id = "minnow";
         // The size to start with. The compositor and the user may choose another.
-        Size size;
+        Size size{};
         // 0 means no limit.
-        Size smallest, largest;
+        Size smallest{}, largest{};
         bool operator==(const Options &) const = default;
     };
 
