@@ -338,7 +338,7 @@ class Tree {
     // tree.cpp
     void request_frame();
     void mark(Node &node, std::uint32_t self, std::uint32_t above);
-    void invalidate(Node &node, Prop prop);
+    void invalidate(Node &node, Prop prop, const Value &before);
     void forget(Node &node) noexcept;
     void forget_layout(Node &node) noexcept;
     void sync_everything(Node &node) noexcept;
@@ -435,7 +435,7 @@ class Tree {
     void edit_press(Node &node, int clicks, bool extend);
     void edit_changed(Node &node, bool by_user);
     text::Layout &edit_layout(Node &node);
-    float edit_left(Node &node);
+    float edit_left(const Node &node, const text::Layout &layout) const;
     void show_caret(Node &node);
     void refresh_text_input();
 

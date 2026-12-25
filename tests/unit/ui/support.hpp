@@ -273,10 +273,17 @@ class FakeCanvas final : public paint::Canvas {
     void shadow(const paint::Rect &rect, const paint::Corners &corners,
                 const paint::Shadow &shadow) override {
         log.push_back("shadow");
-        const float reach = shadow.inside ? 0 : shadow.blur * 1.5F + shadow.spread;
+        const auto draw = [&](Pixel &pixel, int, int) {
+            blend(pixel, premultiplied(shadow.color));
+        };
+        if (shadow.inside) {
+            each(rect, corners, draw);
+            return;
+        }
+        const float reach = shadow.blur * 1.5F + shadow.spread;
         each({rect.x + shadow.x - reach, rect.y + shadow.y - reach, rect.width + 2 * reach,
               rect.height + 2 * reach},
-             corners, [&](Pixel &pixel, int, int) { blend(pixel, premultiplied(shadow.color)); });
+             corners, draw);
     }
     void glyphs(std::span<const paint::PlacedGlyph> /*glyphs*/, paint::Color /*color*/) override {}
     void image(const paint::Image &image, const paint::Rect &rect, const paint::Corners &corners,

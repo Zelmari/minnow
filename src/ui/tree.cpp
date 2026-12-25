@@ -8,6 +8,31 @@
 
 namespace minnow::ui {
 
+namespace {
+
+// A box together with its shadows.
+paint::Area with_shadows(const paint::Area &box, std::span<const paint::Shadow> shadows,
+                         float scale) noexcept {
+    paint::Area area = box;
+    for (const paint::Shadow &shadow : shadows) {
+        if (shadow.inside) {
+            continue;
+        }
+        const float reach = (shadow.blur * 1.5F + shadow.spread) * scale + 1;
+        const float left = static_cast<float>(box.x) + shadow.x * scale - reach;
+        const float top = static_cast<float>(box.y) + shadow.y * scale - reach;
+        const float right = static_cast<float>(box.x + box.width) + shadow.x * scale + reach;
+        const float bottom = static_cast<float>(box.y + box.height) + shadow.y * scale + reach;
+        const int x = to_pixel(std::floor(left));
+        const int y = to_pixel(std::floor(top));
+        area =
+            bounds(area, {x, y, to_pixel(std::ceil(right)) - x, to_pixel(std::ceil(bottom)) - y});
+    }
+    return area;
+}
+
+} // namespace
+
 // --- Context ---
 
 Context::Context(text::Engine &text, Pictures *pictures)
@@ -85,7 +110,7 @@ void Context::picture_changed(Handle element) {
 
 void Context::fonts_changed() {
     for (Tree *tree : trees_) {
-        tree->invalidate(tree->root(), Prop::font);
+        tree->invalidate(tree->root(), Prop::font, Value());
     }
 }
 
@@ -261,7 +286,8 @@ void Tree::mark(Node &node, std::uint32_t self, std::uint32_t above) {
     }
 }
 
-void Tree::invalidate(Node &node, Prop prop) {
+// Before is what the property was until now.
+void Tree::invalidate(Node &node, Prop prop, const Value &before) {
     switch (info(prop).effect) {
     case Effect::none:
         return;
@@ -274,10 +300,19 @@ void Tree::invalidate(Node &node, Prop prop) {
         request_frame();
         return;
     case Effect::paint:
-        if (prop == Prop::opacity || prop == Prop::overflow) {
+        if (prop == Prop::opacity) {
             damage_everything(node);
         } else {
             damage(node);
+        }
+        if (node.has(flag::placed) && prop == Prop::shadow) {
+            add_damage(
+                intersection(with_shadows(node.box_, before.shadows(), scale_), clip_around(node)));
+        } else if (prop == Prop::overflow) {
+            // Also what is outside, and was visible until now.
+            for (const NodePtr &child : node.children_) {
+                add_damage(intersection(extent(*child), clip_around(node)));
+            }
         }
         if (prop == Prop::placeholder) {
             node.part<EditPart>().stale = true;
@@ -454,21 +489,7 @@ paint::Area Tree::drawn_area(const Node &node) const noexcept {
         ink.y += box.y;
         area = bounds(area, ink);
     }
-    for (const paint::Shadow &shadow : node.get(Prop::shadow).shadows()) {
-        if (shadow.inside) {
-            continue;
-        }
-        const float reach = (shadow.blur * 1.5F + shadow.spread) * scale_ + 1;
-        const float left = static_cast<float>(box.x) + shadow.x * scale_ - reach;
-        const float top = static_cast<float>(box.y) + shadow.y * scale_ - reach;
-        const float right = static_cast<float>(box.x + box.width) + shadow.x * scale_ + reach;
-        const float bottom = static_cast<float>(box.y + box.height) + shadow.y * scale_ + reach;
-        const int x = to_pixel(std::floor(left));
-        const int y = to_pixel(std::floor(top));
-        area =
-            bounds(area, {x, y, to_pixel(std::ceil(right)) - x, to_pixel(std::ceil(bottom)) - y});
-    }
-    return area;
+    return bounds(area, with_shadows(box, node.get(Prop::shadow).shadows(), scale_));
 }
 
 // The node and everything inside it.

@@ -270,7 +270,7 @@ void Node::changed(Prop prop, const Value &before) {
         return;
     }
     if (!(get(prop) == before)) {
-        tree_->invalidate(*this, prop);
+        tree_->invalidate(*this, prop, before);
     }
 }
 
@@ -432,7 +432,7 @@ void Node::erase(const Node &child) {
 }
 
 void Node::remove() {
-    if (parent_ == nullptr) {
+    if (parent_ == nullptr || parent_->type_ == Type::list) {
         return;
     }
     if (tree_ != nullptr) {
