@@ -235,6 +235,17 @@ bool inherited(Prop prop) noexcept {
     return (prop >= Prop::color && prop <= Prop::text_align) || prop == Prop::cursor;
 }
 
+bool has_states(Prop prop) noexcept {
+    switch (info(prop).effect) {
+    case Effect::none:
+        return prop == Prop::transition;
+    case Effect::input:
+        return prop == Prop::cursor || prop == Prop::tooltip;
+    default:
+        return prop != Prop::password && prop != Prop::count;
+    }
+}
+
 bool animatable(Prop prop) noexcept {
     if (prop == Prop::checked) {
         return true;
