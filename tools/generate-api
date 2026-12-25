@@ -564,7 +564,7 @@ def binding_call(owner, member):
             names.append(entry.cpp)
     text += "if (!self) {\n"
     if member.returns:
-        text += f"    {sample_value(member.returns, member.table.get('sample'))};\n    return 1;\n}}\n"
+        text += f"    {api_name(member.returns, sample_value(member.returns, member.table.get('sample')))};\n    return 1;\n}}\n"
     else:
         text += "    return 0;\n}\n"
     call = f"self->{member.cpp}({', '.join(f'std::move({name})' for name in names)})"
