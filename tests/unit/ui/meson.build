@@ -1,5 +1,5 @@
 # Tests for src/ui.
-foreach name : ['edit_buffer', 'props']
+foreach name : ['edit_buffer', 'layout', 'paint', 'props']
   test('ui-' + name, executable('test-ui-' + name, name + '_test.cpp', dependencies: [ui, gtest]),
     suite: 'unit',
   )
