@@ -67,7 +67,7 @@ def cpp(api, pages):
             if (used - here) & COMING:
                 continue
             if match := re.match(r"-- ([\w/-]+\.lua)\n", code):
-                if match[1] != "config.lua":
+                if match[1] != "init.lua":
                     files.append((match[1], code))
                     continue
             code = complete(code, elements, here)
