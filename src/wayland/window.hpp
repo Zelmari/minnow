@@ -52,7 +52,8 @@ struct Changes {
     std::optional<std::uint32_t> solid{};
 };
 
-// Whoever draws a window and handles its input. Calls may hide or destroy the
+// Whoever draws a window and handles its input. All of this runs from the loop,
+// never inside a call that was made to a window. Calls may hide or destroy the
 // window, except in prepare() and paint(), which may only hide it. The frame is
 // over then, and its pixels are gone.
 class WindowOwner {

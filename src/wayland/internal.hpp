@@ -35,7 +35,7 @@ struct Connection::Internal {
     std::unexpected<Error> missing(std::string_view what, Protocol protocol) const;
 
     Seat *seat(std::uint32_t name) const noexcept;
-    void problem(Error error) const { connection.on_problem.emit(error); }
+    void problem(Error error);
 
     void window_shown(Window &window);
     void window_hidden(Window &window) noexcept;
@@ -43,7 +43,8 @@ struct Connection::Internal {
     void schedule(Window &window);
     // Tells the owner that the window is gone, before the loop sleeps.
     void tell_closed(Window &window);
-    void update_keyboards();
+    // Looks which windows want keys, before the loop sleeps.
+    void keyboards_changed();
 
     // The rest is for connection.cpp.
     struct Events;
@@ -64,6 +65,8 @@ struct Connection::Internal {
     void flush();
     void lose();
     void deliver_closed();
+    void deliver();
+    void update_keyboards();
     void add_global(const Global &global);
     void remove_global(std::uint32_t name);
 
@@ -76,7 +79,11 @@ struct Connection::Internal {
     std::vector<std::unique_ptr<Seat>> seats;
     std::deque<std::unique_ptr<Sync>> syncs; // answered in this order
     std::vector<Window *> windows;           // visible ones
+    // Nobody is told anything from inside a call to this part, because the owner
+    // may do anything in reply. It waits here until the loop is about to sleep.
     std::vector<Window *> scheduled, closed;
+    std::vector<Error> problems;
+    bool keyboards_outdated = false;
     Loop::Watch watch;
     Loop::Hook hook;
     bool writing_blocked = false;

@@ -436,6 +436,55 @@ TEST_F(InputTest, OwnersMayDestroyTheWindowWhenItsFocusChanges) {
     }
 }
 
+// change() takes the keyboard away from its own window.
+TEST_F(InputTest, OwnersMayCloseAWindowThatGivesUpTheKeyboard) {
+    for (const bool destroys : {false, true}) {
+        Owner owner;
+        auto window = show_focused(owner);
+        owner.on_focus = [&](bool focused) {
+            if (!focused) {
+                if (destroys) {
+                    window.reset();
+                } else {
+                    window->hide();
+                }
+            }
+        };
+        auto options = window->options();
+        options.keyboard = KeyboardMode::none;
+        EXPECT_TRUE(window->change(options));
+        EXPECT_TRUE(window->visible()) << "the owner was told in the middle of the call";
+        settle();
+        EXPECT_EQ(owner.notes.back(), "no focus");
+        EXPECT_EQ(compositor->window_count(), 0U);
+    }
+}
+
+TEST_F(InputTest, HidingAWindowNeverCallsTheOwnerOfAnother) {
+    Owner owner, other, menu_owner;
+    const auto window = show_focused(owner);
+    const auto second = show(other, bar());
+    // The compositor gives the keyboard to a window that never asked for it.
+    seat().unfocus(surface());
+    seat().focus(surface(1));
+    settle();
+    Popup menu(*window, menu_owner, {.size = {10, 10}, .anchor = {0, 0, 10, 10}});
+    menu_owner.window = &menu;
+    bool hiding = false;
+    int told = 0;
+    other.on_focus = [&](bool) {
+        EXPECT_FALSE(hiding);
+        EXPECT_FALSE(menu.show());
+        ++told;
+    };
+    hiding = true;
+    window->hide();
+    hiding = false;
+    settle();
+    EXPECT_EQ(told, 1);
+    EXPECT_FALSE(menu.visible());
+}
+
 TEST_F(InputTest, AWrongLayoutIsReportedAndKeysStillArrive) {
     Owner owner;
     auto window = show_focused(owner);
