@@ -1,6 +1,6 @@
 # Minnow design doc
 
-Minnow is a desktop shell you script in Lua: bars, taskbars, menus, launchers, notifications. It is written in C++23, built for Seaside first, and uses as little memory and power as possible. **Status:** Seaside steps 1 to 4 are done and merged into its local `main`, not pushed. Nothing of Minnow itself is built yet. Updated 25 December 2026.
+Minnow is a desktop shell you script in Lua: bars, taskbars, menus, launchers, notifications. It is written in C++23, built for Seaside first, and uses as little memory and power as possible. **Status:** Seaside steps 1 to 5 are done and merged into its local `main`, not pushed. Nothing of Minnow itself is built yet. Updated 25 December 2026.
 
 **Order of work:** Seaside changes (Part 1), then Minnow (Part 4), then both tested together. **In a hurry?** Read [the short version](#part-6-the-short-version) at the end.
 
@@ -21,7 +21,7 @@ These exist so Minnow can work well, but all except step 4 help any shell on Sea
 | 2b (done) | Recognise sandboxed apps (`wp_security_context_v1`) | Small | Keeps shell powers away from Flatpak apps |
 | 3 (done) | Standard workspaces (`ext_workspace_v1`) | Medium | Workspace buttons on every compositor |
 | 4 (done) | Fill the gaps in Seaside's own IPC and document it | Medium | Live titles, and linking windows to workspaces and thumbnails |
-| 5 | Idle notifications (`ext_idle_notify_v1`) | Small | Dimming, auto-lock |
+| 5 (done) | Idle notifications (`ext_idle_notify_v1`) | Small | Dimming, auto-lock |
 | 6 | A setting that lets overlays show above fullscreen windows, off by default | Small | Volume and notification popups |
 | 7 | Blur behind bars and panels (`ext_background_effect_v1`) | Medium | Blur without loading the GPU in Minnow |
 | 8 | Remove the 100 ms timer | Medium | A desktop that truly sleeps |
@@ -108,8 +108,21 @@ No standard says which workspace a window is on, so Minnow gets that from Seasid
 - add a method or event to Seaside without its entry in `docs/ipc.md`.
 
 ### Step 5: idle notifications
-- **Change:** feed the wlroots helper from the places Seaside already tracks input and "keep awake" requests (`Session::input_activity` and `src/idle_power.cpp`).
-- **Done when:** a test client gets idle and resume events, and a video player holding the screen awake blocks them.
+**Status:** done and merged.
+
+- **Where it is:** `IdlePower` in `src/idle_power.cpp`, which already handled display sleep. It feeds wlroots' ready-made helper, so both follow the same rules.
+- **What counts as activity:** the user's own keys, clicks, scrolling and pointer movement, and coming back from another virtual terminal. Input from automation does not count.
+- **What holds it back:** a visible fullscreen app, or a visible app that asks to stay awake. Version 2 of the protocol also has a kind that looks at input alone and ignores both.
+- **On another virtual terminal** nothing holds it back, so auto-lock still works when you leave a game or video open and switch away.
+- **After the displays slept,** an app that starts asking to stay awake is ignored until the next input.
+- **Security:** hidden from sandboxed apps, workspace-launched apps and other users, because it shows when someone is away.
+- **Cost:** about 0.1% of one core with an 8000 Hz mouse and three programs waiting.
+
+**For Minnow:**
+- Use one notification per timeout in the config, and none if the config has no idle actions.
+- Displays already sleep by themselves (`[idle]` in Seaside's config). Minnow must not switch them off a second time on Seaside.
+- Dimming and auto-lock use the normal kind. The input-only kind would act during a film.
+- Auto-lock itself needs step 9.
 
 ### Step 6: overlays above fullscreen
 - **Today:** a fullscreen app hides every layer unless that layer has taken the keyboard (`set_visibility` in `src/layer_scene.cpp`), so volume popups are invisible in games and films.
@@ -128,6 +141,7 @@ No standard says which workspace a window is on, so Minnow gets that from Seasid
 - **Today:** `Session::on_tick` (`src/session_entry.cpp`) wakes Seaside 10 times a second forever.
 - **Change:** give each job it does its own event or deadline: failure checks, pending monitors, reconnecting services, clipboard history, power, and cleaning up finished commands.
 - **Risk:** something may quietly rely on the timer. Move one job at a time, each with a test.
+- **Watch:** without this timer, the helper from step 5 makes one system call per input event. It is small (0.14% of a core at 8000 Hz), and can be avoided by storing the time of the last input and checking it only when a timer fires.
 - **Done when:** Seaside has no regular wakeups on an idle desktop.
 
 ### Step 9: session lock
@@ -157,17 +171,18 @@ Shortcut capture for a settings panel, keyboard layout events, and the monitor l
 | Where | What it covers |
 |---|---|
 | Seaside's headless tests, during each step | Every step's logic, using small Wayland test clients like those already in `tests/integration` |
-| Two VirtualBox VMs, see below | The real session: login, input, several monitors, locking, crashes, and Minnow running on top. Run `session-smoke` for every step |
+| VirtualBox VM, see below | The real session: login, input, several monitors, locking, crashes, and Minnow running on top. Run `session-smoke` for every step. No headless test starts the whole session, so a crash at startup only shows here |
 | Seaside's offscreen tests on the real graphics card | The real driver: blur, scaling and explicit sync, with OpenGL ES and Vulkan. No window or VM needed |
 | Real hardware with a real screen | Tearing, variable refresh rate, frame timing, suspend, and memory use with the real GPU driver. A VM cannot show these properly |
 
 **The VMs** are ready. [`tools/vm`](tools/vm/README.md) creates and controls them, and can rebuild both from the Arch ISO in under three minutes.
 - **Each has** 4 virtual CPUs, 4 GB of memory and two monitors that can be unplugged while running.
+- **Use VM 1 by default.** The second is for when it is required: two different tests at once, comparing two builds, or a test that may break the VM.
 - **Games come first:** both VMs share 4 of the 16 cores at the lowest priority. They refuse to start while a Steam game is open, unless told it is a light test. A VM set to use the graphics card never starts during a game.
 - **Three ways of drawing** (`vm render N MODE`): `cpu` without OpenGL, `gl` with OpenGL ES drawn by the CPU, and `gpu` with OpenGL ES on the real graphics card. `gl` is enough for blur. `gpu` also covers apps that draw with the GPU, and direct scanout.
 - **Undo:** `vm reset` returns to a clean Arch, for when a lock test goes wrong.
 
-**Tested in the VMs so far:** the full `session-smoke` with input and display sleep, step 1 through the IPC on two monitors, step 4 with a program that follows every event and a real Flatpak app, and steps 2 and 3 with Waybar, real clicks, and monitors unplugged and plugged back in. All passed. Not covered: scrolling on the bar to switch workspaces. An app launched onto a hidden workspace with `seasidectl launch` cannot set the attention flag. That is Seaside's existing rule, not a fault.
+**Tested in the VMs so far:** the full `session-smoke` with input and display sleep, step 1 through the IPC on two monitors, step 4 with a program that follows every event and a real Flatpak app, step 5 with `swayidle`, a real video and another virtual terminal, and steps 2 and 3 with Waybar, real clicks, and monitors unplugged and plugged back in. All passed. Not covered: scrolling on the bar to switch workspaces. An app launched onto a hidden workspace with `seasidectl launch` cannot set the attention flag. That is Seaside's existing rule, not a fault.
 
 **Packages** (Arch), installed on the development machine:
 
@@ -677,7 +692,9 @@ We have reported nothing. The strongest candidates are the two lock-screen reloa
    - Each window's monitor, thumbnail ID and Flatpak app
    - Programs choose which events wake them, and can ask what this Seaside supports
    - A full written reference with examples, for people and AI agents. A test fails if it falls behind the code
-5. **Idle notifications,** for dimming and auto-lock
+5. **Idle notifications,** for dimming and auto-lock (**done**)
+   - Programs learn when you are away and when you return. Fullscreen apps and playing videos hold it back, just like display sleep
+   - Sandboxed apps can't see when you are away
 6. **A setting for popups above fullscreen apps,** off by default
 7. **Blur behind bars,** done by Seaside so Minnow does not need the GPU for it
 8. **Remove the timer that wakes Seaside 10 times a second**
