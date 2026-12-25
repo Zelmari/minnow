@@ -189,7 +189,8 @@ PROPERTY(role, choice, Value::automatic(), none, all, 0, 0, Role)
 PROPERTY(label, text, Value(), none, all, 0, 0, none)
 
 // Other values for some properties while an element is in this state. In C++
-// they are set one by one with Node::set(prop, value, State::hover).
+// they are set one by one with Node::set(prop, value, State::hover). See
+// has_states() for the ones that cannot be in there.
 PROPERTY(hover, style, Value(), none, all, 0, 0, none)
 PROPERTY(pressed, style, Value(), none, all, 0, 0, none)
 PROPERTY(focused, style, Value(), none, all, 0, 0, none)

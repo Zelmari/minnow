@@ -22,6 +22,7 @@ enum class State : std::uint8_t {
     enter, // where it starts when it appears
     leave, // where it goes before it disappears
 };
+inline constexpr std::size_t state_count = 7;
 
 // A CSS cubic-bezier() curve.
 struct Easing {
