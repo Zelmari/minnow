@@ -54,6 +54,44 @@ class ComputerTest : public ScriptTest {
     std::string home;
 };
 
+TEST_F(ComputerTest, RemembersSettings) {
+    put(".local/state/minnow/settings.json",
+        R"({"theme": "dark", "size": 1.5, "deep": {"list": [1, "b", true, null]}, "huge": 18446744073709551615})");
+    start(
+        "local settings = require('minnow.settings')\n"
+        "minnow.watch(function() print('theme', settings.get('theme', 'light')) end)\n"
+        "local deep = settings.get('deep')\n"
+        "print(settings.get('size'), deep.list[1], deep.list[2], deep.list[3], "
+        "settings.get('huge'))\n"
+        "print(settings.get('none'), settings.get('none', 5), table.concat(settings.names, ' '))\n"
+        "minnow.command('set', function()\n"
+        "  settings.set('theme', 'blue')\n"
+        "  settings.set('table', { a = { 1, 2.5, 'x' }, b = false })\n"
+        "end)\n"
+        "minnow.command('remove', function() settings.remove('theme') end)\n");
+    EXPECT_TRUE(printed.contains("theme\tdark\n")) << printed;
+    EXPECT_TRUE(printed.contains("1.5\t1\tb\ttrue\t1.8446744073709552e+19\n")) << printed;
+    EXPECT_TRUE(printed.contains("nil\t5\tdeep huge size theme\n")) << printed;
+    printed.clear();
+    ASSERT_TRUE(engine->run_command("set", {}));
+    expect("theme\tblue");
+    ASSERT_TRUE(engine->run_command("remove", {}));
+    expect("theme\tlight");
+    wait_for([&] {
+        const auto text = get(".local/state/minnow/settings.json");
+        return text.contains("table") && !text.contains("theme");
+    });
+
+    // Another start.
+    engine.reset();
+    modules.reset();
+    modules = std::make_unique<Modules>(*loop, test_modules());
+    restart();
+    start("local t = require('minnow.settings').get('table')\n"
+          "print(t.a[1], t.a[2], t.a[3], t.b)\n");
+    EXPECT_EQ(printed, "1\t2.5\tx\tfalse\n");
+}
+
 TEST_F(ComputerTest, FindsAndStartsApps) {
     put("share/applications/fox.desktop",
         "[Desktop Entry]\nType=Application\nName=Firefox\nGenericName=Web Browser\nIcon=fox\n"
