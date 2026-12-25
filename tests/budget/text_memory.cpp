@@ -1,9 +1,13 @@
 // How much private memory text costs, step by step. Fails if a step takes more
 // than was accepted. Lower the numbers when the code gets better.
+//
+// With the argument "wait" it shows some text and then does nothing until it is
+// told to end, so that tools/measure can see whether anything keeps running.
 
 #include "text/text.hpp"
 
 #include <array>
+#include <csignal>
 #include <cstdio>
 #include <memory>
 #include <string>
@@ -48,7 +52,7 @@ long own_kib() {
 
 } // namespace
 
-int main() {
+int main(int argc, char **) {
     NoCanvas canvas;
     std::vector<std::unique_ptr<text::Layout>> labels;
     const long start = own_kib();
@@ -64,6 +68,15 @@ int main() {
         for (const auto &label : labels)
             label->draw(canvas, {0, 0}, {});
     };
+    if (argc > 1) {
+        show({"Thu 24 Dec  10:31", "漢字", "\U0001F389"});
+        sigset_t signals;
+        sigemptyset(&signals);
+        sigaddset(&signals, SIGTERM);
+        sigprocmask(SIG_BLOCK, &signals, nullptr);
+        int received = 0;
+        return sigwait(&signals, &received);
+    }
     bool passed = true;
     const auto report = [&](const char *what, long accepted) {
         const long cost = own_kib() - start;
