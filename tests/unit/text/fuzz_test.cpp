@@ -1106,6 +1106,20 @@ TEST_F(Finder, GivesUpOnAChildThatHangs) {
     EXPECT_TRUE(children().empty());
 }
 
+TEST_F(Finder, ForgetsStylesThatAreNotUsed) {
+    FontBook book;
+    for (int weight = 1; weight <= 40; ++weight)
+        book.family("sans-serif", weight * 10, false);
+    book.shrink();
+    book.family("sans-serif", 400, false);
+    EXPECT_TRUE(children().empty()) << "a style in use was forgotten";
+    book.shrink();
+    book.family("sans-serif", 400, false);
+    EXPECT_TRUE(children().empty()) << "a style in use was forgotten";
+    book.family("sans-serif", 10, false);
+    EXPECT_FALSE(children().empty()) << "a style from long ago is still known";
+}
+
 TEST_F(Finder, AnswersThousandsOfQuestions) {
     FontFinder finder;
     Random random(3);
