@@ -1,5 +1,5 @@
-without_bus = ['settings', 'system']
-foreach name : ['airplane', 'battery', 'bluetooth', 'brightness', 'bus', 'media', 'network',
+without_bus = ['apps', 'desktop_entry', 'settings', 'system']
+foreach name : ['airplane', 'apps', 'battery', 'bluetooth', 'brightness', 'bus', 'desktop_entry', 'media', 'network',
     'power', 'settings', 'system', 'tray']
   program = executable('test-' + name, name + '_test.cpp', dependencies: [service, gtest])
   test(name, program, suite: 'unit', timeout: 120)

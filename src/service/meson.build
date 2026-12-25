@@ -14,6 +14,8 @@ audio_library = static_library(
 service_library = static_library(
   'minnow-service',
   'airplane.cpp',
+  'app_search.cpp',
+  'apps.cpp',
   'battery.cpp',
   'battery_module.cpp',
   'bluetooth.cpp',
@@ -21,6 +23,7 @@ service_library = static_library(
   'brightness.cpp',
   'bus.cpp',
   'bus_properties.cpp',
+  'desktop_entry.cpp',
   'device_events.cpp',
   'media.cpp',
   'media_module.cpp',
