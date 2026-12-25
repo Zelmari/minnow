@@ -4,6 +4,7 @@ yoga = subproject('yoga').get_variable('yoga_dep').as_system()
 ui = declare_dependency(
   include_directories: include,
   link_with: static_library('minnow-ui',
+    'animate.cpp',
     'damage.cpp',
     'edit_buffer.cpp',
     'layout.cpp',
