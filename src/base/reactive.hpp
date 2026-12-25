@@ -160,6 +160,8 @@ class Effect : public Owned {
     // False once it has been removed. Check it in run() after calling anything
     // that could remove this effect, before touching what belongs to it.
     bool alive() const noexcept { return state_ != State::retired; }
+    // Whether its last run read anything.
+    bool reads() const noexcept { return first_read_ != 0; }
 
   protected:
     // Everything read in here is remembered.
