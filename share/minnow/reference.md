@@ -61,6 +61,7 @@ ui.bar {
 - `minnow.media`: What music and video players are playing, and buttons to control them.
 - `minnow.network`: The connection in use, Wi-Fi networks, VPNs and airplane mode.
 - `minnow.power`: Suspend, restart, turn off, and how the computer trades speed for power.
+- `minnow.system`: How busy the computer is: processor, memory, disks, network and temperatures.
 - `minnow.time`: The time and date, updated by one clock for the whole shell.
 - `minnow.tray`: Icons that running programs put into the bar, and their menus.
 - `minnow.windows`: The open windows of all apps, the same on every compositor.
@@ -1914,6 +1915,96 @@ The computer is awake again.
 ```lua
 power.on_wake(function() if not power.lid_closed then print("good morning") end end)
 ```
+
+# minnow.system
+
+How busy the computer is: processor, memory, disks, network and temperatures.
+
+Nothing tells when these values change, so Minnow measures them, but only those that are on screen. Load, temperatures and traffic are new every 2 seconds, memory every 5, and disks every minute. Set `interval` for another pace.
+
+```lua
+local ui = require("minnow.ui")
+local system = require("minnow.system")
+
+local function megabytes(bytes)
+  return string.format("%.1f MB/s", (bytes or 0) / 1e6)
+end
+
+ui.bar {
+  id = "load",
+  content = function()
+    return ui.row {
+      gap = 12,
+      ui.text {
+        function() return "CPU " .. (system.cpu_percent or 0) .. "%" end,
+        tooltip = function() return (system.cpu_temperature or "?") .. " °C" end,
+      },
+      ui.text {
+        function() return "RAM " .. system.memory_percent .. "%" end,
+        tooltip = function()
+          return string.format("%.1f of %.1f GB", system.memory_used / 1e9, system.memory_total / 1e9)
+        end,
+      },
+      ui.text { function() return "↓ " .. megabytes(system.download) end },
+      ui.text { function() return "↑ " .. megabytes(system.upload) end },
+      ui.each {
+        items = function() return system.disks end,
+        key = "folder",
+        function(disk) return ui.text { disk.folder .. " " .. disk.percent .. "%" } end,
+      },
+    }
+  end,
+}
+```
+
+## Values of minnow.system
+
+- `interval`: number, 0.5 to 300, seconds. How often to measure, for everybody who reads. Disks and sensors stay slower than this if it is short. **Can be set.**
+- `cpu_percent`: number, 0 to 100 or `nil`. How busy all cores of the processor are together. `nil`: It has not been measured yet, which takes a quarter of a second.
+- `cpu_cores`: list of number, 0 to 100. How busy each core is. Empty until it has been measured.
+- `cpu_temperature`: number, °C or `nil`. The temperature of the processor. `nil`: There is no sensor that Minnow knows.
+- `gpu_percent`: number, 0 to 100 or `nil`. How busy the graphics card is. `nil`: The driver does not say. Only the one for AMD cards does.
+- `load`: list of number. How many programs want to run, averaged over the last minute, 5 minutes and 15 minutes.
+- `memory_percent`: number, 0 to 100. How much memory is in use. Memory that programs can get back at any time counts as free.
+- `memory_used`: number, bytes. The same in bytes.
+- `memory_total`: number, bytes. How much memory there is.
+- `swap_percent`: number, 0 to 100. How much of the swap space is in use. 0 without swap.
+- `swap_used`: number, bytes. The same in bytes.
+- `swap_total`: number, bytes. How much swap space there is.
+- `uptime`: number, seconds. How long the computer has been running, including sleep. New every minute.
+- `download`: number, bytes per second or `nil`. How much data comes in from the network. Traffic inside this computer does not count. `nil`: It has not been measured yet, which takes a quarter of a second.
+- `upload`: number, bytes per second or `nil`. How much data goes out. `nil`: It has not been measured yet, which takes a quarter of a second.
+- `interfaces`: list of `network_interface`. The traffic of each network device, also of virtual ones. Empty until it has been measured.
+- `disks`: list of `disk`. All disks and partitions with files on them, except those on the network. New every minute.
+- `sensors`: list of `sensor`. All temperatures that the computer knows, except those of hard disks, which would never sleep. Asking takes a few milliseconds, so prefer `cpu_temperature`.
+
+## network_interface
+
+The traffic of one network device.
+
+- `name`: string. The name that Linux gave it, such as `wlan0`.
+- `download`: number, bytes per second. What comes in.
+- `upload`: number, bytes per second. What goes out.
+
+## disk
+
+A disk or partition.
+
+- `folder`: string. Where its files are, such as `/`.
+- `device`: string. The name that Linux gave it.
+- `file_system`: string. How files are stored, such as `ext4`.
+- `total`: number, bytes. How large it is.
+- `used`: number, bytes. How much is in use.
+- `available`: number, bytes. How much you can still store.
+- `percent`: number, 0 to 100. How full it is, as `df` shows it.
+
+## sensor
+
+One temperature.
+
+- `chip`: string. What the kernel calls the sensor, such as `k10temp`.
+- `label`: string. What it measures, such as `Tctl`. Often empty.
+- `temperature`: number, °C. How warm it is.
 
 # minnow.time
 

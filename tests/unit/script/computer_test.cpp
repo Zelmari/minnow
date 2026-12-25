@@ -54,6 +54,26 @@ class ComputerTest : public ScriptTest {
     std::string home;
 };
 
+TEST_F(ComputerTest, MeasuresTheComputer) {
+    start("local system = require('minnow.system')\n"
+          "print(system.interval)\n"
+          "system.interval = 0.5\n"
+          "minnow.watch(function()\n"
+          "  local all = system.cpu_percent and #system.cpu_cores > 0 and system.download\n"
+          "    and system.upload and #system.interfaces >= 0\n"
+          "  print(all and 'ready' or 'waiting', system.interval)\n"
+          "end)\n"
+          "print(system.memory_total > system.memory_used, system.memory_percent <= 100,\n"
+          "  system.swap_used <= system.swap_total, system.swap_percent <= 100, #system.load,\n"
+          "  system.uptime > 0)\n"
+          "for _, disk in ipairs(system.disks) do assert(disk.total >= disk.used) end\n"
+          "for _, sensor in ipairs(system.sensors) do assert(sensor.temperature < 200) end\n"
+          "local _ = system.cpu_temperature, system.gpu_percent\n");
+    EXPECT_TRUE(printed.starts_with("2\nwaiting\t0.5\n")) << printed;
+    EXPECT_TRUE(printed.contains("true\ttrue\ttrue\ttrue\t3\ttrue\n")) << printed;
+    expect("ready\t0.5");
+}
+
 TEST_F(ComputerTest, CopesWithoutSound) {
     start(
         "local audio = require('minnow.audio')\n"
