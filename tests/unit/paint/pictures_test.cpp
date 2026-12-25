@@ -1,5 +1,6 @@
 #include "paint/raster.hpp"
 #include "pictures/scenes.hpp"
+#include "support/cairo_canvas.hpp"
 #include "support/picture.hpp"
 
 #include <gtest/gtest.h>
@@ -24,6 +25,18 @@ class Pictures : public testing::TestWithParam<Scene> {};
 
 TEST_P(Pictures, LookAsAccepted) {
     EXPECT_TRUE(test::matches_picture(std::string("paint/") + GetParam().name, draw(GetParam())));
+}
+
+TEST_P(Pictures, LookAlikeWithCairo) {
+    const Picture ours = draw(GetParam());
+    Picture cairos(ours.width, ours.height);
+    {
+        test::CairoCanvas canvas(cairos);
+        GetParam().draw(canvas);
+    }
+    // A few pixels at the ends of very thin shapes may be further apart.
+    EXPECT_TRUE(test::same_picture(std::string("cairo/") + GetParam().name, ours, cairos, {8, 10}));
+    EXPECT_LE(test::difference(ours, cairos).largest, 20);
 }
 
 TEST_P(Pictures, AreTheSameOnAllProcessors) {
