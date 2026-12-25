@@ -588,7 +588,7 @@ TEST(Fuzz, Layouts) {
     auto engine = Engine::create();
     ASSERT_TRUE(engine) << engine.error().message;
     std::vector<std::unique_ptr<Layout>> kept; // they stay valid
-    run_rounds(60, [&](Random &random) {
+    run_rounds(80, [&](Random &random) {
         const auto text = any_text(random);
         const auto style = any_style(random);
         const auto options = any_options(random);
@@ -967,6 +967,22 @@ TEST(Found, HugeWidthsKeepPlacesExact) {
         EXPECT_EQ(layout->caret(0).x, 0) << width;
         EXPECT_FLOAT_EQ(layout->caret(9).x, layout->width()) << width;
     }
+}
+
+TEST(Found, LeftReachesAllOfTheLineBefore) {
+    const auto engine = std::move(*Engine::create());
+    const std::string text = "abc אבגדהוזחטיכלמנס";
+    Options options;
+    options.max_width = 60;
+    options.wrap = Wrap::anywhere;
+    const auto layout = lay_out(*engine, text, options);
+    ASSERT_GE(layout->lines(), 2);
+    ASSERT_GT(layout->lines_[1].begin, 6U);
+    std::set<std::size_t> seen;
+    for (std::size_t at = layout->lines_[1].begin; seen.insert(at).second;)
+        at = layout->moved(at, Layout::Move::left);
+    for (const auto stop : expected_stops(*layout, layout->lines_[0]))
+        EXPECT_TRUE(seen.contains(stop)) << stop << describe(*layout);
 }
 
 std::vector<pid_t> children() {

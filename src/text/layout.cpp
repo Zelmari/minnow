@@ -291,7 +291,8 @@ std::size_t FinishedLayout::moved(std::size_t offset, Move move) const {
     const auto number = line_of(offset);
     const auto &line = lines_[number];
     const bool to_right = move == Move::right || move == Move::word_right;
-    const bool forward = to_right == ((line.level & 1) == 0);
+    const bool right_to_left = (line.level & 1) != 0;
+    const bool forward = to_right != right_to_left;
     if (move == Move::word_left || move == Move::word_right)
         return word_from(std::min(offset, text_.size()), forward);
 
@@ -312,18 +313,30 @@ std::size_t FinishedLayout::moved(std::size_t offset, Move move) const {
         break;
     }
 
-    std::ranges::sort(places, [&](const Stop &a, const Stop &b) {
-        if (a.x != b.x)
-            return a.x < b.x;
-        return (line.level & 1) != 0 ? a.offset > b.offset : a.offset < b.offset;
-    });
+    const auto sort = [](std::vector<Stop> &list, bool right_to_left) {
+        std::ranges::sort(list, [&](const Stop &a, const Stop &b) {
+            if (a.x != b.x)
+                return a.x < b.x;
+            return right_to_left ? a.offset > b.offset : a.offset < b.offset;
+        });
+    };
+    sort(places, right_to_left);
     const auto at = static_cast<std::size_t>(
         std::ranges::find(places, current.offset, &Stop::offset) - places.begin());
     if (to_right ? at + 1 < places.size() : at > 0)
         return places[to_right ? at + 1 : at - 1].offset;
     if (forward)
         return number + 1 < lines_.size() ? lines_[number + 1].begin : current.offset;
-    return number > 0 ? characters(lines_[number - 1]).back() : current.offset;
+    if (number == 0)
+        return current.offset;
+    // The line before is entered at its other side, which is not always where its
+    // text ends if it has both directions.
+    const auto &before = lines_[number - 1];
+    auto others = stops(before);
+    if (((before.level & 1) != 0) != right_to_left)
+        return others.back().offset;
+    sort(others, right_to_left);
+    return to_right ? others.front().offset : others.back().offset;
 }
 
 } // namespace minnow::text
