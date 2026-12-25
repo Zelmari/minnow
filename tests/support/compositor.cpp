@@ -1338,6 +1338,17 @@ struct Compositor::Binder {
 
 // The compositor itself
 
+// Remembers a buffer that is on the screen, to find out if the client writes to
+// it.
+struct Compositor::Held {
+    wl_listener destroyed;
+    Compositor *compositor;
+    wl_resource *buffer;
+    std::vector<std::uint32_t> copy;
+};
+
+Compositor::Compositor(Loop &loop) : Compositor(loop, Options()) {}
+
 Compositor::Compositor(Loop &loop, Options options)
     : loop_(loop), options_(std::move(options)), display_(wl_display_create()) {
     wl_display_init_shm(display_);
@@ -1551,15 +1562,6 @@ void Compositor::surface_destroyed(Surface &surface) {
     }
     std::erase_if(surfaces, [&](const auto &item) { return item.get() == &surface; });
 }
-
-// Remembers a buffer that is on the screen, to find out if the client writes to
-// it.
-struct Compositor::Held {
-    wl_listener destroyed;
-    Compositor *compositor;
-    wl_resource *buffer;
-    std::vector<std::uint32_t> copy;
-};
 
 void Compositor::hold_buffer(wl_resource *buffer, std::vector<std::uint32_t> copy) {
     auto &held = *held_.emplace_back(std::make_unique<Held>());
