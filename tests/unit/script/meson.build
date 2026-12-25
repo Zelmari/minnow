@@ -26,3 +26,10 @@ test('docs-examples',
     include_directories: include_directories('.'), dependencies: [script, gtest]),
   suite: 'docs', timeout: 120,
 )
+test('script-doc',
+  executable('test-script-doc', 'doc_test.cpp', dependencies: [script, gtest],
+    cpp_args: '-DMINNOW_DATA="' + meson.project_source_root() / 'share/minnow' + '"'),
+  suite: 'unit',
+)
+# To look at the windows of a config, see the top of the file.
+executable('draw-config', 'draw_config.cpp', dependencies: [script, text, picture, gtest])

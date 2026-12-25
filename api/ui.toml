@@ -223,7 +223,7 @@ properties = [
   { name = "grow", summary = "How much of the room that is left it takes, compared to its neighbours. 0 takes none.", synonyms = ["flex", "flex_grow", "expand", "fill", "hexpand", "stretch"] },
   { name = "shrink", summary = "How much it gives up when there is not enough room. 0 gives up nothing.", synonyms = ["flex_shrink"] },
   { name = "basis", summary = "Its size in the direction of the row or column before growing and shrinking.", synonyms = ["flex_basis"] },
-  { name = "margin", summary = "Empty space around it. `8`, `{ 4, 8 }` for top and bottom, then left and right, or `{ 1, 2, 3, 4 }` clockwise from the top.", synonyms = ["margins"] },
+  { name = "margin", summary = "Empty space around it. `8`, `{ 4, 8 }` for top and bottom, then left and right, or `{ 1, 2, 3, 4 }` clockwise from the top. Or by name: `{ x = 8, y = 4 }`, `{ left = 8 }`.", synonyms = ["margins"] },
   { name = "margin_top", summary = "Only at the top." },
   { name = "margin_right", summary = "Only on the right." },
   { name = "margin_bottom", summary = "Only at the bottom." },
@@ -251,8 +251,8 @@ properties = [
   { name = "gap", summary = "Space between the elements inside.", synonyms = ["spacing", "space_between"] },
   { name = "row_gap", summary = "Only between elements below each other." },
   { name = "column_gap", summary = "Only between elements side by side." },
-  { name = "align", summary = "Where elements are across the direction: up and down in a row, left and right in a column.", synonyms = ["align_items", "alignment", "cross_axis"] },
-  { name = "justify", summary = "Where elements are along the direction, if there is room left.", synonyms = ["justify_content", "main_axis"] },
+  { name = "align", summary = "Where elements are across the direction: up and down in a row, left and right in a column. Without it, `\"stretch\"`, and `\"center\"` in a button.", synonyms = ["align_items", "alignment", "cross_axis"] },
+  { name = "justify", summary = "Where elements are along the direction, if there is room left. Without it, `\"start\"`, and `\"center\"` in a button.", synonyms = ["justify_content", "main_axis"] },
   { name = "overflow", summary = "`\"hidden\"` cuts off what is too large, also at round corners.", synonyms = ["clip"] },
 ]
 
