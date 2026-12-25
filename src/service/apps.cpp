@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <ctime>
 #include <dirent.h>
+#include <malloc.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <yyjson.h>
@@ -162,6 +163,8 @@ void Apps::stop() noexcept {
     apps_ = std::vector<App>();
     items_ = std::vector<Item>();
     drop_history();
+    // The list was in many small pieces, which the allocator would keep.
+    malloc_trim(0);
 }
 
 void Apps::scan() {
