@@ -110,7 +110,8 @@ class Window {
     // The cursor while the pointer is in this window.
     void set_cursor(Cursor cursor);
     // The text field that has the focus, or none. Input methods and on-screen
-    // keyboards work while there is one.
+    // keyboards work while there is one. When the focus moves to another field,
+    // pass none first, so that they start over.
     void set_text_field(std::optional<TextField> field);
 
     // Where the window reacts to the pointer and touch, in logical pixels. The
