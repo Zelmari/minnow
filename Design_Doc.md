@@ -1,6 +1,6 @@
 # Minnow design doc
 
-Minnow is a desktop shell you script in Lua: bars, taskbars, menus, launchers, notifications. It is written in C++23, built for Seaside first, and uses as little memory and power as possible. **Status:** Seaside steps 1 to 5 are done and merged into its local `main`, not pushed. Nothing of Minnow itself is built yet. Updated 25 December 2026.
+Minnow is a desktop shell you script in Lua: bars, taskbars, menus, launchers, notifications. It is written in C++23, built for Seaside first, and uses as little memory and power as possible. **Status:** Seaside steps 1 to 5 are done and merged into its local `main`, not pushed. Steps 6 to 9 are being built. Minnow's base is in its local `main`, and its parts are being built on their own branches. Updated 25 December 2026.
 
 **Order of work:** Seaside changes (Part 1), then Minnow (Part 4), then both tested together. **In a hurry?** Read [the short version](#part-6-the-short-version) at the end.
 
@@ -386,7 +386,7 @@ Starts after Part 1. **A feature is finished only when** it has a description, a
 
 | Step | Build | Done when |
 |---|---|---|
-| 1 | **Base:** project setup, checks on every push, memory and wakeup measuring, headless test setup | An empty program is measured automatically |
+| 1 (nearly done) | **Base:** project setup, checks on every push, memory and wakeup measuring, headless test setup | An empty program is measured automatically |
 | 2 | **One bar, no Lua:** layer shell window, our painter, one-line text in every language with fallback, emoji and "...", redraw only what changed, the interface the GPU backend will use later | Memory close to the prototype's (2.3), no wakeups when idle, and tests match Cairo and Pango |
 | 3 | **Lua and docs together:** function descriptions that generate bindings, editor hints and docs; `minnow check`, `minnow shot`, `minnow doc`; stopping runaway scripts; boxes, rows, text, buttons, icons through `minnow-image` | A clock bar in Lua, and an AI agent can write one from the docs alone |
 | 4 | **Reload:** check, then swap | A broken config never closes the shell |
@@ -397,6 +397,13 @@ Starts after Part 1. **A feature is finished only when** it has a description, a
 | 9 | **GPU module:** loaded on demand, unloaded when quiet; shaders, live previews | A config without GPU features never loads it |
 | 10 | **Lock screen and idle** | Every lock test passes in the VM |
 | 11 | **More compositors and services:** Hyprland, niri and Sway IPC, Bluetooth pairing, admin password prompts, clipboard history, still window previews | **1.0** |
+
+**Step 1, where it stands**
+- In `main`: the event loop, the interfaces for drawing and text, `tools/measure`, and a memory and wakeup limit that fails the tests when a number gets worse.
+- The empty program uses 240 KiB of private memory, one thread, and never wakes up. That is the first baseline.
+- [`docs/architecture.md`](docs/architecture.md) says what each part of the code does and what it may use. Read it before changing Minnow.
+- Still open: the headless compositor tests, which come with the Wayland part. The checks for every push are written but have never run, because nothing is pushed.
+- The parts behind steps 2 to 6 are built at the same time, each on its own branch. They are still merged and tested in the order of this table.
 
 **Why this order**
 - Memory limits come before features, because they are very hard to win back later.
