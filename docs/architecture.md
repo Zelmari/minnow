@@ -16,7 +16,7 @@ Each folder in `src/` is a library with a narrow job. A part may use only the pa
 | `image` | Asks `minnow-image` for icons and pictures and caches the pixels | `base`, `paint` |
 | `ui` | Element tree, layout with Yoga, styles, input, animation | `base`, `paint`, `text`, `image` |
 | `wayland` | Connection, monitors, windows, buffers, keyboard and pointer | `base` |
-| `desktop` | Open windows and workspaces, from protocols or a compositor's own socket | `base`, `wayland` |
+| `desktop` | Open windows and workspaces, from protocols or a compositor's own socket | `base`, `wayland`, `api` |
 | `service` | Battery, sound, network and so on, each started by its first user | `base` |
 | `api` | C++ interfaces of the modules, generated from `api/`. `service` and `desktop` implement them, see [Adding a module](adding-a-module.md) | `base` |
 | `script` | Lua and the bindings generated from `api/` | all of the above |
@@ -157,6 +157,6 @@ ui.bar {
 - **Unit tests** in `tests/unit`, one file per source file, with GoogleTest.
 - **Pictures**: `tests/support/picture.hpp` compares what a test draws with an accepted picture in `tests/pictures`. Run the test with `MINNOW_UPDATE_PICTURES=1` to accept a change, and look at the picture before you commit it. `tests/pictures/scenes.hpp` has scenes that every `Canvas` must draw alike. Drawing tests also compare with Cairo and Pango, which only the tests link.
 - **Speed**: `tests/bench` has programs to run by hand from a release build.
-- **Integration tests** in `tests/integration` run real compositors without a screen: sway and labwc through wlroots' headless backend.
+- **Integration tests** in `tests/integration` run real compositors without a screen: sway and labwc through wlroots' headless backend, and niri inside a headless sway.
 - **Budgets**: `tools/measure` runs a program for a while and reports private memory, threads, open files and wakeups. `tests/budget.json` holds the accepted numbers. A higher number fails the test until the file is changed, together with the reason in the commit message.
 - **On Seaside**, in a virtual machine: see [`tools/vm`](../tools/vm/README.md).
