@@ -28,6 +28,15 @@ class WindowServer {
 
     explicit WindowServer(Compositor &compositor) : compositor_(compositor) {
         display_ = wl_global_get_display(compositor.outputs.front()->global);
+        wl_display_add_protocol_logger(
+            display_,
+            [](void *data, wl_protocol_logger_type type,
+               const wl_protocol_logger_message *message) {
+                static_cast<WindowServer *>(data)->syncs +=
+                    type == WL_PROTOCOL_LOGGER_REQUEST &&
+                    std::string_view(message->message->name) == "sync";
+            },
+            this);
         managers_ = wl_global_create(display_, &zwlr_foreign_toplevel_manager_v1_interface, 3, this,
                                      bind_control);
         lists_ =
@@ -134,6 +143,8 @@ class WindowServer {
         }
     }
 
+    // How often the client asked whether everything has arrived.
+    int syncs = 0;
     // The bound objects, or null.
     wl_resource *control = nullptr, *list = nullptr, *places = nullptr;
     std::vector<std::unique_ptr<Window>> windows;

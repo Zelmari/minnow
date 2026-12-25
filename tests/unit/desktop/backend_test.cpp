@@ -14,7 +14,10 @@ using Names = std::vector<std::string>;
 
 class BackendTest : public SocketTest {
   protected:
-    BackendTest() { connect(); }
+    explicit BackendTest(test::Compositor::Options options = {})
+        : compositor(std::make_unique<test::Compositor>(*loop, std::move(options))) {
+        connect();
+    }
     ~BackendTest() override {
         reader = {};
         details = {};
@@ -76,7 +79,7 @@ class BackendTest : public SocketTest {
     }
 
     Reactor reactor{*loop};
-    std::unique_ptr<test::Compositor> compositor = std::make_unique<test::Compositor>(*loop);
+    std::unique_ptr<test::Compositor> compositor;
     test::WindowServer server{*compositor};
     std::unique_ptr<wayland::Connection> connection;
     Desktop desktop{*loop};
@@ -224,6 +227,134 @@ TEST_F(BackendTest, FindsIdentifiers) {
     server.rename(*server.windows[1], "same");
     settle();
     EXPECT_EQ(desktop.windows()[1]->identifier, "2");
+}
+
+TEST_F(BackendTest, FindsIdentifiersOfWindowsItAlreadyKnows) {
+    begin();
+    read_windows();
+    server.open("a", "app", "1");
+    server.open("b", "app", "2");
+    settle();
+    details = desktop.hold(Desktop::Part::details);
+    settle();
+    EXPECT_EQ(find("a")->identifier, "1");
+    EXPECT_EQ(find("b")->identifier, "2");
+}
+
+TEST_F(BackendTest, ClosedWindowsDoNotConfuseEqualOnes) {
+    begin();
+    details = desktop.hold(Desktop::Part::details);
+    settle();
+    server.open("same", "app", "1");
+    server.open("same", "app", "2");
+    settle();
+    EXPECT_EQ(find("same")->identifier, "");
+    server.close(*server.windows.front());
+    until([&] { return find("same") && !find("same")->identifier.empty(); });
+    EXPECT_EQ(find("same")->identifier, "2");
+    server.close(*server.windows.front());
+    server.open("same", "app", "3");
+    until([&] { return find("same") && find("same")->identifier == "3"; });
+}
+
+TEST_F(BackendTest, CanStopWhileItCompares) {
+    begin();
+    details = desktop.hold(Desktop::Part::details);
+    settle();
+    server.open("a", "app", "1");
+    const int before = server.syncs;
+    until([&] { return server.syncs > before; });
+    details = {};
+    Reactor::stop_unused_services();
+    settle();
+    EXPECT_TRUE(desktop.windows().empty());
+    EXPECT_FALSE(lost);
+}
+
+TEST_F(BackendTest, ComparesEqualWindowsOnlyNowAndThen) {
+    begin();
+    details = desktop.hold(Desktop::Part::details);
+    settle();
+    server.open("same", "app", "1");
+    server.open("same", "app", "2");
+    settle();
+    const int before = server.syncs;
+    const auto start = Loop::Clock::now();
+    int renamed = 0;
+    while (Loop::Clock::now() - start < 3 * IdentifierList::pause) {
+        const auto title = std::to_string(++renamed);
+        server.rename(*server.windows[0], title);
+        server.rename(*server.windows[1], title);
+        loop->turn(1ms);
+    }
+    const auto took = Loop::Clock::now() - start;
+    EXPECT_GT(renamed, 10);
+    EXPECT_LE(server.syncs - before, took / IdentifierList::pause + 1);
+    EXPECT_EQ(desktop.windows()[0]->identifier, "");
+}
+
+TEST_F(BackendTest, WindowsLeaveAMonitorThatGoes) {
+    begin();
+    read_windows();
+    compositor->add_output({.compositor = *compositor, .name = "DP-9", .x = 1920});
+    settle();
+    auto &window = server.open("a");
+    zwlr_foreign_toplevel_handle_v1_send_output_enter(window.control, output(0));
+    zwlr_foreign_toplevel_handle_v1_send_output_enter(window.control, output(1));
+    server.done(window);
+    settle();
+    EXPECT_EQ(find("a")->monitors, (Names{"TEST-1", "DP-9"}));
+    // Not every compositor says that the window has left it.
+    compositor->remove_output(*compositor->outputs[1]);
+    settle();
+    EXPECT_EQ(find("a")->monitors, Names{"TEST-1"});
+    zwlr_foreign_toplevel_handle_v1_send_output_leave(window.control, output(0));
+    settle();
+    EXPECT_EQ(find("a")->monitors, Names{"TEST-1"});
+    server.done(window);
+    settle();
+    EXPECT_EQ(find("a")->monitors, Names{});
+}
+
+// The name of a monitor comes later with these.
+class OldMonitorTest : public BackendTest {
+  protected:
+    OldMonitorTest() : BackendTest({.versions = {{"wl_output", 3}}}) {}
+};
+
+TEST_F(OldMonitorTest, WindowsCanEnterAMonitorBeforeItsNameIsKnown) {
+    begin();
+    read_windows();
+    auto &window = server.open("a");
+    settle();
+    auto &added = compositor->add_output({.compositor = *compositor, .name = "DP-9", .x = 1920});
+    until([&] { return !added.resources.empty(); });
+    zwlr_foreign_toplevel_handle_v1_send_output_enter(window.control, added.resources.front());
+    server.done(window);
+    until([&] { return find("a")->monitors == Names{"DP-9"}; });
+}
+
+TEST_F(BackendTest, WorkspacesCanChangeTheirGroup) {
+    begin();
+    workspaces = desktop.hold(Desktop::Part::workspaces);
+    settle();
+    compositor->add_output({.compositor = *compositor, .name = "DP-9", .x = 1920});
+    settle();
+    auto *first = server.add_group(output());
+    auto *second = server.add_group(output(1));
+    server.add_workspace(first, "0");
+    auto *moving = server.add_workspace(first, "9", 0, {7});
+    server.places_done();
+    settle();
+    // Those with a place come before those without.
+    EXPECT_EQ(workspace_names(), (Names{"9", "0"}));
+    ext_workspace_group_handle_v1_send_workspace_enter(second, moving);
+    ext_workspace_group_handle_v1_send_workspace_leave(first, moving);
+    server.places_done();
+    settle();
+    EXPECT_EQ(workspace_names(), (Names{"0", "9"}));
+    EXPECT_EQ(desktop.workspaces()[1]->monitors, Names{"DP-9"});
+    EXPECT_EQ(desktop.workspaces()[1]->order, 1U);
 }
 
 TEST_F(BackendTest, WorkspacesAreSortedAndComplete) {
@@ -385,6 +516,20 @@ TEST_F(SocketBackendTest, NeverGuessesBetweenWorkspacesWithTheSameName) {
     server.add_workspace(server.add_group(output()), "chat");
     server.places_done();
     until([&] { return workspace_of("a") == "unknown"; });
+}
+
+TEST_F(SocketBackendTest, NeverGuessesWhenTheSocketHasTheSameNameTwice) {
+    server.open("a", "app", "5");
+    server.open("b", "app", "6");
+    start();
+    until([&] { return workspace_of("a") == "chat" && workspace_of("b") == "2"; });
+    Server::send(*events, R"({"WorkspacesChanged":{"workspaces":[)"
+                          R"({"id":1,"idx":1,"name":"chat","output":"TEST-1"},)"
+                          R"({"id":3,"idx":3,"name":"chat","output":"TEST-1"},)"
+                          R"({"id":2,"idx":2,"name":null,"output":"TEST-1"}]}})"
+                          "\n");
+    until([&] { return workspace_of("a") == "unknown"; });
+    EXPECT_EQ(workspace_of("b"), "2");
 }
 
 TEST_F(SocketBackendTest, MovesWaitUntilTheWindowIsKnown) {
