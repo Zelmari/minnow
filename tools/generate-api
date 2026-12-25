@@ -59,7 +59,7 @@ KEYS = {
                "synonyms": False},
     "field": {"name": True, "type": True, "summary": True, "unit": False, "absent": False,
               "writable": False, "low": False, "high": False, "sample": False,
-              "samples": False, "synonyms": False},
+              "samples": False, "synonyms": False, "example": False},
     "function": {"name": True, "summary": True, "description": False, "parameters": False,
                  "options": False, "returns": False, "returns_summary": False,
                  "errors": False, "sample": False, "example": False, "custom": False,

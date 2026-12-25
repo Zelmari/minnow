@@ -195,6 +195,30 @@ int change_files(lua_State *state) {
     return lua_gettop(state);
 }
 
+// os.date and os.time without a given time. In a function that runs again when
+// something changes they would show an old time forever.
+int read_clock(lua_State *state, int time_argument, const char *message) {
+    if (lua_isnoneornil(state, time_argument) && Reactor::tracking()) {
+        raise(state, {.message = message});
+    }
+    lua_pushvalue(state, lua_upvalueindex(1));
+    lua_insert(state, 1);
+    lua_call(state, lua_gettop(state) - 1, LUA_MULTRET);
+    return lua_gettop(state);
+}
+
+int read_date(lua_State *state) {
+    return read_clock(state, 2,
+                      "os.date does not update what is shown. Use time.format from "
+                      "require(\"minnow.time\")");
+}
+
+int read_time(lua_State *state) {
+    return read_clock(state, 1,
+                      "os.time does not update what is shown. Use the fields of "
+                      "require(\"minnow.time\")");
+}
+
 // For names a library does not have. Its name is an upvalue.
 int missing_function(lua_State *state) {
     const auto library = std::string(lua_tostring(state, lua_upvalueindex(1)));
@@ -262,7 +286,9 @@ std::string Sandbox::open(lua_State *state) {
     open_library(state, LUA_MATHLIBNAME, luaopen_math, {});
     open_library(state, LUA_UTF8LIBNAME, luaopen_utf8, {});
     open_library(state, LUA_OSLIBNAME, luaopen_os,
-                 {{"remove", change_files},
+                 {{"date", read_date},
+                  {"time", read_time},
+                  {"remove", change_files},
                   {"rename", change_files},
                   {"execute", nullptr},
                   {"exit", nullptr},

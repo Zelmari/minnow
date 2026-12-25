@@ -1,6 +1,7 @@
 # C++ interfaces for the modules described in api/, see docs/adding-a-module.md.
 api_modules = [
   'minnow',
+  'time',
 ]
 
 generate_api = files('../../tools/generate-api')
