@@ -132,7 +132,7 @@ TEST_F(CheckTest, FindsMistakesInOtherFiles) {
 TEST_F(CheckTest, WritesJson) {
     const auto json = check("print('a\"\\n\\xff')\nlocal x = lampp.y").json();
     EXPECT_EQ(json, R"({"ok": false, "problems": [
-  {"severity": "error", "file": "config.lua", "line": 2, "column": 11, "message": "'lampp' is not declared.", "suggestion": null, "trace": []}
+  {"severity": "error", "file": "init.lua", "line": 2, "column": 11, "message": "'lampp' is not declared.", "suggestion": null, "trace": []}
 ], "output": ""}
 )");
     EXPECT_EQ(check("print('a\"\\n\\xff')").json(),
