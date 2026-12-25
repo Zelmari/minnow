@@ -8,6 +8,7 @@ numbers in a file and fails if one got worse.
 
 import argparse
 import json
+import os
 from pathlib import Path
 import signal
 import subprocess
@@ -76,7 +77,11 @@ def main():
     if bool(command) == bool(options.pid) or bool(options.budget) != bool(options.name):
         parser.error("give a command or --pid, and --budget together with --name")
 
-    process = None if options.pid else subprocess.Popen(command)
+    # Meson makes malloc fill memory for its tests, which would touch more of it.
+    environment = {key: value for key, value in os.environ.items() if key != "MALLOC_PERTURB_"}
+    process = None if options.pid else subprocess.Popen(command, env=environment,
+                                                        stdin=subprocess.DEVNULL,
+                                                        stdout=sys.stderr)
     pid = options.pid or process.pid
     try:
         time.sleep(options.settle)
