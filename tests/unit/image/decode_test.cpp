@@ -128,25 +128,33 @@ TEST_F(DecodeTest, Jpeg) {
 }
 
 TEST_F(DecodeTest, JpegsStandUpright) {
-    const auto file = make_jpeg(64, 32, halves(64, 32));
     constexpr std::uint32_t red = 0xffff0000;
+    constexpr std::uint32_t green = 0xff00ff00;
     constexpr std::uint32_t blue = 0xff0000ff;
+    constexpr std::uint32_t white = 0xffffffff;
+    // Red and green above blue and white.
+    std::vector<std::uint32_t> pixels;
+    for (int y = 0; y < 32; ++y) {
+        for (int x = 0; x < 64; ++x) {
+            pixels.push_back(y < 16 ? (x < 32 ? red : green) : (x < 32 ? blue : white));
+        }
+    }
+    const auto file = make_jpeg(64, 32, pixels);
     struct Case {
         char orientation;
         int width;
-        std::uint32_t top_left, bottom_right;
+        std::uint32_t top_left, top_right;
     };
-    // The left half is red. Turned a quarter clockwise, that is the top.
-    for (const auto &[orientation, width, first, last] :
-         {Case{1, 64, red, blue}, Case{2, 64, blue, red}, Case{3, 64, blue, red},
-          Case{4, 64, red, blue}, Case{5, 32, red, blue}, Case{6, 32, red, blue},
-          Case{7, 32, blue, red}, Case{8, 32, blue, red}, Case{9, 64, red, blue}}) {
+    for (const auto &[orientation, width, left, right] :
+         {Case{1, 64, red, green}, Case{2, 64, green, red}, Case{3, 64, white, blue},
+          Case{4, 64, blue, white}, Case{5, 32, red, blue}, Case{6, 32, blue, red},
+          Case{7, 32, white, green}, Case{8, 32, green, white}, Case{9, 64, red, green}}) {
         SCOPED_TRACE(static_cast<int>(orientation));
         const auto result = decoded(with_orientation(file, orientation), {});
         EXPECT_EQ(result.pixels.width(), width);
         EXPECT_EQ(result.natural_width, width);
-        expect_near(at(result, 2, 2), first, 6);
-        expect_near(at(result, result.pixels.width() - 3, result.pixels.height() - 3), last, 6);
+        expect_near(at(result, 2, 2), left, 6);
+        expect_near(at(result, result.pixels.width() - 3, 2), right, 6);
     }
 }
 
