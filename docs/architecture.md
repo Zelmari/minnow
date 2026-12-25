@@ -18,7 +18,8 @@ Each folder in `src/` is a library with a narrow job. A part may use only the pa
 | `wayland` | Connection, monitors, windows, buffers, keyboard and pointer | `base` |
 | `desktop` | Open windows and workspaces, from protocols or a compositor's own socket | `base`, `wayland` |
 | `service` | Battery, sound, network and so on, each started by its first user | `base` |
-| `script` | Lua, reactive values, the bindings generated from `api/` | all of the above |
+| `api` | C++ interfaces of the modules, generated from `api/`. `service` and `desktop` implement them, see [Adding a module](adding-a-module.md) | `base` |
+| `script` | Lua and the bindings generated from `api/` | all of the above |
 | `shell` | `minnow` itself: puts the parts together, reloads, answers `minnowctl` | all of the above |
 | `gpu` | OpenGL ES drawing in a module that is loaded when needed | `base`, `paint` |
 | `lock`, `auth`, `ctl` | The other programs | what they need |
