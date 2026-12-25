@@ -1,0 +1,12 @@
+# These talk to a compositor inside the test program.
+foreach name : ['windows']
+  test('shell-' + name,
+    executable('test-shell-' + name, name + '_test.cpp', libwayland_leak,
+      dependencies: [shell, test_compositor, xkbcommon, gtest],
+      cpp_args: '-DMINNOW="@0@"'.format(minnow.full_path()),
+    ),
+    depends: minnow,
+    suite: 'unit',
+    timeout: 120,
+  )
+endforeach

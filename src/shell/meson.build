@@ -11,6 +11,7 @@ shell = declare_dependency(
     'pictures.cpp',
     'reload.cpp',
     'scene.cpp',
+    'shell.cpp',
     'tooltip.cpp',
     'view.cpp',
     'windows.cpp',
@@ -18,4 +19,4 @@ shell = declare_dependency(
     dependencies: [script, control_protocol],
   ),
 )
-minnow = executable('minnow', 'main.cpp', dependencies: base, install: true)
+minnow = executable('minnow', 'main.cpp', dependencies: shell, install: true)
