@@ -34,16 +34,17 @@ class Seaside final : public Compositor {
         return self;
     }
 
-    void move(std::uint64_t window, const std::string &workspace, const std::string &) override {
+    bool move(std::uint64_t window, const std::string &workspace, const std::string &) override {
         std::uint64_t number = 0;
         const auto *end = workspace.data() + workspace.size();
         if (const auto [rest, error] = std::from_chars(workspace.data(), end, number);
             error != std::errc() || rest != end) {
-            return;
+            return false;
         }
         // This leaves the view alone, but only works between hidden workspaces.
         moves_.push_back({request("action.window_move_background", move_parameters(window, number)),
                           window, number});
+        return true;
     }
 
   private:

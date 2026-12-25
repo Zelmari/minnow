@@ -28,13 +28,13 @@ class Niri final : public Compositor {
 
     // niri reads no more requests from a connection that receives events, so
     // this needs another one.
-    void move(std::uint64_t window, const std::string &workspace,
+    bool move(std::uint64_t window, const std::string &workspace,
               const std::string &monitor) override {
         const auto target = std::ranges::find_if(workspaces_, [&](const Workspace &other) {
             return other.name == workspace && other.monitor == monitor;
         });
         if (target == workspaces_.end()) {
-            return;
+            return false;
         }
         if (!actions_) {
             auto channel = connect_channel(loop_, address_, Channel::Framing::lines,
@@ -46,7 +46,7 @@ class Niri final : public Compositor {
                                                 },
                                             .closed = [this] { actions_.reset(); }});
             if (!channel) {
-                return;
+                return false;
             }
             actions_ = std::move(*channel);
             unanswered_ = 0;
@@ -55,6 +55,7 @@ class Niri final : public Compositor {
         actions_->send(R"({"Action":{"MoveWindowToWorkspace":{"window_id":)" +
                        std::to_string(window) + R"(,"reference":{"Id":)" +
                        std::to_string(target->key) + R"(},"focus":false}}})");
+        return true;
     }
 
   private:

@@ -36,6 +36,8 @@ class Matcher {
     bool wants_look() const noexcept {
         return changed_ && !entries_[0].empty() && !entries_[1].empty();
     }
+    // All windows have their identifier.
+    bool empty() const noexcept { return entries_[0].empty() && entries_[1].empty(); }
     // Call this only when both lists have been read up to the same moment.
     // Returns the new matches, a window and its identifier each, and forgets
     // them.

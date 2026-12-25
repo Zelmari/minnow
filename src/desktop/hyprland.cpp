@@ -31,12 +31,13 @@ class Hyprland final : public Compositor {
         return self;
     }
 
-    void move(std::uint64_t window, const std::string &workspace, const std::string &) override {
+    bool move(std::uint64_t window, const std::string &workspace, const std::string &) override {
         moves_.push_back({window, workspace});
         if (!std::exchange(asked_syntax_, true)) {
             ask("j/status", &Hyprland::read_syntax);
         }
         ask("j/workspaces", &Hyprland::move_next);
+        return true;
     }
 
   private:

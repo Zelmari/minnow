@@ -30,7 +30,8 @@ class Details {
     static constexpr int most_attempts = 8;
     // Connections that last this long are fine.
     static constexpr std::chrono::minutes stable{1};
-    // A move that takes longer to prepare would be a surprise.
+    // A move waits until the socket knows the window and the workspace, but
+    // later than this it would be a surprise.
     static constexpr std::chrono::seconds most_patience{1};
 
   private:

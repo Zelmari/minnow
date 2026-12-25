@@ -151,8 +151,8 @@ void IdentifierList::compare() {
             return;
         }
         *waiting_ = false;
-        compared_ = Loop::Clock::now();
         const auto matches = matcher_.look();
+        compared_ = matcher_.empty() ? Loop::Clock::time_point() : Loop::Clock::now();
         for (const auto &[window, identifier] : matches) {
             const auto place = std::ranges::find(toplevels_, identifier, &Toplevel::key);
             if (place != toplevels_.end()) {

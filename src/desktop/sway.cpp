@@ -30,10 +30,10 @@ class Sway final : public Compositor {
         return self;
     }
 
-    void move(std::uint64_t window, const std::string &workspace, const std::string &) override {
+    bool move(std::uint64_t window, const std::string &workspace, const std::string &) override {
         // Sway would create a workspace that does not exist.
         if (workspace.empty() || !std::ranges::contains(workspaces_, workspace, &Workspace::name)) {
-            return;
+            return false;
         }
         std::string quoted;
         for (const char c : workspace) {
@@ -46,6 +46,7 @@ class Sway final : public Compositor {
                            "] move --no-auto-back-and-forth container to workspace \"" + quoted +
                            '"',
                        run_command);
+        return true;
     }
 
     // Sway reports nothing when a window leaves the scratchpad, or when moving

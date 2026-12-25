@@ -115,8 +115,8 @@ TEST_F(NiriTest, MovesOverAnotherConnection) {
 
 TEST_F(NiriTest, MovesNowhereWithoutTheWorkspace) {
     start();
-    compositor->move(2, "2", "DP-3");
-    compositor->move(2, "", "winit");
+    EXPECT_FALSE(compositor->move(2, "2", "DP-3"));
+    EXPECT_FALSE(compositor->move(2, "", "winit"));
     settle();
     EXPECT_EQ(server.clients.size(), 1U);
 }

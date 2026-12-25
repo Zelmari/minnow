@@ -125,11 +125,9 @@ void Details::window_moved() {
 
 bool Details::try_move(const Window &window, const Workspace &workspace) {
     const auto *found = find(window);
-    if (found) {
-        compositor_->move(found->key, workspace.name,
-                          workspace.monitors.empty() ? std::string() : workspace.monitors.front());
-    }
-    return found != nullptr;
+    return found && compositor_->move(found->key, workspace.name,
+                                      workspace.monitors.empty() ? std::string()
+                                                                 : workspace.monitors.front());
 }
 
 void Details::move(const Window &window, const Workspace &workspace) {

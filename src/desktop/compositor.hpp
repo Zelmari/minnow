@@ -78,8 +78,9 @@ class Compositor {
 
     // Asks to move a window without following it, as far as the compositor can
     // do that. The window is a key. The name and the monitor are those of the
-    // workspace in ext_workspace_v1, which can be missing in workspaces().
-    virtual void move(std::uint64_t window, const std::string &workspace,
+    // workspace in ext_workspace_v1. False if the compositor's socket has not
+    // mentioned that workspace, which can be news that is still on its way.
+    virtual bool move(std::uint64_t window, const std::string &workspace,
                       const std::string &monitor) = 0;
     // A window became visible or hidden. For compositors that do not report every
     // move.

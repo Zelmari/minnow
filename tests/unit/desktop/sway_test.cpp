@@ -176,8 +176,8 @@ TEST_F(SwayTest, AppliesClosingAndUrgencyAtOnce) {
 TEST_F(SwayTest, QuotesTheWorkspaceItMovesTo) {
     start(tree(workspace_node(5, R"(a \"b\" \\ ; exit)", window_node(7, "one", "cd83"))));
     requests.clear();
-    compositor->move(7, "missing", "DP-1");
-    compositor->move(7, "", "DP-1");
+    EXPECT_FALSE(compositor->move(7, "missing", "DP-1"));
+    EXPECT_FALSE(compositor->move(7, "", "DP-1"));
     compositor->move(7, R"(a "b" \ ; exit)", "DP-1");
     settle();
     EXPECT_EQ(requests,
