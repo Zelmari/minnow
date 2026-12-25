@@ -1,0 +1,439 @@
+#include "base/files.hpp"
+
+#include "../support/loop_fixture.hpp"
+
+#include <algorithm>
+#include <cerrno>
+#include <csignal>
+#include <filesystem>
+#include <sys/resource.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+namespace minnow {
+namespace {
+
+namespace fs = std::filesystem;
+using namespace std::chrono_literals;
+
+class ReadWriteTest : public testing::LoopFixture {
+  protected:
+    std::vector<std::string> names() const {
+        std::vector<std::string> result;
+        for (const auto &entry : fs::directory_iterator(folder)) {
+            result.push_back(entry.path().filename());
+        }
+        std::ranges::sort(result);
+        return result;
+    }
+};
+
+TEST_F(ReadWriteTest, ReadsFiles) {
+    EXPECT_EQ(read_file(put("empty", "")), "");
+    EXPECT_EQ(read_file(put("small", std::string_view("a\0b\n", 4))), std::string("a\0b\n", 4));
+    const std::string large(100000, 'x');
+    EXPECT_EQ(read_file(put("large", large)), large);
+}
+
+TEST_F(ReadWriteTest, ReadsFilesWithoutASize) {
+    const auto version = read_file("/proc/version");
+    ASSERT_TRUE(version);
+    EXPECT_TRUE(version->starts_with("Linux version"));
+    // Longer than the first piece that is read.
+    const auto maps = read_file("/proc/self/smaps");
+    ASSERT_TRUE(maps);
+    EXPECT_GT(maps->size(), 10000U);
+    EXPECT_TRUE(maps->contains("VmFlags"));
+}
+
+TEST_F(ReadWriteTest, RefusesWhatItShouldNotRead) {
+    EXPECT_EQ(read_file(path("missing")).error().code, ENOENT);
+    EXPECT_EQ(read_file(folder).error().message, "Could not read " + folder + ": it is not a file");
+    // Opening a pipe normally waits until someone writes.
+    ASSERT_EQ(mkfifo(path("pipe").c_str(), 0600), 0);
+    EXPECT_EQ(read_file(path("pipe")).error().code, EINVAL);
+    const auto file = put("file", "12345678");
+    EXPECT_EQ(read_file(file, 8), "12345678");
+    EXPECT_EQ(read_file(file, 7).error().message,
+              "Could not read " + file + ": it is larger than 7 bytes");
+    EXPECT_EQ(read_file("/proc/self/smaps", 5000).error().code, EFBIG);
+}
+
+TEST_F(ReadWriteTest, WritesFilesAndTheirFolders) {
+    ASSERT_TRUE(write_file(path("a/b/file"), "one"));
+    EXPECT_EQ(text_of(path("a/b/file")), "one");
+    ASSERT_TRUE(write_file(path("a/b/file"), "two"));
+    EXPECT_EQ(text_of(path("a/b/file")), "two");
+    EXPECT_EQ(names(), std::vector<std::string>{"a"}) << "nothing temporary is left";
+}
+
+TEST_F(ReadWriteTest, KeepsPermissionsAndLinks) {
+    const auto file = put("real/file", "old");
+    chmod(file.c_str(), 0640);
+    fs::create_symlink("real/file", path("second"));
+    fs::create_symlink(path("second"), path("first"));
+    ASSERT_TRUE(write_file(path("first"), "new"));
+    EXPECT_EQ(text_of(file), "new");
+    EXPECT_TRUE(fs::is_symlink(path("first")));
+    EXPECT_TRUE(fs::is_symlink(path("second")));
+    EXPECT_EQ(static_cast<int>(fs::status(file).permissions()), 0640);
+
+    fs::create_symlink("real/later", path("dangling"));
+    ASSERT_TRUE(write_file(path("dangling"), "text"));
+    EXPECT_EQ(text_of(path("real/later")), "text");
+}
+
+TEST_F(ReadWriteTest, LeavesTheOldFileWhenWritingFails) {
+    const auto file = put("file", "old");
+    // A limit on the size of files acts like a full disk.
+    rlimit before{};
+    getrlimit(RLIMIT_FSIZE, &before);
+    const rlimit low{.rlim_cur = 1000, .rlim_max = before.rlim_max};
+    std::signal(SIGXFSZ, SIG_IGN);
+    setrlimit(RLIMIT_FSIZE, &low);
+    const auto result = write_file(file, std::string(5000, 'x'));
+    setrlimit(RLIMIT_FSIZE, &before);
+    ASSERT_FALSE(result);
+    EXPECT_EQ(result.error().message, "Could not write " + file + ": File too large");
+    EXPECT_EQ(text_of(file), "old");
+    EXPECT_EQ(names(), std::vector<std::string>{"file"});
+}
+
+TEST_F(ReadWriteTest, RefusesToReplaceSpecialFiles) {
+    ASSERT_EQ(mkfifo(path("pipe").c_str(), 0600), 0);
+    EXPECT_EQ(write_file(path("pipe"), "x").error().code, EINVAL);
+    EXPECT_EQ(write_file(folder, "x").error().code, EINVAL);
+    const auto file = put("read-only", "old");
+    chmod(file.c_str(), 0400);
+    EXPECT_EQ(write_file(file, "x").error().code, EACCES);
+    EXPECT_EQ(write_file("/proc/minnow", "x").error().code, ENOENT);
+    fs::create_symlink("loop", path("loop"));
+    EXPECT_EQ(write_file(path("loop"), "x").error().code, ELOOP);
+    put("plain", "");
+    EXPECT_EQ(write_file(path("plain/file"), "x").error().code, ENOTDIR);
+}
+
+TEST_F(ReadWriteTest, WriterCallsBackInOrder) {
+    FileWriter writer(*loop);
+    std::string order;
+    const auto done = [&](const char *name) {
+        return [&order, name](const Result<void> &result) {
+            order += name;
+            order += result ? "+ " : "- ";
+        };
+    };
+    writer.write(path("a"), "1", done("a1"));
+    writer.write(path("b"), "1", done("b1"));
+    writer.write(path("a"), "2", done("a2"));
+    writer.write(path("b"), "2", done("b2"));
+    writer.write("/proc/minnow", "x", done("bad"));
+    EXPECT_EQ(order, "") << "never during write()";
+    ASSERT_TRUE(until([&] { return order.contains("bad"); }));
+    EXPECT_EQ(order, "a1+ b1+ b2+ a2+ bad- ");
+    EXPECT_EQ(text_of(path("a")), "2");
+    EXPECT_EQ(text_of(path("b")), "2");
+}
+
+TEST_F(ReadWriteTest, WriterCallbacksMayWriteAndDestroy) {
+    auto writer = std::make_unique<FileWriter>(*loop);
+    bool ended = false;
+    writer->write(path("a"), "1", [&](const auto &) {
+        writer->write(path("a"), "2", [&](const auto &) {
+            EXPECT_EQ(text_of(path("a")), "2");
+            writer.reset();
+            ended = true;
+        });
+    });
+    EXPECT_TRUE(until([&] { return ended; }));
+}
+
+TEST_F(ReadWriteTest, WriterFinishesBeforeItIsGone) {
+    {
+        FileWriter writer(*loop);
+        const auto fail = [](const auto &) { ADD_FAILURE() << "called after the end"; };
+        writer.write(path("a"), std::string(1000000, 'a'), fail);
+        writer.write(path("b"), "b", fail);
+    }
+    loop->turn(0ms);
+    EXPECT_EQ(fs::file_size(path("a")), 1000000U);
+    EXPECT_EQ(text_of(path("b")), "b");
+}
+
+TEST_F(ReadWriteTest, WriterWorksWithoutThreads) {
+    rlimit before{};
+    getrlimit(RLIMIT_NPROC, &before);
+    const rlimit none{.rlim_cur = 0, .rlim_max = before.rlim_max};
+    FileWriter writer(*loop);
+    bool ended = false;
+    setrlimit(RLIMIT_NPROC, &none);
+    writer.write(path("a"), "text",
+                 [&](const Result<void> &result) { ended = result.has_value(); });
+    setrlimit(RLIMIT_NPROC, &before);
+    EXPECT_FALSE(ended);
+    EXPECT_TRUE(until([&] { return ended; }));
+    EXPECT_EQ(text_of(path("a")), "text");
+}
+
+class WatchTest : public testing::LoopFixture {
+  protected:
+    // Counts the calls for a file or folder.
+    FileWatcher::Watch watch(std::string_view name, int &count, bool whole_folder = false) {
+        const auto call = [&count] { ++count; };
+        auto result = whole_folder ? watcher.folder(path(name), call, settle)
+                                   : watcher.file(path(name), call, settle);
+        EXPECT_TRUE(result) << result.error().message;
+        return std::move(*result);
+    }
+
+    // Waits for exactly one more call. Settling makes a second one impossible
+    // to miss, because it would arrive right after the first.
+    ::testing::AssertionResult one_call(int &count) {
+        if (!until([&] { return count > 0; })) {
+            return ::testing::AssertionFailure() << "it was not called";
+        }
+        run_for(settle * 3);
+        const int calls = std::exchange(count, 0);
+        return calls == 1 ? ::testing::AssertionSuccess()
+                          : ::testing::AssertionFailure() << "it was called " << calls << " times";
+    }
+
+    ::testing::AssertionResult no_call(int &count) {
+        run_for(settle * 4);
+        return count == 0 ? ::testing::AssertionSuccess()
+                          : ::testing::AssertionFailure() << "it was called " << count << " times";
+    }
+
+    static std::size_t open_files() {
+        return static_cast<std::size_t>(
+            std::distance(fs::directory_iterator("/proc/self/fd"), fs::directory_iterator()));
+    }
+
+    static constexpr auto settle = 30ms;
+    FileWatcher watcher{*loop};
+};
+
+TEST_F(WatchTest, SeesWritesAndReplacements) {
+    int count = 0;
+    put("file", "one");
+    const auto watching = watch("file", count);
+    EXPECT_TRUE(no_call(count));
+    put("file", "two");
+    EXPECT_TRUE(one_call(count));
+    // Many editors write a new file and rename it.
+    put("new", "three");
+    fs::rename(path("new"), path("file"));
+    EXPECT_TRUE(one_call(count));
+    // It must follow the new file, not the old one.
+    put("file", "four");
+    EXPECT_TRUE(one_call(count));
+    ASSERT_TRUE(write_file(path("file"), "five"));
+    EXPECT_TRUE(one_call(count));
+    // Others move the old file away first.
+    fs::rename(path("file"), path("file~"));
+    put("file", "six");
+    EXPECT_TRUE(one_call(count));
+    put("file~", "the old one does not matter any more");
+    EXPECT_TRUE(no_call(count));
+    put("file", "seven");
+    EXPECT_TRUE(one_call(count));
+}
+
+TEST_F(WatchTest, SeesFilesDisappearAndReturn) {
+    int count = 0;
+    put("file", "one");
+    const auto watching = watch("file", count);
+    // Something still has the file open, so only its name goes away.
+    std::ifstream open(path("file"));
+    fs::remove(path("file"));
+    EXPECT_TRUE(one_call(count));
+    put("other", "not this one");
+    EXPECT_TRUE(no_call(count));
+    put("file", "two");
+    EXPECT_TRUE(one_call(count));
+    put("file", "three");
+    EXPECT_TRUE(one_call(count));
+}
+
+TEST_F(WatchTest, WaitsForFoldersThatDoNotExistYet) {
+    int count = 0;
+    const auto watching = watch("a/b/c/file", count);
+    fs::create_directories(path("a/b"));
+    EXPECT_TRUE(no_call(count)) << "there is still no file";
+    put("a/b/c/file", "one");
+    EXPECT_TRUE(one_call(count));
+    fs::remove_all(path("a"));
+    EXPECT_TRUE(one_call(count));
+    put("a/b/c/file", "two");
+    EXPECT_TRUE(one_call(count));
+    // A whole folder can be swapped, too.
+    put("new/b/c/file", "three");
+    fs::rename(path("a"), path("old"));
+    fs::rename(path("new"), path("a"));
+    EXPECT_TRUE(one_call(count));
+    put("a/b/c/file", "four");
+    EXPECT_TRUE(one_call(count));
+}
+
+TEST_F(WatchTest, FollowsLinks) {
+    int count = 0;
+    put("one/file", "1");
+    put("two/file", "2");
+    put("three/file", "3");
+    fs::create_symlink("one", path("current"));
+    fs::create_symlink(path("current/file"), path("link"));
+    const auto watching = watch("link", count);
+    put("one/file", "1b");
+    EXPECT_TRUE(one_call(count));
+    // How Nix and Stow switch: a link in the middle leads elsewhere.
+    fs::create_symlink("two", path("next"));
+    fs::rename(path("next"), path("current"));
+    EXPECT_TRUE(one_call(count));
+    put("one/file", "1c");
+    EXPECT_TRUE(no_call(count));
+    put("two/file", "2b");
+    EXPECT_TRUE(one_call(count));
+    fs::remove(path("link"));
+    fs::create_symlink(path("three/file"), path("link"));
+    EXPECT_TRUE(one_call(count));
+    put("three/file", "3b");
+    EXPECT_TRUE(one_call(count));
+}
+
+TEST_F(WatchTest, SurvivesLinksInACircle) {
+    int count = 0;
+    fs::create_symlink("b", path("a"));
+    fs::create_symlink("a", path("b"));
+    const auto watching = watch("a", count);
+    fs::remove(path("b"));
+    put("b", "text");
+    EXPECT_TRUE(one_call(count));
+}
+
+TEST_F(WatchTest, IgnoresWhatDoesNotMatter) {
+    int count = 0;
+    put("file", "one");
+    const auto watching = watch("file", count);
+    const auto before = text_of("/proc/self/status");
+    int wakeups = 0;
+    const auto hook = loop->on_prepare([&] { ++wakeups; });
+    put("neighbour", "x");
+    fs::rename(path("neighbour"), path("other"));
+    fs::remove(path("other"));
+    static_cast<void>(text_of(path("file")));
+    run_for(settle * 4);
+    EXPECT_EQ(count, 0);
+    EXPECT_EQ(wakeups, 1) << "files next to it do not even wake the loop";
+}
+
+TEST_F(WatchTest, CountsQuickChangesAsOne) {
+    int count = 0;
+    Loop::Clock::time_point called;
+    const auto file = put("file", "");
+    const auto watching = *watcher.file(
+        file,
+        [&] {
+            ++count;
+            called = Loop::Clock::now();
+        },
+        100ms);
+    Loop::Clock::time_point last;
+    for (int i = 0; i < 5; ++i) {
+        put("file", std::to_string(i));
+        last = Loop::Clock::now();
+        loop->turn(5ms);
+    }
+    ASSERT_TRUE(until([&] { return count > 0; }));
+    EXPECT_GE(called - last, 95ms) << "it waits until nothing happens";
+    run_for(200ms);
+    EXPECT_EQ(count, 1);
+}
+
+TEST_F(WatchTest, DoesNotWaitForeverForQuiet) {
+    int count = 0;
+    const auto watching = watch("file", count);
+    std::ofstream file(path("file"));
+    const auto deadline = Loop::Clock::now() + 20s;
+    while (count == 0 && Loop::Clock::now() < deadline) {
+        file << "more" << std::flush;
+        loop->turn(5ms);
+    }
+    EXPECT_GT(count, 0);
+}
+
+TEST_F(WatchTest, SeesFoldersChange) {
+    int count = 0;
+    const auto watching = watch("folder", count, true);
+    put("folder/a", "1");
+    EXPECT_TRUE(one_call(count));
+    put("folder/a", "2");
+    EXPECT_TRUE(one_call(count));
+    fs::rename(path("folder/a"), path("folder/b"));
+    EXPECT_TRUE(one_call(count));
+    fs::remove(path("folder/b"));
+    EXPECT_TRUE(one_call(count));
+    put("elsewhere", "");
+    EXPECT_TRUE(no_call(count));
+    static_cast<void>(fs::is_empty(path("folder")));
+    EXPECT_TRUE(no_call(count));
+    fs::remove(path("folder"));
+    EXPECT_TRUE(one_call(count));
+    put("folder/a", "1");
+    EXPECT_TRUE(one_call(count));
+}
+
+TEST_F(WatchTest, SharesOneDescriptor) {
+    const auto before = open_files();
+    {
+        int count = 0, second = 0, whole = 0;
+        put("folder/file", "1");
+        const auto one = watch("folder/file", count);
+        auto two = watch("folder/file", second);
+        const auto three = watch("folder", whole, true);
+        EXPECT_EQ(open_files(), before + 1);
+        put("folder/file", "2");
+        EXPECT_TRUE(one_call(count));
+        EXPECT_TRUE(one_call(second));
+        EXPECT_TRUE(one_call(whole));
+        two = {};
+        put("folder/file", "3");
+        EXPECT_TRUE(one_call(count));
+        EXPECT_EQ(second, 0);
+    }
+    EXPECT_EQ(open_files(), before);
+}
+
+TEST_F(WatchTest, CallbacksMayDestroyEverything) {
+    int count = 0;
+    auto own = std::make_unique<FileWatcher>(*loop);
+    FileWatcher::Watch first, second;
+    const auto call = [&] {
+        ++count;
+        first = {};
+        own.reset();
+    };
+    first = *own->file(path("file"), call, 0ms);
+    second = *own->file(path("file"), call, 0ms);
+    put("file", "");
+    ASSERT_TRUE(until([&] { return count > 0; }));
+    loop->turn(0ms);
+    EXPECT_EQ(count, 1);
+}
+
+TEST_F(WatchTest, ExplainsBadPaths) {
+    EXPECT_FALSE(watcher.file("", [] {}));
+    EXPECT_FALSE(watcher.file(std::string("/a\0b", 4), [] {}));
+}
+
+TEST_F(WatchTest, RelativePaths) {
+    const auto before = fs::current_path();
+    fs::current_path(folder);
+    int count = 0;
+    const auto watching = *watcher.file("sub/../file", [&] { ++count; }, settle);
+    fs::current_path(before);
+    fs::create_directory(path("sub"));
+    put("file", "");
+    EXPECT_TRUE(one_call(count));
+}
+
+} // namespace
+} // namespace minnow

@@ -1,0 +1,589 @@
+#include "base/files.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cerrno>
+#include <csignal>
+#include <cstring>
+#include <deque>
+#include <fcntl.h>
+#include <optional>
+#include <sys/epoll.h>
+#include <sys/eventfd.h>
+#include <sys/inotify.h>
+#include <sys/stat.h>
+#include <system_error>
+#include <thread>
+#include <unistd.h>
+
+namespace minnow {
+namespace {
+
+constexpr int max_links = 40;
+
+bool is_dots(std::string_view name) {
+    return name.empty() || name == ".";
+}
+
+std::string_view folder_of(std::string_view path) {
+    const auto slash = path.rfind('/');
+    return slash == std::string_view::npos ? "." : slash == 0 ? "/" : path.substr(0, slash);
+}
+
+std::optional<std::string> link_target(const std::string &path) {
+    std::array<char, 4096> target;
+    const auto size = readlink(path.c_str(), target.data(), target.size());
+    if (size <= 0 || static_cast<std::size_t>(size) == target.size()) {
+        return std::nullopt;
+    }
+    return std::string(target.data(), static_cast<std::size_t>(size));
+}
+
+int make_folders(const std::string &folder) {
+    if (mkdir(folder.c_str(), 0700) == 0 || errno == EEXIST) {
+        return 0;
+    }
+    if (errno != ENOENT) {
+        return errno;
+    }
+    const std::string parent(folder_of(folder));
+    if (parent == folder || parent == ".") {
+        return ENOENT;
+    }
+    if (const int error = make_folders(parent); error != 0) {
+        return error;
+    }
+    return mkdir(folder.c_str(), 0700) == 0 || errno == EEXIST ? 0 : errno;
+}
+
+} // namespace
+
+Result<std::string> read_file(const std::string &path, std::size_t limit) {
+    const Fd file(open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOCTTY));
+    struct stat info{};
+    if (!file || fstat(file.get(), &info) != 0) {
+        return system_failure("Could not read " + path, errno);
+    }
+    if (!S_ISREG(info.st_mode)) {
+        return failure("Could not read " + path + ": it is not a file", EINVAL);
+    }
+    // Files in /proc say they are empty, and files in /sys say 4096 bytes.
+    std::string text;
+    auto room = std::min(std::max<std::size_t>(static_cast<std::size_t>(info.st_size), 1023) + 1,
+                         limit + 1);
+    std::size_t used = 0;
+    for (;;) {
+        ssize_t size = 0;
+        text.resize_and_overwrite(room, [&](char *data, std::size_t) {
+            size = read(file.get(), data + used, room - used);
+            return used + static_cast<std::size_t>(std::max<ssize_t>(size, 0));
+        });
+        if (size < 0 && errno != EINTR) {
+            return system_failure("Could not read " + path, errno);
+        }
+        if (size == 0) {
+            break;
+        }
+        used = text.size();
+        if (used > limit) {
+            return failure("Could not read " + path + ": it is larger than " +
+                               std::to_string(limit) + " bytes",
+                           EFBIG);
+        }
+        if (used == room) {
+            room = std::min(room * 2, limit + 1);
+        }
+    }
+    text.shrink_to_fit();
+    return text;
+}
+
+Result<void> write_file(const std::string &path, std::string_view text) {
+    const auto failed = [&](int code) { return system_failure("Could not write " + path, code); };
+    // Replacing a link would leave the file it leads to unchanged.
+    std::string target = path;
+    for (int links = 0;; ++links) {
+        const auto next = link_target(target);
+        if (!next) {
+            break;
+        }
+        if (links == max_links) {
+            return failed(ELOOP);
+        }
+        target = next->starts_with('/') ? *next : std::string(folder_of(target)) + '/' + *next;
+    }
+    struct stat info{};
+    const bool exists = stat(target.c_str(), &info) == 0;
+    if (exists && !S_ISREG(info.st_mode)) {
+        return failure("Could not write " + path + ": it is not a file", EINVAL);
+    }
+    if (exists && access(target.c_str(), W_OK) != 0) {
+        return failed(errno);
+    }
+
+    const std::string folder(folder_of(target));
+    std::string temporary;
+    Fd file;
+    for (unsigned attempt = 0; !file; ++attempt) {
+        temporary = folder + "/.minnow-" + std::to_string(getpid()) + '-' + std::to_string(attempt);
+        file.reset(open(temporary.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0666));
+        if (file) {
+            break;
+        }
+        const int error = errno;
+        if (error == ENOENT && attempt == 0) {
+            if (const int code = make_folders(folder); code != 0) {
+                return failed(code);
+            }
+        } else if (error != EEXIST) {
+            return failed(error);
+        }
+    }
+    const auto give_up = [&](int code) {
+        unlink(temporary.c_str());
+        return failed(code);
+    };
+    if (exists && fchmod(file.get(), info.st_mode & 07777) != 0) {
+        return give_up(errno);
+    }
+    while (!text.empty()) {
+        const auto size = write(file.get(), text.data(), text.size());
+        if (size > 0) {
+            text.remove_prefix(static_cast<std::size_t>(size));
+        } else if (size == 0 || errno != EINTR) {
+            return give_up(size == 0 ? EIO : errno);
+        }
+    }
+    if (fsync(file.get()) != 0 || rename(temporary.c_str(), target.c_str()) != 0) {
+        return give_up(errno);
+    }
+    return {};
+}
+
+struct FileWriter::Job {
+    std::string path;
+    std::string text;
+    std::vector<Done> done;
+};
+
+struct FileWriter::State {
+    explicit State(FileWriter &writer) : timer(writer.loop_, [&writer] { writer.finished(); }) {}
+
+    std::deque<Job> waiting;
+    std::optional<Job> current;
+    Result<void> result;
+    std::thread thread;
+    Fd finished;
+    Loop::Watch watch;
+    Loop::Timer timer; // instead of the thread, if there is none
+};
+
+FileWriter::FileWriter(Loop &loop) : loop_(loop) {}
+
+FileWriter::~FileWriter() {
+    if (state_) {
+        state_->watch = {};
+        if (state_->thread.joinable()) {
+            state_->thread.join();
+        }
+        for (const auto &job : state_->waiting) {
+            static_cast<void>(write_file(job.path, job.text));
+        }
+    }
+}
+
+void FileWriter::write(std::string path, std::string text, Done done) {
+    if (!state_) {
+        state_ = std::make_unique<State>(*this);
+    }
+    auto job = std::ranges::find(state_->waiting, path, &Job::path);
+    if (job == state_->waiting.end()) {
+        state_->waiting.push_back({std::move(path), {}, {}});
+        job = std::prev(state_->waiting.end());
+    }
+    job->text = std::move(text);
+    if (done) {
+        job->done.push_back(std::move(done));
+    }
+    if (!state_->current) {
+        start_next();
+    }
+}
+
+void FileWriter::start_next() {
+    auto &state = *state_;
+    state.current = std::move(state.waiting.front());
+    state.waiting.pop_front();
+    const auto work = [&state] {
+        state.result = write_file(state.current->path, state.current->text);
+    };
+    state.finished.reset(eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK));
+    if (state.finished) {
+        if (auto watch = loop_.watch(state.finished.get(), EPOLLIN, [this](auto) { finished(); })) {
+            state.watch = std::move(*watch);
+            // Signals belong to the thread with the loop.
+            sigset_t all, before;
+            sigfillset(&all);
+            pthread_sigmask(SIG_BLOCK, &all, &before);
+            try {
+                state.thread = std::thread([&state, work] {
+                    work();
+                    eventfd_write(state.finished.get(), 1);
+                });
+            } catch (const std::system_error &) {
+                state.watch = {};
+            }
+            pthread_sigmask(SIG_SETMASK, &before, nullptr);
+        }
+    }
+    if (!state.watch) {
+        // Without a thread, waiting for the disk is better than losing the text.
+        work();
+        state.timer.start({});
+    }
+}
+
+void FileWriter::finished() {
+    if (state_->thread.joinable()) {
+        state_->thread.join();
+    }
+    state_->watch = {};
+    state_->finished.reset();
+    const auto done = std::move(state_->current->done);
+    const auto result = std::move(state_->result);
+    state_->current.reset();
+    if (state_->waiting.empty()) {
+        state_.reset();
+    } else {
+        start_next();
+    }
+    // The callbacks may write again, or destroy this.
+    for (const auto &callback : done) {
+        callback(result);
+    }
+}
+
+namespace {
+
+// Something happened to the file or folder itself.
+constexpr std::uint32_t self_events = IN_MOVE_SELF | IN_DELETE_SELF;
+constexpr std::uint32_t arrival_events = IN_CREATE | IN_MOVED_TO;
+constexpr std::uint32_t file_events = IN_MODIFY | IN_CLOSE_WRITE | IN_ATTRIB;
+constexpr std::uint32_t folder_events =
+    IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO | IN_CLOSE_WRITE;
+constexpr std::uint32_t lost_events = IN_IGNORED | IN_UNMOUNT;
+
+// Identifies what a path leads to. Two different states never compare equal.
+struct Identity {
+    bool exists = false;
+    dev_t device = 0;
+    ino_t inode = 0;
+    off_t size = 0;
+    timespec written{};
+    timespec changed{};
+
+    static Identity of(const std::string &path) {
+        struct stat info{};
+        if (stat(path.c_str(), &info) != 0) {
+            return {};
+        }
+        return {true, info.st_dev, info.st_ino, info.st_size, info.st_mtim, info.st_ctim};
+    }
+    bool same_file(const Identity &other) const {
+        return exists == other.exists && device == other.device && inode == other.inode;
+    }
+    bool same_content(const Identity &other) const {
+        const auto same = [](const timespec &a, const timespec &b) {
+            return a.tv_sec == b.tv_sec && a.tv_nsec == b.tv_nsec;
+        };
+        return same_file(other) && size == other.size && same(written, other.written) &&
+               same(changed, other.changed);
+    }
+};
+
+} // namespace
+
+// One inotify watch. Several paths can share it.
+struct FileWatcher::Node {
+    int id;
+    int users;
+};
+
+struct FileWatcher::Watch::Entry : std::enable_shared_from_this<Entry> {
+    // Events from one inotify watch that matter to this path.
+    struct Need {
+        int id;
+        std::uint32_t events;
+        std::string name; // only events about this name, if not empty
+    };
+
+    Entry(FileWatcher &watcher, std::string path, bool folder, std::function<void()> changed,
+          Loop::Duration settle)
+        : watcher(&watcher), path(std::move(path)), changed(std::move(changed)), settle(settle),
+          timer(watcher.loop_, [this] { settled(); }), folder(folder) {}
+
+    int add(std::vector<Need> &found, const std::string &where, std::uint32_t events,
+            std::string name = {}) {
+        const int id = inotify_add_watch(watcher->fd_.get(), where.c_str(),
+                                         events | IN_DONT_FOLLOW | IN_MASK_ADD | IN_EXCL_UNLINK);
+        if (id < 0) {
+            return errno;
+        }
+        const auto node = std::ranges::find(watcher->nodes_, id, &Node::id);
+        if (node == watcher->nodes_.end()) {
+            watcher->nodes_.push_back({id, 1});
+        } else {
+            ++node->users;
+        }
+        found.push_back({id, events, std::move(name)});
+        return 0;
+    }
+
+    void release(const std::vector<Need> &old) {
+        for (const auto &need : old) {
+            const auto node = std::ranges::find(watcher->nodes_, need.id, &Node::id);
+            if (node != watcher->nodes_.end() && --node->users == 0) {
+                inotify_rm_watch(watcher->fd_.get(), node->id);
+                watcher->nodes_.erase(node);
+            }
+        }
+    }
+
+    // Walks along the path and watches each part of it for being replaced, and
+    // the end for changes. If a part is missing, the folder where it should be
+    // is watched instead. Returns an errno value.
+    int resolve() {
+        std::vector<Need> found;
+        const int error = walk(found);
+        release(std::exchange(needs, std::move(found)));
+        return error;
+    }
+
+    int walk(std::vector<Need> &found) {
+        std::string at = "/";
+        std::string rest = path;
+        int links = 0;
+        while (!rest.empty()) {
+            const auto slash = rest.find('/');
+            const auto name = rest.substr(0, slash);
+            const auto after = slash == std::string::npos ? std::string() : rest.substr(slash + 1);
+            if (is_dots(name)) {
+                rest = after;
+                continue;
+            }
+            const auto next = (at == "/" ? at : at + '/') + name;
+            // Watch first and look second, so that no change goes unnoticed in between.
+            int error = add(found, next, self_events);
+            if (error == ENOSPC || error == ENOMEM) {
+                return error;
+            }
+            struct stat info{};
+            if (lstat(next.c_str(), &info) != 0) {
+                if (errno != ENOENT) {
+                    return 0;
+                }
+                error = add(found, at, arrival_events, name);
+                if (error == ENOSPC || error == ENOMEM) {
+                    return error;
+                }
+                if (lstat(next.c_str(), &info) != 0) {
+                    return 0;
+                }
+                continue;
+            }
+            if (S_ISLNK(info.st_mode)) {
+                add(found, next, IN_ATTRIB);
+                const auto target = link_target(next);
+                if (!target || ++links > max_links) {
+                    return 0;
+                }
+                if (target->starts_with('/')) {
+                    at = "/";
+                }
+                rest = *target + '/' + after;
+                continue;
+            }
+            at = next;
+            rest = after;
+            if (!S_ISDIR(info.st_mode)) {
+                return add(found, at, file_events) == ENOSPC ? ENOSPC : 0;
+            }
+        }
+        return folder && add(found, at, folder_events) == ENOSPC ? ENOSPC : 0;
+    }
+
+    // Returns whether the event is about this path.
+    void handle(const inotify_event &event, std::string_view name) {
+        for (const auto &need : needs) {
+            if (need.id != event.wd || (!need.name.empty() && need.name != name) ||
+                (event.mask & (need.events | lost_events)) == 0) {
+                continue;
+            }
+            moved |= !need.name.empty() || (event.mask & (self_events | lost_events)) != 0 ||
+                     (event.mask & IN_ATTRIB) != 0;
+            written |= (event.mask & IN_MODIFY) != 0 ||
+                       (folder && need.events == folder_events && !name.empty());
+            touched = true;
+        }
+    }
+
+    // Called after a batch of events.
+    void follow_up() {
+        if (std::exchange(moved, false)) {
+            // If there are no watches left, the ones that remain still help.
+            static_cast<void>(resolve());
+        }
+        if (!std::exchange(touched, false)) {
+            return;
+        }
+        const auto now = Loop::Clock::now();
+        if (!timer.running()) {
+            latest = now + settle * 10;
+        }
+        timer.start(std::min<Loop::Duration>(settle, latest - now));
+    }
+
+    void settled() {
+        const auto now = Identity::of(path);
+        const bool same = folder ? now.same_file(identity) : now.same_content(identity);
+        identity = now;
+        if (same && !written) {
+            return;
+        }
+        written = false;
+        const auto callback = changed;
+        callback();
+    }
+
+    FileWatcher *watcher; // null once it is gone
+    std::string path;
+    std::function<void()> changed;
+    Loop::Duration settle;
+    Loop::Timer timer;
+    Loop::Clock::time_point latest{};
+    Identity identity;
+    std::vector<Need> needs;
+    bool folder;
+    bool touched = false;
+    bool moved = false;   // the path may lead elsewhere now
+    bool written = false; // the content changed for certain
+};
+
+FileWatcher::Watch &FileWatcher::Watch::operator=(Watch &&other) noexcept {
+    if (this != &other) {
+        const Watch old(std::exchange(entry_, std::move(other.entry_)));
+    }
+    return *this;
+}
+
+FileWatcher::Watch::~Watch() {
+    if (!entry_) {
+        return;
+    }
+    entry_->timer.stop();
+    if (auto *watcher = entry_->watcher) {
+        entry_->release(std::exchange(entry_->needs, {}));
+        std::erase(watcher->entries_, entry_);
+        watcher->close_if_unused();
+    }
+}
+
+FileWatcher::FileWatcher(Loop &loop) : loop_(loop) {}
+
+FileWatcher::~FileWatcher() {
+    for (const auto &entry : entries_) {
+        entry->timer.stop();
+        entry->watcher = nullptr;
+    }
+}
+
+Result<FileWatcher::Watch> FileWatcher::file(std::string path, std::function<void()> changed,
+                                             Loop::Duration settle) {
+    return add(std::move(path), false, std::move(changed), settle);
+}
+
+Result<FileWatcher::Watch> FileWatcher::folder(std::string path, std::function<void()> changed,
+                                               Loop::Duration settle) {
+    return add(std::move(path), true, std::move(changed), settle);
+}
+
+Result<FileWatcher::Watch> FileWatcher::add(std::string path, bool folder,
+                                            std::function<void()> changed, Loop::Duration settle) {
+    if (path.empty() || path.contains('\0')) {
+        return failure("Could not watch a file: the path is not valid", EINVAL);
+    }
+    if (!path.starts_with('/')) {
+        const std::unique_ptr<char, decltype([](char *text) { free(text); })> here(
+            getcwd(nullptr, 0));
+        path = std::string(here ? here.get() : "") + '/' + path;
+    }
+    if (auto opened = open(); !opened) {
+        return std::unexpected(std::move(opened.error()));
+    }
+    auto entry = std::make_shared<Watch::Entry>(*this, std::move(path), folder, std::move(changed),
+                                                std::max(settle, Loop::Duration::zero()));
+    entries_.push_back(entry);
+    Watch watch(entry);
+    if (const int error = entry->resolve(); error != 0) {
+        return failure("Could not watch " + entry->path +
+                           (error == ENOSPC ? ": too many files are being watched. The limit is "
+                                              "fs.inotify.max_user_watches"
+                                            : std::string(": ") + std::strerror(error)),
+                       error);
+    }
+    entry->identity = Identity::of(entry->path);
+    return watch;
+}
+
+Result<void> FileWatcher::open() {
+    if (fd_) {
+        return {};
+    }
+    fd_.reset(inotify_init1(IN_NONBLOCK | IN_CLOEXEC));
+    if (!fd_) {
+        return system_failure("Could not watch files", errno);
+    }
+    auto watch = loop_.watch(fd_.get(), EPOLLIN, [this](auto) { ready(); });
+    if (!watch) {
+        fd_.reset();
+        return std::unexpected(std::move(watch.error()));
+    }
+    loop_watch_ = std::move(*watch);
+    return {};
+}
+
+void FileWatcher::ready() {
+    alignas(inotify_event) std::array<char, 16384> buffer;
+    // Level-triggered: whatever is left after one read comes in the next turn.
+    const auto size = read(fd_.get(), buffer.data(), buffer.size());
+    for (ssize_t at = 0; at < size;) {
+        inotify_event event;
+        std::memcpy(&event, buffer.data() + at, sizeof(event));
+        // The name is padded with zeros.
+        const std::string_view name(event.len > 0 ? buffer.data() + at + sizeof(event) : "");
+        at += static_cast<ssize_t>(sizeof(event) + event.len);
+        for (const auto &entry : entries_) {
+            if ((event.mask & IN_Q_OVERFLOW) != 0) {
+                entry->touched = entry->moved = entry->written = true;
+            } else {
+                entry->handle(event, name);
+            }
+        }
+        if ((event.mask & IN_IGNORED) != 0) {
+            std::erase_if(nodes_, [id = event.wd](const Node &node) { return node.id == id; });
+        }
+    }
+    for (const auto &entry : entries_) {
+        entry->follow_up();
+    }
+}
+
+void FileWatcher::close_if_unused() {
+    if (entries_.empty()) {
+        loop_watch_ = {};
+        fd_.reset();
+        nodes_.clear();
+    }
+}
+
+} // namespace minnow
