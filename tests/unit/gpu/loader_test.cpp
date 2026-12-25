@@ -126,6 +126,36 @@ TEST_F(LoaderTest, StaysLoadedForAWhile) {
     EXPECT_EQ(fake().devices, 1);
 }
 
+// Loading and unloading once a minute would cost more than it saves.
+TEST_F(LoaderTest, StaysLoadedLongerWhenItIsNeededAgainSoon) {
+    Gpu gpu(*loop, options(1min));
+    const auto load_and_lose = [&] {
+        Gpu::Use use = gpu.use(clock_shader);
+        ASSERT_TRUE(use.device());
+        fake().lost = true;
+        gpu.check();
+    };
+    load_and_lose();
+    EXPECT_EQ(gpu.quiet_time(), 1min);
+    load_and_lose();
+    EXPECT_EQ(gpu.quiet_time(), 4min);
+    gpu.forgive();
+    for (int i = 0; i < 3; i++) {
+        load_and_lose();
+    }
+    EXPECT_EQ(gpu.quiet_time(), 1h);
+
+    // Not if there was a long time in between.
+    Gpu other(*loop, options(1ns));
+    for (int i = 0; i < 2; i++) {
+        Gpu::Use use = other.use(clock_shader);
+        ASSERT_TRUE(use.device());
+        EXPECT_EQ(other.quiet_time(), 1ns);
+        use = {};
+        until([&] { return !other.loaded(); });
+    }
+}
+
 TEST_F(LoaderTest, CanBeMoved) {
     Gpu gpu(*loop, options(1ms));
     Gpu::Use first = gpu.use(clock_shader);

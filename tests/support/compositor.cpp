@@ -16,6 +16,7 @@
 #include "ext-idle-notify-v1-server.h"
 #include "ext-session-lock-v1-server.h"
 #include "fractional-scale-v1-server.h"
+#include "linux-dmabuf-v1-server.h"
 #include "single-pixel-buffer-v1-server.h"
 #include "text-input-unstable-v3-server.h"
 #include "viewporter-server.h"
@@ -58,6 +59,34 @@ struct Pixels {
     std::vector<std::uint32_t> copy;
 };
 
+// A picture from a GPU.
+struct Dmabuf {
+    Compositor &compositor;
+    Fd file{};
+    Size size{};
+    std::uint32_t offset = 0, stride = 0;
+    std::uint64_t modifier = 0;
+};
+
+constexpr std::uint32_t argb8888 = 0x34325241;
+const struct wl_buffer_interface dmabuf_impl{.destroy = destroy};
+
+Pixels pixels_of(const Dmabuf &dmabuf) {
+    Pixels result;
+    result.size = dmabuf.size;
+    const auto width = static_cast<std::size_t>(dmabuf.size.width);
+    result.copy.resize(width * static_cast<std::size_t>(dmabuf.size.height));
+    for (int y = 0; y < dmabuf.size.height; ++y) {
+        const auto row = static_cast<std::size_t>(y);
+        if (pread(dmabuf.file.get(), result.copy.data() + row * width, width * 4,
+                  static_cast<off_t>(dmabuf.offset + row * dmabuf.stride)) !=
+            static_cast<ssize_t>(width * 4)) {
+            std::abort();
+        }
+    }
+    return result;
+}
+
 bool is_solid(wl_resource *buffer) {
     return wl_resource_instance_of(buffer, &wl_buffer_interface, &solid_buffer_impl) != 0;
 }
@@ -68,6 +97,9 @@ Pixels pixels_of(wl_resource *buffer) {
         result.size = {1, 1};
         result.copy = {data_of<SolidBuffer>(buffer)->color};
         return result;
+    }
+    if (wl_resource_instance_of(buffer, &wl_buffer_interface, &dmabuf_impl) != 0) {
+        return pixels_of(*data_of<Dmabuf>(buffer));
     }
     auto *memory = wl_shm_buffer_get(buffer);
     result.size = {wl_shm_buffer_get_width(memory), wl_shm_buffer_get_height(memory)};
@@ -912,6 +944,112 @@ struct Compositor::Binder {
         wl_resource_set_implementation(resource, &impl, data, nullptr);
     }
 
+    static void send_feedback(const Compositor &compositor, wl_resource *feedback) {
+        struct Format {
+            std::uint32_t format, unused;
+            std::uint64_t modifier;
+        };
+        // Something else comes first, so that the numbers of the entries matter.
+        std::vector<Format> table{{argb8888 + 7, 0, 77}};
+        std::vector<std::uint16_t> indices{0};
+        for (const auto modifier : compositor.dmabufs.modifiers) {
+            indices.push_back(static_cast<std::uint16_t>(table.size()));
+            table.push_back({argb8888, 0, modifier});
+        }
+        const Fd file(memfd_create("formats", MFD_CLOEXEC));
+        const auto bytes = table.size() * sizeof(Format);
+        if (write(file.get(), table.data(), bytes) != static_cast<ssize_t>(bytes)) {
+            std::abort();
+        }
+        zwp_linux_dmabuf_feedback_v1_send_format_table(feedback, file.get(),
+                                                       static_cast<std::uint32_t>(bytes));
+        auto number = compositor.dmabufs.device;
+        wl_array device{.size = sizeof number, .alloc = 0, .data = &number};
+        zwp_linux_dmabuf_feedback_v1_send_main_device(feedback, &device);
+        zwp_linux_dmabuf_feedback_v1_send_tranche_target_device(feedback, &device);
+        wl_array formats{.size = indices.size() * 2, .alloc = 0, .data = indices.data()};
+        zwp_linux_dmabuf_feedback_v1_send_tranche_flags(feedback, 0);
+        zwp_linux_dmabuf_feedback_v1_send_tranche_formats(feedback, &formats);
+        zwp_linux_dmabuf_feedback_v1_send_tranche_done(feedback);
+        zwp_linux_dmabuf_feedback_v1_send_done(feedback);
+    }
+
+    static void bind_dmabuf(wl_client *client, void *data, std::uint32_t version,
+                            std::uint32_t id) {
+        static const struct zwp_linux_dmabuf_feedback_v1_interface feedback_impl{.destroy =
+                                                                                     destroy};
+        // Newer versions have more requests, which nobody uses.
+        static const auto params_impl = [] {
+            struct zwp_linux_buffer_params_v1_interface impl{};
+            impl.destroy = destroy;
+            impl.add = [](wl_client *, wl_resource *resource, int file, std::uint32_t plane,
+                          std::uint32_t offset, std::uint32_t stride, std::uint32_t high,
+                          std::uint32_t low) {
+                auto *dmabuf = data_of<Dmabuf>(resource);
+                dmabuf->file.reset(file);
+                dmabuf->offset = offset;
+                dmabuf->stride = stride;
+                dmabuf->modifier = std::uint64_t{high} << 32 | low;
+                if (plane != 0) {
+                    wl_resource_post_error(resource, 1, "too many planes");
+                }
+            };
+            impl.create = [](wl_client *client, wl_resource *resource, int width, int height,
+                             std::uint32_t format, std::uint32_t) {
+                auto *dmabuf = data_of<Dmabuf>(resource);
+                auto &dmabufs = dmabuf->compositor.dmabufs;
+                dmabuf->size = {width, height};
+                if (dmabufs.stall) {
+                    return;
+                }
+                if (dmabufs.refuse || format != argb8888 ||
+                    !std::ranges::contains(dmabufs.modifiers, dmabuf->modifier)) {
+                    zwp_linux_buffer_params_v1_send_failed(resource);
+                    return;
+                }
+                auto *buffer = wl_resource_create(client, &wl_buffer_interface, 1, 0);
+                ++dmabufs.accepted;
+                ++dmabufs.alive;
+                wl_resource_set_implementation(
+                    buffer, &dmabuf_impl, new Dmabuf(std::move(*dmabuf)),
+                    [](wl_resource *resource) {
+                        --data_of<Dmabuf>(resource)->compositor.dmabufs.alive;
+                        delete data_of<Dmabuf>(resource);
+                    });
+                zwp_linux_buffer_params_v1_send_created(resource, buffer);
+            };
+            impl.create_immed = [](wl_client *, wl_resource *resource, std::uint32_t, int, int,
+                                   std::uint32_t, std::uint32_t) {
+                wl_resource_post_error(resource, 7, "this may end the connection");
+            };
+            return impl;
+        }();
+        static const struct zwp_linux_dmabuf_v1_interface impl{
+            .destroy = destroy,
+            .create_params =
+                [](wl_client *client, wl_resource *manager, std::uint32_t id) {
+                    auto *resource =
+                        wl_resource_create(client, &zwp_linux_buffer_params_v1_interface,
+                                           wl_resource_get_version(manager), id);
+                    wl_resource_set_implementation(
+                        resource, &params_impl, new Dmabuf{*data_of<Compositor>(manager)},
+                        [](wl_resource *resource) { delete data_of<Dmabuf>(resource); });
+                },
+            .get_default_feedback =
+                [](wl_client *client, wl_resource *manager, std::uint32_t id) {
+                    auto *resource =
+                        wl_resource_create(client, &zwp_linux_dmabuf_feedback_v1_interface,
+                                           wl_resource_get_version(manager), id);
+                    wl_resource_set_implementation(resource, &feedback_impl, nullptr, nullptr);
+                    send_feedback(*data_of<Compositor>(manager), resource);
+                },
+            .get_surface_feedback = nullptr,
+        };
+        auto *resource = wl_resource_create(client, &zwp_linux_dmabuf_v1_interface,
+                                            static_cast<int>(version), id);
+        wl_resource_set_implementation(resource, &impl, data, nullptr);
+    }
+
     static void bind_background_effect(wl_client *client, void *data, std::uint32_t version,
                                        std::uint32_t id) {
         static const struct ext_background_effect_surface_v1_interface effect_impl{
@@ -1358,7 +1496,7 @@ Compositor::Compositor(Loop &loop, Options options)
           "zxdg_decoration_manager_v1", "wp_single_pixel_buffer_manager_v1",
           "ext_background_effect_manager_v1", "wp_cursor_shape_manager_v1",
           "zwp_text_input_manager_v3", "xdg_activation_v1", "ext_idle_notifier_v1",
-          "ext_session_lock_manager_v1", "ext_data_control_manager_v1"}) {
+          "ext_session_lock_manager_v1", "ext_data_control_manager_v1", "zwp_linux_dmabuf_v1"}) {
         if (!std::ranges::contains(options_.without, interface)) {
             announce(interface);
         }
@@ -1437,6 +1575,7 @@ void Compositor::announce(std::string_view interface) {
         {&ext_idle_notifier_v1_interface, 2, Binder::bind_idle},
         {&ext_session_lock_manager_v1_interface, 1, Binder::bind_session_lock},
         {&ext_data_control_manager_v1_interface, 1, Binder::bind_clipboard},
+        {&zwp_linux_dmabuf_v1_interface, 4, Binder::bind_dmabuf},
     };
     for (const auto &offer : offers) {
         if (interface == offer.interface->name) {

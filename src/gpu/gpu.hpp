@@ -65,6 +65,8 @@ class Gpu {
         // Loads the driver if necessary, which takes a moment. If that fails, or after
         // the GPU was lost, draw on the CPU. Do not keep the pointer.
         Result<Device *> device();
+        // Whether this keeps the driver loaded.
+        bool active() const noexcept { return load_ != 0; }
 
       private:
         friend Gpu;
@@ -90,6 +92,10 @@ class Gpu {
     // Forgets how often the GPU was lost, for example after the config was changed.
     void forgive() noexcept { losses_ = 0; }
 
+    // How long the driver stays after its last use. Longer than in the options, if it
+    // was loaded again soon after it was unloaded.
+    Loop::Duration quiet_time() const noexcept { return quiet_time_; }
+
     // Which GPU to load, so that the compositor can use the same pictures.
     void prefer(dev_t device) noexcept { options_.device.device = device; }
 
@@ -106,6 +112,8 @@ class Gpu {
     std::unique_ptr<Device> device_;
     std::vector<Reason> reasons_;
     Loop::Timer quiet_, tell_;
+    Loop::Duration quiet_time_;
+    Loop::Clock::time_point unloaded_{};
     int users_ = 0;
     int load_ = 0; // counts up each time
     int losses_ = 0;

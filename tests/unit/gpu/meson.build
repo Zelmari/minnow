@@ -4,18 +4,24 @@ foreach name, version : {'fake-gpu': meson.project_version(), 'old-gpu': '0.0.0'
   fake_modules += shared_module(name, 'fake_module.cpp',
     name_prefix: '',
     dependencies: gpu,
-    cpp_args: ['-fno-gnu-unique', '-DFAKE_VERSION="@0@"'.format(version)],
+    link_args: unloadable['link_args'],
+    cpp_args: unloadable['cpp_args'] + ['-DFAKE_VERSION="@0@"'.format(version)],
   )
 endforeach
+fake_args = [
+  '-DFAKE_MODULE="@0@"'.format(fake_modules[0].full_path()),
+  '-DOLD_MODULE="@0@"'.format(fake_modules[1].full_path()),
+]
 test('gpu-loader', executable('test-gpu-loader', 'loader_test.cpp',
-    dependencies: [gpu, gtest],
-    cpp_args: [
-      '-DFAKE_MODULE="@0@"'.format(fake_modules[0].full_path()),
-      '-DOLD_MODULE="@0@"'.format(fake_modules[1].full_path()),
-    ],
-  ),
+    dependencies: [gpu, gtest], cpp_args: fake_args),
   depends: fake_modules,
   suite: 'unit',
+)
+test('gpu-window', executable('test-gpu-window', 'window_test.cpp', libwayland_leak,
+    dependencies: [gpu, test_compositor, xkbcommon, gtest], cpp_args: fake_args),
+  depends: fake_modules,
+  suite: 'unit',
+  timeout: 120,
 )
 
 # With the real module. See devices.hpp for running them on the graphics card.

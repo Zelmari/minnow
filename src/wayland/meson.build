@@ -9,6 +9,7 @@ wlr_protocols = dependency('wlr-protocols').get_variable('pkgdatadir')
 
 # Protocols for all parts. Code that nobody uses does not end up in a program.
 protocol_files = [
+  wayland_protocols / 'stable/linux-dmabuf/linux-dmabuf-v1.xml',
   wayland_protocols / 'stable/tablet/tablet-v2.xml', # cursor-shape-v1 refers to it
   wayland_protocols / 'stable/viewporter/viewporter.xml',
   wayland_protocols / 'stable/xdg-shell/xdg-shell.xml',

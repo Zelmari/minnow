@@ -227,6 +227,15 @@ class Compositor {
     Release release = Release::when_replaced;
     // Frames end at once, or only with finish_frames().
     bool hold_frames = false;
+    // Pictures in graphics memory. Here, that is any file with rows of pixels.
+    struct {
+        std::uint64_t device = 0;
+        std::vector<std::uint64_t> modifiers{0}; // that are accepted
+        bool refuse = false;
+        bool stall = false; // do not answer
+        int accepted = 0;
+        int alive = 0;
+    } dmabufs;
     // Whether a lock is granted.
     bool allow_lock = true;
     // Do not answer requests for clipboard data.

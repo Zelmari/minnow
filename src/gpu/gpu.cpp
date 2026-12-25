@@ -14,6 +14,7 @@ using namespace std::chrono_literals;
 
 // After this many resets, one of our own shaders is probably the cause.
 constexpr int most_losses = 3;
+constexpr Loop::Duration longest_quiet = 1h;
 
 std::string last_error() {
     // NOLINTNEXTLINE(concurrency-mt-unsafe): glibc keeps the message for each thread.
@@ -59,10 +60,13 @@ std::string Gpu::default_module() {
 }
 
 Gpu::Gpu(Loop &loop, Options options)
-    : options_(std::move(options)), quiet_(loop, [this] { unload(); }), tell_(loop, [this] {
-          on_lost.emit(Error{"The graphics driver has reset the GPU, which was used for " +
-                             explain(reasons_)});
-      }) {}
+    : options_(std::move(options)), quiet_(loop, [this] { unload(); }),
+      tell_(loop,
+            [this] {
+                on_lost.emit(Error{"The graphics driver has reset the GPU, which was used for " +
+                                   explain(reasons_)});
+            }),
+      quiet_time_(options_.quiet) {}
 
 Gpu::~Gpu() {
     assert(users_ == 0);
@@ -135,6 +139,10 @@ Result<Device *> Gpu::load(Use &use) {
             return std::unexpected(std::move(opened.error()));
         }
         device_ = std::move(*opened);
+        // Something that is drawn once a minute should not load it every time.
+        quiet_time_ = load_ > 0 && Loop::Clock::now() - unloaded_ < 4 * quiet_time_
+                          ? std::min<Loop::Duration>(4 * quiet_time_, longest_quiet)
+                          : options_.quiet;
         reasons_.clear();
         load_++;
     }
@@ -159,7 +167,7 @@ void Gpu::drop(Use &use) noexcept {
         unload();
     } else {
         device_->trim();
-        quiet_.start(options_.quiet, options_.quiet / 4);
+        quiet_.start(quiet_time_, quiet_time_ / 4);
     }
 }
 
@@ -184,6 +192,7 @@ void Gpu::unload() noexcept {
     device_.reset();
     lost_ = false;
     if (library_ != nullptr) {
+        unloaded_ = Loop::Clock::now();
         dlclose(std::exchange(library_, nullptr));
         malloc_trim(0);
     }

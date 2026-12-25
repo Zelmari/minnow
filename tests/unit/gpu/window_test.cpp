@@ -1,0 +1,388 @@
+// Windows with a GPU that is only pretended, see fake_module.cpp, in a compositor
+// that knows which pictures it gets.
+#include "fake_module.hpp"
+#include "gpu/window.hpp"
+#include "unit/wayland/fixture.hpp"
+
+#include <dlfcn.h>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace minnow::gpu {
+namespace {
+
+using namespace std::chrono_literals;
+using wayland::Area, wayland::Damage, wayland::Frame, wayland::LayerWindow, wayland::Size;
+
+const Reason wave{Feature::shader, "bar.lua:12"};
+
+// Draws its picture with the GPU if it can.
+class Owner final : public wayland::Owner {
+  public:
+    void paint(const Frame &frame) override {
+        gpu::Canvas *canvas = buffers->canvas();
+        with_gpu = canvas != nullptr;
+        if (canvas == nullptr) {
+            ASSERT_NE(frame.pixels, nullptr);
+            wayland::Owner::paint(frame);
+            return;
+        }
+        ASSERT_EQ(frame.pixels, nullptr);
+        ++painted;
+        repainted = frame.repaint;
+        const paint::Rect all{0, 0, static_cast<float>(size.width),
+                              static_cast<float>(size.height)};
+        canvas->image({picture.data(), size.width, size.height, size.width}, all, {}, 1, nullptr);
+        if (!source.empty()) {
+            const auto shader = buffers->shader(source, "wave.glsl");
+            mistake = shader ? "" : shader.error().message;
+            if (shader) {
+                canvas->shader({0, 0, 4, 4}, {}, **shader, {}, 1);
+            }
+        }
+        if (on_paint) {
+            on_paint();
+        }
+    }
+
+    WindowBuffers *buffers = nullptr;
+    bool with_gpu = false;
+    std::string source, mistake;
+};
+
+class GpuWindowTest : public wayland::WaylandTest {
+  protected:
+    void SetUp() override {
+        WaylandTest::SetUp();
+        begin();
+    }
+    void TearDown() override {
+        sharing.reset();
+        gpu.reset();
+        if (connection && !lost) {
+            settle();
+            EXPECT_EQ(compositor->dmabufs.alive, 0) << "a picture was left behind";
+        }
+        WaylandTest::TearDown();
+    }
+    void begin(Gpu::Options options = {.module = FAKE_MODULE, .quiet = 1h}) {
+        sharing.reset();
+        gpu.emplace(*loop, std::move(options));
+        sharing.emplace(*connection, *gpu);
+    }
+
+    std::unique_ptr<LayerWindow> show(Owner &owner, LayerWindow::Options options = bar()) {
+        auto window = std::make_unique<LayerWindow>(*connection, owner, std::move(options));
+        owner.window = window.get();
+        auto buffers = std::make_unique<WindowBuffers>(*sharing, wave);
+        owner.buffers = buffers.get();
+        window->set_buffers(std::move(buffers));
+        const auto shown = window->show();
+        EXPECT_TRUE(shown) << shown.error().message;
+        settle();
+        return window;
+    }
+    test::Surface &surface(std::size_t index = 0) { return *compositor->window(index); }
+    static FakeModule &fake() {
+        void *library = dlopen(FAKE_MODULE, RTLD_NOW | RTLD_NOLOAD);
+        if (library == nullptr) {
+            throw std::runtime_error("the module is not loaded");
+        }
+        auto *find = reinterpret_cast<FakeModuleFunction *>(dlsym(library, "fake_module"));
+        dlclose(library);
+        return *find();
+    }
+    static bool shows(const test::Surface &surface, const Owner &owner) {
+        return surface.content == owner.picture;
+    }
+    // Shows what the owner drew after each of many changes.
+    void draw_a_lot(Owner &owner) {
+        for (int i = 0; i < 12; i++) {
+            const Area area{i * 37 % 200, i % 20, 5 + i, 7};
+            owner.draw(area, 0xff000000 | static_cast<std::uint32_t>(i) * 1'234'567);
+            settle();
+            expect_picture(surface(), owner);
+        }
+    }
+    static constexpr Area whole{0, 0, 1920, 30};
+
+    std::optional<Gpu> gpu;
+    std::optional<Sharing> sharing;
+};
+
+TEST_F(GpuWindowTest, DrawsIntoPicturesOfTheGpu) {
+    compositor->dmabufs.device = 0xe280;
+    begin();
+    Owner owner;
+    EXPECT_FALSE(gpu->loaded());
+    const auto window = show(owner);
+    EXPECT_TRUE(gpu->loaded());
+    EXPECT_EQ(explain(gpu->reasons()), "a shader (bar.lua:12)");
+    EXPECT_EQ(fake().card, 0xe280U) << "not the one of the compositor";
+    EXPECT_TRUE(owner.with_gpu);
+    EXPECT_EQ(compositor->dmabufs.accepted, 1);
+    expect_picture(surface(), owner);
+
+    owner.draw({10, 5, 20, 10}, 0xffffffff);
+    settle();
+    expect_picture(surface(), owner);
+    EXPECT_EQ(surface().damage, (std::vector<Area>{{10, 5, 20, 10}}));
+    EXPECT_FALSE(owner.repainted.contains({0, 0, 1, 1}));
+    draw_a_lot(owner);
+    EXPECT_FALSE(owner.repainted.contains({1900, 0, 1, 1}));
+    EXPECT_EQ(compositor->dmabufs.accepted, 2) << "two are enough";
+    EXPECT_EQ(fake().pictures, 2);
+    window->hide();
+    settle();
+    EXPECT_EQ(fake().pictures, 0);
+    EXPECT_EQ(compositor->dmabufs.alive, 0);
+}
+
+TEST_F(GpuWindowTest, OnePictureIsEnoughIfTheCompositorCopies) {
+    compositor->release = test::Compositor::Release::at_once;
+    Owner owner;
+    const auto window = show(owner);
+    draw_a_lot(owner);
+    EXPECT_EQ(fake().pictures, 1);
+}
+
+TEST_F(GpuWindowTest, TakesNewSizes) {
+    Owner owner;
+    const auto window = show(owner);
+    for (const Size size : {Size{640, 30}, {641, 31}, {1920, 30}, {5, 5}}) {
+        surface().configure(size);
+        settle();
+        EXPECT_EQ(surface().pixels, size);
+        expect_picture(surface(), owner);
+        EXPECT_EQ(compositor->dmabufs.alive, 1);
+        EXPECT_EQ(fake().pictures, 1);
+        owner.draw({1, 1, 2, 2}, 0xff00ff00);
+        settle();
+        EXPECT_EQ(compositor->dmabufs.alive, 2);
+    }
+}
+
+// The picture stays on the screen without the driver.
+TEST_F(GpuWindowTest, LetsGoOfTheGpuWhenItIsQuiet) {
+    begin({.module = FAKE_MODULE, .quiet = 1ms});
+    Owner owner;
+    const auto window = show(owner);
+    owner.draw({0, 5, 9, 9}, 0xffffffff);
+    settle();
+    EXPECT_TRUE(owner.buffers->has_spare());
+    const auto started = Loop::Clock::now();
+    until([&] { return !gpu->loaded(); });
+    EXPECT_GE(Loop::Clock::now() - started, 4s) << "not between two frames";
+    EXPECT_FALSE(owner.buffers->has_spare());
+    settle();
+    EXPECT_EQ(compositor->dmabufs.alive, 1);
+    EXPECT_EQ(owner.painted, 2);
+    expect_picture(surface(), owner);
+    // It comes back when something changes.
+    owner.draw({50, 5, 9, 9}, 0xff00ff00);
+    settle();
+    EXPECT_TRUE(gpu->loaded());
+    EXPECT_TRUE(owner.with_gpu);
+    EXPECT_TRUE(owner.repainted.contains(whole));
+    expect_picture(surface(), owner);
+}
+
+TEST_F(GpuWindowTest, CanBeHiddenAtAnyTime) {
+    Owner owner;
+    auto window = show(owner);
+    window->hide();
+    // Before the compositor has agreed to a picture, or right after.
+    for (int turns = 0; turns < 8; turns++) {
+        ASSERT_TRUE(window->show());
+        for (int i = 0; i < turns; i++) {
+            loop->turn(1ms);
+        }
+        window->hide();
+        settle();
+        EXPECT_EQ(compositor->dmabufs.alive, 0) << turns;
+        EXPECT_EQ(fake().pictures, 0) << turns;
+    }
+    owner.on_paint = [&] { window->hide(); };
+    ASSERT_TRUE(window->show());
+    settle();
+    EXPECT_EQ(fake().pictures, 0);
+    owner.on_paint = nullptr;
+    ASSERT_TRUE(window->show());
+    settle();
+    expect_picture(surface(), owner);
+}
+
+TEST_F(GpuWindowTest, WaitsForTheCompositor) {
+    compositor->dmabufs.stall = true;
+    Owner owner;
+    const auto window = show(owner);
+    EXPECT_EQ(owner.painted, 0);
+    EXPECT_FALSE(surface().mapped);
+    window->hide();
+    compositor->dmabufs.stall = false;
+    ASSERT_TRUE(window->show());
+    settle();
+    expect_picture(surface(), owner);
+}
+
+TEST_F(GpuWindowTest, CopiesIfTheCompositorHasNoGpu) {
+    for (const bool old : {false, true}) {
+        sharing.reset();
+        test::Compositor::Options options;
+        if (old) {
+            options.versions["zwp_linux_dmabuf_v1"] = 3;
+        } else {
+            options.without = {"zwp_linux_dmabuf_v1"};
+        }
+        start(std::move(options));
+        begin();
+        Owner owner;
+        const auto window = show(owner);
+        EXPECT_TRUE(owner.with_gpu);
+        expect_picture(surface(), owner);
+        draw_a_lot(owner);
+        EXPECT_FALSE(owner.repainted.contains({1900, 0, 1, 1}));
+        EXPECT_EQ(fake().pictures, 0);
+    }
+}
+
+TEST_F(GpuWindowTest, CopiesIfSharingFails) {
+    expected_problems = {"The compositor does not take pictures from the GPU, so a window with a "
+                         "shader (bar.lua:12) is slower than it could be"};
+    compositor->dmabufs.refuse = true;
+    Owner owner;
+    {
+        const auto window = show(owner);
+        EXPECT_TRUE(owner.with_gpu);
+        draw_a_lot(owner);
+    }
+    compositor->dmabufs = {};
+    begin({.module = FAKE_MODULE, .quiet = 1h, .device = {.software = true}});
+    expected_problems.emplace_back(
+        "This graphics driver cannot share pictures with other programs, "
+        "so a window with a shader (bar.lua:12) is slower than it could "
+        "be");
+    const auto window = show(owner);
+    EXPECT_TRUE(owner.with_gpu);
+    draw_a_lot(owner);
+}
+
+TEST_F(GpuWindowTest, UsesTheCpuWithoutADriver) {
+    expected_problems = {"Minnow leaves out a shader (bar.lua:12): There is no graphics card"};
+    begin({.module = FAKE_MODULE, .device = {.texture_limit = 0}});
+    Owner owner;
+    const auto window = show(owner);
+    EXPECT_FALSE(owner.with_gpu);
+    EXPECT_FALSE(gpu->loaded());
+    EXPECT_EQ(compositor->dmabufs.accepted, 0);
+    draw_a_lot(owner);
+}
+
+// In shared pictures and in copies.
+TEST_F(GpuWindowTest, UsesTheCpuWhenDrawingFails) {
+    const std::string problem =
+        "Minnow leaves out a shader (bar.lua:12): There is not enough graphics memory";
+    for (const bool copies : {false, true}) {
+        compositor->dmabufs.modifiers.assign(copies ? 0 : 1, 0);
+        begin();
+        for (bool FakeModule::*const when : {&FakeModule::cannot_draw, &FakeModule::no_memory}) {
+            Owner owner;
+            const auto window = show(owner);
+            EXPECT_TRUE(owner.with_gpu);
+            fake().*when = true;
+            expected_problems.push_back(problem);
+            owner.draw({3, 3, 3, 3}, 0xffffffff);
+            settle();
+            EXPECT_FALSE(owner.with_gpu);
+            EXPECT_TRUE(owner.repainted.contains(whole));
+            expect_picture(surface(), owner);
+            draw_a_lot(owner);
+            EXPECT_EQ(fake().pictures, 0);
+            // The next time may be better.
+            window->hide();
+            ASSERT_TRUE(window->show());
+            settle();
+            EXPECT_TRUE(owner.with_gpu);
+            expect_picture(surface(), owner);
+        }
+    }
+}
+
+TEST_F(GpuWindowTest, PaintsAgainAfterTheGpuWasReset) {
+    for (const bool copies : {false, true}) {
+        compositor->dmabufs.modifiers.assign(copies ? 0 : 1, 0);
+        begin();
+        Owner first, second;
+        const auto one = show(first), two = show(second);
+        const int before = second.painted;
+        fake().lost = true;
+        first.draw({3, 3, 3, 3}, 0xffffffff);
+        // Also the one that had nothing to draw.
+        until([&] { return second.painted > before && shows(surface(0), first); });
+        settle();
+        EXPECT_EQ(second.painted, before + 1);
+        EXPECT_TRUE(gpu->loaded());
+        for (int i = 0; i < 2; i++) {
+            Owner &owner = i == 0 ? first : second;
+            EXPECT_TRUE(owner.with_gpu);
+            EXPECT_TRUE(owner.repainted.contains(whole));
+            expect_picture(surface(static_cast<std::size_t>(i)), owner);
+        }
+        draw_a_lot(first);
+    }
+}
+
+TEST_F(GpuWindowTest, UsesTheCpuAfterManyResets) {
+    expected_problems = {"Minnow leaves out a shader (bar.lua:12): The GPU was reset 3 times, so "
+                         "Minnow does not use "
+                         "it any more. The last time it was used for a shader (bar.lua:12)"};
+    Owner owner;
+    const auto window = show(owner);
+    for (int i = 0; i < 3; i++) {
+        ASSERT_TRUE(owner.with_gpu) << i;
+        fake().lost = true;
+        const int before = owner.painted;
+        owner.draw({3, 3, 3, 3}, 0xffffffff);
+        until([&] { return owner.painted == before + 2 && shows(surface(), owner); });
+    }
+    EXPECT_FALSE(owner.with_gpu);
+    EXPECT_FALSE(gpu->loaded());
+    draw_a_lot(owner);
+}
+
+TEST_F(GpuWindowTest, KeepsShadersWhileTheyAreUsed) {
+    Owner owner;
+    owner.source = fake_shader;
+    const auto window = show(owner);
+    EXPECT_EQ(surface().pixel(3, 3), 0xffffff00);
+    const auto draw_again = [&] {
+        owner.draw({0, 0, 10, 10}, 0xffffffff);
+        settle();
+    };
+    draw_again();
+    EXPECT_EQ(fake().compiled, 1);
+    EXPECT_EQ(fake().shaders, 1);
+    owner.source = "red";
+    draw_again();
+    draw_again();
+    EXPECT_EQ(owner.mistake, "wave.glsl:1: this is not a color");
+    EXPECT_EQ(fake().compiled, 2) << "the mistake is still the same";
+    EXPECT_EQ(fake().shaders, 0);
+    EXPECT_EQ(surface().pixel(3, 3), 0xffffffff);
+    EXPECT_FALSE(owner.buffers->shader(fake_shader, "wave.glsl")) << "outside of a frame";
+}
+
+TEST_F(GpuWindowTest, SurvivesTheEndOfTheCompositor) {
+    expect_loss = true;
+    Owner owner;
+    const auto window = show(owner);
+    owner.draw({3, 3, 3, 3}, 0xffffffff);
+    compositor->die();
+    until([&] { return lost.has_value(); });
+    window->hide();
+    EXPECT_EQ(fake().pictures, 0);
+}
+
+} // namespace
+} // namespace minnow::gpu
