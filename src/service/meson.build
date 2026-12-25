@@ -2,6 +2,7 @@ systemd = dependency('libsystemd')
 yyjson = dependency('yyjson')
 service_library = static_library(
   'minnow-service',
+  'airplane.cpp',
   'battery.cpp',
   'bus.cpp',
   'bus_properties.cpp',
