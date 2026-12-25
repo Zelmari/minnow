@@ -437,6 +437,33 @@ TEST_F(WindowTest, MayHideWhileItPrepares) {
     EXPECT_EQ(owner.painted, 1);
 }
 
+TEST_F(WindowTest, MayHideAndReopenInTheMiddleOfAFrame) {
+    for (const bool paints : {false, true}) {
+        for (const bool reopens : {false, true}) {
+            Owner owner;
+            const auto window = show(owner, bar());
+            auto &hook = paints ? owner.on_paint : owner.on_prepare;
+            bool hidden = false;
+            hook = [&] {
+                if (std::exchange(hidden, true)) {
+                    return;
+                }
+                window->hide();
+                if (reopens) {
+                    EXPECT_TRUE(window->show());
+                }
+            };
+            owner.draw({0, 0, 5, 5}, 0xff00ff00);
+            settle();
+            EXPECT_EQ(window->visible(), reopens);
+            EXPECT_EQ(compositor->window_count(), reopens ? 1U : 0U);
+            if (reopens) {
+                expect_picture(surface(), owner);
+            }
+        }
+    }
+}
+
 TEST_F(WindowTest, MayBeDestroyedWhenItIsResized) {
     Owner owner;
     auto window = show(owner, bar());
@@ -561,6 +588,22 @@ TEST_F(WindowTest, BuffersCanBeReplaced) {
     window->set_buffers(nullptr);
     settle();
     EXPECT_EQ(log, "begin commit begin commit destroy ");
+    expect_picture(surface(), owner);
+}
+
+// As when the GPU is lost while it draws.
+TEST_F(WindowTest, BuffersCanBeReplacedInTheMiddleOfAFrame) {
+    Owner owner;
+    const auto window = show(owner, bar());
+    bool replaced = false;
+    owner.on_paint = [&] {
+        if (!std::exchange(replaced, true)) {
+            window->set_buffers(nullptr);
+        }
+    };
+    owner.draw({0, 0, 5, 5}, 0xff00ff00);
+    settle();
+    EXPECT_EQ(owner.painted, 3);
     expect_picture(surface(), owner);
 }
 

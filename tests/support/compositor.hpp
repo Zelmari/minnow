@@ -231,6 +231,7 @@ class Compositor {
     bool allow_lock = true;
     // Do not answer requests for clipboard data.
     bool stall_clipboard = false;
+    std::vector<Fd> stalled; // where the data should go
     std::vector<std::string> faults;
 
     std::vector<std::unique_ptr<Output>> outputs;
@@ -265,7 +266,6 @@ class Compositor {
     std::vector<std::unique_ptr<Held>> held_;
     std::vector<std::unique_ptr<Output>> removed_outputs_;
     std::vector<std::unique_ptr<Seat>> removed_seats_;
-    std::vector<Fd> stalled_;
     bool dying_ = false; // objects vanish in no particular order
     bool blur_ = true;
     Loop::Watch watch_;

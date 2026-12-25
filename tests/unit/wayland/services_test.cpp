@@ -362,6 +362,37 @@ TEST_F(ClipboardTest, DoesNotWaitForeverForOthers) {
     settle();
 }
 
+TEST_F(ClipboardTest, TakesWhatFitsAndRefusesMore) {
+    open();
+    compositor->stall_clipboard = true;
+    compositor->offer({{"text/plain", ""}});
+    settle();
+    for (const std::size_t size : {limits::clipboard, limits::clipboard + 1}) {
+        std::optional<Result<std::string>> answer;
+        clipboard->read("text/plain", [&](Result<std::string> data) { answer = std::move(data); });
+        settle();
+        ASSERT_EQ(compositor->stalled.size(), 1U);
+        const auto fd = std::exchange(compositor->stalled, {}).at(0).release();
+        fcntl(fd, F_SETFL, O_NONBLOCK);
+        std::string data(size, 'x');
+        data[size / 2] = '\0'; // any byte may be in there
+        std::size_t sent = 0;
+        until([&] {
+            const auto length = write(fd, data.data() + sent, data.size() - sent);
+            sent += length > 0 ? static_cast<std::size_t>(length) : 0;
+            return sent == data.size() || answer;
+        });
+        close(fd);
+        until([&] { return answer.has_value(); });
+        if (size == limits::clipboard) {
+            ASSERT_TRUE(*answer) << answer->error().message;
+            EXPECT_TRUE(**answer == data);
+        } else {
+            EXPECT_FALSE(*answer);
+        }
+    }
+}
+
 TEST_F(ClipboardTest, NeedsTheProtocol) {
     start({.without = {"ext_data_control_manager_v1"}});
     EXPECT_FALSE(Clipboard::create(*connection, [] {}));

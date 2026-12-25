@@ -1624,7 +1624,7 @@ void Compositor::offer_selection() {
             [](wl_client *, wl_resource *resource, const char *type, int fd) {
                 auto *self = data_of<Compositor>(resource);
                 if (self->stall_clipboard) {
-                    self->stalled_.emplace_back(fd);
+                    self->stalled.emplace_back(fd);
                     return;
                 }
                 const auto &data = self->clipboard[type];
