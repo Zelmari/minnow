@@ -237,10 +237,12 @@ std::uint32_t FontBook::first_usable(const FontQuery &query, bool colored) {
     return no_font;
 }
 
+FontFamily &FontBook::any_family() {
+    return family("sans-serif", 400, false);
+}
+
 bool FontBook::ready() {
-    if (!default_font_)
-        default_font_ = first_usable({.family = "sans-serif", .language = {}}, false);
-    return *default_font_ != no_font;
+    return any_family().primary != no_font;
 }
 
 FontFamily &FontBook::family(std::string_view names, int weight, bool italic) {
@@ -249,8 +251,8 @@ FontFamily &FontBook::family(std::string_view names, int weight, bool italic) {
             return *known;
     auto primary =
         first_usable({.family = names, .language = {}, .weight = weight, .italic = italic}, false);
-    if (primary == no_font && ready())
-        primary = *default_font_;
+    if (primary == no_font && (names != "sans-serif" || weight != 400 || italic))
+        primary = any_family().primary;
     families_.push_back(
         std::make_unique<FontFamily>(FontFamily{std::string(names), weight, italic, primary, {}}));
     return *families_.back();
@@ -258,7 +260,7 @@ FontFamily &FontBook::family(std::string_view names, int weight, bool italic) {
 
 std::shared_ptr<const Font> FontBook::primary(FontFamily &family, float size) {
     auto found = font(family.primary, size);
-    return found || !ready() ? found : font(*default_font_, size);
+    return found ? found : font(any_family().primary, size);
 }
 
 std::shared_ptr<const Font> FontBook::emoji(float size) {
@@ -328,7 +330,6 @@ void FontBook::forget() noexcept {
     fonts_.clear();
     families_.clear();
     slots_.clear();
-    default_font_.reset();
     emoji_font_.reset();
 }
 

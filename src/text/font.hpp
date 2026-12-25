@@ -126,6 +126,7 @@ class FontBook {
         bool broken = false;
     };
 
+    FontFamily &any_family(); // for when nothing else is found
     std::uint32_t slot(const FontSource &source);
     std::shared_ptr<FontFile> file(std::uint32_t slot);
     std::shared_ptr<const Font> font(std::uint32_t slot, float size);
@@ -141,7 +142,7 @@ class FontBook {
     };
     std::vector<Sized> fonts_;
     std::uint32_t clock_ = 0, last_shrink_ = 0;
-    std::optional<std::uint32_t> default_font_, emoji_font_;
+    std::optional<std::uint32_t> emoji_font_;
 };
 
 // The user's language from the environment, such as "pt-br". Empty if unknown.
