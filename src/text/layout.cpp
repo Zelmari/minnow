@@ -128,8 +128,10 @@ void FinishedLayout::draw(paint::Canvas &canvas, paint::Point top_left, paint::C
                     piece.run->font, shaped.id, static_cast<unsigned>(quarters & 3), own_color);
                 const auto up = static_cast<int>(
                     std::lround(static_cast<float>(shaped.y) * ShapedGlyph::offset_unit));
-                batch.add(*glyph, (quarters >> 2) + glyph->left,
-                          static_cast<int>(baseline) - glyph->top - up, own_color);
+                // Color glyphs exist only for whole pixels.
+                const int pixel = glyph->image.colored ? (quarters + 2) >> 2 : quarters >> 2;
+                batch.add(*glyph, pixel + glyph->left, static_cast<int>(baseline) - glyph->top - up,
+                          own_color);
             }
         }
     }

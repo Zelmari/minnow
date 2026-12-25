@@ -625,3 +625,18 @@ TEST_F(PangoTest, PicturesMatch) {
             EXPECT_LT(difference / ink, moved ? 0.15 : 0.05);
         }
 }
+
+// Letters are drawn at quarters of a pixel, but emoji only at whole ones.
+TEST_F(PangoTest, EmojiAreDrawnAtTheNearestPixel) {
+    if (!all_fonts_installed(pango("😀", style(), {}).get()))
+        GTEST_SKIP() << "no font for emoji";
+    const auto layout = engine_->layout("😀", style(), {});
+    const auto picture = [&](float x) {
+        TestCanvas canvas(40, 30);
+        layout->draw(canvas, {x, 0}, {255, 255, 255, 255});
+        return canvas.pixels;
+    };
+    EXPECT_NE(picture(4), picture(5));
+    EXPECT_EQ(picture(4.25F), picture(4));
+    EXPECT_EQ(picture(4.75F), picture(5));
+}
