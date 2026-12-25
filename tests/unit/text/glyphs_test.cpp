@@ -128,6 +128,23 @@ TEST_F(GlyphTest, EveryKindOfColorFont) {
     }
 }
 
+TEST_F(GlyphTest, GradientsAreTheRightWayUp) {
+    // The colors turn from red at the right over the top to blue.
+    const auto sweep = test_font("colr-sweep-alpha.ttf", 40);
+    ASSERT_TRUE(sweep);
+    const auto &image = cache.find(sweep, 1, 0, red)->image;
+    ASSERT_NE(image.data, nullptr);
+    ASSERT_TRUE(image.colored);
+    const auto pixel = [&](int x, int y) {
+        return image.data + static_cast<std::ptrdiff_t>(y) * image.stride +
+               static_cast<std::ptrdiff_t>(x) * 4;
+    };
+    const auto *top = pixel(image.width / 2, 1);
+    const auto *bottom = pixel(image.width / 2, image.height - 2);
+    EXPECT_GT(top[2], top[0]);
+    EXPECT_LT(bottom[2], bottom[0]);
+}
+
 TEST(EmojiTest, JoinedEmojiAreOnePicture) {
     auto engine = Engine::create();
     ASSERT_TRUE(engine);

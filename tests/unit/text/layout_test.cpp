@@ -177,6 +177,77 @@ TEST_F(LayoutTest, GlyphsOfFallbackFontsFitIntoTheirLine) {
     }
 }
 
+TEST_F(LayoutTest, TallFallbackFontsMakeTheLineHigher) {
+    const std::string_view tall = "ཧཱུྃ"; // Tibetan, with signs above and below
+    if (drawn(*lay(tall, {}, {.size = 30})).drawn.empty())
+        GTEST_SKIP() << "no Tibetan font";
+    // A font with low lines
+    const Style style{.family = "DejaVu Sans", .size = 30};
+    const auto low = lay("x", {}, style), high = lay(tall, {}, style);
+    EXPECT_GE(high->baseline(), low->baseline());
+    EXPECT_GT(high->height(), low->height());
+    for (const auto &glyph : drawn(*high).drawn)
+        EXPECT_GE(glyph.y, 10 - 1);
+}
+
+TEST_F(LayoutTest, JoinedLettersAreNotCut) {
+    // Each pair of letters is one glyph, 4 bytes long.
+    const std::string text = "لالالالالالا";
+    if (lay("لا")->width() >= lay("ل")->width() + lay("ا")->width())
+        GTEST_SKIP() << "the Arabic font does not join them";
+    for (float width = 8; width < 60; width += 1)
+        for (const auto start : starts(*wrapped(text, width, Wrap::anywhere)))
+            EXPECT_EQ(start % 4, 0U) << width;
+}
+
+TEST_F(LayoutTest, CaretGoesInsideJoinedLetters) {
+    const auto layout = lay("لا");
+    EXPECT_LT(layout->caret(2).x, layout->caret(0).x);
+    EXPECT_GT(layout->caret(2).x, layout->caret(4).x);
+}
+
+TEST_F(LayoutTest, RightToLeftTextThatIsTooWideShowsItsBeginning) {
+    const Style large{.size = 40};
+    for (const auto align : {Align::start, Align::center, Align::end, Align::left, Align::right}) {
+        const Options options{.max_width = 5, .wrap = Wrap::anywhere, .align = align};
+        EXPECT_NEAR(lay("ש", options, large)->caret(0).x, 5, 0.01F);
+        EXPECT_NEAR(lay("m", options, large)->caret(0).x, 0, 0.01F);
+    }
+}
+
+TEST_F(LayoutTest, HiddenParagraphsPutTheEllipsisAtTheEnd) {
+    const auto first = lay("aaaa bbbb");
+    for (const auto place : {Shorten::start, Shorten::middle, Shorten::end}) {
+        const auto layout = lay("aaaa bbbb\ncccc", {.max_width = first->width() + 30,
+                                                    .max_lines = 1,
+                                                    .wrap = Wrap::word,
+                                                    .shorten = place});
+        EXPECT_TRUE(layout->shortened());
+        EXPECT_FLOAT_EQ(layout->caret(4).x, first->caret(4).x) << "the beginning is shown";
+    }
+}
+
+TEST_F(LayoutTest, TheLastLineIsShortenedWhereAsked) {
+    const std::string text = "aaaa bbbb cccc dddd eeee ffff gggg hhhh";
+    const auto layout = lay(
+        text, {.max_width = 100, .max_lines = 1, .wrap = Wrap::word, .shorten = Shorten::start});
+    EXPECT_TRUE(layout->shortened());
+    EXPECT_FLOAT_EQ(layout->caret(1).x, layout->caret(4).x) << "hidden behind the ellipsis";
+    EXPECT_LT(layout->caret(text.size() - 4).x, layout->caret(text.size()).x) << "shown";
+}
+
+TEST_F(LayoutTest, EllipsisFollowsTheTextAroundIt) {
+    // The paragraph runs from left to right, but the cut is inside the Hebrew part.
+    std::string text = "a ";
+    for (int i = 0; i < 30; ++i)
+        text += "ש";
+    text += " b";
+    const auto layout = lay(text, {.max_width = 150, .shorten = Shorten::middle});
+    ASSERT_TRUE(layout->shortened());
+    EXPECT_GT(layout->caret(6).x, layout->caret(text.size() - 6).x)
+        << "the Hebrew before the cut is right of the Hebrew after it";
+}
+
 TEST_F(LayoutTest, ExactWidthFits) {
     for (const std::string_view text : {"Hello World", "مرحبا بالعالم", "漢字"}) {
         const float width = lay(text)->width();

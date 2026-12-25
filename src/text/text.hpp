@@ -46,8 +46,9 @@ struct Span {
 // `word` breaks between words, and inside a word only if it does not fit on a line
 // of its own. `anywhere` breaks between any two characters. A newline always breaks.
 enum class Wrap : std::uint8_t { none, word, anywhere };
-// Where to put an ellipsis when the text does not fit. If whole lines are hidden
-// below the last one, it is always at the end.
+// Where to put an ellipsis when the text does not fit. In the last line that is
+// allowed, this is about all the text that is left. If text after a newline is
+// hidden, the ellipsis is always at the end.
 enum class Shorten : std::uint8_t { none, end, middle, start };
 // Start and end follow the direction of the text.
 enum class Align : std::uint8_t { start, center, end, left, right };

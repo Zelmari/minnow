@@ -134,6 +134,12 @@ TEST(FontTest, VariableFontsGetTheirWeight) {
         hb_font_get_nominal_glyph(light->shaper(), 'm', &glyph);
         EXPECT_LT(hb_font_get_glyph_h_advance(light->shaper(), glyph),
                   hb_font_get_glyph_h_advance(heavy->shaper(), glyph));
+        // Most fonts have no name for this weight.
+        const auto between = book.primary(book.family(name, 450, false), 20);
+        EXPECT_LT(hb_font_get_glyph_h_advance(light->shaper(), glyph),
+                  hb_font_get_glyph_h_advance(between->shaper(), glyph));
+        EXPECT_LT(hb_font_get_glyph_h_advance(between->shaper(), glyph),
+                  hb_font_get_glyph_h_advance(heavy->shaper(), glyph));
         return;
     }
     GTEST_SKIP() << "no variable font";
