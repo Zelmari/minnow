@@ -1,0 +1,3 @@
+#%PAM-1.0
+# How minnow-lock checks passwords: in the same way as a login on a console.
+auth include login
