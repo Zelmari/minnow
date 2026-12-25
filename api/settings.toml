@@ -68,6 +68,10 @@ summary = "The names of all saved values, in alphabetical order."
 synonyms = ["keys", "all"]
 sample = ["theme"]
 example = '''
+local minnow = require("minnow")
 local settings = require("minnow.settings")
-for _, name in ipairs(settings.names) do print(name, settings.get(name)) end
+
+minnow.command("forget-settings", function()
+  for _, name in ipairs(settings.names) do settings.remove(name) end
+end)
 '''

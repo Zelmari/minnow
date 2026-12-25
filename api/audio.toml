@@ -24,7 +24,7 @@ ui.bar {
         ui.text { volume },
         tooltip = function() return audio.output.name .. " " .. audio.output.detail end,
         on_click = function() audio.output.muted = not audio.output.muted end,
-        on_scroll = function(steps) audio.output:change(-5 * steps) end,
+        on_scroll = function(event) audio.output:change(-5 * event.steps_y) end,
       },
       ui.text {
         visible = function() return #audio.recording > 0 and not audio.input.muted end,
@@ -66,10 +66,16 @@ type = "sound[]"
 summary = "All speakers and headphones."
 synonyms = ["sinks", "speakers"]
 example = '''
+local minnow = require("minnow")
 local audio = require("minnow.audio")
-for _, device in ipairs(audio.outputs) do
-  if device.bluetooth and not device.active then device:activate() end
-end
+
+-- For a key: minnowctl headphones
+minnow.command("headphones", function()
+  for _, device in ipairs(audio.outputs) do
+    print(device.id, device.name)
+    if device.bluetooth and not device.active then device:activate() end
+  end
+end)
 '''
 
 [[field]]
@@ -78,8 +84,16 @@ type = "sound[]"
 summary = "All microphones."
 synonyms = ["sources", "microphones"]
 example = '''
-local audio = require("minnow.audio")
-for _, device in ipairs(audio.inputs) do print(device.id, device.name) end
+ui.each {
+  items = function() return audio.inputs end,
+  key = "id",
+  function(device)
+    return ui.button {
+      function() return (device.active and "● " or "○ ") .. device.name end,
+      on_click = function() device:activate() end,
+    }
+  end,
+}
 '''
 
 [[field]]
@@ -88,11 +102,19 @@ type = "sound[]"
 summary = "Programs that play sound, each with its own volume. The list is empty for a moment when it is first read."
 synonyms = ["streams", "apps", "playback", "programs"]
 example = '''
-local audio = require("minnow.audio")
-for _, program in ipairs(audio.playing) do
-  print(program.app_id, program.name)
-  program.percent = 50
-end
+ui.each {
+  items = function() return audio.playing end,
+  key = "id",
+  function(program)
+    return ui.row {
+      ui.text { function() return program.name .. " (" .. program.app_id .. ")" end },
+      ui.slider {
+        value = function() return program.percent or 0 end,
+        on_change = function(value) program.percent = value end,
+      },
+    }
+  end,
+}
 '''
 
 [[field]]

@@ -15,7 +15,7 @@ ui.bar {
         visible = function() return brightness.available end,
         function() return "☀ " .. (brightness.percent or 0) .. "%" end,
         on_click = function() brightness.percent = 50 end,
-        on_scroll = function(steps) brightness.change(-5 * steps) end,
+        on_scroll = function(event) brightness.change(-5 * event.steps_y) end,
       },
       ui.button {
         visible = function() return brightness.keyboard_percent ~= nil end,

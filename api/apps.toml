@@ -14,7 +14,7 @@ ui.panel {
   id = "launcher",
   content = function()
     return ui.column {
-      ui.input { on_change = function(text) state.typed = text end },
+      ui.entry { on_change = function(text) state.typed = text end },
       ui.each {
         items = function() return apps.search(state.typed, 8) end,
         key = "id",
@@ -38,10 +38,32 @@ type = "app[]"
 summary = "All apps that belong in a menu, the most used first and then by name."
 synonyms = ["list", "entries", "apps"]
 example = '''
+local ui = require("minnow.ui")
 local apps = require("minnow.apps")
-for _, app in ipairs(apps.all) do
-  for _, action in ipairs(app.actions) do print(app.name, action.id, action.name, action.icon) end
+
+local function menu(app)
+  return ui.column {
+    ui.text { app.name },
+    ui.each {
+      items = app.actions,
+      key = "id",
+      function(action)
+        return ui.button {
+          ui.icon { name = action.icon },
+          ui.text { action.name },
+          on_click = function() apps.launch { id = app.id, action = action.id } end,
+        }
+      end,
+    },
+  }
 end
+
+ui.panel {
+  id = "all-apps",
+  content = function()
+    return ui.scroll { ui.column { ui.each { items = function() return apps.all end, key = "id", menu } } }
+  end,
+}
 '''
 
 [[function]]
