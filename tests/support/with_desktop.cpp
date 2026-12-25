@@ -24,7 +24,8 @@ int main(int count, char **arguments) {
         if (program == 0) {
             setenv("WAYLAND_DISPLAY", desktop->socket(), 1);
             setenv("XDG_RUNTIME_DIR", desktop->folder().c_str(), 1);
-            execvp(arguments[2], arguments + 2);
+            // Running what it is told to run is its purpose.
+            execvp(arguments[2], arguments + 2); // NOLINT(clang-analyzer-optin.taint.GenericTaint)
             std::perror(arguments[2]);
             _exit(127);
         }
