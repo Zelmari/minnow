@@ -1,6 +1,7 @@
 #pragma once
 
 #include "paint/canvas.hpp"
+#include "paint/curves.hpp"
 #include "paint/kernels.hpp"
 #include "paint/shapes.hpp"
 
@@ -108,7 +109,6 @@ class Raster final : public Canvas {
     };
 
     std::uint32_t *at(int x, int y) const;
-    void add_damage(const Area &area, std::size_t first);
     // Clips that matter somewhere in this area.
     bool is_clipped(const Area &area) const;
     // Limits the span to the clips. Returns how many rows look the same.
@@ -124,8 +124,7 @@ class Raster final : public Canvas {
     // Draws a mask with one byte for each pixel of the area.
     void draw_mask(const Area &area, const std::uint8_t *mask, std::ptrdiff_t stride,
                    const Paint &paint);
-    // Lets add(mask, stride, band) fill masks for one band of the area after the other.
-    template <class Add> void draw_bands(const Area &area, const Paint &paint, const Add &add);
+    void draw_curve(Curve &curve, const Paint &paint);
     void draw_pixels(const Pixels &pixels, const RoundedBox &box, const Paint &paint);
     // Draws a shape or a set of points with a fill that spans the given sides.
     template <class Draw> void with_paint(const Fill &fill, const Sides &sides, const Draw &draw);
