@@ -753,6 +753,20 @@ bool push_items(Engine &engine, const Reference &items, const Origin &origin) {
     }
     state::push_contents(state, lua_gettop(state));
     lua_remove(state, -2);
+    if (lua_rawlen(state, -1) == 0) {
+        lua_pushnil(state);
+        if (lua_next(state, -2) != 0) {
+            lua_pop(state, 1);
+            engine.complain(origin,
+                            {.message = "'items' must return a list, but the first key of this "
+                                        "table is " +
+                                        shown_value(state, lua_gettop(state)) +
+                                        ". Go through it with pairs() and put what you need "
+                                        "into a list",
+                             .word = "items"});
+            lua_pop(state, 1);
+        }
+    }
     return true;
 }
 
@@ -926,6 +940,9 @@ class Each final : public Group {
         };
         std::vector<Match> matches;
         matches.reserve(count);
+        if (has_key_) {
+            find_equal_keys(state, items, count);
+        }
         for (std::size_t i = 1; i <= count; ++i) {
             lua_rawgeti(state, items, static_cast<lua_Integer>(i));
             if (!lua_toboolean(state, -1)) {
@@ -967,6 +984,35 @@ class Each final : public Group {
             start += list_.back()->count();
         }
         next_index_.reset();
+    }
+
+    // Entries with the same key still appear, but are made again without need.
+    void find_equal_keys(lua_State *state, int items, std::size_t count) {
+        lua_newtable(state);
+        const int seen = lua_gettop(state);
+        for (std::size_t i = 1; i <= count; ++i, lua_settop(state, seen)) {
+            lua_rawgeti(state, items, static_cast<lua_Integer>(i));
+            if (!lua_toboolean(state, -1)) {
+                continue;
+            }
+            push_key(state, i);
+            lua_pushvalue(state, -1);
+            if (lua_rawget(state, seen) != LUA_TNIL) {
+                elements_.engine().complain(
+                    origin(),
+                    {.message = "entries " + std::to_string(lua_tointeger(state, -1)) + " and " +
+                                std::to_string(i) + " of the list have the same 'key', " +
+                                shown_value(state, seen + 2) +
+                                ". Choose a field that is different for each",
+                     .word = "key"},
+                    Problem::Severity::warning);
+                break;
+            }
+            lua_pop(state, 1);
+            lua_pushinteger(state, static_cast<lua_Integer>(i));
+            lua_rawset(state, seen);
+        }
+        lua_settop(state, seen - 1);
     }
 
     // Moves the elements of a piece so that the first one is at an index.

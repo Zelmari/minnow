@@ -403,6 +403,8 @@ Read read_numbers(lua_State *state, int index) {
     return reader.finish(ui::Value::numbers(numbers));
 }
 
+} // namespace
+
 std::string shown_value(lua_State *state, int index) {
     switch (lua_type(state, index)) {
     case LUA_TNIL:
@@ -423,6 +425,8 @@ std::string shown_value(lua_State *state, int index) {
         return std::string("a ") + luaL_typename(state, index);
     }
 }
+
+namespace {
 
 Read read_string(std::string_view text, const ui::PropInfo &info) {
     if (info.accepts(Kind::color)) {
