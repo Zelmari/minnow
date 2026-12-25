@@ -228,6 +228,8 @@ paint::Rect FinishedLayout::caret(std::size_t offset) const {
 
 std::vector<paint::Rect> FinishedLayout::selection(std::size_t begin, std::size_t end) const {
     std::vector<paint::Rect> result;
+    if (begin >= end)
+        return result;
     for (const auto &line : lines_) {
         if (begin >= line.end || end <= line.begin)
             continue;
@@ -275,19 +277,12 @@ std::size_t FinishedLayout::word_from(std::size_t offset, bool forward) const {
     find_words(decoded, bounds);
     auto at = static_cast<std::size_t>(std::ranges::lower_bound(offsets, offset) - offsets.begin());
     at = std::min(at, decoded.size());
-    bool word = false;
-    if (forward) {
-        while (at < decoded.size()) {
-            word = word || is_word_character(decoded[at++]);
-            if (word && (bounds[at] & boundary::word) != 0)
-                break;
-        }
-    } else {
-        while (at > 0) {
-            word = word || is_word_character(decoded[--at]);
-            if (word && (bounds[at] & boundary::word) != 0)
-                break;
-        }
+    // Skips what is between words, and then one word.
+    for (bool word = false; forward ? at < decoded.size() : at > 0;) {
+        word |= is_word_character(decoded[forward ? at : at - 1]);
+        forward ? ++at : --at;
+        if (word && (bounds[at] & boundary::word) != 0)
+            break;
     }
     return offsets[at];
 }
