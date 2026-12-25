@@ -12,58 +12,88 @@
 #include <vector>
 
 // Text in any language. Positions inside a text are byte offsets into its UTF-8.
-// Sizes are in real pixels. Broken UTF-8 is shown as replacement characters.
+// Sizes are in real pixels. Broken UTF-8 is shown as replacement characters, and
+// only the first 256 KiB of a text are used.
+//
+//   auto engine = Engine::create();
+//   auto title = (*engine)->layout("main.cpp", {.size = 13}, {.max_width = 200});
+//   title->draw(canvas, {8, 6}, white);
+//
+// An engine takes about 7 ms to create, because it looks for fonts. A layout
+// takes 0.1 to 2 µs for a label, so make a new one whenever something changes.
 namespace minnow::text {
 
 struct Style {
-    std::string family = "sans-serif"; // a list like "Inter, sans-serif" is tried in order
+    // A list like "Inter, sans-serif" is tried in order. Characters that the font
+    // lacks come from another font that has them, and emoji from an emoji font.
+    std::string family = "sans-serif";
     float size = 13;
     int weight = 400; // 100 to 900
     bool italic = false;
     bool underline = false;
     bool strikethrough = false;
-    float letter_spacing = 0;
+    float letter_spacing = 0; // not for scripts with joined letters, such as Arabic
     bool operator==(const Style &) const = default;
 };
 
-// Part of a text with another style or color.
+// Part of a text with another style or color. If spans overlap, the last one counts.
 struct Span {
     std::size_t begin = 0, end = 0;
-    Style style;
-    paint::Color color;
+    Style style{};
+    paint::Color color{};
     bool has_color = false;
 };
 
+// `word` breaks between words, and inside a word only if it does not fit on a line
+// of its own. `anywhere` breaks between any two characters. A newline always breaks.
 enum class Wrap : std::uint8_t { none, word, anywhere };
+// Where to put an ellipsis when the text does not fit. In the last line that is
+// allowed, this is about all the text that is left. If text after a newline is
+// hidden, the ellipsis is always at the end.
 enum class Shorten : std::uint8_t { none, end, middle, start };
 // Start and end follow the direction of the text.
 enum class Align : std::uint8_t { start, center, end, left, right };
 
 struct Options {
-    float max_width = 0; // 0: no limit
-    int max_lines = 0;   // 0: no limit
+    // 0: no limit. Below 0: no room at all. Lines are aligned within this width, or
+    // without a limit within the widest line.
+    float max_width = 0;
+    int max_lines = 0; // 0: no limit
     Wrap wrap = Wrap::none;
     Shorten shorten = Shorten::end; // when it does not fit
     Align align = Align::start;
-    float line_height = 0; // a factor of the size; 0: from the font
+    // A factor of the size. 0: from the font, and more if a character from another
+    // font needs it.
+    float line_height = 0;
 };
 
-// A text that is ready to draw. It stays valid when the engine drops caches.
+// A text that is ready to draw. It stays valid when the engine drops caches or
+// is gone.
 class Layout {
   public:
     virtual ~Layout() = default;
+    // Of the widest line, not of the room it was given.
     virtual float width() const noexcept = 0;
     virtual float height() const noexcept = 0;
     // From the top to the baseline of the first line.
     virtual float baseline() const noexcept = 0;
     virtual int lines() const noexcept = 0;
+    // Whether some of the text is not shown.
     virtual bool shortened() const noexcept = 0;
+    // Lines start on whole pixels, letters on quarters of a pixel. The color is for
+    // text without a color of its own.
     virtual void draw(paint::Canvas &canvas, paint::Point top_left, paint::Color color) = 0;
 
-    // For text entry and selection.
+    // For text entry and selection, relative to the top left corner. Any offset
+    // is accepted, and moves to the start of its character.
     virtual std::size_t offset_at(paint::Point point) const = 0;
+    // As high as the line, without a width.
     virtual paint::Rect caret(std::size_t offset) const = 0;
+    // One or more parts for each line, from left to right.
     virtual std::vector<paint::Rect> selection(std::size_t begin, std::size_t end) const = 0;
+    // left and right follow what is seen, also in right-to-left text. word_left goes
+    // to the start of a word and word_right to its end, or the other way round if
+    // the paragraph runs from right to left.
     enum class Move : std::uint8_t {
         left,
         right,
@@ -78,15 +108,19 @@ class Layout {
 };
 
 // Shared by all windows. Keeps fonts, shaped text and glyphs in limited caches.
+// It has no timers and no threads. A child process that finds fonts lives until
+// the next draw() or shrink().
 class Engine {
   public:
+    // Fails if there are no fonts.
     static Result<std::unique_ptr<Engine>> create();
     virtual ~Engine() = default;
 
     virtual std::unique_ptr<Layout> layout(std::string_view text, const Style &style,
                                            const Options &options,
                                            std::span<const Span> spans = {}) = 0;
-    // Frees what has not been used lately. Everything still works afterwards.
+    // Frees what has not been used since the last call. Everything still works
+    // afterwards. Call it when nothing has changed for a while.
     virtual void shrink() noexcept = 0;
     // Tells it to look for fonts again, after some were installed or removed.
     virtual void fonts_changed() = 0;
