@@ -187,6 +187,7 @@ class Window {
     std::unique_ptr<Buffers> buffers_;
     Owned<wl_buffer> solid_buffer_;
     Loop::Timer quiet_;
+    Loop::Timer retry_;           // runs after a frame could not get a buffer
     std::vector<Popup *> popups_; // the newest last
     std::vector<wl_output *> entered_;
     wl_output *home_ = nullptr;
@@ -212,6 +213,7 @@ class Window {
     bool regions_changed_ = false;
     bool mapped_ = false; // has shown a frame
     bool scheduled_ = false;
+    bool failing_ = false; // the owner knows that there are no buffers
 };
 
 enum class Layer : std::uint8_t { background, bottom, top, overlay };

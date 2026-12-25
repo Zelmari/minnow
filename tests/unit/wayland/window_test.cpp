@@ -583,6 +583,7 @@ TEST_F(WindowTest, BuffersCanBeReplaced) {
     expected_problems = {"no memory"};
     buffers->fail = false;
     owner.draw({5, 0, 1, 1}, 0xffffffff);
+    until([&] { return owner.painted == 3; });
     settle();
     EXPECT_TRUE(owner.repainted.contains({0, 0, 1920, 30}));
     expect_picture(surface(), owner);
@@ -590,6 +591,45 @@ TEST_F(WindowTest, BuffersCanBeReplaced) {
     settle();
     EXPECT_EQ(log, "begin commit begin commit destroy ");
     expect_picture(surface(), owner);
+}
+
+// An animation asks for the next frame whether or not this one can be painted.
+TEST_F(WindowTest, WaitsBeforeItTriesAgainWithoutBuffers) {
+    Owner owner;
+    std::string log;
+    const auto window = show(owner, bar());
+    auto mine = std::make_unique<CountingBuffers>(*connection, log);
+    auto *buffers = mine.get();
+    window->set_buffers(std::move(mine));
+    settle();
+    buffers->fail = true;
+    std::vector<Loop::Clock::time_point> tries;
+    owner.on_prepare = [&] {
+        tries.push_back(Loop::Clock::now());
+        window->request_frame();
+    };
+    owner.draw({0, 0, 1, 1}, 0xff000001);
+    until([&] { return tries.size() == 3; });
+    EXPECT_GE(tries[1] - tries[0], 1s);
+    EXPECT_GE(tries[2] - tries[1], 1s);
+    settle();
+    EXPECT_EQ(tries.size(), 3U);
+    EXPECT_EQ(problems, (std::vector<std::string>{"no memory"})) << "once is enough";
+    // By itself it goes on when it can. Other buffers are tried at once.
+    owner.on_prepare = nullptr;
+    buffers->fail = false;
+    until([&] { return owner.painted == 3; });
+    settle();
+    expect_picture(surface(), owner);
+    buffers->fail = true;
+    owner.draw({0, 0, 1, 1}, 0xff000002);
+    settle();
+    EXPECT_EQ(owner.painted, 3);
+    window->set_buffers(nullptr);
+    settle();
+    EXPECT_EQ(owner.painted, 4);
+    expect_picture(surface(), owner);
+    expected_problems = {"no memory", "no memory"};
 }
 
 TEST_F(WindowTest, BuffersCanBeReplacedWhileAFrameWaitsForThem) {
