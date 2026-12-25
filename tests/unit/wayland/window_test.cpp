@@ -815,6 +815,32 @@ TEST_F(WindowTest, UsesWholeScalesOnOlderCompositors) {
     }
 }
 
+TEST_F(WindowTest, FollowsTheScaleOfItsMonitorOnOlderCompositors) {
+    for (const bool viewports : {false, true}) {
+        std::vector<std::string> without{"wp_fractional_scale_manager_v1"};
+        if (!viewports) {
+            without.emplace_back("wp_viewporter");
+        }
+        start({.without = without, .versions = {{"wl_compositor", 5}}});
+        Owner owner;
+        auto options = bar();
+        options.monitor = "TEST-1";
+        const auto window = show(owner, options);
+        EXPECT_EQ(surface().pixels, (Size{1920, 30}));
+        auto &output = *compositor->outputs[0];
+        output.scale = 180;
+        output.send();
+        surface().configure({1280, 30});
+        settle();
+        EXPECT_DOUBLE_EQ(window->scale(), viewports ? 1.5 : 2);
+        EXPECT_EQ(surface().pixels, viewports ? (Size{1920, 45}) : (Size{2560, 60}));
+        EXPECT_EQ(surface().size(), (Size{1280, 30}));
+        expect_picture(surface(), owner);
+        window->hide();
+        settle();
+    }
+}
+
 TEST_F(WindowTest, SurvivesAnAbsurdScale) {
     Owner owner;
     const auto window = show(owner, {.size = {10, 10}});

@@ -217,7 +217,8 @@ void Window::guess_scale() {
         }
     }
     if (scale == 0) {
-        scale = scale_ / 120.0;
+        const auto *monitor = home_ != nullptr ? connection_.monitor(home_) : nullptr;
+        scale = monitor != nullptr ? monitor->scale : scale_ / 120.0;
     }
     if (viewport_ == nullptr) {
         scale = std::ceil(scale);

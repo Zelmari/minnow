@@ -113,6 +113,9 @@ void Connection::Internal::Output::publish() {
         connection.on_monitor_added.emit(*published);
     } else if (*published != pending) {
         *published = pending;
+        for (auto *window : internal.windows) {
+            window->guess_scale();
+        }
         connection.on_monitor_changed.emit(*published);
     }
 }
