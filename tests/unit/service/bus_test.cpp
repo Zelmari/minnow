@@ -176,11 +176,43 @@ TEST_F(BusCallTest, FailsEverythingWhenTheBusGoesAway) {
         ask(bus.method("org.freedesktop.DBus", "/", "org.freedesktop.DBus", "GetId"))->has_value());
 }
 
+TEST_F(BusCallTest, SendsManyCallsLittleByLittle) {
+    Peer peer(*loop, daemon.address(), {thing});
+    std::vector<Message> held;
+    peer.on_call = [&](const Message &call) {
+        held.push_back(call);
+        return true;
+    };
+    int answers = 0;
+    int failures = 0;
+    const std::size_t count = 2 * Bus::max_calls + 5;
+    for (std::size_t i = 0; i < count; ++i) {
+        bus.call(method("Work"), 20s,
+                 [&](const Bus::Reply &reply) { ++(reply ? answers : failures); })
+            .detach();
+    }
+    settle();
+    EXPECT_EQ(held.size(), Bus::max_calls);
+    // Each answer makes room for the next one.
+    peer.answer(held.back());
+    until([&] { return held.size() == Bus::max_calls + 1; });
+    settle();
+    EXPECT_EQ(held.size(), Bus::max_calls + 1);
+    held.erase(held.end() - 2);
+    peer.on_call = nullptr;
+    for (const auto &call : held) {
+        peer.answer(call);
+    }
+    until([&] { return answers + failures == static_cast<int>(count); });
+    EXPECT_EQ(answers, static_cast<int>(Bus::max_calls) + 1);
+}
+
 TEST_F(BusCallTest, TurnsDownTooManyCalls) {
     Peer peer(*loop, daemon.address(), {thing});
     int busy = 0;
     int answers = 0;
-    for (std::size_t i = 0; i < Bus::max_calls + 5; ++i) {
+    const std::size_t count = Bus::max_calls + Bus::max_waiting + 5;
+    for (std::size_t i = 0; i < count; ++i) {
         bus.call(method("Work"), 20s,
                  [&](const Bus::Reply &reply) {
                      ++answers;
@@ -188,7 +220,7 @@ TEST_F(BusCallTest, TurnsDownTooManyCalls) {
                  })
             .detach();
     }
-    until([&] { return answers == static_cast<int>(Bus::max_calls) + 5; });
+    until([&] { return answers == static_cast<int>(count); });
     EXPECT_EQ(busy, 5);
 }
 
@@ -370,6 +402,9 @@ TEST_F(BusCallTest, StartsAServiceIfAsked) {
     const auto proof =
         std::filesystem::temp_directory_path() / ("minnow-started-" + std::to_string(getpid()));
     daemon.add_service("org.example.Lazy", "/usr/bin/touch " + proof.string());
+    ASSERT_TRUE(ask(bus.method("org.freedesktop.DBus", "/org/freedesktop/DBus",
+                               "org.freedesktop.DBus", "ReloadConfig"))
+                    ->has_value());
     std::optional<std::string> owner;
     const NameWatch patient(bus, "org.example.Lazy", false,
                             [&](const std::string &now) { owner = now; });

@@ -1,6 +1,7 @@
 #include "service/bus.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cerrno>
 #include <cmath>
 #include <cstdlib>
@@ -385,6 +386,10 @@ struct Bus::Call final : Entry {
     std::uint64_t cookie = 0;
     // An errno value if the call did not reach the other side.
     int problem = 0;
+    // Set until it is sent.
+    Message message;
+    // The bus answers its own calls at once, so they do not count.
+    bool counts = true;
     Loop::Clock::time_point deadline;
     std::function<void(Reply)> callback;
 };
@@ -490,6 +495,17 @@ Bus::~Bus() {
     disconnect();
     // What callbacks captured may still drop handles.
     const auto last = std::exchange(entries_, {});
+}
+
+std::shared_ptr<Bus> Bus::shared(Loop &loop, Kind kind) {
+    static std::array<std::weak_ptr<Bus>, 2> buses;
+    auto &known = buses.at(static_cast<std::size_t>(kind));
+    auto bus = known.lock();
+    if (!bus || &bus->loop_ != &loop) {
+        bus = std::make_shared<Bus>(loop, kind);
+        known = bus;
+    }
+    return bus;
 }
 
 Bus::Handle &Bus::Handle::operator=(Handle &&other) noexcept {
@@ -660,6 +676,7 @@ void Bus::ready() {
     // First, because the end of a call may already connect again.
     tell_listeners();
     finish_calls();
+    send_waiting();
     --depth_;
     clean_up();
     rearm();
@@ -779,25 +796,50 @@ Message Bus::signal(const char *path, const char *interface, const char *member)
 }
 
 Bus::Handle Bus::call(Message message, Duration limit, std::function<void(Reply)> callback) {
-    std::size_t calls = 0;
-    for_each<Call>([&](const Call &) { ++calls; });
-    return send_call(std::move(message), limit, std::move(callback), calls < max_calls ? 0 : EBUSY);
-}
-
-Bus::Handle Bus::send_call(Message message, Duration limit, std::function<void(Reply)> callback,
-                           int problem) {
     auto call = std::make_unique<Call>();
     call->callback = std::move(callback);
     call->deadline = Loop::Clock::now() + limit;
-    call->problem = problem;
     if (!bus_) {
         call->problem = ENOTCONN;
-    } else if (problem == 0 && (!message || sd_bus_send(bus_, message.get(), &call->cookie) < 0)) {
+    } else if (!message) {
         call->problem = EINVAL;
+    } else {
+        const char *service = sd_bus_message_get_destination(message.get());
+        call->counts = !service || std::string_view(service) != daemon_name;
+        call->message = std::move(message);
     }
     auto handle = keep(std::move(call));
+    send_waiting();
+    std::size_t waiting = 0;
+    for_each<Call>([&](Call &other) {
+        if (other.message && ++waiting > max_waiting) {
+            other.message = {};
+            other.problem = EBUSY;
+        }
+    });
     rearm();
     return handle;
+}
+
+void Bus::send_waiting() {
+    if (!bus_) {
+        return;
+    }
+    std::size_t open = 0;
+    for_each<Call>([&](const Call &call) { open += call.counts && call.cookie != 0 ? 1 : 0; });
+    for_each<Call>([&](Call &call) {
+        if (!call.message) {
+            return;
+        }
+        if (call.counts && open >= max_calls) {
+            return;
+        }
+        const auto message = std::exchange(call.message, {});
+        if (sd_bus_send(bus_, message.get(), &call.cookie) < 0) {
+            call.problem = EINVAL;
+        }
+        open += call.counts ? 1 : 0;
+    });
 }
 
 void Bus::run(Message message, Duration limit, Done done) {
@@ -821,16 +863,13 @@ void Bus::add_rule(const Match &match) {
     if (text.empty()) {
         return;
     }
-    // The bus answers this itself, so it does not count towards the limit.
-    send_call(
-        method(daemon_name, daemon_path, daemon_name, "AddMatch").add("s", text.c_str()), patient,
-        [this](const Reply &reply) {
-            if (!reply && reply.error().name != SD_BUS_ERROR_DISCONNECTED && on_problem) {
-                on_problem({"Could not receive changes from the D-Bus: " + reply.error().message,
-                            reply.error().code});
-            }
-        },
-        0)
+    call(method(daemon_name, daemon_path, daemon_name, "AddMatch").add("s", text.c_str()), patient,
+         [this](const Reply &reply) {
+             if (!reply && reply.error().name != SD_BUS_ERROR_DISCONNECTED && on_problem) {
+                 on_problem({"Could not receive changes from the D-Bus: " + reply.error().message,
+                             reply.error().code});
+             }
+         })
         .detach();
 }
 

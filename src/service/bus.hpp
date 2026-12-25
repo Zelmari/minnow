@@ -202,6 +202,8 @@ class Bus {
     Bus(Loop &loop, Kind kind);
     Bus(Loop &loop, std::string address);
     ~Bus();
+    // The connection that everything on this loop shares.
+    static std::shared_ptr<Bus> shared(Loop &loop, Kind kind);
     Bus(const Bus &) = delete;
     Bus &operator=(const Bus &) = delete;
 
@@ -278,8 +280,10 @@ class Bus {
     // Hears about errors that belong to no call, such as too many signal rules.
     std::function<void(const Error &)> on_problem;
 
-    // More calls than this at a time fail. dbus-daemon allows 128 per program.
+    // More calls than this wait until others are answered, and too many of those
+    // fail. dbus-daemon allows 128 at a time.
     static constexpr std::size_t max_calls = 120;
+    static constexpr std::size_t max_waiting = 4096;
     // How long to wait for data, and for the effect of a click.
     static constexpr Duration patient = std::chrono::seconds(25);
     static constexpr Duration quick = std::chrono::seconds(2);
@@ -303,8 +307,7 @@ class Bus {
     void rearm();
     void add_rule(const Match &match);
     void export_object(Served &served);
-    Handle send_call(Message message, Duration limit, std::function<void(Reply)> callback,
-                     int problem);
+    void send_waiting();
     Handle keep(std::unique_ptr<Entry> entry);
     void drop(std::uint64_t id) noexcept;
     void clean_up() noexcept;

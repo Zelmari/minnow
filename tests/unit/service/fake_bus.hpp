@@ -83,11 +83,10 @@ class Daemon {
         }
     }
 
-    // Lets the bus start a program for a name.
+    // Lets the bus start a program for a name, once ReloadConfig is called.
     void add_service(const std::string &name, const std::string &command) {
         std::ofstream(folder_ + "/" + name + ".service")
             << "[D-BUS Service]\nName=" << name << "\nExec=" << command << "\n";
-        kill(pid_, SIGHUP);
     }
 
   private:
