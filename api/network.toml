@@ -71,7 +71,7 @@ ui.popup {
       ui.entry {
         visible = function() return state.asks ~= nil end,
         password = true,
-        on_submit = function(text) connect(state.asks, text) end,
+        on_submit = function(text) if state.asks then connect(state.asks, text) end end,
       },
       ui.text { function() return state.problem end },
     }
