@@ -381,19 +381,17 @@ TEST(Layout, OnlyWhatChangedIsMeasured) {
         labels.back()->set(Prop::size, px(4));
     }
     window.frame();
-    window.text.layouts = 0;
     labels[3]->set(Prop::text, Value::text("other"));
     const Damage &damage = window.frame();
-    EXPECT_EQ(window.text.layouts, 1);
+    EXPECT_EQ(window.measured, 1);
     ASSERT_EQ(damage.areas().size(), 1U);
     EXPECT_EQ(damage.areas()[0], (paint::Area{30, 0, 10, 5}));
     window.check_picture();
 
     // A longer text moves the ones after it, but not the ones before.
-    window.text.layouts = 0;
     labels[3]->set(Prop::text, Value::text("longer"));
     const Damage &moved = window.frame();
-    EXPECT_LE(window.text.layouts, 2);
+    EXPECT_LE(window.measured, 2);
     ASSERT_EQ(moved.areas().size(), 1U);
     EXPECT_EQ(moved.areas()[0], (paint::Area{30, 0, 172, 5}));
     window.check_picture();

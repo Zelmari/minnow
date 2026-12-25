@@ -34,6 +34,8 @@ using Time = Clock::time_point;
 
 enum class Button : std::uint8_t { left, right, middle, back, forward, other };
 
+struct TextPart;
+
 struct Modifiers {
     bool shift = false, control = false, alt = false, super = false;
     bool operator==(const Modifiers &) const = default;
@@ -364,7 +366,8 @@ class Tree {
     void measure_ends();
     text::Style text_style(const Node &node) const;
     std::unique_ptr<text::Layout> make_layout(const Node &node, float width) const;
-    text::Layout *text_layout(Node &node, float width);
+    TextPart &measure_text(Node &node, float width);
+    void remember(TextPart &text, std::unique_ptr<text::Layout> layout, float limit) const;
     paint::Rect content_box(const Node &node) const noexcept;
     bool uses_text(const Node &node) const noexcept;
     bool ink_stale(const Node &node) const noexcept;

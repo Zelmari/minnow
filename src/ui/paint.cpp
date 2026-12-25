@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <string_view>
 #include <vector>
 
 namespace minnow::ui {
@@ -52,6 +53,14 @@ paint::Fill solid(paint::Color color) noexcept {
             .color = color,
             .angle = 0,
             .stops = {}};
+}
+
+// Whether the first line starts on the right. Texts without any letter from a
+// script that does, which is nearly all, need no closer look.
+bool starts_right(std::string_view text, const text::Layout &layout) {
+    const bool possible = std::ranges::any_of(
+        text, [](char byte) { return static_cast<unsigned char>(byte) >= 0xd6; });
+    return possible && layout.caret(0).x > 0;
 }
 
 // Draws nothing, but remembers where something would have been drawn.
@@ -349,21 +358,22 @@ void Tree::paint_text(paint::Canvas &canvas, Node &node, paint::Color color) {
     // up, there is never less room than it counted on.
     const float width = std::ceil(box.width - 1.F / 64);
     const text::Align align = text_alignment(node);
-    text::Layout *layout = text_layout(node, width);
-    const auto &part = node.part<TextPart>();
-    // Right-to-left text starts on the right.
-    if (part.limit != 0 && part.limit != width &&
-        (align != text::Align::start || layout->caret(0).x > 0)) {
-        // The lines were aligned for another width.
-        node.part<TextPart>().layout.reset();
-        layout = text_layout(node, width);
+    TextPart &part = measure_text(node, width);
+    if (part.layout == nullptr) {
+        part.layout = make_layout(node, part.limit);
     }
+    if (part.limit != 0 && part.limit != width &&
+        (align != text::Align::start || starts_right(node.text(), *part.layout))) {
+        // The lines were aligned for another width.
+        remember(part, make_layout(node, width), width);
+    }
+    text::Layout *layout = part.layout.get();
     float x = box.x;
     if (const float room = box.width - layout->width(); part.limit == 0 && room > 0) {
         if (align == text::Align::center) {
             x += room / 2;
         } else {
-            const bool reversed = layout->caret(0).x > 0;
+            const bool reversed = starts_right(node.text(), *layout);
             const bool right = align == text::Align::right ||
                                (align == text::Align::start && reversed) ||
                                (align == text::Align::end && !reversed);
@@ -377,6 +387,7 @@ void Tree::paint_text(paint::Canvas &canvas, Node &node, paint::Color color) {
         y += across == Align::center ? spare / 2 : across == Align::end ? spare : 0;
     }
     layout->draw(canvas, {std::round(x), std::round(y)}, color);
+    part.drop_layout(node.text());
 }
 
 // Finds out where the letters are drawn, which can be outside of the element.
@@ -387,6 +398,7 @@ void Tree::find_ink(Node &node) {
         node.part_ = std::make_unique<TextPart>();
     }
     auto &text = node.part<TextPart>();
+    text.drop_layout(node.text());
     text.ink = ink.area;
     text.ink.x -= node.box_.x;
     text.ink.y -= node.box_.y;
