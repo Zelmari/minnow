@@ -99,15 +99,10 @@ int main() {
         std::unique_ptr<Bar> bar;
     };
     std::vector<Shown> bars;
-    const auto add = [&](const Monitor &monitor) {
+    // This includes the monitors that are there from the start.
+    const auto added = (*connection)->on_monitor_added.listen([&](const Monitor &monitor) {
         bars.emplace_back(&monitor, std::make_unique<Bar>(**connection, monitor));
-    };
-    const auto ready = (*connection)->on_ready.listen([&] {
-        for (const auto &monitor : (*connection)->monitors()) {
-            add(*monitor);
-        }
     });
-    const auto added = (*connection)->on_monitor_added.listen(add);
     const auto removed = (*connection)->on_monitor_removed.listen([&](const Monitor &monitor) {
         std::erase_if(bars, [&](const Shown &shown) { return shown.monitor == &monitor; });
     });

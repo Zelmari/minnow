@@ -102,6 +102,17 @@ TEST_F(ConnectionTest, DescribesMonitors) {
               (std::vector<std::string>{"added TEST-2", "changed TEST-2", "removed TEST-2"}));
 }
 
+TEST_F(ConnectionTest, AnnouncesEachMonitorOnceBeforeItIsReady) {
+    compositor->add_output({.compositor = *compositor, .name = "TEST-2"});
+    std::vector<std::string> events;
+    const auto other = std::move(*Connection::connect(*loop, compositor->connect()));
+    const auto added = other->on_monitor_added.listen(
+        [&](const Monitor &monitor) { events.push_back(monitor.name); });
+    const auto ready = other->on_ready.listen([&] { events.emplace_back("ready"); });
+    until([&] { return other->ready(); });
+    EXPECT_EQ(events, (std::vector<std::string>{"TEST-1", "TEST-2", "ready"}));
+}
+
 TEST_F(ConnectionTest, DescribesMonitorsOfOldCompositors) {
     start({.without = {"zxdg_output_manager_v1"}, .versions = {{"wl_output", 2}}});
     ASSERT_EQ(connection->monitors().size(), 1U);
