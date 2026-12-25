@@ -719,6 +719,19 @@ def bindings(api, entry_point, types_header):
     return text
 
 
+def with_files(text):
+    """Fills in code blocks that show a file: <!-- file: PATH --> before the block."""
+    def fill(match):
+        return match[1] + (ROOT / match[2]).read_text().strip() + "\n```"
+    return re.sub(r"(<!-- file: (\S+) -->\n```\w*\n).*?```", fill, text, flags=re.DOTALL)
+
+
+def docs(api):
+    """All files in the repository that are generated, as (path, text)."""
+    for path in sorted((ROOT / "docs").glob("*.md")):
+        yield path, with_files(path.read_text())
+
+
 def write(path, text, check, stale):
     if path.exists() and path.read_text() == text:
         return
@@ -738,6 +751,10 @@ def main():
                         help="how to include the header that is written next to the bindings")
     parser.add_argument("--entry-point", default="all_modules",
                         help="name of the C++ function that lists the modules")
+    parser.add_argument("--docs", action="store_true",
+                        help="write the docs and editor hints in this repository")
+    parser.add_argument("--check", action="store_true",
+                        help="with --docs: write nothing, but fail if something is out of date")
     options = parser.parse_args()
     try:
         api = Api(options.api)
@@ -750,6 +767,12 @@ def main():
             write(header, types(api), False, stale)
             write(options.bindings, bindings(api, options.entry_point, options.types), False,
                   stale)
+        if options.docs:
+            for path, text in docs(api):
+                write(path, text, options.check, stale)
+        if stale:
+            names = ", ".join(str(path.relative_to(ROOT)) for path in stale)
+            sys.exit(f"generate-api: out of date: {names}\nRun tools/generate-api --docs")
     except Mistake as mistake:
         sys.exit(f"generate-api: {mistake}")
 
