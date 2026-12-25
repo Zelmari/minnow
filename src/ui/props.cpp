@@ -236,6 +236,9 @@ bool inherited(Prop prop) noexcept {
 }
 
 bool animatable(Prop prop) noexcept {
+    if (prop == Prop::checked) {
+        return true;
+    }
     const PropInfo &row = info(prop);
     constexpr std::uint32_t smooth = kinds::number | kinds::percent | kinds::color | kinds::edges |
                                      kinds::corners | kinds::gradient | kinds::shadows;

@@ -32,6 +32,9 @@ struct Handle {
 
 using NodePtr = std::unique_ptr<Node>;
 
+// How deep elements can be nested, with the root. This only stops mistakes.
+inline constexpr std::size_t max_depth = 256;
+
 // One element. It is owned by its parent, or by whoever holds its NodePtr.
 //
 // Changing an element only notes what has to be done. Nothing is measured,
@@ -60,18 +63,21 @@ class Node {
     void unset(Prop prop, State state = State::normal);
     // What counts right now: with states, inheritance and running transitions.
     const Value &get(Prop prop) const noexcept;
+    // Like get(), but where running transitions are going.
+    const Value &target(Prop prop) const noexcept;
 
     // Children. Elements that are fading out after remove() do not count.
     std::size_t child_count() const noexcept;
     Node *child(std::size_t index) const noexcept;
-    // Positions past the end mean the end. A type without children ignores the
-    // call and returns null.
+    // Positions past the end mean the end. Returns null and destroys the child
+    // if this type has no children or the nesting would be deeper than max_depth.
     Node *insert(NodePtr child, std::size_t index);
     Node *append(NodePtr child) { return insert(std::move(child), child_count()); }
     // Moves this element to another position among its siblings.
     void move_to(std::size_t index);
     // Destroys this element and everything in it. If it has values for
-    // State::leave, it fades out first, but handles no longer find it.
+    // State::leave, it fades out first, but handles no longer find it. Does
+    // nothing for the root of a tree and for elements without a parent.
     void remove();
     void remove_children();
 
@@ -111,29 +117,33 @@ class Node {
   private:
     friend class Tree;
     friend class Context;
+    friend struct Yoga;
     using Flags = std::uint32_t;
 
-    Value *find(Prop prop, std::uint8_t state) noexcept;
     const Value *effective(Prop prop, unsigned states) const noexcept;
     const Value &resolved(Prop prop, unsigned states) const noexcept;
-    const Value &target(Prop prop) const noexcept;
     void store(Prop prop, std::uint8_t state, Value value);
-    void discard(Prop prop, std::uint8_t state);
-    void changed(Prop prop, const Value &before);
+    bool discard(Prop prop, std::uint8_t state) noexcept;
     void set_state(State state, bool on);
-    void update_input_flags() noexcept;
+    void changed(Prop prop, const Value &before);
+    void follow(Prop prop);
+    void refresh_input() noexcept;
+    void refresh_enabled();
     bool has(Flags flags) const noexcept { return (flags_ & flags) != 0; }
+    bool gone() const noexcept;
     void enter_tree(Tree *tree);
-    void leave_tree() noexcept;
-    Node *visible_child(std::size_t index) const noexcept;
+    std::size_t raw_index(std::size_t index) const noexcept;
+    std::size_t height() const noexcept;
+    void erase(const Node &child);
+    template <typename T> T &part() const noexcept { return static_cast<T &>(*part_); }
 
     Context &context_;
     Tree *tree_ = nullptr;
     Node *parent_ = nullptr;
-    YGNode *yoga_ = nullptr; // only while it is part of a shown tree
+    YGNode *yoga_ = nullptr; // only while it takes part in the layout
     std::vector<NodePtr> children_;
     std::vector<Value> values_;
-    std::unique_ptr<Part> part_; // what only this type needs
+    std::unique_ptr<Part> part_; // what only this type of element needs
     paint::Area box_;            // real pixels from the top left of the tree
     std::uint32_t slot_ = 0;
     Flags flags_ = 0;

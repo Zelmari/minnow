@@ -215,6 +215,8 @@ void Value::release() const noexcept {
 
 void Value::swap(Value &other) noexcept {
     std::swap(kind_, other.kind_);
+    std::swap(prop_, other.prop_);
+    std::swap(state_, other.state_);
     std::swap(data_, other.data_);
 }
 

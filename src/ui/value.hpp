@@ -73,12 +73,14 @@ class Value {
     };
 
     constexpr Value() noexcept = default;
-    constexpr Value(const Value &other) noexcept : kind_(other.kind_), data_(other.data_) {
+    constexpr Value(const Value &other) noexcept
+        : kind_(other.kind_), prop_(other.prop_), state_(other.state_), data_(other.data_) {
         if (shared()) {
             retain();
         }
     }
-    constexpr Value(Value &&other) noexcept : kind_(other.kind_), data_(other.data_) {
+    constexpr Value(Value &&other) noexcept
+        : kind_(other.kind_), prop_(other.prop_), state_(other.state_), data_(other.data_) {
         other.kind_ = Kind::none;
         other.data_ = {};
     }
@@ -159,6 +161,7 @@ class Value {
 
   private:
     friend class Node;
+    friend class Tree;
     struct Block;
     union Data {
         const Block *block = nullptr;
