@@ -1,0 +1,142 @@
+name = "minnow.shelf"
+summary = "Books on a shelf, for tests of everything the lamp does not use."
+provided_by_shell = true
+example = '''
+local shelf = require("minnow.shelf")
+
+for _, book in ipairs(shelf.books) do
+  if book.exists and book ~= shelf.current then
+    print(book.id, book.title, book.author, book.kind)
+    book.title = "New"
+    book:open(5)
+    book:lend { to = "Ann", days = 3, on_return = function(late) print(late) end }
+  end
+end
+print(shelf.labels[1], shelf.note)
+shelf.on_fall(function(book, places) print(book.title, #places) end)
+'''
+
+[[field]]
+name = "books"
+type = "book[]"
+summary = "All books, from left to right."
+
+[[field]]
+name = "current"
+type = "book?"
+summary = "The book that is open."
+absent = "no book is open"
+
+[[field]]
+name = "labels"
+type = "string[]"
+summary = "What is written on the shelf."
+
+[[field]]
+name = "note"
+type = "data"
+summary = "Anything."
+writable = true
+
+[[function]]
+name = "add"
+summary = "Puts a book on the shelf."
+options = [
+  { name = "title", type = "string", summary = "Its title.", required = true, synonyms = ["name"] },
+  { name = "kind", type = "book_kind", summary = "What it is.", default = "novel" },
+  { name = "authors", type = "string[]", summary = "Who wrote it." },
+  { name = "pages", type = "integer", summary = "How many pages.", low = 1, high = 5000, default = 100 },
+  { name = "after", type = "book", summary = "The book to its left." },
+]
+returns = "book"
+returns_summary = "The new book."
+errors = "The shelf is full."
+example = '''
+local shelf = require("minnow.shelf")
+local book = shelf.add { title = "Lua", kind = "manual", authors = { "Ann", "Bo" }, pages = 20 }
+shelf.add { title = "C++", after = book }
+'''
+
+[[function]]
+name = "weigh"
+summary = "Weighs some books."
+parameters = [
+  { name = "books", type = "book[]", summary = "Which ones." },
+  { name = "done", type = "function(weight: weight)", summary = "Gets the result." },
+]
+example = '''
+local shelf = require("minnow.shelf")
+shelf.weigh(shelf.books, function(weight) print(weight.grams, weight.heaviest, weight.exact) end)
+'''
+
+[[event]]
+name = "on_fall"
+summary = "A book fell off the shelf."
+parameters = [
+  { name = "book", type = "book", summary = "The book." },
+  { name = "places", type = "integer[]", summary = "Where it hit." },
+]
+example = '''
+require("minnow.shelf").on_fall(function(book) print(book.title) end)
+'''
+
+[[enum]]
+name = "book_kind"
+summary = "What a book is."
+value = [
+  { name = "novel", summary = "A story." },
+  { name = "manual", summary = "It explains something." },
+]
+
+[[record]]
+name = "weight"
+summary = "How heavy books are."
+field = [
+  { name = "grams", type = "number", summary = "All together.", unit = "g" },
+  { name = "heaviest", type = "string?", summary = "The title of the heaviest one.", absent = "there are no books" },
+  { name = "exact", type = "boolean", summary = "Whether the scale is good." },
+]
+
+[[object]]
+name = "book"
+summary = "One book."
+samples = 3
+
+[[object.field]]
+name = "id"
+type = "integer"
+summary = "A number that stays the same."
+samples = [1, 2, 3]
+
+[[object.field]]
+name = "title"
+type = "string"
+summary = "Its title."
+writable = true
+samples = ["Emma", "Dracula", "Ulysses"]
+
+[[object.field]]
+name = "author"
+type = "string?"
+summary = "Who wrote it."
+absent = "nobody knows"
+
+[[object.field]]
+name = "kind"
+type = "book_kind"
+summary = "What it is."
+
+[[object.function]]
+name = "open"
+summary = "Opens it."
+parameters = [{ name = "page", type = "integer", summary = "Where.", default = 1, low = 1 }]
+errors = "It has fewer pages."
+
+[[object.function]]
+name = "lend"
+summary = "Gives it away for a while."
+options = [
+  { name = "to", type = "string", summary = "Who gets it.", required = true },
+  { name = "days", type = "number", summary = "For how long.", default = 14 },
+  { name = "on_return", type = "function(late: boolean)", summary = "It is back." },
+]

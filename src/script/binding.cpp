@@ -213,8 +213,7 @@ int describe(lua_State *state) {
         lua_pushstring(state, instance.type->module);
     } else {
         const bool gone = !instance.object.get() && instance.sample == 0;
-        lua_pushfstring(state, "%s: %p%s", instance.type->name, lua_topointer(state, 1),
-                        gone ? " (gone)" : "");
+        lua_pushfstring(state, "%s%s", instance.type->name, gone ? " (gone)" : "");
     }
     return 1;
 }
@@ -384,8 +383,17 @@ std::string running_function(lua_State *state) {
                 : std::string{};
 }
 
+// "'authors'" or "entry 2 of 'authors'"
+std::string subject(const Expected &expected) {
+    const auto name = "'" + std::string(expected.name) + "'";
+    return expected.entry == 0 ? name : "entry " + std::to_string(expected.entry) + " of " + name;
+}
+
 std::string shown(lua_State *state, int index) {
     const int type = lua_type(state, index);
+    if (type == LUA_TNUMBER && std::isnan(lua_tonumber(state, index))) {
+        return "nan, which is not a number";
+    }
     if (type == LUA_TSTRING) {
         return "'" + std::string(lua_tostring(state, index)).substr(0, 60) + "'";
     }
@@ -408,8 +416,8 @@ std::string shown(lua_State *state, int index) {
 } // namespace
 
 void wrong_type(lua_State *state, int index, const Expected &expected, std::string_view wanted) {
-    raise(state, {.message = running_function(state) + "'" + std::string(expected.name) +
-                             "' must be " + std::string(wanted) + ", got " + shown(state, index),
+    raise(state, {.message = running_function(state) + subject(expected) + " must be " +
+                             std::string(wanted) + ", got " + shown(state, index),
                   .word = expected.option ? std::string(expected.name) : std::string{},
                   .call = expected.option ? running_name(state) : std::string{}});
 }
@@ -463,8 +471,8 @@ unsigned choice_argument(lua_State *state, int index, const Expected &expected,
         all += all.empty() ? "'" : rest.empty() ? " or '" : ", '";
         all += std::string(choice) + "'";
     }
-    raise(state, {.message = running_function(state) + "'" + std::string(expected.name) +
-                             "' must be " + all + ", got '" + word + "'",
+    raise(state, {.message = running_function(state) + subject(expected) + " must be " + all +
+                             ", got '" + word + "'",
                   .word = word,
                   .suggestion = std::string(suggestion.best())});
 }
@@ -502,10 +510,16 @@ Data read_data(lua_State *state, int index, const Expected &expected, int depth)
     case LUA_TTABLE:
         break;
     default:
-        wrong_type(state, index, expected, "made of plain values");
+        wrong_type(state, index, expected, "a plain value, or a table of plain values");
     }
-    // pairs() rather than lua_next, for tables from minnow.state.
+    // luaL_len and pairs() rather than raw access, for tables from minnow.state.
     Data::List list;
+    const auto count = luaL_len(state, index);
+    for (lua_Integer i = 1; i <= count; ++i) {
+        lua_geti(state, index, i);
+        list.push_back(read_data(state, -1, expected, depth + 1));
+        lua_pop(state, 1);
+    }
     Data::Table table;
     lua_getglobal(state, "pairs");
     lua_pushvalue(state, index);
@@ -519,16 +533,13 @@ Data read_data(lua_State *state, int index, const Expected &expected, int depth)
             lua_pop(state, 5);
             break;
         }
-        auto value = read_data(state, -1, expected, depth + 1);
-        lua_pop(state, 1);
-        if (lua_isinteger(state, -1) &&
-            lua_tointeger(state, -1) == static_cast<lua_Integer>(list.size()) + 1) {
-            list.push_back(std::move(value));
-        } else if (lua_type(state, -1) == LUA_TSTRING) {
-            table.emplace_back(lua_tostring(state, -1), std::move(value));
-        } else {
+        if (lua_type(state, -2) == LUA_TSTRING) {
+            table.emplace_back(lua_tostring(state, -2), read_data(state, -1, expected, depth + 1));
+        } else if (!lua_isinteger(state, -2) || lua_tointeger(state, -2) < 1 ||
+                   lua_tointeger(state, -2) > count) {
             wrong_type(state, index, expected, "a list without gaps or a table with names");
         }
+        lua_pop(state, 1);
         lua_replace(state, -2);
     }
     if (!list.empty() && !table.empty()) {
@@ -635,7 +646,9 @@ OptionReader::OptionReader(lua_State *state, int index, std::string_view names,
             const auto middle = entry.find('=');
             suggestion.consider(entry.substr(0, middle), entry.substr(middle + 1));
         }
-        raise(state, {.message = running_function(state) + "unknown option '" + name + "'." +
+        auto owner = running_function(state);
+        owner.resize(owner.size() - 2);
+        raise(state, {.message = "Unknown option '" + name + "' for " + owner + "." +
                                  suggestion.question(),
                       .word = name,
                       .suggestion = std::string(suggestion.best()),
@@ -649,8 +662,8 @@ bool OptionReader::find(std::string_view name, bool required) {
         return true;
     }
     if (required) {
-        raise(state_,
-              {.message = running_function(state_) + "'" + std::string(name) + "' is missing"});
+        raise(state_, {.message = running_function(state_) + "the option '" + std::string(name) +
+                                  "' is missing"});
     }
     return false;
 }
