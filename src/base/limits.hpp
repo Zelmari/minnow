@@ -16,5 +16,6 @@ inline constexpr std::size_t message = std::size_t{1} << 20;
 inline constexpr std::size_t command_output = std::size_t{4} << 20;
 inline constexpr std::size_t command_line = std::size_t{64} << 10;
 inline constexpr std::size_t file = std::size_t{16} << 20;
+inline constexpr std::size_t settings = std::size_t{1} << 20;
 
 } // namespace minnow::limits
