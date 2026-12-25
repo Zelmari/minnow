@@ -4,6 +4,7 @@ base = declare_dependency(
     'minnow-base',
     'files.cpp',
     'loop.cpp',
+    'picture.cpp',
     'process.cpp',
     'reactive.cpp',
     include_directories: include,
