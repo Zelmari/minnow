@@ -1,0 +1,16 @@
+/build/
+/build-*/
+/subprojects/*/
+!/subprojects/packagefiles/
+/subprojects/.wraplock
+/compile_commands.json
+/.cache/
+__pycache__/
+*.py[cod]
+AGENTS.md
+CLAUDE.md
+!/share/minnow/AGENTS.md
+*~
+*.swp
+/core
+/core.[0-9]*
