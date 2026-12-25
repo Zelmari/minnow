@@ -12,6 +12,9 @@ inline constexpr std::size_t notification_title = 256;
 inline constexpr std::size_t notification_body = 4096;
 inline constexpr std::size_t image_side = 8192;
 inline constexpr std::size_t image_bytes = std::size_t{64} << 20;
+inline constexpr std::size_t image_file = std::size_t{64} << 20;
+// Of all pictures in use at the same time.
+inline constexpr std::size_t image_total = std::size_t{256} << 20;
 inline constexpr std::size_t message = std::size_t{1} << 20;
 inline constexpr std::size_t command_output = std::size_t{4} << 20;
 
