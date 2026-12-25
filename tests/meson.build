@@ -1,5 +1,7 @@
 subdir('support')
+subdir('pictures')
 subdir('unit')
 subdir('integration')
+subdir('bench')
 subdir('budget')
 test('docs-up-to-date', python, args: [generate_api, '--docs', '--check'], suite: 'docs')
