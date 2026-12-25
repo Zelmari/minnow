@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <utility>
 
 namespace minnow::gpu {
 namespace {
@@ -14,6 +15,7 @@ namespace {
 using namespace paint;
 
 constexpr std::size_t shader_size = std::size_t{64} << 10;
+constexpr const char *refused = "The graphics driver cannot compile Minnow's shader: ";
 
 std::size_t bytes_of(const Surface &surface) noexcept {
     return static_cast<std::size_t>(surface.width) * static_cast<std::size_t>(surface.height) * 4;
@@ -71,10 +73,11 @@ Result<void> GlCanvas::prepare() {
     std::string problem;
     main_ = make_program({fragment_start, common_shader, main_shader}, problem);
     if (!main_) {
-        return failure("The graphics driver cannot compile Minnow's shader: " + problem);
+        return failure(refused + problem);
     }
     const auto find = [](GLuint program) {
-        return Places{glGetUniformLocation(program, "place"), glGetUniformLocation(program, "kind"),
+        return Places{glGetUniformLocation(program, "minnow_place"),
+                      glGetUniformLocation(program, "kind"),
                       glGetUniformLocation(program, "values")};
     };
     main_places_ = find(main_.get());
@@ -209,6 +212,9 @@ Result<void> GlCanvas::end() {
     const GLenum problem = first_error();
     if (still_there != nullptr && !still_there(device)) {
         return failure("The graphics driver has reset the GPU");
+    }
+    if (!problem_.empty()) {
+        return failure(std::exchange(problem_, {}));
     }
     if (problem == GL_OUT_OF_MEMORY) {
         return failure("There is not enough graphics memory");
@@ -727,7 +733,11 @@ void GlCanvas::blur(const Rect &rect, const Corners &corners, float deviation) {
     if (!blur_) {
         std::string problem;
         blur_ = make_program({fragment_start, blur_shader}, problem);
-        blur_places_ = {glGetUniformLocation(blur_.get(), "place"), -1,
+        if (!blur_) {
+            problem_ = refused + problem;
+            return;
+        }
+        blur_places_ = {glGetUniformLocation(blur_.get(), "minnow_place"), -1,
                         glGetUniformLocation(blur_.get(), "values")};
         glUseProgram(blur_.get());
         glUniform1i(glGetUniformLocation(blur_.get(), "picture"), 1);

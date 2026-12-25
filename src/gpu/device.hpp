@@ -63,7 +63,8 @@ struct Input {
 //     }
 //
 // position and size are in real pixels, from the top left corner. Colors are red,
-// green, blue and alpha from 0 to 1, not premultiplied.
+// green, blue and alpha from 0 to 1, not premultiplied. A shader that never ends
+// makes the driver reset the GPU, which other programs feel as well.
 class Shader {
   public:
     struct Declared {
@@ -102,9 +103,8 @@ class Canvas : public paint::Canvas {
     virtual void shader(const paint::Rect &rect, const paint::Corners &corners,
                         const Shader &shader, std::span<const Input> inputs, float opacity) = 0;
     // Blurs what has been drawn in this rounded box so far. The deviation is what
-    // CSS calls the radius in blur(). It looks at blur_reach() pixels around the
-    // box, so a change in there means that the whole box is damaged, and what is
-    // drawn there after the blur should not cover it.
+    // CSS calls the radius in blur(). The result depends on blur_reach() pixels
+    // around the box, so either all of that is damaged or nothing in it.
     virtual void blur(const paint::Rect &rect, const paint::Corners &corners, float deviation) = 0;
     // Scaled to fill rect, for example to show another window.
     virtual void picture(const Picture &picture, const paint::Rect &rect,

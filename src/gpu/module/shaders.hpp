@@ -24,13 +24,14 @@ inline constexpr int most_parts = (value::count - value::parts) / 3;
 enum class Shape { everything, box, border, outer_shadow, inner_shadow, mask };
 enum class Source { color, linear, radial, conic, pixels, scaled, smooth_scaled };
 
+// `minnow_place` is where the target begins in the window, and its scale.
 inline constexpr const char *vertex_shader = R"(#version 300 es
-uniform vec4 place;
+uniform vec4 minnow_place;
 layout(location = 0) in vec4 corner;
-out vec2 texel;
+out vec2 minnow_texel;
 void main() {
-    texel = corner.zw;
-    gl_Position = vec4((corner.xy - place.xy) * place.zw - 1.0, 0.0, 1.0);
+    minnow_texel = corner.zw;
+    gl_Position = vec4((corner.xy - minnow_place.xy) * minnow_place.zw - 1.0, 0.0, 1.0);
 }
 )";
 
@@ -43,7 +44,7 @@ precision highp sampler2D;
 
 // Coverage and clips, for all fragment shaders that draw something.
 inline constexpr const char *common_shader = R"(
-uniform vec4 place;
+uniform vec4 minnow_place;
 uniform ivec4 kind;
 uniform vec4 values[202];
 
@@ -100,7 +101,7 @@ float clips(vec2 p) {
 inline constexpr const char *main_shader = R"(
 uniform sampler2D mask;
 uniform sampler2D picture;
-in vec2 texel;
+in vec2 minnow_texel;
 out vec4 result;
 
 float normal(float x) {
@@ -199,7 +200,7 @@ float shape(vec2 p) {
         return covered <= 0.0 ? 0.0 : covered * (1.0 - shadow(p));
     }
     case 5:
-        return texelFetch(mask, ivec2(texel), 0).r;
+        return texelFetch(mask, ivec2(minnow_texel), 0).r;
     }
     return 1.0;
 }
@@ -262,7 +263,7 @@ vec4 source(vec2 p) {
 }
 
 void main() {
-    vec2 p = gl_FragCoord.xy + place.xy;
+    vec2 p = gl_FragCoord.xy + minnow_place.xy;
     float covered = shape(p), clipped = clips(p);
     covered = kind.x >= 3 ? covered * clipped : min(covered, clipped);
     if (covered <= 0.0) {
@@ -277,12 +278,12 @@ void main() {
 )";
 
 // Come before and after a shader of the user. The names above are changed, so that
-// they are free for the user.
+// they are free for the user. The vertex shader is the same for all, so its names
+// must be unusual to begin with.
 inline constexpr const char *user_start = R"(uniform vec2 size;
 #line 1
 )";
 inline constexpr const char *user_names = R"(
-#define place minnow_place
 #define kind minnow_kind
 #define values minnow_values
 #define half_plane minnow_half_plane
@@ -294,7 +295,7 @@ inline constexpr const char *user_names = R"(
 inline constexpr const char *user_main = R"(
 out vec4 minnow_result;
 void main() {
-    vec2 p = gl_FragCoord.xy + place.xy;
+    vec2 p = gl_FragCoord.xy + minnow_place.xy;
     float covered = min(box(0, p), clips(p)) * values[7].x;
     if (covered <= 0.0) {
         discard;
@@ -310,17 +311,18 @@ void main() {
 // distance to the next sample and values[1].x the deviation, 0 to make it smaller.
 inline constexpr const char *blur_shader = R"(
 uniform sampler2D picture;
-in vec2 texel;
+uniform vec4 values[2];
+in vec2 minnow_texel;
 out vec4 result;
 void main() {
     float deviation = values[1].x;
-    vec4 sum = texture(picture, texel);
+    vec4 sum = texture(picture, minnow_texel);
     float total = 1.0;
     int reach = int(ceil(3.0 * deviation));
     for (int i = 1; i <= reach; i++) {
         float weight = exp(-0.5 * float(i * i) / (deviation * deviation));
         vec2 step = float(i) * values[0].xy;
-        sum += weight * (texture(picture, texel + step) + texture(picture, texel - step));
+        sum += weight * (texture(picture, minnow_texel + step) + texture(picture, minnow_texel - step));
         total += 2.0 * weight;
     }
     result = sum / total;

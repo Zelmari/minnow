@@ -167,6 +167,8 @@ class GlCanvas final : public Canvas {
     paint::Pixels pixels_{};
     Surface copy_;
 
+    std::string problem_; // of this frame, for end()
+
     std::vector<paint::GradientPart> parts_;
     std::vector<std::uint8_t> mask_;
     std::vector<std::uint32_t> sums_;

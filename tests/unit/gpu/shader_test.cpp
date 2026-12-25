@@ -1,0 +1,162 @@
+#include "devices.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace minnow::gpu {
+namespace {
+
+using namespace paint;
+using test::Picture;
+
+class ShaderTest : public GpuTest {
+  protected:
+    std::unique_ptr<Shader> compile(std::string_view source) {
+        auto compiled = device->compile(source, "wave.glsl");
+        EXPECT_TRUE(compiled) << compiled.error().message;
+        return compiled ? std::move(*compiled) : nullptr;
+    }
+    std::string mistake(std::string_view source) {
+        const auto compiled = device->compile(source, "wave.glsl");
+        return compiled ? "it worked" : compiled.error().message;
+    }
+    // On a gray background of 40x30.
+    Picture fill(const Shader &shader, const std::vector<Input> &inputs,
+                 const Rect &rect = {0, 0, 40, 30}, const Corners &corners = {},
+                 float opacity = 1) {
+        return draw(40, 30, [&](Canvas &canvas) {
+            canvas.clear({0, 0, 40, 30}, {100, 100, 100});
+            canvas.shader(rect, corners, shader, inputs, opacity);
+        });
+    }
+    void expect_one_color(std::string_view source, std::uint32_t color,
+                          const std::vector<Input> &inputs = {}) {
+        const auto shader = compile(source);
+        ASSERT_TRUE(shader);
+        const Picture picture = fill(*shader, inputs);
+        EXPECT_TRUE(test::same_picture("gpu/one-color", picture, Picture(40, 30, color)));
+    }
+};
+
+TEST_P(ShaderTest, KnowsPositionAndSize) {
+    const auto shader = compile("vec4 color(vec2 position) {\n"
+                                "    return vec4(position / size, size.x / 255.0, 1);\n"
+                                "}");
+    ASSERT_TRUE(shader);
+    EXPECT_TRUE(shader->inputs().empty());
+    const Picture picture = fill(*shader, {}, {10, 5, 20, 10});
+    Picture expected(40, 30, 0xff646464);
+    for (int y = 0; y < 10; y++) {
+        for (int x = 0; x < 20; x++) {
+            const auto level = [](int at, int size) {
+                return static_cast<std::uint32_t>((at + 0.5) / size * 255 + 0.5);
+            };
+            expected.at(10 + x, 5 + y) = 0xff000000 | level(x, 20) << 16 | level(y, 10) << 8 | 20;
+        }
+    }
+    EXPECT_TRUE(test::same_picture("gpu/shader-position", picture, expected));
+}
+
+TEST_P(ShaderTest, TakesNumbersAndColors) {
+    const auto shader = compile("uniform float strength;\n"
+                                "uniform vec4 tint;\n"
+                                "uniform float unused;\n"
+                                "vec4 color(vec2 position) { return tint * strength; }");
+    ASSERT_TRUE(shader);
+    std::vector<Shader::Declared> inputs(shader->inputs().begin(), shader->inputs().end());
+    std::ranges::sort(inputs, {}, &Shader::Declared::name);
+    EXPECT_EQ(inputs, (std::vector<Shader::Declared>{{"strength", false}, {"tint", true}}));
+
+    const std::vector<Input> values = {
+        {"strength", 0.5F}, {"tint", Color{200, 100, 50, 255}}, {"unknown", 3.0F}};
+    // Half of the color, half as opaque, over gray.
+    const Picture picture = fill(*shader, values);
+    EXPECT_TRUE(test::same_picture("gpu/shader-inputs", picture, Picture(40, 30, 0xff644b3f)));
+
+    const std::uint32_t background = 0xff646464;
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    for (const std::vector<Input> &strange :
+         std::vector<std::vector<Input>>{{},
+                                         {{"strength", 1.0F}},
+                                         {{"strength", Color{255, 255, 255, 255}}, {"tint", 1.0F}},
+                                         {{"strength", nan}, {"tint", Color{200, 100, 50, 255}}}}) {
+        EXPECT_EQ(fill(*shader, strange).pixels, Picture(40, 30, background).pixels);
+    }
+}
+
+TEST_P(ShaderTest, IsClippedAndFaded) {
+    const auto shader = compile("vec4 color(vec2 position) { return vec4(0, 0, 1, 1); }");
+    ASSERT_TRUE(shader);
+    const Rect rect{3.5F, 2.25F, 30, 24};
+    const Corners corners{9, 0, 14, 5};
+    const auto paint = [&](Canvas &canvas, bool with_shader) {
+        canvas.clear({0, 0, 40, 30}, {100, 100, 100});
+        canvas.push_clip({0, 4.5F, 31.5F, 40}, {8, 8, 8, 8});
+        canvas.push_opacity({5, 0, 40, 30}, 0.75F);
+        if (with_shader) {
+            canvas.shader(rect, corners, *shader, {}, 0.5F);
+        } else {
+            canvas.box(rect, corners, {.kind = Fill::Kind::solid, .color = {0, 0, 255, 128}});
+        }
+        canvas.pop();
+        canvas.pop();
+    };
+    EXPECT_TRUE(test::same_picture("gpu/shader-clipped",
+                                   draw(40, 30, [&](Canvas &canvas) { paint(canvas, true); }),
+                                   draw(40, 30, [&](Canvas &canvas) { paint(canvas, false); })));
+}
+
+TEST_P(ShaderTest, StrangeResultsStayInside) {
+    expect_one_color("vec4 color(vec2 p) { return vec4(9.0, -3.0, 0.0, 7.0); }", 0xffff0000);
+    expect_one_color("vec4 color(vec2 p) { return vec4(0.0 / (p.x - p.x)); }", 0xff646464);
+    expect_one_color("vec4 color(vec2 p) { return vec4(sqrt(-p.x)); }", 0xff646464);
+}
+
+// Everything that Minnow adds around the source uses other names.
+TEST_P(ShaderTest, LeavesNamesToTheUser) {
+    expect_one_color("uniform float box, values, place, kind;\n"
+                     "float corner(float ellipse) { return ellipse; }\n"
+                     "float clips(vec2 half_plane) { return half_plane.x * 0.0; }\n"
+                     "vec4 color(vec2 result) {\n"
+                     "    float covered = clips(result);\n"
+                     "    return vec4(box + values, place, corner(kind) + covered, 1);\n"
+                     "}",
+                     0xffff80ff,
+                     {{"box", 0.5F}, {"values", 0.5F}, {"place", 0.502F}, {"kind", 1.0F}});
+}
+
+TEST_P(ShaderTest, SaysWhereAMistakeIs) {
+    const std::string wrong_word = mistake("uniform float a;\n"
+                                           "vec4 color(vec2 position) {\n"
+                                           "    return vec4(colour);\n"
+                                           "}");
+    EXPECT_TRUE(wrong_word.starts_with("wave.glsl:3: ")) << wrong_word;
+    EXPECT_TRUE(wrong_word.contains("colour")) << wrong_word;
+    EXPECT_FALSE(wrong_word.contains("minnow_")) << wrong_word;
+
+    for (const char *source : {"", "}", "vec4 color(vec2 position) {", "\0", "\xff\xfe",
+                               "vec4 colour(vec2 position) { return vec4(1); }",
+                               "void main() {}\nvec4 color(vec2 position) { return vec4(1); }"}) {
+        const std::string message = mistake(source);
+        EXPECT_TRUE(message.starts_with("wave.glsl:")) << message;
+    }
+    EXPECT_EQ(mistake("#version 300 es\nvec4 color(vec2 position) { return vec4(1); }"),
+              "wave.glsl: leave out the #version line");
+    EXPECT_EQ(mistake("uniform vec3 place;\nvec4 color(vec2 p) { return vec4(place, 1); }"),
+              "wave.glsl: the input place must be a float for a number or a vec4 for a color");
+    EXPECT_EQ(mistake("uniform float a[3];\nvec4 color(vec2 p) { return vec4(a[int(p.x)]); }"),
+              "wave.glsl: the input a[0] must be a float for a number or a vec4 for a color");
+    EXPECT_EQ(mistake(std::string(100'000, ' ')), "wave.glsl is too large for a shader");
+    // None of that has an effect on what comes later.
+    expect_one_color("vec4 color(vec2 position) { return vec4(1); }", 0xffffffff);
+    EXPECT_EQ(device->objects(), 0);
+}
+
+MINNOW_ON_EVERY_DEVICE(ShaderTest);
+
+} // namespace
+} // namespace minnow::gpu
