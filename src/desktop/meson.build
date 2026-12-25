@@ -6,6 +6,7 @@ desktop = declare_dependency(
     'channel.cpp',
     'compositor.cpp',
     'desktop.cpp',
+    'hyprland.cpp',
     'matcher.cpp',
     'niri.cpp',
     'seaside.cpp',

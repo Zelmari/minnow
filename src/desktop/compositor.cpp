@@ -48,7 +48,9 @@ Result<std::unique_ptr<Compositor>> Compositor::connect(Loop &loop, const Addres
         return connect_sway(loop, address, std::move(handler));
     case Kind::niri:
         return connect_niri(loop, address, std::move(handler));
-    default:
+    case Kind::hyprland:
+        return connect_hyprland(loop, address, std::move(handler));
+    case Kind::none:
         break;
     }
     return failure("This compositor has no socket that Minnow knows");
