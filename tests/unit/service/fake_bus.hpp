@@ -262,6 +262,10 @@ class Peer {
             sd_bus_message *raw = nullptr;
             const int result = sd_bus_process(bus_, &raw);
             const auto message = Message::adopt(raw);
+            if (result < 0) {
+                // The connection is closed, and its number may soon belong to another.
+                watch_ = {};
+            }
             if (result <= 0) {
                 break;
             }
