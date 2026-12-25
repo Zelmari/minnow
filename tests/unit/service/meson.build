@@ -1,4 +1,4 @@
-foreach name : ['bus']
+foreach name : ['battery', 'bus']
   test(name, executable('test-' + name, name + '_test.cpp', dependencies: [service, gtest]),
     suite: 'unit', timeout: 120,
   )

@@ -1,6 +1,7 @@
 systemd = dependency('libsystemd')
 service_library = static_library(
   'minnow-service',
+  'battery.cpp',
   'bus.cpp',
   'bus_properties.cpp',
   include_directories: include,
