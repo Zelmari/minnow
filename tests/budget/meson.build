@@ -5,4 +5,6 @@ if get_option('buildtype') == 'release'
   test('budget-empty', python, args: budget + ['empty', '--', minnow], suite: 'budget',
     is_parallel: false,
   )
+  test('budget-text', executable('text-memory', 'text_memory.cpp', dependencies: text),
+    env: ['MALLOC_PERTURB_=0'], suite: 'budget')
 endif
