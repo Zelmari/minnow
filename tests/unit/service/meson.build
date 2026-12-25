@@ -1,6 +1,6 @@
-without_bus = ['settings']
+without_bus = ['settings', 'system']
 foreach name : ['airplane', 'battery', 'bluetooth', 'brightness', 'bus', 'media', 'network',
-    'power', 'settings', 'tray']
+    'power', 'settings', 'system', 'tray']
   program = executable('test-' + name, name + '_test.cpp', dependencies: [service, gtest])
   test(name, program, suite: 'unit', timeout: 120)
   if dbus_broker.found() and name not in without_bus
