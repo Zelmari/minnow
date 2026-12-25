@@ -53,7 +53,8 @@ struct Changes {
 };
 
 // Whoever draws a window and handles its input. Calls may hide or destroy the
-// window, except in prepare() and paint(), which may only hide it.
+// window, except in prepare() and paint(), which may only hide it. The frame is
+// over then, and its pixels are gone.
 class WindowOwner {
   public:
     // The compositor is ready for a frame that was asked for. Now is the time to
@@ -121,7 +122,8 @@ class Window {
     void set_blur_area(std::vector<Area> areas);
 
     // Replaces shared memory, for example to draw with the GPU, or goes back to
-    // it with null. The next frame paints everything.
+    // it with null. The next frame paints everything. Allowed in paint(), which
+    // then has to stop painting.
     void set_buffers(std::unique_ptr<Buffers> buffers);
 
     Connection &connection() const noexcept { return connection_; }

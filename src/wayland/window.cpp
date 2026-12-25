@@ -291,7 +291,8 @@ void Window::draw() {
     frame_wanted_ = false;
     Changes changes;
     owner_.prepare(changes);
-    if (!visible()) {
+    // Hidden, and perhaps shown again, in which case everything starts over.
+    if (!configured_) {
         return;
     }
     auto damage = changes.damage;
@@ -334,7 +335,11 @@ void Window::draw() {
                         *changes.solid);
         }
     } else {
+        const auto *buffers = buffers_.get();
         owner_.paint(frame);
+        if (!configured_ || buffers_.get() != buffers) {
+            return;
+        }
     }
     commit(damage, changes.solid);
 }
