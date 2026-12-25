@@ -1,0 +1,52 @@
+# Builds Minnow and runs every test, for each push and pull request.
+name: Check
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    steps:
+      - name: Install packages
+        run: >-
+          pacman -Syu --noconfirm --needed git clang meson ninja gtest python wayland
+          wayland-protocols wlr-protocols libxkbcommon harfbuzz freetype2 fontconfig yyjson lua
+          librsvg libpng libjpeg-turbo libwebp pipewire systemd-libs pam libglvnd cairo pango sway
+          labwc ttf-dejavu noto-fonts noto-fonts-cjk noto-fonts-emoji
+      - uses: actions/checkout@v4
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$PWD"
+      - name: Build
+        run: meson setup build --buildtype=debug && meson compile -C build
+      - name: Test
+        run: meson test -C build --print-errorlogs
+      - name: Check the code
+        run: tools/check-code
+      - name: Check memory and wakeups
+        run: >-
+          meson setup build-release --buildtype=release -Db_lto=true &&
+          meson compile -C build-release &&
+          meson test -C build-release --suite budget --print-errorlogs
+
+  sanitize:
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    steps:
+      - name: Install packages
+        run: >-
+          pacman -Syu --noconfirm --needed git meson ninja gtest python wayland
+          wayland-protocols wlr-protocols libxkbcommon harfbuzz freetype2 fontconfig yyjson lua
+          librsvg libpng libjpeg-turbo libwebp pipewire systemd-libs pam libglvnd cairo pango sway
+          labwc ttf-dejavu noto-fonts noto-fonts-cjk noto-fonts-emoji
+      - uses: actions/checkout@v4
+      - name: Test with memory checks
+        run: >-
+          meson setup build-sanitize --buildtype=debug -Db_sanitize=address,undefined &&
+          meson compile -C build-sanitize &&
+          UBSAN_OPTIONS=halt_on_error=1 meson test -C build-sanitize --print-errorlogs
