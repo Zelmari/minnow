@@ -1,0 +1,46 @@
+--- a/yoga/algorithm/CalculateLayout.cpp
++++ b/yoga/algorithm/CalculateLayout.cpp
+@@ -2292,6 +2292,12 @@
+         newCacheEntry = &layout->cachedLayout;
+       } else {
+         // Allocate a new measurement cache entry.
++        if (layout->nextCachedMeasurementsIndex ==
++            layout->cachedMeasurements.size()) {
++          layout->cachedMeasurements.reserve(
++              layout->nextCachedMeasurementsIndex + 1);
++          layout->cachedMeasurements.emplace_back();
++        }
+         newCacheEntry =
+             &layout->cachedMeasurements[layout->nextCachedMeasurementsIndex];
+         layout->nextCachedMeasurementsIndex++;
+--- a/yoga/node/LayoutResults.cpp
++++ b/yoga/node/LayoutResults.cpp
+@@ -26,7 +26,7 @@
+       cachedLayout == layout.cachedLayout &&
+       computedFlexBasis == layout.computedFlexBasis;
+ 
+-  for (uint32_t i = 0; i < LayoutResults::MaxCachedMeasurements && isEqual;
++  for (uint32_t i = 0; i < nextCachedMeasurementsIndex && isEqual;
+        ++i) {
+     isEqual = isEqual && cachedMeasurements[i] == layout.cachedMeasurements[i];
+   }
+--- a/yoga/node/LayoutResults.h
++++ b/yoga/node/LayoutResults.h
+@@ -8,6 +8,7 @@
+ #pragma once
+ 
+ #include <array>
++#include <vector>
+ 
+ #include <yoga/debug/AssertFatal.h>
+ #include <yoga/enums/Dimension.h>
+@@ -34,7 +35,8 @@
+   Direction lastOwnerDirection = Direction::Inherit;
+ 
+   uint32_t nextCachedMeasurementsIndex = 0;
+-  std::array<CachedMeasurement, MaxCachedMeasurements> cachedMeasurements = {};
++  // Grows up to MaxCachedMeasurements. Most nodes need only one or two entries.
++  std::vector<CachedMeasurement> cachedMeasurements;
+ 
+   CachedMeasurement cachedLayout{};
+ 
