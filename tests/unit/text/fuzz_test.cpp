@@ -516,8 +516,7 @@ void check_caret(const FinishedLayout &layout, Random &random) {
 
     for (const auto move : {Move::left, Move::right}) {
         const bool forward = (move == Move::right) == ((layout.lines_.front().level & 1) == 0);
-        std::size_t at = forward ? 0 : layout.text_.size();
-        at = forward ? *all.begin() : *all.rbegin();
+        auto at = forward ? *all.begin() : *all.rbegin();
         if (!one_direction || all.size() > 300)
             continue;
         std::set<std::size_t> seen{at};
