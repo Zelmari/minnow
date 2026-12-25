@@ -500,16 +500,16 @@ TEST_F(PangoTest, LinesBreakAtTheSamePlaces) {
     monospace.family = has_family("Noto Sans Mono") ? "Noto Sans Mono" : "DejaVu Sans Mono";
     for (const auto &sample : samples)
         for (const auto wrap : {Wrap::word, Wrap::anywhere})
-            for (float width = 30; width < 400; width += 11)
+            for (int width = 30; width < 400; width += 11)
                 if (sample.same_cuts && sample.tolerance == 0)
-                    expect_same_lines(sample, monospace, width, wrap);
+                    expect_same_lines(sample, monospace, static_cast<float>(width), wrap);
 }
 
 TEST_F(PangoTest, LinesOfWordsBreakAtTheSamePlaces) {
     for (const auto &sample : samples)
-        for (float width = 100; width < 400; width += 7)
+        for (int width = 100; width < 400; width += 7)
             if (std::string_view(sample.name) != "thai" && sample.tolerance == 0)
-                expect_same_lines(sample, style(), width, Wrap::word);
+                expect_same_lines(sample, style(), static_cast<float>(width), Wrap::word);
 }
 
 // Each character begins at the same place, in both directions.
@@ -547,14 +547,14 @@ TEST_F(PangoTest, ShorteningKeepsAsMuch) {
     for (const auto &sample : samples)
         for (const auto mode : {Shorten::end, Shorten::middle, Shorten::start})
             for (const int lines : {1, 2})
-                for (float width = lines == 1 ? 30 : 110; width < 250; width += 13) {
+                for (int width = lines == 1 ? 30 : 110; width < 250; width += 13) {
                     if (lines > 1 && !sample.same_cuts)
                         continue;
                     SCOPED_TRACE(std::string(sample.name) + " to " + std::to_string(width) +
                                  ", mode " + std::to_string(static_cast<int>(mode)) + ", lines " +
                                  std::to_string(lines));
                     Options options;
-                    options.max_width = width;
+                    options.max_width = static_cast<float>(width);
                     options.shorten = mode;
                     options.wrap = lines == 1 ? Wrap::none : Wrap::word;
                     options.max_lines = lines;
@@ -562,7 +562,7 @@ TEST_F(PangoTest, ShorteningKeepsAsMuch) {
                     if (!all_fonts_installed(theirs.get()))
                         continue;
                     const auto ours = engine_->layout(sample.text, style(), options);
-                    EXPECT_LE(ours->width(), width + 0.05F);
+                    EXPECT_LE(ours->width(), options.max_width + 0.05F);
                     EXPECT_EQ(ours->shortened(), pango_layout_is_ellipsized(theirs.get()) != 0);
 
                     const auto starts = character_starts(sample.text);
