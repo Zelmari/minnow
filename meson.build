@@ -27,6 +27,7 @@ python = find_program('python3')
 gtest = dependency('gtest', main: true, required: get_option('tests'))
 
 subdir('src')
+install_subdir('share/minnow', install_dir: get_option('datadir'))
 # What minnow doc and minnow init read, and type hints for editors.
 install_subdir('share/minnow', install_dir: get_option('datadir'))
 if get_option('tests').allowed() and gtest.found()

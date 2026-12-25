@@ -19,4 +19,9 @@ shell = declare_dependency(
     dependencies: [script, control_protocol],
   ),
 )
-minnow = executable('minnow', 'main.cpp', dependencies: shell, install: true)
+minnow = executable('minnow', 'main.cpp',
+  dependencies: shell,
+  cpp_args: ['-DMINNOW_VERSION="@0@"'.format(meson.project_version()),
+    '-DMINNOW_DATA_FOLDER="@0@"'.format(get_option('prefix') / get_option('datadir') / 'minnow')],
+  install: true,
+)
