@@ -225,8 +225,10 @@ void Desktop::remove(Window &window) {
             set<&Window::parent>(*other, WindowId::none);
         }
     }
+    window.all_changed();
     windows_.erase(std::ranges::lower_bound(windows_, id, {}, &Window::id));
     windows_service_.changed(list_field);
+    windows_service_.changed(alive_field);
 }
 
 Workspace &Desktop::add_workspace() {
@@ -240,8 +242,10 @@ void Desktop::remove(Workspace &workspace) {
     for (const auto id : std::exchange(workspace.windows, {})) {
         set<&Window::workspace>(*find(id), WorkspaceId::none);
     }
+    workspace.all_changed();
     workspaces_.erase(std::ranges::find(workspaces_, &workspace, &std::unique_ptr<Workspace>::get));
     workspaces_service_.changed(list_field);
+    workspaces_service_.changed(alive_field);
 }
 
 void Desktop::sort_workspaces(const std::vector<WorkspaceId> &sorted) {

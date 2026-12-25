@@ -172,6 +172,37 @@ TEST_F(DesktopTest, IdOfSomethingGoneFindsNothing) {
     EXPECT_EQ(desktop.window(id), nullptr);
 }
 
+TEST_F(DesktopTest, WhoeverAskedForAnIdHearsWhenItIsGone) {
+    const auto windows = desktop.hold(Desktop::Part::windows);
+    const auto workspaces = desktop.hold(Desktop::Part::workspaces);
+    const auto window = open("a").id;
+    const auto workspace = create("1").id;
+    bool there = false;
+    auto &read = reader([&] { there = desktop.window(window) && desktop.workspace(workspace); });
+    EXPECT_TRUE(there);
+    // Others that come are none of its business.
+    const auto other = open("b").id;
+    Reactor::run_effects();
+    EXPECT_EQ(read.runs, 1);
+    desktop.remove(*desktop.window(window));
+    Reactor::run_effects();
+    EXPECT_FALSE(there);
+    auto &second = reader([&] { there = desktop.workspace(workspace) != nullptr; });
+    desktop.remove(*desktop.workspace(workspace));
+    Reactor::run_effects();
+    EXPECT_FALSE(there);
+    EXPECT_EQ(second.runs, 2);
+    // Someone can also keep the window itself.
+    auto &title = reader([&] {
+        if (auto *found = desktop.window(other)) {
+            desktop.get<&Window::title>(*found);
+        }
+    });
+    desktop.remove(*desktop.window(other));
+    Reactor::run_effects();
+    EXPECT_EQ(title.runs, 2);
+}
+
 TEST_F(DesktopTest, ActiveWindowIsKnown) {
     const auto hold = desktop.hold(Desktop::Part::windows);
     auto &a = open("a");
