@@ -54,6 +54,35 @@ class ComputerTest : public ScriptTest {
     std::string home;
 };
 
+TEST_F(ComputerTest, FollowsFiles) {
+    put("a.txt", "one");
+    start(
+        "local files = require('minnow.files')\n"
+        "minnow.watch(function() print('text', files.read('~/a.txt'), files.read('~/b.txt')) end)\n"
+        "minnow.watch(function() print('list', table.concat(files.list('~/dir'), ' ')) end)\n");
+    expect("text\tone\tnil\nlist\t\n");
+    put("b.txt", "two");
+    expect("text\tone\ttwo");
+    fs::remove(home + "/a.txt");
+    expect("text\tnil\ttwo");
+    put("dir/z", "");
+    put("dir/.hidden", "");
+    expect("list\tz");
+    put("dir/a", "");
+    expect("list\ta z");
+
+    start("local files = require('minnow.files')\n"
+          "files.write { path = '~/new/c.txt', text = 'three', on_done = function(p) "
+          "print('saved', p) end }\n"
+          "files.write { path = '~/b.txt/c', text = '', on_done = function(p) print('failed', p ~= "
+          "nil) end }\n");
+    expect("saved\tnil");
+    EXPECT_EQ(get("new/c.txt"), "three");
+    expect("failed\ttrue");
+    EXPECT_EQ(message("require('minnow.files').read('a.txt')"),
+              "A path has to begin with / or ~/, not 'a.txt'");
+}
+
 TEST_F(ComputerTest, RemembersSettings) {
     put(".local/state/minnow/settings.json",
         R"({"theme": "dark", "size": 1.5, "deep": {"list": [1, "b", true, null]}, "huge": 18446744073709551615})");

@@ -5,6 +5,7 @@ api_modules = [
   'battery',
   'bluetooth',
   'brightness',
+  'files',
   'media',
   'minnow',
   'network',
