@@ -13,3 +13,16 @@ foreach name : ['engine', 'binding', 'state', 'shelf', 'time', 'ui', 'check']
     suite: 'unit',
   )
 endforeach
+
+# Runs all Lua code in the docs.
+script_examples = custom_target('script-examples',
+  input: api_descriptions,
+  output: 'examples.cpp',
+  command: [python, generate_api, '--examples', '@OUTPUT@'],
+  depend_files: [generate_api_parts, doc_pages],
+)
+test('docs-examples',
+  executable('test-docs-examples', 'examples_test.cpp', script_examples,
+    include_directories: include_directories('.'), dependencies: [script, gtest]),
+  suite: 'docs', timeout: 120,
+)
