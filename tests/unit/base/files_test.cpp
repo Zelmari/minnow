@@ -28,6 +28,18 @@ class ReadWriteTest : public testing::LoopFixture {
     }
 };
 
+TEST_F(ReadWriteTest, FindsTheHomeFolder) {
+    setenv("HOME", "/home/me", 1);
+    EXPECT_EQ(full_path("~/a b"), "/home/me/a b");
+    EXPECT_EQ(full_path("~"), "/home/me");
+    EXPECT_EQ(full_path("/etc/x"), "/etc/x");
+    for (const auto *path : {"", "x", "./x", "~you/x"}) {
+        EXPECT_FALSE(full_path(path)) << path;
+    }
+    unsetenv("HOME");
+    EXPECT_FALSE(full_path("~/x"));
+}
+
 TEST_F(ReadWriteTest, ReadsFiles) {
     EXPECT_EQ(read_file(put("empty", "")), "");
     EXPECT_EQ(read_file(put("small", std::string_view("a\0b\n", 4))), std::string("a\0b\n", 4));
