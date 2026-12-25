@@ -448,7 +448,7 @@ void check_size(const FinishedLayout &layout, const Options &options, const Styl
         0.1F + (std::isfinite(style.letter_spacing) ? std::max(0.0F, -style.letter_spacing) : 0);
     for (const auto &line : layout.lines_) {
         float width = 0;
-        std::set<std::pair<const ShapedRun *, std::uint32_t>> clusters;
+        std::set<std::size_t> clusters;
         for (auto i = line.first_piece; i < line.last_piece; ++i) {
             const auto &piece = layout.pieces_[i];
             const auto first = decode(layout.text_ + ' ', piece.begin).character;
@@ -461,15 +461,20 @@ void check_size(const FinishedLayout &layout, const Options &options, const Styl
             if (blank || (!piece.run && first == '\t'))
                 continue;
             width += piece.width;
-            if (piece.run)
+            clusters.insert(piece.begin);
+            if (piece.run && !piece.ellipsis)
                 for (auto j = piece.first_glyph; j < piece.last_glyph; ++j)
-                    clusters.emplace(piece.run.get(), piece.run->glyphs[j].cluster);
+                    clusters.insert(piece.run_begin + piece.run->glyphs[j].cluster);
         }
-        if (width <= options.max_width + slack || clusters.size() <= 1 ||
-            expected_stops(layout, line).size() <= 2)
+        if (width <= options.max_width + slack)
             continue;
         // Spaces at the end of the last line keep their width for the caret.
         const auto stops = expected_stops(layout, line);
+        // A line can only be cut where both a letter and a cluster of glyphs start.
+        if (std::ranges::none_of(stops, [&](std::size_t stop) {
+                return stop > line.begin && stop < line.end && clusters.contains(stop);
+            }))
+            continue;
         auto last = stops.size() - 1;
         while (last > 0 && is_hanging_space(decode(layout.text_ + ' ', stops[last - 1]).character))
             --last;
