@@ -85,6 +85,20 @@ ui.bar { content = function() return ui.text { function() return lamp.percent ..
 )");
 }
 
+TEST_F(CheckTest, KeepsWhatObjectsAlwaysHave) {
+    EXPECT_EQ(
+        problems(std::string(start) + R"(
+local shelf = require('minnow.shelf')
+ui.bar { content = function() return ui.row {
+  ui.each { items = function() return shelf.books end, key = "id", function(book)
+    return ui.text { function() return book.title .. ", " .. book.kind end,
+                     tooltip = function() return "by " .. book.author end }
+  end },
+} end })"),
+        R"(7:0 warning book.author can be nil, and then this fails: attempt to concatenate a nil value (field 'author')
+)");
+}
+
 TEST_F(CheckTest, WarnsAboutValuesThatDoNotUpdate) {
     EXPECT_EQ(
         problems(std::string(start) + R"(
