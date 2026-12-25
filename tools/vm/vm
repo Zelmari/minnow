@@ -1,0 +1,303 @@
+#!/usr/bin/env bash
+# Headless Arch test VMs for Seaside and Minnow. See README.md.
+set -euo pipefail
+
+here=$(dirname "$(readlink -f "$0")")
+seaside=${SEASIDE_SOURCE:-$(readlink -f "$here/../../../seaside")}
+root="$HOME/VirtualBox VMs"
+key="$root/minnow-ssh/id_ed25519"
+known_hosts="$root/minnow-ssh/known_hosts"
+seaside_build="${XDG_CACHE_HOME:-$HOME/.cache}/minnow-vm/seaside-build"
+base=minnow-base
+
+# Both VMs share the last four cores (eight threads) at the lowest priority.
+# That leaves a whole eight-core group, with its own cache, free for games.
+cpus=12-15,28-31
+memory_mb=4096
+vcpus=4
+disk_mb=30720
+monitors=2
+
+usage() {
+    cat <<'U'
+usage: vm create              Build the base install from the Arch ISO, then VMs 1 and 2
+       vm start N [--game]    Start VM N. Refuses while a Steam game is open unless --game
+       vm save N              Save VM N's state and close it. Frees its CPU and memory
+       vm stop N              Shut VM N down
+       vm reset N             Return VM N to its clean snapshot
+       vm status              Show the VMs and whether a game is open
+       vm ssh N [COMMAND...]  Open a shell, or run a command, as the user "test"
+       vm monitor N 1|2 on|off
+                              Plug a virtual monitor in or out while the VM runs
+       vm shot N FILE [1|2]   Save a PNG of what a monitor shows
+       vm seaside N           Build Seaside, install it in VM N and start it on tty1
+       vm render N cpu|gl|gpu Restart Seaside in VM N with another way of drawing:
+                              cpu  no OpenGL (the default)
+                              gl   OpenGL ES drawn by the CPU, so blur works
+                              gpu  OpenGL ES on this computer's graphics card. Never
+                                   starts while a Steam game is open
+U
+}
+
+die() { echo "vm: $*" >&2; exit 1; }
+manage() { VBoxManage "$@"; }
+quiet() { manage "$@" >/dev/null 2>&1; }
+name_of() { [[ ${1:-} =~ ^[12]$ ]] || die "expected VM 1 or 2"; echo "minnow-vm$1"; }
+port_of() { if [[ $1 == "$base" ]]; then echo 2230; else echo "223${1: -1}"; fi; }
+exists() { manage showvminfo "$1" >/dev/null 2>&1; }
+running() { manage list runningvms | grep -qF "\"$1\" "; }
+# showvminfo briefly locks a VM. Never call this while one is starting.
+state_of() { manage showvminfo "$1" --machinereadable 2>/dev/null | sed -n 's/^VMState="\(.*\)"/\1/p'; }
+uses_gpu() { manage showvminfo "$1" --machinereadable 2>/dev/null | grep -qx 'accelerate3d="on"'; }
+steam_games() { systemctl --user list-units --type=scope --no-legend --plain 'app-steam-app*' | awk '{print $1}'; }
+limited() { taskset -c "$cpus" nice -n 19 "$@"; }
+
+remote() { # USER NAME COMMAND...
+    local user=$1 name=$2
+    shift 2
+    ssh -i "$key" -p "$(port_of "$name")" -o IdentitiesOnly=yes -o ConnectTimeout=3 \
+        -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="\"$known_hosts\"" \
+        -o LogLevel=ERROR "$user@127.0.0.1" "$@"
+}
+
+wait_ssh() { # USER NAME SECONDS
+    local end=$((SECONDS + $3))
+    until remote "$1" "$2" true </dev/null 2>/dev/null; do
+        ((SECONDS < end)) || die "$2 did not answer over SSH within $3 seconds"
+        sleep 1
+    done
+}
+
+wait_state() { # NAME SECONDS STATE...
+    local name=$1 end=$((SECONDS + $2)) state
+    shift 2
+    while state=$(state_of "$name"); [[ " $* " != *" $state "* ]]; do
+        ((SECONDS < end)) || die "$name is still $state"
+        sleep 0.5
+    done
+}
+
+launch() { # NAME
+    local tries=0
+    # After a save or stop, systemd needs a moment to let go of the old unit.
+    while systemctl --user --quiet is-active "$1" ||
+        [[ $(systemctl --user show -p LoadState --value "$1") != not-found ]]; do
+        systemctl --user --quiet reset-failed "$1" 2>/dev/null || true
+        ((++tries < 50)) || die "$1 is still closing. Try again in a moment"
+        sleep 0.2
+    done
+    # KillMode=process: both VMs share VirtualBox's service process, which may
+    # belong to this unit. Killing it with one VM would take down the other.
+    systemd-run --user --quiet --collect --unit="$1" --description="Test VM $1" \
+        -p Nice=19 -p CPUWeight=idle -p CPUAffinity="$cpus" -p KillMode=process \
+        -p ExecStop="-/usr/bin/VBoxManage controlvm $1 savestate" \
+        /usr/bin/VBoxHeadless --startvm "$1" --vrde off
+    until running "$1"; do
+        systemctl --user --quiet is-active "$1" ||
+            die "$1 did not start. See: journalctl --user -u $1"
+        sleep 0.2
+    done
+}
+
+monitor() { # NAME MONITOR yes|no
+    manage controlvm "$1" setvideomodehint 1920 1080 32 $(($2 - 1)) "$3" $((($2 - 1) * 1920)) 0
+}
+
+create_base() {
+    local iso installer viso
+    iso=$(find "$root/iso" -maxdepth 1 -name 'archlinux-*-x86_64.iso' 2>/dev/null | sort | tail -1)
+    [[ -n $iso && -f $iso.sig ]] || die "put the official Arch ISO and its .sig in $root/iso"
+    pacman-key -v "$iso.sig" >/dev/null 2>&1 || die "the signature of $iso is not valid"
+    mkdir -p "$(dirname "$key")"
+    chmod 700 "$(dirname "$key")"
+    [[ -f $key ]] || ssh-keygen -q -t ed25519 -N '' -C minnow-test-vm -f "$key"
+
+    # The Arch ISO reads this small disc at boot and lets the key log in.
+    installer="$root/minnow-ssh/installer"
+    viso="$installer/cidata.viso"
+    mkdir -p "$installer"
+    echo 'instance-id: minnow-base' >"$installer/meta-data"
+    printf '#cloud-config\nusers:\n  - name: root\n    ssh_authorized_keys:\n      - %s\n' \
+        "$(cat "$key.pub")" >"$installer/user-data"
+    printf '%s %s\n--volume-id=cidata\n'\''/user-data=%s'\''\n'\''/meta-data=%s'\''\n' \
+        --iprt-iso-maker-file-marker-bourne-sh "$(cat /proc/sys/kernel/random/uuid)" \
+        "$installer/user-data" "$installer/meta-data" >"$viso"
+
+    manage createvm --name "$base" --ostype ArchLinux_64 --basefolder "$root" --register >/dev/null
+    manage modifyvm "$base" --memory "$memory_mb" --cpus "$vcpus" --firmware efi64 \
+        --chipset ich9 --ioapic on --rtc-use-utc on --paravirt-provider kvm \
+        --graphicscontroller vmsvga --vram 128 --monitor-count "$monitors" --accelerate-3d off \
+        --mouse usbtablet --usb-xhci on --audio-enabled on --audio-driver null \
+        --audio-controller hda --audio-out on --audio-in on --vrde off \
+        --clipboard-mode disabled --drag-and-drop disabled \
+        --nic1 nat --nic-type1 virtio --boot1 disk --boot2 dvd --boot3 none --boot4 none \
+        --uart1 0x3F8 4 --uart-mode1 file "$root/$base/console.log" \
+        --nat-pf1 "ssh,tcp,127.0.0.1,$(port_of "$base"),,22"
+    manage createmedium disk --filename "$root/$base/$base.vdi" --size "$disk_mb" >/dev/null 2>&1
+    manage storagectl "$base" --name SATA --add sata --portcount 3 --bootable on
+    manage storageattach "$base" --storagectl SATA --port 0 --type hdd \
+        --medium "$root/$base/$base.vdi" --nonrotational on --discard on
+    manage storageattach "$base" --storagectl SATA --port 1 --type dvddrive --medium "$iso"
+    manage storageattach "$base" --storagectl SATA --port 2 --type dvddrive --medium "$viso"
+
+    launch "$base"
+    echo "waiting for the Arch ISO to start"
+    : >"$known_hosts"
+    wait_ssh root "$base" 180
+    remote root "$base" bash -s -- "'$(cat "$key.pub")'" <"$here/install-guest.sh"
+    remote root "$base" systemctl poweroff || true
+    wait_state "$base" 60 poweroff
+    : >"$known_hosts"
+    sleep 1
+    manage storageattach "$base" --storagectl SATA --port 1 --medium none
+    manage storageattach "$base" --storagectl SATA --port 2 --medium none
+    manage modifyvm "$base" --nat-pf1 delete ssh
+    manage snapshot "$base" take installed --description "Fresh Arch, never started" >/dev/null 2>&1
+}
+
+create_clone() { # N
+    local name
+    name=$(name_of "$1")
+    manage clonevm "$base" --snapshot installed --options link --name "$name" \
+        --basefolder "$root" --register >/dev/null 2>&1
+    manage modifyvm "$name" --nat-pf1 "ssh,tcp,127.0.0.1,$(port_of "$name"),,22" \
+        --uart-mode1 file "$root/$name/console.log"
+    launch "$name"
+    wait_ssh test "$name" 120
+    remote test "$name" "sudo hostnamectl set-hostname $name && sudo systemctl poweroff" || true
+    wait_state "$name" 60 poweroff
+    sleep 1
+    manage snapshot "$name" take clean --description "Fresh Arch, no Seaside" >/dev/null 2>&1
+    echo "$name is ready"
+}
+
+command=${1:-}
+[[ $# -gt 0 ]] && shift
+case $command in
+create)
+    if ! exists "$base"; then create_base; fi
+    for n in 1 2; do exists "$(name_of $n)" || create_clone $n; done
+    ;;
+start)
+    name=$(name_of "${1:-}")
+    if [[ ${2:-} != --game && -n $(steam_games) ]]; then
+        die "a Steam game is open. Wait, or add --game for a light test"
+    fi
+    if ! running "$name"; then
+        if [[ -n $(steam_games) ]] && uses_gpu "$name"; then
+            die "a Steam game is open and $name uses the graphics card"
+        fi
+        launch "$name"
+        wait_ssh test "$name" 120
+        for ((m = 1; m <= monitors; m++)); do monitor "$name" "$m" yes; done
+    fi
+    ;;
+save)
+    name=$(name_of "${1:-}")
+    ! running "$name" || quiet controlvm "$name" savestate
+    ;;
+stop)
+    name=$(name_of "${1:-}")
+    if running "$name"; then
+        remote test "$name" sudo systemctl poweroff || true
+        wait_state "$name" 60 poweroff
+    fi
+    ;;
+reset)
+    name=$(name_of "${1:-}")
+    case $(state_of "$name") in
+    running) quiet controlvm "$name" poweroff; wait_state "$name" 30 poweroff; sleep 1 ;;
+    saved) quiet discardstate "$name" ;;
+    esac
+    quiet snapshot "$name" restore clean || die "$name could not be reset"
+    ;;
+status)
+    for name in "$base" minnow-vm1 minnow-vm2; do
+        if exists "$name"; then echo "$name: $(state_of "$name")"; else echo "$name: not created"; fi
+    done
+    games=$(steam_games)
+    echo "Steam game open: ${games:-no}"
+    ;;
+ssh)
+    name=$(name_of "${1:-}")
+    shift
+    remote test "$name" "$@"
+    ;;
+monitor)
+    name=$(name_of "${1:-}")
+    [[ ${2:-} =~ ^[12]$ && ${3:-} =~ ^(on|off)$ ]] || die "expected a monitor (1 or 2) and on or off"
+    if [[ $3 == on ]]; then monitor "$name" "$2" yes; else monitor "$name" "$2" no; fi
+    ;;
+shot)
+    name=$(name_of "${1:-}")
+    [[ -n ${2:-} && ${3:-1} =~ ^[12]$ ]] || die "expected a file name, then monitor 1 or 2"
+    quiet controlvm "$name" screenshotpng "$2" $((${3:-1} - 1)) || die "monitor ${3:-1} shows nothing"
+    ;;
+seaside)
+    name=$(name_of "${1:-}")
+    running "$name" || die "$name is not running"
+    if [[ ! -d $seaside_build ]]; then
+        (cd "$seaside" && limited tools/prepare-xwayland-bridge)
+        limited meson setup "$seaside_build" "$seaside" --prefix=/usr --sysconfdir=/etc \
+            --libexecdir=libexec --buildtype=debugoptimized
+    fi
+    limited meson compile -C "$seaside_build"
+    stage=$(mktemp -d)
+    trap 'rm -rf "$stage"' EXIT
+    meson install -C "$seaside_build" --no-rebuild --quiet --destdir "$stage"
+    tar -C "$stage" --owner=0 --group=0 -cf - . |
+        remote test "$name" 'sudo tar -C / --no-overwrite-dir --warning=no-timestamp -xf - && sudo ldconfig'
+    remote test "$name" 'mkdir -p ~/seaside-tools; touch ~/.start-seaside
+        sudo systemctl daemon-reload; systemctl --user daemon-reload
+        sudo systemctl restart getty@tty1'
+    tar -C "$seaside/tools" -cf - session-smoke | remote test "$name" 'tar -C ~/seaside-tools --warning=no-timestamp -xf -'
+    ;;
+render)
+    name=$(name_of "${1:-}")
+    mode=${2:-}
+    [[ $mode =~ ^(cpu|gl|gpu)$ ]] || die "expected cpu, gl or gpu"
+    if [[ $mode == gpu ]]; then want=on; else want=off; fi
+    if uses_gpu "$name"; then have=on; else have=off; fi
+    if [[ $want == on && -n $(steam_games) ]]; then
+        die "a Steam game is open. Use cpu or gl"
+    fi
+    if [[ $want != "$have" ]]; then
+        # The 3D switch only works on a VM that was shut down, not saved.
+        if [[ $(state_of "$name") != poweroff ]]; then
+            "$0" start "$1"
+            "$0" stop "$1"
+            sleep 1
+        fi
+        manage modifyvm "$name" --accelerate-3d "$want"
+    fi
+    "$0" start "$1"
+    settings=WLR_RENDERER=pixman
+    remote test "$name" 'rm -f ~/.drirc'
+    case $mode in
+    gl)
+        # Only Seaside gets this driver. Apps pick their own CPU drawing.
+        settings='WLR_RENDERER=gles2 WLR_RENDERER_ALLOW_SOFTWARE=1'
+        remote test "$name" 'cat >~/.drirc' <<'X'
+<driconf><device driver="loader"><application name="Seaside" executable="seaside">
+<option name="dri_driver" value="kms_swrast"/></application></device></driconf>
+X
+        ;;
+    gpu)
+        settings='WLR_RENDERER=gles2 LD_PRELOAD=$HOME/ignore-close-error.so'
+        library=$(mktemp)
+        trap 'rm -f "$library"' EXIT
+        cc -O2 -shared -fPIC -o "$library" "$here/ignore-close-error.c"
+        remote test "$name" 'cat >~/ignore-close-error.so' <"$library"
+        ;;
+    esac
+    remote test "$name" 'cat >~/.zprofile; sudo systemctl restart getty@tty1' <<X
+if [[ \$(tty) == /dev/tty1 && -e ~/.start-seaside ]]; then
+    $settings seaside 2>~/seaside.log
+fi
+X
+    ;;
+*)
+    usage
+    [[ $command == help || $command == --help ]] || exit 2
+    ;;
+esac
