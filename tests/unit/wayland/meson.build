@@ -10,7 +10,7 @@ endforeach
 # These talk to a compositor inside the test program.
 foreach name : ['connection', 'window', 'input', 'services']
   test('wayland-' + name.replace('_', '-'),
-    executable('test-wayland-' + name, name + '_test.cpp',
+    executable('test-wayland-' + name, name + '_test.cpp', libwayland_leak,
       dependencies: [test_compositor, xkbcommon, gtest],
       include_directories: include_directories('../..'),
     ),
