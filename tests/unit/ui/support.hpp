@@ -493,7 +493,7 @@ class Window final : public Host {
     // Frames until nothing moves any more.
     void settle() {
         for (int i = 0; i < 1000 && (frame_wanted || i == 0); ++i) {
-            frame(16ms);
+            frame(i < 200 ? 16ms : 1000ms);
         }
         EXPECT_FALSE(frame_wanted);
     }

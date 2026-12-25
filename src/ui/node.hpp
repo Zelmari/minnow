@@ -127,6 +127,7 @@ class Node {
     void store(Prop prop, std::uint8_t state, Value value);
     bool discard(Prop prop, std::uint8_t state) noexcept;
     void set_state(State state, bool on);
+    void refresh_ring(State state);
     void changed(Prop prop, const Value &before);
     void follow(Prop prop);
     void refresh_input() noexcept;

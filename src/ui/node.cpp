@@ -228,6 +228,7 @@ bool Node::set(Prop prop, Value value, State state) {
     follow(prop);
     if (counts) {
         changed(prop, before);
+        refresh_ring(state);
     }
     return true;
 }
@@ -249,6 +250,7 @@ void Node::unset(Prop prop, State state) {
     follow(prop);
     if (counts) {
         changed(prop, before);
+        refresh_ring(state);
     }
 }
 
@@ -296,7 +298,12 @@ void Node::set_state(State state, bool on) {
             changed(change.prop, change.visible);
         }
     }
-    // The ring that shows the focus is not a property.
+    refresh_ring(state);
+}
+
+// The ring that shows the focus is not a property, and it is not drawn if any
+// property has a value for this state.
+void Node::refresh_ring(State state) {
     if (state == State::focused && tree_ != nullptr) {
         tree_->damage(*this);
         tree_->request_frame();

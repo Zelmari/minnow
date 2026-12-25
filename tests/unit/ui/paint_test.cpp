@@ -72,6 +72,21 @@ TEST(Paint, DamageHasTheShadowToo) {
     EXPECT_EQ(window.canvas.at(20, 50).alpha, 0);
 }
 
+TEST(Damage, RingGoesWhenTheConfigSaysHowFocusLooks) {
+    Card card;
+    Window &window = card.window;
+    card.node->set(Prop::on_click, window.note());
+    card.node->focus();
+    window.frame();
+    // It cannot be seen by itself, but there is no ring any more.
+    card.node->set(Prop::radius, px(0), State::focused);
+    window.frame();
+    window.check_picture();
+    card.node->unset(Prop::radius, State::focused);
+    window.frame();
+    window.check_picture();
+}
+
 TEST(Damage, OldShadowIsRemoved) {
     Card card(1.5F);
     Window &window = card.window;
