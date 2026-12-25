@@ -16,7 +16,7 @@ small = get_option('optimization') == '3' ? ['-O2'] : []
 
 paint = declare_dependency(
   include_directories: include,
-  link_with: static_library('minnow-paint', 'best.cpp',
+  link_with: static_library('minnow-paint', 'raster.cpp', 'shapes.cpp', 'best.cpp',
     include_directories: include, cpp_args: kernel_args + small, link_with: kernels),
   dependencies: base,
 )
