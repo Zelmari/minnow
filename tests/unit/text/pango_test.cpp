@@ -425,6 +425,21 @@ TEST_F(PangoTest, LetterSpacingMatches) {
         }
 }
 
+// A Devanagari syllable stays together, and joined Arabic letters stay joined.
+// Pango pulls both apart.
+TEST_F(PangoTest, LetterSpacingKeepsCharactersWhole) {
+    const auto added = [&](const std::string &text) {
+        auto wide = style();
+        wide.letter_spacing = 5;
+        return engine_->layout(text, wide, {})->width() -
+               engine_->layout(text, style(), {})->width();
+    };
+    if (!all_fonts_installed(pango("क्षत्रिय नमस्ते السلام", style(), {}).get()))
+        GTEST_SKIP() << "no fonts for Devanagari or Arabic";
+    EXPECT_NEAR(added("क्षत्रिय नमस्ते"), 6 * 5, 0.05F);
+    EXPECT_NEAR(added("السلام"), 0, 0.05F);
+}
+
 TEST_F(PangoTest, SpansMatch) {
     const auto look = [](float size, int weight, bool italic) {
         auto result = style(size);

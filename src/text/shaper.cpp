@@ -369,11 +369,25 @@ void Shaper::fill(const Paragraph &paragraph, const Request &request, hb_languag
     result.right_to_left = request.right_to_left;
     result.spacing = request.spacing;
     result.glyphs.reserve(count);
-    float ascent = 0, descent = 0;
+    // Whether space may go to the right of a glyph, and not inside of a character.
+    const auto ends_character = [&](unsigned i) {
+        if (i + 1 < count && infos[i + 1].cluster == infos[i].cluster)
+            return false;
+        if (i + 1 == count || paragraph.bounds.empty())
+            return true;
+        const auto offset = first + infos[request.right_to_left ? i : i + 1].cluster;
+        const auto place = std::ranges::lower_bound(paragraph.offsets, offset);
+        return (paragraph.bounds[static_cast<std::size_t>(place - paragraph.offsets.begin())] &
+                boundary::grapheme) != 0;
+    };
+    float ascent = 0, descent = 0, character_width = 0;
     for (unsigned i = 0; i < count; ++i) {
         float advance = static_cast<float>(positions[i].x_advance) * Font::unit;
-        if (request.spacing != 0 && (i + 1 == count || infos[i + 1].cluster != infos[i].cluster))
-            advance = std::max(0.0F, advance + request.spacing);
+        character_width += advance;
+        if (request.spacing != 0 && ends_character(i)) {
+            advance += std::max(request.spacing, -character_width);
+            character_width = 0;
+        }
         result.glyphs.push_back({infos[i].codepoint, infos[i].cluster, advance,
                                  offset(positions[i].x_offset), offset(positions[i].y_offset)});
         result.width += advance;
