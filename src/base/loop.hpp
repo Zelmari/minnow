@@ -65,6 +65,8 @@ class Loop {
     };
 
     // Runs every time before the loop sleeps, for example to flush a connection.
+    // The newest hook runs first, so a connection created before the things that
+    // use it sends everything they asked for.
     class Hook {
       public:
         Hook() noexcept = default;
