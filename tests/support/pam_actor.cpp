@@ -2,15 +2,14 @@
 //
 //     auth required pam_actor.so [ask=Password: ] expect=secret
 
-#include <algorithm>
-#include <array>
+#include "support/memory_search.hpp"
+
 #include <chrono>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
-#include <fstream>
 #include <security/pam_ext.h>
 #include <security/pam_modules.h>
 #include <string>
@@ -19,38 +18,6 @@
 #include <unistd.h>
 
 namespace {
-
-#if defined(__SANITIZE_ADDRESS__)
-constexpr bool can_search = false; // it has memory that cannot be read
-#else
-constexpr bool can_search = true;
-#endif
-
-// How often a text appears in the memory of this process. It is given backwards,
-// so that the search does not find itself.
-[[gnu::noinline]] int count_in_memory(std::string_view backwards) {
-    std::ifstream maps("/proc/self/maps");
-    int found = 0;
-    for (std::string line; can_search && std::getline(maps, line);) {
-        unsigned long begin = 0;
-        unsigned long end = 0;
-        std::array<char, 5> access{};
-        if (std::sscanf(line.c_str(), "%lx-%lx %4s", &begin, &end, access.data()) != 3 ||
-            !std::string_view(access.data()).starts_with("rw") || line.contains("[v")) {
-            continue;
-        }
-        const auto *memory = reinterpret_cast<const volatile char *>(begin);
-        for (std::size_t at = 0; at + backwards.size() <= end - begin; ++at) {
-            std::size_t same = 0;
-            while (same < backwards.size() &&
-                   memory[at + same] == backwards[backwards.size() - 1 - same]) {
-                ++same;
-            }
-            found += same == backwards.size() ? 1 : 0;
-        }
-    }
-    return found;
-}
 
 int run(pam_handle_t *pam, int count, const char **steps) {
     std::string answer;
@@ -90,7 +57,7 @@ int run(pam_handle_t *pam, int count, const char **steps) {
             }
             pam_set_item(pam, PAM_AUTHTOK, nullptr);
         } else if (name == "search") {
-            pam_info(pam, "found %d", count_in_memory(value));
+            pam_info(pam, "found %d", minnow::test::count_in_memory(value));
         } else if (name == "say") {
             pam_info(pam, "%s", value.c_str());
         } else if (name == "complain") {

@@ -8,6 +8,7 @@ test_auth = executable('test-minnow-auth', '../../../src/auth/main.cpp',
 pam_actor = shared_module('pam_actor', '../../support/pam_actor.cpp',
   name_prefix: '',
   dependencies: pam,
+  include_directories: test_include,
 )
 test('auth', executable('test-auth', 'auth_test.cpp',
     dependencies: [base, gtest],
