@@ -14,3 +14,16 @@ gpu = declare_dependency(
   ),
   dependencies: [base, paint],
 )
+
+# The module itself, loaded with dlopen when something needs it. Unique symbols would
+# keep it in memory forever.
+gpu_module = shared_module('minnow-gpu', 'module/canvas.cpp', 'module/egl.cpp', 'module/gl.cpp',
+  'module/module.cpp', 'module/textures.cpp',
+  name_prefix: '',
+  include_directories: include,
+  cpp_args: gpu_args + ['-fno-gnu-unique'],
+  dependencies: [base, paint, dependency('egl', version: '>=1.5'), dependency('glesv2'),
+    dependency('gbm', version: '>=21.1')],
+  install: true,
+  install_dir: get_option('libdir') / 'minnow',
+)

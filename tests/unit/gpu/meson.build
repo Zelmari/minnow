@@ -17,3 +17,13 @@ test('gpu-loader', executable('test-gpu-loader', 'loader_test.cpp',
   depends: fake_modules,
   suite: 'unit',
 )
+
+# With the real module. See devices.hpp for running them on the graphics card.
+test('gpu', executable('test-gpu', 'canvas_test.cpp',
+    dependencies: [gpu, picture, scenes, gtest],
+    cpp_args: '-DMINNOW_BUILT_GPU_MODULE="@0@"'.format(gpu_module.full_path()),
+  ),
+  depends: gpu_module,
+  suite: 'unit',
+  timeout: 120,
+)

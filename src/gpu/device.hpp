@@ -95,7 +95,7 @@ class Canvas : public paint::Canvas {
     // If this fails, the picture is worthless, and usually the GPU is lost.
     virtual Result<void> end() = 0;
 
-    // Copies these areas from a picture of the same size as the target.
+    // Copies these areas from a picture of this device with the size of the target.
     virtual void copy(const Picture &from, std::span<const paint::Area> areas) = 0;
 
     // Fills a rounded box. Inputs without a value are 0, unknown ones are ignored.
