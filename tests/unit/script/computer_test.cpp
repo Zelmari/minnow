@@ -1,0 +1,66 @@
+#include "fixture.hpp"
+
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <gtest/gtest.h>
+#include <iterator>
+
+// The modules for programs, files, settings, apps and the state of the
+// computer, used from Lua. What the services do is tested without Lua, so this
+// is about the way in between.
+namespace minnow::script {
+namespace {
+
+namespace fs = std::filesystem;
+
+class ComputerTest : public ScriptTest {
+  protected:
+    void SetUp() override {
+        std::string name = fs::temp_directory_path() / "minnow-home-XXXXXX";
+        home = mkdtemp(name.data());
+        for (const auto *variable : {"HOME", "XDG_RUNTIME_DIR", "PIPEWIRE_RUNTIME_DIR"}) {
+            setenv(variable, home.c_str(), 1);
+        }
+        for (const auto *variable : {"XDG_STATE_HOME", "XDG_DATA_HOME"}) {
+            unsetenv(variable);
+        }
+        setenv("XDG_DATA_DIRS", (home + "/share").c_str(), 1);
+        setenv("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=/does/not/exist", 1);
+        ScriptTest::SetUp();
+    }
+    void TearDown() override {
+        ScriptTest::TearDown();
+        fs::remove_all(home);
+    }
+
+    void put(const std::string &file, const std::string &text) const {
+        fs::create_directories(fs::path(home + "/" + file).parent_path());
+        std::ofstream(home + "/" + file) << text;
+    }
+    std::string get(const std::string &file) const {
+        std::ifstream stream(home + "/" + file);
+        return {std::istreambuf_iterator<char>(stream), {}};
+    }
+    void start(const std::string &text) {
+        ASSERT_TRUE(run("local minnow = require('minnow')\n" + text)) << all_problems();
+    }
+    void expect(const std::string &text) {
+        wait_for([&] { return printed.contains(text) || !problems.empty(); });
+        EXPECT_TRUE(printed.contains(text)) << printed << all_problems();
+        printed.clear();
+    }
+
+    std::string home;
+};
+
+// This computer may have such lights. They are only read.
+TEST_F(ComputerTest, ReadsTheBrightness) {
+    start("local brightness = require('minnow.brightness')\n"
+          "print(brightness.available == (brightness.percent ~= nil))\n"
+          "print((brightness.keyboard_percent or 0) >= 0)\n");
+    EXPECT_EQ(printed, "true\ntrue\n");
+}
+
+} // namespace
+} // namespace minnow::script

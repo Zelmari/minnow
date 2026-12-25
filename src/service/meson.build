@@ -21,6 +21,7 @@ service_library = static_library(
   'bluetooth.cpp',
   'bluetooth_module.cpp',
   'brightness.cpp',
+  'brightness_module.cpp',
   'bus.cpp',
   'bus_properties.cpp',
   'desktop_entry.cpp',

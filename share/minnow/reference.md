@@ -55,6 +55,7 @@ ui.bar {
 - `minnow.ui`: Windows, and the elements inside them.
 - `minnow.battery`: The battery of this computer, and those of mice, headsets and other devices.
 - `minnow.bluetooth`: The Bluetooth radio and the devices that are paired with it.
+- `minnow.brightness`: The brightness of built-in monitors and of keyboards.
 - `minnow.clipboard`: What was copied: text and pictures, with a history.
 - `minnow.media`: What music and video players are playing, and buttons to control them.
 - `minnow.network`: The connection in use, Wi-Fi networks, VPNs and airplane mode.
@@ -1229,6 +1230,69 @@ Disconnects it.
 Ends the pairing.
 
 - `on_done`: `function(problem)`. Runs when it is over. Can be left out.
+
+# minnow.brightness
+
+The brightness of built-in monitors and of keyboards.
+
+External monitors do not have one that Minnow could read, so a desktop computer usually has `available = false`.
+
+```lua
+local ui = require("minnow.ui")
+local brightness = require("minnow.brightness")
+
+ui.bar {
+  id = "light",
+  content = function()
+    return ui.row {
+      ui.button {
+        visible = function() return brightness.available end,
+        function() return "☀ " .. (brightness.percent or 0) .. "%" end,
+        on_click = function() brightness.percent = 50 end,
+        on_scroll = function(event) brightness.change(-5 * event.steps_y) end,
+      },
+      ui.button {
+        visible = function() return brightness.keyboard_percent ~= nil end,
+        function() return "⌨ " .. brightness.keyboard_percent .. "%" end,
+        on_click = function()
+          brightness.keyboard_percent = brightness.keyboard_percent > 0 and 0 or 100
+        end,
+      },
+    }
+  end,
+}
+```
+
+## Values of minnow.brightness
+
+- `available`: true or false. Whether there is a built-in monitor whose brightness can be changed.
+- `percent`: number, 0 to 100 or `nil`. The brightness of the built-in monitor. 0 is the lowest one, not dark. Set it to change it. `nil`: There is no such monitor. **Can be set.**
+- `keyboard_percent`: number, 0 to 100 or `nil`. The brightness of the light under the keys. 0 is off. Set it to change it. `nil`: The keyboard has no light, or nothing can change it. **Can be set.**
+
+## `brightness.change(percent)`
+
+Makes the built-in monitor brighter, or darker with a negative number.
+
+- `percent`: number, -100 to 100. How much to add.
+
+Fails if: There is no such monitor.
+
+```lua
+-- For keys: minnowctl brighter
+minnow.command("brighter", function() brightness.change(5) end)
+```
+
+## `brightness.change_keyboard(percent)`
+
+The same for the light under the keys. It always moves by at least one step, because many keyboards have only a few.
+
+- `percent`: number, -100 to 100. How much to add.
+
+Fails if: The keyboard has no light, or nothing can change it.
+
+```lua
+minnow.command("keys-brighter", function() brightness.change_keyboard(10) end)
+```
 
 # minnow.clipboard
 

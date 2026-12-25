@@ -2,6 +2,7 @@
 api_modules = [
   'battery',
   'bluetooth',
+  'brightness',
   'clipboard',
   'media',
   'minnow',
