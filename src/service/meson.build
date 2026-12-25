@@ -28,6 +28,7 @@ service_library = static_library(
   'bus_properties.cpp',
   'desktop_entry.cpp',
   'device_events.cpp',
+  'files_module.cpp',
   'media.cpp',
   'media_module.cpp',
   'menu.cpp',

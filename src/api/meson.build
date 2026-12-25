@@ -6,6 +6,7 @@ api_modules = [
   'bluetooth',
   'brightness',
   'clipboard',
+  'files',
   'media',
   'minnow',
   'network',

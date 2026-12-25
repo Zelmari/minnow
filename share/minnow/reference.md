@@ -59,6 +59,7 @@ ui.bar {
 - `minnow.bluetooth`: The Bluetooth radio and the devices that are paired with it.
 - `minnow.brightness`: The brightness of built-in monitors and of keyboards.
 - `minnow.clipboard`: What was copied: text and pictures, with a history.
+- `minnow.files`: Read, write and watch files.
 - `minnow.media`: What music and video players are playing, and buttons to control them.
 - `minnow.network`: The connection in use, Wi-Fi networks, VPNs and airplane mode.
 - `minnow.power`: Suspend, restart, turn off, and how the computer trades speed for power.
@@ -1571,6 +1572,77 @@ Fails if: This compositor has no clipboard for Minnow.
 ### `clipboard_entry:remove()`
 
 Forgets it. If it is what would be pasted now, the clipboard is empty after that.
+
+# minnow.files
+
+Read, write and watch files.
+
+Paths start with `/` or with `~/` for your home folder. What you show updates when the file changes, also if it did not exist before.
+
+```lua
+local ui = require("minnow.ui")
+local files = require("minnow.files")
+
+ui.bar {
+  id = "note",
+  content = function()
+    return ui.text {
+      visible = function() return files.read("~/note.txt") ~= nil end,
+      function() return files.read("~/note.txt") or "" end,
+    }
+  end,
+}
+```
+
+## `files.read(path)`
+
+The text of a file. What reads it updates when the file changes.
+
+- `path`: string. Which file.
+
+Returns string or `nil`. The text, or nil if the file does not exist, is too large or may not be read.
+
+Fails if: The path starts with something else.
+
+It is meant for small files, up to 1 MiB. Files in `/proc` and `/sys` do not tell when they change.
+
+```lua
+print(files.read("/etc/hostname"))
+```
+
+## `files.list(path)`
+
+The names in a folder, in alphabetical order. What reads it updates when something is added or removed.
+
+- `path`: string. Which folder.
+
+Returns list of string. The names, without those that start with a dot. Empty if there is no such folder.
+
+Fails if: The path starts with something else.
+
+```lua
+for _, name in ipairs(files.list("~/Pictures")) do print(name) end
+```
+
+## `files.write { ... }`
+
+Replaces a file, or creates it and the folders it is in.
+
+- `path`: string. Which file. **Must be there.**
+- `text`: string. What to write. **Must be there.**
+- `on_done`: `function(problem)`. Runs when it is written. `problem` says why it did not work, or is nil.
+
+Fails if: The path starts with something else.
+
+Other programs see the old text or the new one, never half of it. The file is written shortly after the call.
+
+```lua
+files.write {
+  path = "~/note.txt",
+  text = "Buy bread\n",
+  on_done = function(problem) if problem then print(problem) end end,
+}
+```
 
 # minnow.media
 

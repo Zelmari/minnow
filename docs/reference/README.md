@@ -10,6 +10,7 @@
 - [minnow.bluetooth](bluetooth.md): The Bluetooth radio and the devices that are paired with it.
 - [minnow.brightness](brightness.md): The brightness of built-in monitors and of keyboards.
 - [minnow.clipboard](clipboard.md): What was copied: text and pictures, with a history.
+- [minnow.files](files.md): Read, write and watch files.
 - [minnow.media](media.md): What music and video players are playing, and buttons to control them.
 - [minnow.network](network.md): The connection in use, Wi-Fi networks, VPNs and airplane mode.
 - [minnow.power](power.md): Suspend, restart, turn off, and how the computer trades speed for power.
