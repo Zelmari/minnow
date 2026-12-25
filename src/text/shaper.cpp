@@ -245,14 +245,20 @@ void Shaper::shape(const Paragraph &paragraph, std::vector<ShapedItem> &items) {
         }
         const auto script = scripts_[i - paragraph.begin];
         const auto language = script == HB_SCRIPT_HAN ? han_language_ : language_of(script);
+        const bool goes_on = i > start && script == scripts_[start - paragraph.begin] &&
+                             level_at(i) == level_at(start) && style.shapes_like(style_at(start));
         auto chosen = choose_font(style, paragraph.characters.subspan(i, next - i), script,
-                                  language, i > start ? font.get() : nullptr);
+                                  language, goes_on ? font.get() : nullptr);
         if (!chosen)
             chosen = font;
-        if (i > start && (chosen != font || script != scripts_[start - paragraph.begin] ||
-                          level_at(i) != level_at(start) || !style.shapes_like(style_at(start)))) {
-            flush(i);
-            start = i;
+        if (!goes_on || chosen != font) {
+            auto end = i;
+            // Spaces before a word in the main font are part of the main font too.
+            if (goes_on && chosen == style.font)
+                while (end > start && is_space(paragraph.characters[end - 1]))
+                    --end;
+            flush(end);
+            start = end;
         }
         font = std::move(chosen);
         i = next;

@@ -78,6 +78,7 @@ constexpr auto samples = std::to_array<Sample>({
     {"english with hebrew", "The title is \"מפתח מעבר\" in Hebrew, 42 words"},
     {"arabic with english", "برنامج main.cpp - editor (نسخة 12.5) جديد"},
     {"hebrew then english", "עברית then English עברית"},
+    {"brackets", "אבג (abc) [דהו] {123} <ab>!"},
     {"numbers in hebrew", "מחיר 1,234.56 ₪ או 20-30%"},
     {"embedding", "one \u202Btwo שתיים three\u202C four \u2067חמש 5\u2069 six"},
     {"devanagari", "क्षत्रिय नमस्ते हिन्दी श्री", false},
@@ -90,6 +91,7 @@ constexpr auto samples = std::to_array<Sample>({
     {"korean", "한국어 텍스트 제목"},
     {"japanese", "漢字かな交じり文、カタカナ。「引用」です", true, 0, "ja"},
     {"chinese", "中文标题，汉字很多。第二句话！", true, 0, "zh-cn"},
+    {"symbols", "← → ↑ ↓ ✓ ✗ ★ ∞ ≠ ≤ € ™ © …"},
     {"emoji",
      "a 😀 👨‍👩‍👧‍👦 🇩🇪🇫🇷 👍🏽 ❤️ ❤ 1️⃣ ☺ "
      "🏴󠁧󠁢󠁳󠁣󠁴󠁿",
@@ -436,6 +438,8 @@ TEST_F(PangoTest, SpansMatch) {
     };
     const std::vector<Case> cases = {
         {"one bold word", {{4, 8, look(13, 700, false), {}, false}}},
+        {"one big word", {{4, 7, look(26, 400, false), {}, false}}},
+        {"one small word", {{4, 9, look(8, 400, false), {}, false}}},
         {"all small", {{0, 9, look(8, 400, false), {}, false}}},
         {"one two three",
          {{0, 7, look(26, 400, false), {}, false}, {4, 13, look(13, 400, true), {}, false}}},
