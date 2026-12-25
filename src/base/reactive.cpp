@@ -531,8 +531,8 @@ void Reactor::stop_unused_services() noexcept {
     graph.stop_unused();
 }
 
-bool Reactor::tracking() noexcept {
-    return graph.current != nullptr;
+const Effect *Reactor::current() noexcept {
+    return graph.current ? graph.current->effect : nullptr;
 }
 
 std::size_t Reactor::edges() noexcept {

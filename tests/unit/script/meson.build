@@ -7,9 +7,22 @@ test_lamp = declare_dependency(
   link_with: static_library('test-lamp', 'lamp.cpp', test_api,
     include_directories: include_directories('.'), dependencies: script),
 )
-foreach name : ['engine', 'binding', 'state', 'services', 'shelf', 'time']
+foreach name : ['engine', 'binding', 'state', 'services', 'shelf', 'time', 'ui', 'check']
   test('script-' + name,
     executable('test-script-' + name, name + '_test.cpp', dependencies: [test_lamp, gtest]),
     suite: 'unit',
   )
 endforeach
+
+# Runs all Lua code in the docs.
+script_examples = custom_target('script-examples',
+  input: api_descriptions,
+  output: 'examples.cpp',
+  command: [python, generate_api, '--examples', '@OUTPUT@'],
+  depend_files: [generate_api_parts, doc_pages],
+)
+test('docs-examples',
+  executable('test-docs-examples', 'examples_test.cpp', script_examples,
+    include_directories: include_directories('.'), dependencies: [script, gtest]),
+  suite: 'docs', timeout: 120,
+)
