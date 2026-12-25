@@ -39,10 +39,12 @@ bool same_user(int fd) {
 
 } // namespace
 
-struct Control::Request::Client {
+struct Control::Request::Client : std::enable_shared_from_this<Client> {
+    explicit Client(Fd socket) noexcept : fd(std::move(socket)) {}
+
     Fd fd;
-    Loop::Watch watch{};
-    std::string input{}, output{};
+    Loop::Watch watch;
+    std::string input, output;
     bool done = false; // it has said everything
     int waiting = 0;   // answers it has not got yet
 
@@ -193,12 +195,10 @@ void Control::accept() {
         return;
     }
     auto client = std::make_shared<Request::Client>(std::move(fd));
-    auto watch = loop_.watch(client->fd.get(), EPOLLIN,
-                             [this, weak = std::weak_ptr(client)](std::uint32_t events) {
-                                 if (const auto client = weak.lock()) {
-                                     ready(client, events);
-                                 }
-                             });
+    auto watch =
+        loop_.watch(client->fd.get(), EPOLLIN, [this, client = client.get()](std::uint32_t events) {
+            ready(client->shared_from_this(), events);
+        });
     if (watch) {
         client->watch = std::move(*watch);
         clients_.push_back(std::move(client));
