@@ -64,6 +64,7 @@ ui.bar {
 <!-- modules -->
 - `minnow`: Values that update what is shown, timers, and control over Minnow itself.
 - `minnow.ui`: Windows, and the elements inside them.
+- `minnow.audio`: The volume of speakers, microphones and programs.
 - `minnow.battery`: The battery of this computer, and those of mice, headsets and other devices.
 - `minnow.bluetooth`: The Bluetooth radio and the devices that are paired with it.
 - `minnow.brightness`: The brightness of built-in monitors and of keyboards.

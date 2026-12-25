@@ -1,6 +1,7 @@
 #include "service/audio.hpp"
 
 #include "../support/loop_fixture.hpp"
+#include "api/audio.hpp"
 #include "base/process.hpp"
 
 #include <algorithm>
@@ -423,6 +424,65 @@ TEST_F(AudioTest, UsesTheVolumeOfTheSoundCard) {
     EXPECT_LE(said.size(), 2U);
     card->stop();
     EXPECT_TRUE(until([&] { return !card->running(); }));
+}
+
+// What configs use: objects that stay while a device is there.
+TEST_F(AudioTest, GivesConfigsObjects) {
+    const auto module = api::Audio::create(*loop);
+    auto *output = module->output();
+    auto *input = module->input();
+    std::vector<api::Sound *> outputs, inputs, playing;
+    std::string shown;
+    double percent = -1;
+    bool muted = false;
+    scope.add<Reader>([&] {
+        outputs = module->outputs();
+        inputs = module->inputs();
+        playing = module->playing();
+    });
+    scope.add<Reader>([&] {
+        shown = output->name();
+        percent = output->percent().value_or(-1);
+        muted = output->muted();
+    });
+    EXPECT_EQ(percent, -1);
+    ASSERT_TRUE(until([&] { return outputs.size() == 2 && inputs.size() == 1 && percent >= 0; }));
+    EXPECT_EQ(shown, "Desk Speakers");
+    auto *speakers = outputs[0]->active() ? outputs[0] : outputs[1];
+    auto *headphones = speakers == outputs[0] ? outputs[1] : outputs[0];
+    EXPECT_EQ(speakers->name(), "Desk Speakers");
+    EXPECT_EQ(speakers->id(), output->id());
+    EXPECT_FALSE(headphones->active());
+    EXPECT_TRUE(inputs[0]->active());
+    EXPECT_TRUE(input->active());
+
+    ASSERT_TRUE(output->set_percent(30));
+    ASSERT_TRUE(output->change(5, 100));
+    ASSERT_TRUE(output->set_muted(true));
+    ASSERT_TRUE(until([&] { return percent == 35 && muted; }));
+    EXPECT_EQ(speakers->percent(), 35);
+    ASSERT_TRUE(headphones->set_percent(80));
+
+    // The same object shows the other device after a switch.
+    ASSERT_TRUE(headphones->activate());
+    ASSERT_TRUE(until([&] { return shown == "Headphones"; }));
+    EXPECT_EQ(percent, 80);
+    EXPECT_FALSE(muted);
+    EXPECT_TRUE(headphones->active());
+    EXPECT_FALSE(speakers->active());
+
+    // Programs come and go.
+    const auto before = outputs;
+    auto player = start("exec pw-cat --playback --raw --volume 0.5 /dev/zero");
+    ASSERT_TRUE(until([&] { return playing.size() == 1; }));
+    EXPECT_FALSE(playing[0]->active());
+    EXPECT_FALSE(playing[0]->activate());
+    const Object::Handle program(playing[0]);
+    player.send_signal(SIGKILL);
+    ASSERT_TRUE(until([&] { return playing.empty(); }));
+    EXPECT_FALSE(program.get());
+    EXPECT_EQ(outputs, before);
+    scope.clear();
 }
 
 TEST_F(AudioTest, WorksWithoutReaders) {

@@ -53,6 +53,7 @@ ui.bar {
 
 - `minnow`: Values that update what is shown, timers, and control over Minnow itself.
 - `minnow.ui`: Windows, and the elements inside them.
+- `minnow.audio`: The volume of speakers, microphones and programs.
 - `minnow.battery`: The battery of this computer, and those of mice, headsets and other devices.
 - `minnow.bluetooth`: The Bluetooth radio and the devices that are paired with it.
 - `minnow.brightness`: The brightness of built-in monitors and of keyboards.
@@ -1054,6 +1055,90 @@ When a window gets the keyboard.
 - `"none"`: Never.
 - `"on_click"`: After the user clicked it.
 - `"always"`: As long as it is open.
+
+# minnow.audio
+
+The volume of speakers, microphones and programs.
+
+`audio.output` and `audio.input` are always the devices in use, so what you show and change follows when someone plugs in a headset. Volumes are the same numbers that `wpctl` and other mixers show.
+
+Minnow talks to PipeWire, and only while something reads these values.
+
+```lua
+local ui = require("minnow.ui")
+local audio = require("minnow.audio")
+
+local function volume()
+  if audio.output.muted then return "muted" end
+  return (audio.output.percent or 0) .. "%"
+end
+
+ui.bar {
+  id = "sound",
+  content = function()
+    return ui.row {
+      ui.button {
+        visible = function() return audio.available end,
+        ui.icon { name = function() return audio.output.icon end },
+        ui.text { volume },
+        tooltip = function() return audio.output.name .. " " .. audio.output.detail end,
+        on_click = function() audio.output.muted = not audio.output.muted end,
+        on_scroll = function(event) audio.output:change(-5 * event.steps_y) end,
+      },
+      ui.text {
+        visible = function() return #audio.recording > 0 and not audio.input.muted end,
+        "Someone is listening",
+      },
+      ui.each {
+        items = function() return audio.playing end,
+        key = "id",
+        function(program)
+          return ui.text { function() return program.name .. ": " .. program.detail end }
+        end,
+      },
+    }
+  end,
+}
+```
+
+## Values of minnow.audio
+
+- `available`: true or false. Whether PipeWire answers. Without it, there are no devices.
+- `output`: `sound`. The speakers or headphones in use. It is always there. Without a device, its `percent` is nil.
+- `input`: `sound`. The microphone in use, in the same way.
+- `outputs`: list of `sound`. All speakers and headphones.
+- `inputs`: list of `sound`. All microphones.
+- `playing`: list of `sound`. Programs that play sound, each with its own volume. The list is empty for a moment when it is first read.
+- `recording`: list of `sound`. Programs that listen to a microphone, or record what others play.
+
+## sound
+
+Something with a volume: a device, or a program that uses one.
+
+- `id`: whole number. Different for each. A device that comes back has a new one.
+- `name`: string. The name to show. Empty if there is no device.
+- `detail`: string. What is plugged in, such as `Headphones`, or what a program plays. It can be empty.
+- `icon`: string. The name of an icon. A program may have none, which is empty.
+- `app_id`: string. Which app a program is, for `minnow.apps`. Empty for devices and for programs that do not tell.
+- `bluetooth`: true or false. Whether it is a Bluetooth device.
+- `active`: true or false. Whether this is the device in use.
+- `percent`: number, 0 to 150 or `nil`. The volume. 100 is as loud as the device should be, and up to 150 is possible. Set it to change it. `nil`: There is no device. **Can be set.**
+- `muted`: true or false. Whether it is silent. Set it to change it. **Can be set.**
+
+### `sound:change(percent, [most])`
+
+Makes it louder, or quieter with a negative number.
+
+- `percent`: number, -150 to 150. How much to add.
+- `most`: number, 0 to 150. Where to stop. Default: `100`.
+
+Fails if: There is no device, or it is gone.
+
+### `sound:activate()`
+
+Uses this device from now on, also after a restart.
+
+Fails if: It is a program, or it is gone.
 
 # minnow.battery
 

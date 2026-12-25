@@ -54,6 +54,14 @@ class ComputerTest : public ScriptTest {
     std::string home;
 };
 
+TEST_F(ComputerTest, CopesWithoutSound) {
+    start(
+        "local audio = require('minnow.audio')\n"
+        "print(audio.available, audio.output.percent, audio.output.name == '', audio.input.muted,\n"
+        "  #audio.outputs, #audio.inputs, #audio.playing, #audio.recording)\n");
+    EXPECT_EQ(printed, "false\tnil\ttrue\tfalse\t0\t0\t0\t0\n");
+}
+
 // This computer may have such lights. They are only read.
 TEST_F(ComputerTest, ReadsTheBrightness) {
     start("local brightness = require('minnow.brightness')\n"
