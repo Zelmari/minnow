@@ -468,7 +468,11 @@ void Window::set_buffers(std::unique_ptr<Buffers> buffers) {
     buffers_ = buffers != nullptr ? std::move(buffers) : shared_memory_buffers(connection_);
     buffers_->available = [this] { buffer_available(); };
     drawn_size_ = {};
-    request_frame();
+    if (visible()) {
+        // A frame may be waiting for the old ones already, which will never call.
+        frame_wanted_ = true;
+        connection_.internal().schedule(*this);
+    }
 }
 
 } // namespace minnow::wayland

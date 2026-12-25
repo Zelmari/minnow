@@ -592,6 +592,31 @@ TEST_F(WindowTest, BuffersCanBeReplaced) {
     expect_picture(surface(), owner);
 }
 
+TEST_F(WindowTest, BuffersCanBeReplacedWhileAFrameWaitsForThem) {
+    for (const bool shared : {false, true}) {
+        compositor->release = shared ? Release::never : Release::when_replaced;
+        Owner owner;
+        std::string log;
+        const auto window = show(owner, bar());
+        if (!shared) {
+            auto mine = std::make_unique<CountingBuffers>(*connection, log);
+            mine->blocked = true;
+            window->set_buffers(std::move(mine));
+        }
+        owner.draw({0, 0, 1, 1}, 0xff000001);
+        settle();
+        owner.draw({0, 0, 1, 1}, 0xff000002);
+        settle();
+        const int painted = owner.painted;
+        EXPECT_EQ(painted, shared ? 2 : 1) << "it does not wait";
+        window->set_buffers(nullptr);
+        settle();
+        EXPECT_EQ(owner.painted, painted + 1);
+        expect_picture(surface(), owner);
+        compositor->release = Release::when_replaced;
+    }
+}
+
 TEST_F(WindowTest, ANewSizeIsConfirmedTogetherWithItsPicture) {
     Owner owner;
     std::string log;
