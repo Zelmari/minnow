@@ -7,6 +7,7 @@ service_library = static_library(
   'bluetooth.cpp',
   'bus.cpp',
   'bus_properties.cpp',
+  'markup.cpp',
   'media.cpp',
   'menu.cpp',
   'network.cpp',
