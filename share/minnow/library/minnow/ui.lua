@@ -274,7 +274,7 @@
 ---@field placeholder_color? (string|fun(): any) Without it, the color of the text, but fainter.
 ---@field selection_color? (string|fun(): any) Behind selected text.
 ---@field caret_color? (string|fun(): any) The line where you type.
----@field password? (boolean|fun(): any) Shows dots, and keeps the text in protected memory. `on_change` gets an empty text.
+---@field password? (boolean|fun(): any) Shows dots, and keeps the text in protected memory. `on_change` gets an empty text, and `on_submit` a value that your config can only pass on to a function that needs a password. The entry is empty again after that.
 ---@field read_only? (boolean|fun(): any) The text can be selected but not changed.
 ---@field max_length? (number|fun(): any) The most letters.
 ---@field on_change? (fun(value: any)) The user changed it. The value is a number for `ui.slider`, `true` or `false` for `ui.switch`, and a text for `ui.entry`.

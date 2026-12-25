@@ -74,7 +74,7 @@ ui.popup {
       ui.entry {
         visible = function() return state.asks ~= nil end,
         password = true,
-        on_submit = function(text) if state.asks then connect(state.asks, text) end end,
+        on_submit = function(password) if state.asks then connect(state.asks, password) end end,
       },
       ui.text { function() return state.problem end },
     }
@@ -128,7 +128,7 @@ A Wi-Fi network.
 
 Connects to it, and saves it if that works. Another attempt that is still going on is cancelled.
 
-- `password`: string. Needed if the network is neither open nor saved. It also replaces a saved password.
+- `password`: a password from `ui.entry`, or a string. Needed if the network is neither open nor saved. It also replaces a saved password.
 - `on_done`: `function(problem, message)`. Runs when it is over. The problem is `nil` if it worked. The message is for people.
 
 ### `wifi_network:forget([on_done])`

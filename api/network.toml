@@ -71,7 +71,7 @@ ui.popup {
       ui.entry {
         visible = function() return state.asks ~= nil end,
         password = true,
-        on_submit = function(text) if state.asks then connect(state.asks, text) end end,
+        on_submit = function(password) if state.asks then connect(state.asks, password) end end,
       },
       ui.text { function() return state.problem end },
     }
@@ -232,7 +232,7 @@ sample = false
 name = "connect"
 summary = "Connects to it, and saves it if that works. Another attempt that is still going on is cancelled."
 options = [
-  { name = "password", type = "string?", summary = "Needed if the network is neither open nor saved. It also replaces a saved password." },
+  { name = "password", type = "password?", summary = "Needed if the network is neither open nor saved. It also replaces a saved password." },
   { name = "on_done", type = "function(problem: wifi_problem?, message: string?)?", summary = "Runs when it is over. The problem is `nil` if it worked. The message is for people." },
 ]
 

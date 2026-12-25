@@ -74,6 +74,7 @@ class WoodShelf final : public api::Shelf {
               .heaviest = books.empty() ? std::nullopt : std::optional(books[0]->title()),
               .exact = true});
     }
+    Result<void> unlock(api::Password /*password*/) override { return {}; }
     void burn(std::size_t index) {
         all.erase(all.begin() + static_cast<std::ptrdiff_t>(index));
         changed(books_field);

@@ -211,6 +211,12 @@ template <> struct Convert<Data> {
     static void sample(lua_State *state) { lua_pushliteral(state, "text"); }
 };
 
+// For passwords, see api::Password.
+template <> struct Convert<api::Password> {
+    static api::Password get(lua_State *state, int index, const Expected &expected);
+    static void sample(lua_State *state) { lua_pushliteral(state, "text"); }
+};
+
 // For options of windows.
 template <> struct Convert<api::Edges> {
     static api::Edges get(lua_State *state, int index, const Expected &expected);

@@ -33,7 +33,8 @@ class NetworkItem final : public api::WifiNetwork {
     bool active() override { return value.active; }
     bool connecting() override { return wifi_.connecting() == value.id; }
     void connect(const api::WifiNetworkConnectOptions &options) override {
-        wifi_.connect(value.id, options.password.value_or(""),
+        const auto password = options.password.value_or(api::Password()).bytes;
+        wifi_.connect(value.id, std::string(password.begin(), password.end()),
                       [on_done = options.on_done](const std::expected<void, WifiError> &result) {
                           if (!on_done) {
                               return;

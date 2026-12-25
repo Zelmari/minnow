@@ -741,7 +741,7 @@ A line that the user can edit. For `entry`.
 - `placeholder_color`: color. Without it, the color of the text, but fainter.
 - `selection_color`: color. Behind selected text.
 - `caret_color`: color. The line where you type.
-- `password`: true or false. Shows dots, and keeps the text in protected memory. `on_change` gets an empty text.
+- `password`: true or false. Shows dots, and keeps the text in protected memory. `on_change` gets an empty text, and `on_submit` a value that your config can only pass on to a function that needs a password. The entry is empty again after that.
 - `read_only`: true or false. The text can be selected but not changed.
 - `max_length`: number, default `4096`. The most letters.
 
@@ -1446,7 +1446,7 @@ ui.popup {
       ui.entry {
         visible = function() return state.asks ~= nil end,
         password = true,
-        on_submit = function(text) if state.asks then connect(state.asks, text) end end,
+        on_submit = function(password) if state.asks then connect(state.asks, password) end end,
       },
       ui.text { function() return state.problem end },
     }
@@ -1500,7 +1500,7 @@ A Wi-Fi network.
 
 Connects to it, and saves it if that works. Another attempt that is still going on is cancelled.
 
-- `password`: string. Needed if the network is neither open nor saved. It also replaces a saved password.
+- `password`: a password from `ui.entry`, or a string. Needed if the network is neither open nor saved. It also replaces a saved password.
 - `on_done`: `function(problem, message)`. Runs when it is over. The problem is `nil` if it worked. The message is for people.
 
 ### `wifi_network:forget([on_done])`

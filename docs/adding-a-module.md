@@ -121,6 +121,7 @@ Read [the style of the API](architecture.md#style-of-the-api) before you pick na
 | `window`, an object | a value with fields and functions | `api::Window *`, may be null |
 | `exit`, a record | a table | `api::Exit` |
 | `data` | any plain value or table | `Data` from `base/data.hpp` |
+| `password` | what `on_submit` of an entry with `password = true` gets, or a string | `api::Password`. The config never sees the bytes, and they are gone once your function returns |
 | `string[]` | a list | `std::vector<std::string>` |
 | `number?` | the value or `nil` | `std::optional<double>` |
 | `function(on: boolean)` | a function | `std::function<void(bool)>`. You may keep and call it at any time. It does nothing after its config is gone |

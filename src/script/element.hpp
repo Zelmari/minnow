@@ -9,6 +9,8 @@
 #include <functional>
 #include <lua.hpp>
 #include <memory>
+#include <optional>
+#include <span>
 #include <string_view>
 #include <vector>
 
@@ -53,7 +55,9 @@ class Elements {
     // What a config gets for it. It stays the same object while the config has it.
     api::Element *found(ui::Node &node);
     // Runs a handler with made up values, to check a config.
-    void rehearse(std::uint32_t number);
+    void rehearse(std::uint32_t number, ui::Handle node);
+    // The password with this number. It is gone once its on_submit has returned.
+    std::optional<std::span<const char>> password(std::uint32_t number);
 
     // All windows of the config, also closed ones.
     std::vector<Window *> windows;
@@ -86,6 +90,14 @@ class Elements {
     std::vector<std::unique_ptr<api::Element>> found_;
     std::uint32_t generation_ = 0;
     ui::Handle current_;
+    // The password entry whose on_submit is running.
+    struct Submitted {
+        ui::Handle entry;
+        std::uint32_t number = 0; // 0: none is running
+        bool taken = false;
+    };
+    Submitted submitted_;
+    std::uint32_t passwords_ = 0;
     bool rehearsing_ = false;
 };
 

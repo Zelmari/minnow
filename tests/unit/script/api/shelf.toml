@@ -69,6 +69,15 @@ local shelf = require("minnow.shelf")
 shelf.weigh(shelf.books, function(weight) print(weight.grams, weight.heaviest, weight.exact) end)
 '''
 
+[[function]]
+name = "unlock"
+summary = "Opens the glass door."
+parameters = [{ name = "password", type = "password", summary = "What the lock wants." }]
+errors = "It is wrong."
+example = '''
+require("minnow.shelf").unlock("1234")
+'''
+
 [[event]]
 name = "on_fall"
 summary = "A book fell off the shelf."

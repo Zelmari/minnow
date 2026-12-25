@@ -331,7 +331,7 @@ properties = [
   { name = "placeholder_color", summary = "Without it, the color of the text, but fainter." },
   { name = "selection_color", summary = "Behind selected text." },
   { name = "caret_color", summary = "The line where you type.", synonyms = ["cursor_color"] },
-  { name = "password", summary = "Shows dots, and keeps the text in protected memory. `on_change` gets an empty text.", synonyms = ["secret", "echo_mode"] },
+  { name = "password", summary = "Shows dots, and keeps the text in protected memory. `on_change` gets an empty text, and `on_submit` a value that your config can only pass on to a function that needs a password. The entry is empty again after that.", synonyms = ["secret", "echo_mode"] },
   { name = "read_only", summary = "The text can be selected but not changed.", synonyms = ["editable"] },
   { name = "max_length", summary = "The most letters.", synonyms = ["maximum_length", "max_chars"] },
 ]
