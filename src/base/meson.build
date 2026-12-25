@@ -7,6 +7,7 @@ base = declare_dependency(
     'picture.cpp',
     'process.cpp',
     'reactive.cpp',
+    'utf8.cpp',
     include_directories: include,
   ),
 )
