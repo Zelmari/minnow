@@ -949,6 +949,26 @@ TEST(Fuzz, DISABLED_Times) {
         }
 }
 
+std::unique_ptr<FinishedLayout> lay_out(Engine &engine, std::string_view text,
+                                        const Options &options = {}, const Style &style = {}) {
+    return std::unique_ptr<FinishedLayout>(
+        static_cast<FinishedLayout *>(engine.layout(text, style, options).release()));
+}
+
+// Problems that were found this way once.
+
+TEST(Found, HugeWidthsKeepPlacesExact) {
+    const auto engine = std::move(*Engine::create());
+    for (const float width : {1e9F, 1e38F, infinite}) {
+        Options options;
+        options.max_width = width;
+        options.align = Align::right;
+        const auto layout = lay_out(*engine, "some text", options);
+        EXPECT_EQ(layout->caret(0).x, 0) << width;
+        EXPECT_FLOAT_EQ(layout->caret(9).x, layout->width()) << width;
+    }
+}
+
 std::vector<pid_t> children() {
     std::ifstream file("/proc/self/task/" + std::to_string(gettid()) + "/children");
     std::vector<pid_t> result;
