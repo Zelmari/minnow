@@ -6,6 +6,7 @@ base = declare_dependency(
     'loop.cpp',
     'process.cpp',
     'reactive.cpp',
+    'utf8.cpp',
     include_directories: include,
   ),
 )
