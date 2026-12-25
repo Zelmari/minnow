@@ -4,3 +4,9 @@ foreach name : ['channel', 'compositor', 'desktop', 'hyprland', 'matcher', 'niri
     suite: 'unit',
   )
 endforeach
+test('desktop-backend',
+  executable('test-desktop-backend', 'backend_test.cpp',
+    dependencies: [desktop, gtest, test_compositor],
+  ),
+  suite: 'unit',
+)
