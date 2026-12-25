@@ -11,6 +11,8 @@ Minnow is a desktop shell for Wayland: bars, menus, launchers, notifications and
 Minnow notices changed files and reloads by itself. If the new config has a mistake, the old one keeps running.
 
 <!-- guide -->
+Minnow draws bars, menus and popups on the CPU. It loads the graphics driver only when something on screen needs it, and `minnow check` tells you which line of your config caused that.
+
 ## How a config works
 
 ```lua

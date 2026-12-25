@@ -188,6 +188,18 @@ TEST_F(Ui, InvisibleElementsCostNothing) {
     EXPECT_EQ(content(), "row[column#c[text'5']]");
 }
 
+TEST_F(Ui, SidesCanHaveNames) {
+    show_content("", R"(ui.row {
+        ui.text { "a", id = "a", padding = { x = 12, y = 4 } },
+        ui.text { "b", id = "b", margin = { x = 12, left = 2 } },
+        ui.text { "c", padding = { z = 1 } },
+    })");
+    EXPECT_EQ(node("a").get(ui::Prop::padding).edges(), (paint::Edges{4, 12, 4, 12}));
+    EXPECT_EQ(node("b").get(ui::Prop::margin).edges(), (paint::Edges{0, 12, 0, 2}));
+    EXPECT_NE(all_problems().find("'padding' has an unknown entry 'z'"), std::string::npos)
+        << all_problems();
+}
+
 TEST_F(Ui, StylesAreMerged) {
     show_content(R"(
         local base = { color = "#111111", padding = 3, hover = { color = "#222222", opacity = 0.5 } }

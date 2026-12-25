@@ -2,6 +2,8 @@
 
 # Minnow reference
 
+Minnow draws bars, menus and popups on the CPU. It loads the graphics driver only when something on screen needs it, and `minnow check` tells you which line of your config caused that.
+
 ## How a config works
 
 ```lua
@@ -317,7 +319,7 @@ ui.bar {
 - `monitor`: `"all"`, `"focused"`, a name such as `"DP-1"`, or a list of names. Where to show it. Default: `"all"`.
 - `height`: number, 1 to 4096. The height of a bar at the top or bottom. Without it, as high as its content.
 - `width`: number, 1 to 4096. The width of a bar on the left or right. Without it, as wide as its content.
-- `margin`: number, `{ 4, 8 }` or `{ 1, 2, 3, 4 }`. Space between the bar and the edges of the monitor. Default: `0`.
+- `margin`: number, `{ 4, 8 }` or `{ x = 8 }`. Space between the bar and the edges of the monitor. Default: `0`.
 - `reserve`: true or false. Whether other windows leave room. Default: `true`.
 - `layer`: one of `"background"`, `"bottom"`, `"top"`, `"overlay"`. What it is in front of. Default: `"top"`.
 - `keyboard`: one of `"none"`, `"on_click"`, `"always"`. When it gets the keyboard. Default: `"none"`.
@@ -340,7 +342,7 @@ minnow.command("launcher", function() launcher:toggle() end)
 - `monitor`: `"all"`, `"focused"`, a name such as `"DP-1"`, or a list of names. Where to show it. Default: `"focused"`.
 - `width`: number or `"fill"`. Its width, or `"fill"` for the whole monitor. Without it, as wide as its content.
 - `height`: number or `"fill"`. Its height, or `"fill"`. Without it, as high as its content.
-- `margin`: number, `{ 4, 8 }` or `{ 1, 2, 3, 4 }`. Space between it and the edges it is at. Default: `0`.
+- `margin`: number, `{ 4, 8 }` or `{ x = 8 }`. Space between it and the edges it is at. Default: `0`.
 - `reserve`: true or false. Whether other windows leave room. Default: `false`.
 - `layer`: one of `"background"`, `"bottom"`, `"top"`, `"overlay"`. What it is in front of. Use `"overlay"` for volume popups, and `"background"` for a wallpaper. Default: `"top"`.
 - `keyboard`: one of `"none"`, `"on_click"`, `"always"`. When it gets the keyboard. Default: `"none"`.
@@ -408,6 +410,8 @@ Windows also take the options from "Looks" and "Text", `padding`, `gap`, `enter`
 
 Places elements side by side.
 
+Options that not all elements have: `gap`, `row_gap`, `column_gap`, `align`, `justify`, `overflow`.
+
 ```lua
 ui.row { gap = 8, align = "center", ui.icon { name = "audio-volume-high" }, ui.text { "Sound" } }
 ```
@@ -416,6 +420,8 @@ ui.row { gap = 8, align = "center", ui.icon { name = "audio-volume-high" }, ui.t
 
 Places elements below each other.
 
+Options that not all elements have: `gap`, `row_gap`, `column_gap`, `align`, `justify`, `overflow`.
+
 ```lua
 ui.column { gap = 4, padding = 12, ui.text { "Title", weight = 700 }, ui.text { "Some more text" } }
 ```
@@ -423,6 +429,8 @@ ui.column { gap = 4, padding = 12, ui.text { "Title", weight = 700 }, ui.text { 
 ### ui.box
 
 Places elements on top of each other. The last one is in front.
+
+Options that not all elements have: `gap`, `row_gap`, `column_gap`, `align`, `justify`, `overflow`.
 
 ```lua
 ui.box {
@@ -434,6 +442,8 @@ ui.box {
 ### ui.button
 
 Reacts to clicks, and to Enter and Space while it has the focus. It can have a text, or other elements in a row.
+
+Options that not all elements have: `gap`, `row_gap`, `column_gap`, `align`, `justify`, `overflow`, `text`, `max_lines`, `shorten`.
 
 ```lua
 ui.button {
@@ -448,6 +458,8 @@ ui.button {
 
 Shows a part of something larger. It scrolls with the wheel, the touchpad or a finger.
 
+Options that not all elements have: `gap`, `row_gap`, `column_gap`, `align`, `justify`, `overflow`, `horizontal`, `scrollbar`, `scrollbar_color`.
+
 ```lua
 ui.scroll { height = 300, ui.column { ui.text { "A long text", wrap = true } } }
 ```
@@ -459,6 +471,8 @@ A long list that only creates the rows that can be seen. Use it for hundreds of 
 `items` returns the list, and the function gets one item and its position. All rows have the height `row_height`, unless `row_height_varies` is true. Give the list a `height`, or `grow = 1`.
 
 - `items`: `function()`. Returns the list of items. It runs again when something it read has changed.
+
+Options that not all elements have: `gap`, `row_gap`, `column_gap`, `align`, `justify`, `overflow`, `scrollbar`, `scrollbar_color`, `row_height`, `row_height_varies`.
 
 ```lua
 local names = {}
@@ -476,6 +490,8 @@ return ui.list {
 
 Shows a text.
 
+Options that not all elements have: `text`, `max_lines`, `shorten`.
+
 ```lua
 ui.text { "Hello", size = 16, weight = 700, color = "#ffd080" }
 ```
@@ -484,6 +500,8 @@ ui.text { "Hello", size = 16, weight = 700, color = "#ffd080" }
 
 Shows an icon from the icon theme. Icons with a name that ends in `-symbolic` have the color of the text.
 
+Options that not all elements have: `name`.
+
 ```lua
 ui.icon { name = "audio-volume-high-symbolic", size = 20 }
 ```
@@ -491,6 +509,8 @@ ui.icon { name = "audio-volume-high-symbolic", size = 20 }
 ### ui.image
 
 Shows a picture from a file.
+
+Options that not all elements have: `source`, `fit`.
 
 ```lua
 ui.image { source = "~/Pictures/cat.jpg", width = 200, height = 120, fit = "cover", radius = 8 }
@@ -508,6 +528,8 @@ ui.row { ui.text { "left" }, ui.spacer(), ui.text { "right" } }
 
 A thin line, upright in a row and level in a column.
 
+Options that not all elements have: `thickness`.
+
 ```lua
 ui.column { ui.text { "above" }, ui.separator { color = "#ffffff30" }, ui.text { "below" } }
 ```
@@ -516,6 +538,8 @@ ui.column { ui.text { "above" }, ui.separator { color = "#ffffff30" }, ui.text {
 
 A bar that is filled from `min` to `value`.
 
+Options that not all elements have: `value`, `min`, `max`, `vertical`, `thickness`, `track_color`, `fill_color`.
+
 ```lua
 ui.progress { value = 40, max = 100, width = 120, thickness = 6, fill_color = "#5080d0" }
 ```
@@ -523,6 +547,8 @@ ui.progress { value = 40, max = 100, width = 120, thickness = 6, fill_color = "#
 ### ui.ring
 
 A ring that is filled from `min` to `value`. Put it in a `ui.box` to have something in its middle.
+
+Options that not all elements have: `value`, `min`, `max`, `thickness`, `track_color`, `fill_color`, `start_angle`, `sweep_angle`, `round_ends`.
 
 ```lua
 ui.box {
@@ -536,6 +562,8 @@ ui.box {
 
 A line through a list of numbers, oldest first.
 
+Options that not all elements have: `min`, `max`, `points`, `thickness`, `fill_color`.
+
 ```lua
 ui.graph { points = { 1, 5, 3, 8, 6 }, min = 0, max = 10, width = 120, height = 40, fill_color = "#5080d060" }
 ```
@@ -543,6 +571,8 @@ ui.graph { points = { 1, 5, 3, 8, 6 }, min = 0, max = 10, width = 120, height = 
 ### ui.slider
 
 Lets the user choose a number with the pointer, the wheel or the arrow keys.
+
+Options that not all elements have: `value`, `min`, `max`, `step`, `vertical`, `thickness`, `track_color`, `fill_color`, `knob_color`, `knob_size`, `on_change`.
 
 ```lua
 local sound = minnow.state { percent = 40 }
@@ -558,6 +588,8 @@ return ui.slider {
 
 Turns something on and off.
 
+Options that not all elements have: `checked`, `track_color`, `fill_color`, `knob_color`, `on_change`.
+
 ```lua
 local wifi = minnow.state { on = true }
 
@@ -572,6 +604,8 @@ return ui.switch {
 A line of text that the user can edit.
 
 The window needs the keyboard: set `keyboard` of a `ui.panel` to `"always"` or `"on_click"`.
+
+Options that not all elements have: `text`, `placeholder`, `placeholder_color`, `selection_color`, `caret_color`, `password`, `read_only`, `max_length`, `on_change`, `on_submit`.
 
 ```lua
 local search = minnow.state { text = "" }
@@ -601,12 +635,12 @@ Sizes are logical pixels. A size can also be a part of what is around the elemen
 - `grow`: number. How much of the room that is left it takes, compared to its neighbours. 0 takes none.
 - `shrink`: number. How much it gives up when there is not enough room. 0 gives up nothing.
 - `basis`: number, `"50%"`, `"auto"`. Its size in the direction of the row or column before growing and shrinking.
-- `margin`: number, `"50%"`, `"auto"`, list of 2 or 4. Empty space around it. `8`, `{ 4, 8 }` for top and bottom, then left and right, or `{ 1, 2, 3, 4 }` clockwise from the top.
+- `margin`: number, `"50%"`, `"auto"`, `{ 4, 8 }`, `{ x = 8 }`. Empty space around it. `8`, `{ 4, 8 }` for top and bottom, then left and right, or `{ 1, 2, 3, 4 }` clockwise from the top. Or by name: `{ x = 8, y = 4 }`, `{ left = 8 }`.
 - `margin_top`: number, `"50%"`, `"auto"`. Only at the top.
 - `margin_right`: number, `"50%"`, `"auto"`. Only on the right.
 - `margin_bottom`: number, `"50%"`, `"auto"`. Only at the bottom.
 - `margin_left`: number, `"50%"`, `"auto"`. Only on the left.
-- `padding`: number, `"50%"`, list of 2 or 4. Empty space inside, around its content. Written like `margin`.
+- `padding`: number, `"50%"`, `{ 4, 8 }`, `{ x = 8 }`. Empty space inside, around its content. Written like `margin`.
 - `padding_top`: number, `"50%"`. Only at the top.
 - `padding_right`: number, `"50%"`. Only on the right.
 - `padding_bottom`: number, `"50%"`. Only at the bottom.
@@ -628,8 +662,8 @@ How the elements inside are placed. For `row`, `column`, `box`, `button`, `scrol
 - `gap`: number. Space between the elements inside.
 - `row_gap`: number. Only between elements below each other.
 - `column_gap`: number. Only between elements side by side.
-- `align`: `"stretch"`, `"start"`, `"center"`, `"end"`, `"baseline"`. Where elements are across the direction: up and down in a row, left and right in a column.
-- `justify`: `"start"`, `"center"`, `"end"`, `"space_between"`, `"space_around"`, `"space_evenly"`. Where elements are along the direction, if there is room left.
+- `align`: `"stretch"`, `"start"`, `"center"`, `"end"`, `"baseline"`. Where elements are across the direction: up and down in a row, left and right in a column. Without it, `"stretch"`, and `"center"` in a button.
+- `justify`: `"start"`, `"center"`, `"end"`, `"space_between"`, `"space_around"`, `"space_evenly"`. Where elements are along the direction, if there is room left. Without it, `"start"`, and `"center"` in a button.
 - `overflow`: `"visible"`, `"hidden"`, default `"visible"`. `"hidden"` cuts off what is too large, also at round corners.
 
 ### Looks
@@ -640,7 +674,7 @@ A gradient is a list of colors: `{ "#ff0000", "#0000ff", angle = 90 }`. An angle
 
 - `background`: color, gradient. A color or a gradient.
 - `radius`: number, list of 4. How round the corners are. `8`, or `{ 8, 8, 0, 0 }` clockwise from the top left.
-- `border_width`: number, list of 2 or 4, 0 to 1000. `1`, or different sides like `margin`.
+- `border_width`: number, `{ 4, 8 }`, `{ x = 8 }`, 0 to 1000. `1`, or different sides like `margin`.
 - `border_color`: color. The color of the border.
 - `shadow`: table. `{ y = 2, blur = 8, color = "#00000080" }`. It also takes `x`, `spread` and `inside = true`. A list of them draws several.
 - `opacity`: number, 0 to 1, default `1`. From 0, which cannot be seen, to 1.

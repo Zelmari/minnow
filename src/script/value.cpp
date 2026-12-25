@@ -166,13 +166,16 @@ class TableReader {
     std::optional<ValueError> error_;
 };
 
-// { 4, 8 } or { 1, 2, 3, 4 } clockwise, or by name.
+// { 4, 8 } or { 1, 2, 3, 4 } clockwise, or by name, where x is left and right.
 Read read_edges(lua_State *state, int index) {
     TableReader reader(state, index);
     paint::Edges edges{};
     switch (reader.size()) {
     case 0:
-        reader.only("top|right|bottom|left|");
+        reader.only("x|y|top|right|bottom|left|");
+        reader.number("x", edges.right);
+        reader.number("y", edges.top);
+        edges = {edges.top, edges.right, edges.top, edges.right};
         reader.number("top", edges.top);
         reader.number("right", edges.right);
         reader.number("bottom", edges.bottom);
