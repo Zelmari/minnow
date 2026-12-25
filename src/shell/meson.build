@@ -5,6 +5,7 @@ shell = declare_dependency(
     'config.cpp',
     'config_scene.cpp',
     'config_view.cpp',
+    'control.cpp',
     'convert.cpp',
     'notice.cpp',
     'pictures.cpp',
