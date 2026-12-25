@@ -1,0 +1,153 @@
+name = "minnow.power"
+summary = "Suspend, restart, turn off, and how the computer trades speed for power."
+description = """
+The system may ask the user for a password first. That needs a polkit agent.
+"""
+example = '''
+local ui = require("minnow.ui")
+local power = require("minnow.power")
+
+local function button(name, possible, action)
+  return ui.button { name, visible = possible, on_click = action }
+end
+
+ui.popup {
+  id = "power",
+  content = function()
+    return ui.column {
+      button("Suspend", function() return power.can_suspend end, function() power.suspend() end),
+      button("Hibernate", function() return power.can_hibernate end, function() power.hibernate() end),
+      button("Restart", function() return power.can_restart end, function() power.restart() end),
+      button("Turn off", function() return power.can_shut_down end, function() power.shut_down() end),
+      button("Log out", true, function() power.log_out() end),
+      ui.text {
+        visible = function() return power.slowed ~= nil end,
+        function() return "Slower than usual: " .. (power.slowed or "") end,
+      },
+      ui.each {
+        items = function() return power.profiles end,
+        function(profile)
+          return ui.button {
+            profile,
+            background = function() return power.profile == profile and "#5080d0" or "#00000000" end,
+            on_click = function() power.profile = profile end,
+          }
+        end,
+      },
+    }
+  end,
+}
+'''
+
+[[field]]
+name = "can_suspend"
+type = "boolean"
+summary = "Whether `suspend` can work."
+sample = true
+
+[[field]]
+name = "can_hibernate"
+type = "boolean"
+summary = "Whether `hibernate` can work."
+sample = false
+
+[[field]]
+name = "can_restart"
+type = "boolean"
+summary = "Whether `restart` can work."
+synonyms = ["can_reboot"]
+sample = true
+
+[[field]]
+name = "can_shut_down"
+type = "boolean"
+summary = "Whether `shut_down` can work."
+synonyms = ["can_poweroff"]
+sample = true
+
+[[field]]
+name = "lid_closed"
+type = "boolean"
+summary = "Whether the lid of the laptop is closed."
+sample = false
+
+[[field]]
+name = "profiles"
+type = "string[]"
+summary = 'What `profile` can be. Empty if the computer has no profiles.'
+sample = ["power-saver", "balanced", "performance"]
+
+[[field]]
+name = "profile"
+type = "string?"
+absent = "The computer has no profiles, or `power-profiles-daemon` is not running."
+writable = true
+summary = 'The profile in use, usually `"power-saver"`, `"balanced"` or `"performance"`. Set it to choose another.'
+synonyms = ["mode", "governor"]
+sample = "balanced"
+
+[[field]]
+name = "slowed"
+type = "string?"
+absent = "It is as fast as it can be."
+summary = 'Why the computer is slower than the profile allows, such as `"high-operating-temperature"`.'
+
+[[function]]
+name = "suspend"
+summary = "Sleeps until a key is pressed or the lid is opened."
+synonyms = ["sleep"]
+parameters = [{ name = "on_done", type = "function(problem: string?)?", summary = "Runs when it is clear whether that works. The problem is `nil` if it does." }]
+example = '''
+local power = require("minnow.power")
+power.suspend(function(problem) if problem then print(problem) end end)
+'''
+
+[[function]]
+name = "hibernate"
+summary = "Saves everything to the disk and turns off."
+parameters = [{ name = "on_done", type = "function(problem: string?)?", summary = "Runs when it is clear whether that works." }]
+example = '''
+require("minnow.power").hibernate()
+'''
+
+[[function]]
+name = "restart"
+summary = "Restarts the computer."
+synonyms = ["reboot"]
+parameters = [{ name = "on_done", type = "function(problem: string?)?", summary = "Runs when it is clear whether that works." }]
+example = '''
+require("minnow.power").restart()
+'''
+
+[[function]]
+name = "shut_down"
+summary = "Turns the computer off."
+synonyms = ["poweroff", "power_off", "shutdown", "halt"]
+parameters = [{ name = "on_done", type = "function(problem: string?)?", summary = "Runs when it is clear whether that works." }]
+example = '''
+require("minnow.power").shut_down()
+'''
+
+[[function]]
+name = "log_out"
+summary = "Ends the session with every program in it."
+synonyms = ["logout", "exit"]
+parameters = [{ name = "on_done", type = "function(problem: string?)?", summary = "Runs when it is clear whether that works." }]
+example = '''
+require("minnow.power").log_out()
+'''
+
+[[event]]
+name = "on_sleep"
+summary = "The computer is about to sleep. It waits until your function returns."
+example = '''
+require("minnow.power").on_sleep(function() print("good night") end)
+'''
+
+[[event]]
+name = "on_wake"
+summary = "The computer is awake again."
+example = '''
+local power = require("minnow.power")
+power.on_wake(function() if not power.lid_closed then print("good morning") end end)
+'''

@@ -10,7 +10,7 @@ Each folder in `src/` is a library with a narrow job. A part may use only the pa
 
 | Folder | Job | May use |
 |---|---|---|
-| `base` | Event loop, timers, commands, files, logging, limits, UTF-8 | nothing |
+| `base` | Event loop, timers, reactive values, commands, files, logging, limits, UTF-8 | nothing |
 | `paint` | Fills a block of memory with shapes, images and glyphs (`Canvas`, `Raster`) | `base` |
 | `text` | Fonts, shaping, right-to-left order, wrapping, glyph cache | `base`, `paint` |
 | `image` | Asks `minnow-image` for icons and pictures and caches the pixels | `base`, `paint` |
@@ -18,7 +18,8 @@ Each folder in `src/` is a library with a narrow job. A part may use only the pa
 | `wayland` | Connection, monitors, windows, buffers, keyboard and pointer | `base` |
 | `desktop` | Open windows and workspaces, from protocols or a compositor's own socket | `base`, `wayland` |
 | `service` | Battery, sound, network and so on, each started by its first user | `base` |
-| `script` | Lua, reactive values, the bindings generated from `api/` | all of the above |
+| `api` | C++ interfaces of the modules, generated from `api/`. `service` and `desktop` implement them, see [Adding a module](adding-a-module.md) | `base` |
+| `script` | Lua and the bindings generated from `api/` | all of the above |
 | `shell` | `minnow` itself: puts the parts together, reloads, answers `minnowctl` | all of the above |
 | `gpu` | OpenGL ES drawing in a module that is loaded when needed | `base`, `paint` |
 | `lock`, `auth`, `ctl` | The other programs | what they need |
@@ -123,12 +124,16 @@ A button with its own style and a label takes about 900 bytes on screen and 300 
 A property in a config can be a value or a function:
 
 ```lua
-ui.text { function() return battery.percent .. "%" end }
+ui.text { function() return (battery.percent or 0) .. "%" end }
 ```
 
 Minnow runs the function once and remembers what it read. When `battery.percent` changes, it runs that function again and updates that one property. It never rebuilds the whole tree.
 
-In C++, everything that can be read this way is a `Source` with numbered fields. Services call `changed(field)` when a field got a new value. Functions that read are `Effect`s. Changes are collected, and each effect runs once per loop turn, before drawing.
+In C++, everything that can be read this way is a `Source` with numbered fields, from `src/base/reactive.hpp`. Services call `changed(field)` when a field got a new value. Functions that read are `Effect`s. Changes are collected, and each effect runs once per loop turn, before drawing.
+
+- A `Service` is a source that starts when its first reader comes and stops five seconds after the last one has gone.
+- A `Computed` is worked out when someone asks for it. Its readers run only if the result is different.
+- A `Scope` owns effects, timers and other scopes. When a popup or a list row goes away, its scope ends everything in it. A paused scope reads nothing, which is what happens inside elements that are not visible.
 
 ## Descriptions in `api/`
 
@@ -186,7 +191,7 @@ ui.bar {
       ui.spacer(),
       ui.text {
         visible = function() return battery.available end,
-        function() return battery.percent .. "%" end,
+        function() return (battery.percent or 0) .. "%" end,
       },
     }
   end,

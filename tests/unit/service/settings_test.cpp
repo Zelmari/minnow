@@ -1,0 +1,220 @@
+#include "service/settings.hpp"
+
+#include "../support/loop_fixture.hpp"
+
+#include <filesystem>
+#include <sys/stat.h>
+
+namespace minnow {
+namespace {
+
+namespace fs = std::filesystem;
+using namespace std::chrono_literals;
+
+struct Reader : Effect {
+    explicit Reader(std::function<void()> body) : body(std::move(body)) {}
+    void run() override { body(); }
+    std::function<void()> body;
+};
+
+class SettingsTest : public testing::LoopFixture {
+  protected:
+    std::unique_ptr<Settings> open() {
+        auto settings =
+            std::make_unique<Settings>(*loop, *writer, watcher, path("config/settings.json"));
+        settings->on_problem = [this](const Error &error) { problems.push_back(error.message); };
+        return settings;
+    }
+    std::string file() const { return text_of(path("config/settings.json")); }
+    std::string value(std::string_view name) {
+        return std::string(settings->get(name).value_or("nothing"));
+    }
+    // Ends Minnow and starts it again.
+    void restart() {
+        settings.reset();
+        writer = std::make_unique<FileWriter>(*loop);
+        settings = open();
+    }
+
+    std::unique_ptr<FileWriter> writer = std::make_unique<FileWriter>(*loop);
+    FileWatcher watcher{*loop};
+    std::vector<std::string> problems;
+    std::unique_ptr<Settings> settings = open();
+};
+
+TEST_F(SettingsTest, KeepsValues) {
+    EXPECT_EQ(value("theme"), "nothing");
+    ASSERT_TRUE(settings->set("theme", "\"dark\""));
+    ASSERT_TRUE(settings->set("size", " [ 1, 2.5,\n true ] "));
+    ASSERT_TRUE(settings->set("a \"name\"\n", "{\"b\": null}"));
+    EXPECT_EQ(value("size"), "[1,2.5,true]");
+    restart();
+    EXPECT_EQ(value("theme"), "\"dark\"");
+    EXPECT_EQ(value("size"), "[1,2.5,true]");
+    EXPECT_EQ(value("a \"name\"\n"), "{\"b\":null}");
+    EXPECT_EQ(settings->names(), (std::vector<std::string>{"theme", "size", "a \"name\"\n"}));
+    settings->remove("size");
+    EXPECT_EQ(value("size"), "nothing");
+    restart();
+    EXPECT_EQ(value("size"), "nothing");
+    EXPECT_EQ(file(), "{\n  \"theme\": \"dark\",\n  \"a \\\"name\\\"\\n\": {\"b\":null}\n}\n");
+    EXPECT_TRUE(problems.empty());
+}
+
+TEST_F(SettingsTest, DoesNothingUntilItIsUsed) {
+    put("config/settings.json", "{ broken");
+    restart();
+    loop->turn(0ms);
+    EXPECT_TRUE(problems.empty());
+    static_cast<void>(settings->get("x"));
+    EXPECT_EQ(problems.size(), 1U);
+}
+
+TEST_F(SettingsTest, WritesOnceSomeTimeAfterTheFirstChange) {
+    const auto start = Loop::Clock::now();
+    for (int i = 0; i <= 50; ++i) {
+        ASSERT_TRUE(settings->set("volume", std::to_string(i)));
+        loop->turn(1ms);
+    }
+    EXPECT_FALSE(fs::exists(path("config/settings.json")));
+    ASSERT_TRUE(until([&] { return fs::exists(path("config/settings.json")); }));
+    EXPECT_GE(Loop::Clock::now() - start, 1s);
+    EXPECT_EQ(file(), "{\n  \"volume\": 50\n}\n");
+}
+
+TEST_F(SettingsTest, SkipsWritingWhatIsTheSame) {
+    ASSERT_TRUE(settings->set("a", "1"));
+    restart();
+    const auto before = fs::last_write_time(path("config/settings.json"));
+    ASSERT_TRUE(settings->set("a", " 1 "));
+    settings->remove("missing");
+    restart();
+    EXPECT_EQ(fs::last_write_time(path("config/settings.json")), before);
+}
+
+TEST_F(SettingsTest, RefusesWhatItCannotSave) {
+    EXPECT_EQ(settings->set("a", "nan").error().message,
+              "Could not save \"a\": it is not valid JSON");
+    EXPECT_FALSE(settings->set("a", ""));
+    EXPECT_FALSE(settings->set("a", "1 2"));
+    EXPECT_FALSE(settings->set("a", "\"\xff\""));
+    EXPECT_FALSE(settings->set("\xff", "1"));
+    EXPECT_FALSE(settings->set("a", '"' + std::string(limits::settings, 'x') + '"'));
+    EXPECT_EQ(value("a"), "nothing");
+    ASSERT_TRUE(settings->set("big", "123456789012345678901234567890"));
+    EXPECT_EQ(value("big"), "123456789012345678901234567890");
+    for (int i = 0; i < 999; ++i) {
+        ASSERT_TRUE(settings->set(std::to_string(i), "1"));
+    }
+    EXPECT_FALSE(settings->set("one more", "1"));
+}
+
+TEST_F(SettingsTest, KeepsACopyOfABrokenFile) {
+    const std::string broken = "{\n  \"a\": 1,\n  \"b\" 2\n}\n";
+    put("config/settings.json", broken);
+    EXPECT_EQ(value("a"), "nothing");
+    ASSERT_EQ(problems.size(), 1U);
+    EXPECT_TRUE(problems[0].contains("settings.json has a mistake in line 3: ")) << problems[0];
+    restart();
+    EXPECT_EQ(file(), broken) << "reading alone changes nothing";
+    ASSERT_TRUE(settings->set("c", "3"));
+    restart();
+    EXPECT_EQ(value("c"), "3");
+    EXPECT_EQ(text_of(path("config/settings.json.broken")), broken);
+
+    // An older copy is not lost either.
+    put("config/settings.json", "[]");
+    settings = open();
+    ASSERT_TRUE(settings->set("c", "4"));
+    restart();
+    EXPECT_EQ(value("c"), "4");
+    EXPECT_EQ(text_of(path("config/settings.json.broken")), broken);
+    EXPECT_EQ(text_of(path("config/settings.json.broken-2")), "[]");
+}
+
+TEST_F(SettingsTest, NeverReplacesAFileItCannotRead) {
+    put("config/settings.json", std::string(limits::settings + 1, ' '));
+    ASSERT_TRUE(settings->set("a", "1"));
+    EXPECT_EQ(value("a"), "1");
+    restart();
+    EXPECT_EQ(fs::file_size(path("config/settings.json")), limits::settings + 1);
+    EXPECT_FALSE(problems.empty());
+}
+
+TEST_F(SettingsTest, AcceptsAnEmptyFileCommentsAndTrailingCommas) {
+    put("config/settings.json", "\n");
+    EXPECT_EQ(value("a"), "nothing");
+    put("config/settings.json", "{ // my settings\n \"a\": 1, \"a\": 2, }");
+    settings = open();
+    EXPECT_EQ(value("a"), "2") << "the last one counts";
+    EXPECT_TRUE(problems.empty());
+}
+
+TEST_F(SettingsTest, FollowsChangesToTheFile) {
+    Reactor reactor(*loop);
+    put("config/settings.json", R"({"a": 1, "b": 1, "c": 1})");
+    std::string a, b, names;
+    int runs = 0;
+    Scope scope;
+    scope.add<Reader>([&] {
+        a = value("a");
+        ++runs;
+    });
+    scope.add<Reader>([&] { b = value("b"); });
+    scope.add<Reader>([&] {
+        names.clear();
+        for (const auto &name : settings->names()) {
+            names += name;
+        }
+    });
+    EXPECT_EQ(a + b, "11");
+    EXPECT_EQ(names, "abc");
+    put("config/settings.json", R"({"a": 1, "b": 2, "d": 1})");
+    ASSERT_TRUE(until([&] { return b == "2"; }));
+    EXPECT_EQ(names, "abd");
+    EXPECT_EQ(runs, 1) << "nothing changed for this one";
+    put("config/settings.json", "oops");
+    ASSERT_TRUE(until([&] { return !problems.empty(); }));
+    EXPECT_EQ(value("b"), "2") << "a mistake does not take the old values away";
+    ASSERT_TRUE(settings->set("a", "5"));
+    loop->turn(0ms);
+    EXPECT_EQ(a, "5");
+}
+
+TEST_F(SettingsTest, MergesWhatChangedOnBothSides) {
+    put("config/settings.json", R"({"a": 1, "b": 1, "gone": 1})");
+    ASSERT_TRUE(settings->set("a", "2"));
+    settings->remove("gone");
+    put("config/settings.json", R"({"a": 3, "b": 3, "gone": 3, "new": 3})");
+    restart();
+    EXPECT_EQ(file(), "{\n  \"a\": 2,\n  \"b\": 3,\n  \"new\": 3\n}\n");
+}
+
+TEST_F(SettingsTest, NeverReturnsToAnOlderValueWhileSaving) {
+    // Reading the file while a newer text is on its way must not bring back the old one.
+    ASSERT_TRUE(settings->set("a", "0"));
+    std::string seen;
+    for (int i = 1; i <= 4; ++i) {
+        ASSERT_TRUE(settings->set("a", std::to_string(i)));
+        const auto end = Loop::Clock::now() + 700ms;
+        while (Loop::Clock::now() < end) {
+            loop->turn(10ms);
+            ASSERT_EQ(value("a"), std::to_string(i));
+        }
+    }
+    restart();
+    EXPECT_EQ(value("a"), "4");
+}
+
+TEST_F(SettingsTest, TriesAgainAfterAFailedWrite) {
+    ASSERT_TRUE(settings->set("a", "1"));
+    put("config", ""); // a file where the folder should be
+    ASSERT_TRUE(until([&] { return !problems.empty(); }));
+    fs::remove(path("config"));
+    EXPECT_EQ(value("a"), "1");
+    restart();
+    EXPECT_EQ(value("a"), "1");
+}
+
+} // namespace
+} // namespace minnow
