@@ -1,0 +1,11 @@
+# Parts in the order in which they may use each other. See docs/architecture.md.
+subdir('base')
+subdir('paint')
+subdir('text')
+subdir('image')
+subdir('ui')
+subdir('wayland')
+subdir('desktop')
+subdir('service')
+subdir('script')
+subdir('shell')

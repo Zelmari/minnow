@@ -1,0 +1,154 @@
+# How Minnow is built
+
+This page is for people who change Minnow itself. To write a config, start with the [guide](README.md).
+
+Minnow is one process with one thread. It sleeps until a file descriptor has something to say or a timer is due. Everything below follows from three goals: use as little memory as possible, never wake up without a reason, and never let a config or another app crash it.
+
+## Parts
+
+Each folder in `src/` is a library with a narrow job. A part may use only the parts listed next to it. Meson enforces this by linking, and it keeps every part testable by itself.
+
+| Folder | Job | May use |
+|---|---|---|
+| `base` | Event loop, timers, commands, files, logging, limits, UTF-8 | nothing |
+| `paint` | Fills a block of memory with shapes, images and glyphs (`Canvas`, `Raster`) | `base` |
+| `text` | Fonts, shaping, right-to-left order, wrapping, glyph cache | `base`, `paint` |
+| `image` | Asks `minnow-image` for icons and pictures and caches the pixels | `base`, `paint` |
+| `ui` | Element tree, layout with Yoga, styles, input, animation | `base`, `paint`, `text`, `image` |
+| `wayland` | Connection, monitors, windows, buffers, keyboard and pointer | `base` |
+| `desktop` | Open windows and workspaces, from protocols or a compositor's own socket | `base`, `wayland` |
+| `service` | Battery, sound, network and so on, each started by its first user | `base` |
+| `script` | Lua, reactive values, the bindings generated from `api/` | all of the above |
+| `shell` | `minnow` itself: puts the parts together, reloads, answers `minnowctl` | all of the above |
+| `gpu` | OpenGL ES drawing in a module that is loaded when needed | `base`, `paint` |
+| `lock`, `auth`, `ctl` | The other programs | what they need |
+
+`paint` and `text` never include Lua or Wayland headers. `minnow-lock` uses the same `ui`, `text` and `paint`.
+
+## Rules for every part
+
+- **One thread.** A library that insists on its own thread, such as PipeWire, hands results over through the event loop.
+- **Nothing starts by itself.** A service starts when a config first reads it and stops after its last reader is gone. No timers run for something nobody shows.
+- **No polling.** Use the event that exists: D-Bus signals, `inotify`, `poll` on `/proc/pressure`, udev or netlink. If there is truly none, such as processor load, sample only while it is visible, and only as often as the config asks.
+- **Errors are values.** Functions that can fail return `std::expected<T, Error>`. An `Error` has a message a user can act on. No exceptions leave a part, and none cross a C callback.
+- **Nothing blocks.** D-Bus, files on slow disks and helpers are all asynchronous. The only exceptions are reading the config and the font list.
+- **Limits on everything from outside.** Titles, notification text, image sizes, reply sizes and list lengths all have a maximum in `base/limits.hpp`.
+- **Free what is hidden.** A hidden window has no buffers. Caches have a size limit and shrink when Minnow has been quiet for a while.
+
+## The event loop
+
+`Loop` in `src/base/loop.hpp`:
+
+```cpp
+auto watch = loop.watch(fd, EPOLLIN, [](std::uint32_t events) { ... });  // stops when destroyed
+Loop::Timer timer(loop, [] { ... });
+timer.start(5s);              // one shot; start again to repeat
+timer.start(60s, 2s);         // may be up to 2 s late, so it can share a wakeup
+loop.defer([] { ... });       // once, before the loop sleeps again
+loop.on_prepare([] { ... });  // every time before it sleeps, for example to flush Wayland
+```
+
+Timers need no file descriptor. `WallTimer` follows the clock on the wall, including changes and suspend, and is meant for clocks.
+
+## Drawing
+
+`Canvas` in `src/paint/canvas.hpp` is the only way to draw. `Raster` implements it on the CPU, the GPU module implements it with OpenGL ES, and the same test pictures check both. Coordinates are real pixels: whoever calls the canvas has already applied the monitor's scale. Pixels are premultiplied ARGB, 8 bits each, blended in sRGB like browsers do.
+
+A window redraws only the area that changed. The UI collects damage in pixels, clips the canvas to it, and tells the compositor the same area.
+
+## Elements
+
+`ui::Node` is one element. It knows nothing about Lua. Properties are set by a number generated from `api/` (`Prop::background`), with a small `Value` type. The tree marks what a change affects: paint only, or layout as well. Nothing is measured, laid out or painted until the window is about to draw a frame, and hidden trees do nothing at all.
+
+## Reactive values
+
+A property in a config can be a value or a function:
+
+```lua
+ui.text { function() return battery.percent .. "%" end }
+```
+
+Minnow runs the function once and remembers what it read. When `battery.percent` changes, it runs that function again and updates that one property. It never rebuilds the whole tree.
+
+In C++, everything that can be read this way is a `Source` with numbered fields. Services call `changed(field)` when a field got a new value. Functions that read are `Effect`s. Changes are collected, and each effect runs once per loop turn, before drawing.
+
+## Descriptions in `api/`
+
+Every function, element, property, field and event a config can use is described once, in a TOML file in `api/`. `tools/generate-api` turns the descriptions into:
+
+- the table the script engine checks every call against, including "did you mean" suggestions,
+- the enums and names the C++ code uses,
+- type hints for editors (`minnow.lua` for the Lua language server),
+- the reference in `docs/reference/` and the single-file version for AI agents,
+- a test that runs every example.
+
+A description without an implementation, or an implementation without a description, fails the build or a test. Never write reference docs by hand.
+
+### Style of the API
+
+- One word for one idea, everywhere. A monitor is never also a screen, output or display.
+- `snake_case` names. No abbreviations except `id`, `cpu` and `url`.
+- Sizes are logical pixels. Durations are seconds, as in Lua's own `os.time`. Levels such as volume, brightness and charge are `percent`, from 0 to 100. `opacity` is 0 to 1 as in CSS. Angles are degrees.
+- Colours are `"#rrggbb"` or `"#rrggbbaa"`.
+- Layout properties have their CSS flexbox names, with underscores.
+- Options are always named, in one table. Unknown names are errors that suggest the right one.
+- Events are options that start with `on_`.
+- Reading something that does not exist, such as the battery of a desktop computer, gives `nil` or `available = false`, not an error.
+- An object that is gone, such as a closed window, answers with a clear Lua error. It never crashes.
+
+### What a config looks like
+
+```lua
+local ui = require("minnow.ui")
+local time = require("minnow.time")
+local battery = require("minnow.battery")
+local workspaces = require("minnow.workspaces")
+
+ui.bar {
+  id = "main",
+  position = "top",
+  height = 32,
+  background = "#181820e6",
+  content = function(monitor)
+    return ui.row {
+      padding = { 0, 12 }, gap = 8, align = "center",
+      ui.each {
+        items = function() return workspaces.on(monitor) end,
+        key = "id",
+        function(workspace)
+          return ui.button {
+            workspace.name,
+            background = function() return workspace.active and "#5080d0" or "#00000000" end,
+            on_click = function() workspace:activate() end,
+          }
+        end,
+      },
+      ui.spacer(),
+      ui.text { function() return time.format("%a %d %b  %H:%M") end },
+      ui.spacer(),
+      ui.text {
+        visible = function() return battery.available end,
+        function() return battery.percent .. "%" end,
+      },
+    }
+  end,
+}
+```
+
+| Module | Has |
+|---|---|
+| `minnow` | `state`, `computed`, `watch`, `after`, `every`, `command`, `log`, `reload`, `quit` |
+| `minnow.ui` | Windows (`bar`, `panel`, `popup`, `window`) and elements |
+| `minnow.time`, `minnow.monitors`, `minnow.windows`, `minnow.workspaces` | The desktop |
+| `minnow.battery`, `brightness`, `audio`, `network`, `bluetooth`, `media`, `tray`, `system`, `power` | The computer |
+| `minnow.process`, `files`, `settings`, `apps`, `clipboard`, `notifications`, `idle`, `lock` | Building blocks |
+
+`require` starts nothing. A service starts when one of its fields is first read inside something visible.
+
+## Tests
+
+- **Unit tests** in `tests/unit`, one file per source file, with GoogleTest.
+- **Pictures**: drawing tests compare with Cairo and Pango, which only the tests link.
+- **Integration tests** in `tests/integration` run real compositors without a screen: sway and labwc through wlroots' headless backend.
+- **Budgets**: `tools/measure` runs a program for a while and reports private memory, threads, open files and wakeups. `tests/budget.json` holds the accepted numbers. A higher number fails the test until the file is changed, together with the reason in the commit message.
+- **On Seaside**, in a virtual machine: see [`tools/vm`](../tools/vm/README.md).

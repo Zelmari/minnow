@@ -1,0 +1,18 @@
+#pragma once
+
+#include <cstddef>
+
+// The most Minnow accepts from other programs. Longer text is cut, larger data refused.
+namespace minnow::limits {
+
+inline constexpr std::size_t window_title = 1024;
+inline constexpr std::size_t app_id = 256;
+inline constexpr std::size_t name = 256;
+inline constexpr std::size_t notification_title = 256;
+inline constexpr std::size_t notification_body = 4096;
+inline constexpr std::size_t image_side = 8192;
+inline constexpr std::size_t image_bytes = std::size_t{64} << 20;
+inline constexpr std::size_t message = std::size_t{1} << 20;
+inline constexpr std::size_t command_output = std::size_t{4} << 20;
+
+} // namespace minnow::limits

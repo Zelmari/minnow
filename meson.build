@@ -1,0 +1,32 @@
+project(
+  'minnow',
+  'c',
+  'cpp',
+  version: '0.0.1',
+  license: 'MIT',
+  license_files: 'LICENSE',
+  meson_version: '>=1.3.0',
+  default_options: [
+    'c_std=c17', 'cpp_std=c++23', 'warning_level=3', 'werror=true', 'wrap_mode=nodownload',
+    'default_library=static',
+  ],
+)
+
+if host_machine.system() != 'linux'
+  error('Minnow requires Linux.')
+endif
+
+cpp = meson.get_compiler('cpp')
+# Unused code and symbols cost memory in every process.
+add_project_arguments('-fvisibility=hidden', '-ffunction-sections', '-fdata-sections',
+  language: ['c', 'cpp'])
+add_project_link_arguments('-Wl,--gc-sections', '-Wl,-z,relro,-z,now', language: ['c', 'cpp'])
+
+include = include_directories('src')
+python = find_program('python3')
+gtest = dependency('gtest', main: true, required: get_option('tests'))
+
+subdir('src')
+if get_option('tests').allowed() and gtest.found()
+  subdir('tests')
+endif
