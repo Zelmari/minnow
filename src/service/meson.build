@@ -1,5 +1,16 @@
 systemd = dependency('libsystemd')
 yyjson = dependency('yyjson')
+# Only the headers of PipeWire: the library is loaded when a config uses sound.
+# They need GNU extensions, which the highest warning level refuses.
+pipewire = dependency('libpipewire-0.3').partial_dependency(compile_args: true, includes: true)
+audio_library = static_library(
+  'minnow-audio',
+  'audio.cpp',
+  'pipewire.cpp',
+  include_directories: include,
+  dependencies: [base, pipewire.as_system()],
+  override_options: 'warning_level=2',
+)
 service_library = static_library(
   'minnow-service',
   'airplane.cpp',
@@ -25,5 +36,5 @@ service_library = static_library(
 service = declare_dependency(
   include_directories: include,
   dependencies: [base, api, systemd, yyjson],
-  link_with: service_library,
+  link_with: [service_library, audio_library],
 )
