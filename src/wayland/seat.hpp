@@ -61,8 +61,8 @@ class Seat {
 
     Connection::Internal &internal_;
     const std::uint32_t name_;
-    Owned<wl_seat> seat_;
     bool has_keyboard_ = false, keyboard_wanted_ = false;
+    Owned<wl_seat> seat_;
 
     Owned<wl_pointer> pointer_;
     Owned<wp_cursor_shape_device_v1> cursor_shapes_;
@@ -70,9 +70,9 @@ class Seat {
     Owned<wl_buffer> cursor_picture_;
     Window *pointer_window_ = nullptr;
     std::uint32_t pointer_serial_ = 0;
+    bool scrolled_ = false;
     double pointer_x_ = 0, pointer_y_ = 0;
     PointerEvent scroll_; // collected until the end of the pointer frame
-    bool scrolled_ = false;
 
     Owned<wl_keyboard> keyboard_;
     Window *keyboard_window_ = nullptr;
@@ -94,15 +94,15 @@ class Seat {
     Owned<zwp_text_input_v3> text_input_;
     Window *text_window_ = nullptr;
     std::uint32_t text_commits_ = 0;
+    bool text_enabled_ = false;
+    bool preedit_shown_ = false;
+    bool telling_edit_ = false; // changes now come from the input method
+    bool text_outdated_ = false;
     struct PendingEdit {
         std::uint32_t delete_before = 0, delete_after = 0;
         std::string insert, preedit;
         int preedit_begin = 0, preedit_end = 0;
     } edit_;
-    bool text_enabled_ = false;
-    bool preedit_shown_ = false;
-    bool telling_edit_ = false; // changes now come from the input method
-    bool text_outdated_ = false;
 };
 
 } // namespace minnow::wayland
