@@ -8,6 +8,7 @@ api_modules = [
   'minnow',
   'network',
   'power',
+  'system',
   'time',
   'tray',
 ]

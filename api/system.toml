@@ -1,0 +1,245 @@
+name = "minnow.system"
+summary = "How busy the computer is: processor, memory, disks, network and temperatures."
+description = """
+Nothing tells when these values change, so Minnow measures them, but only those that are on screen. Load, temperatures and traffic are new every 2 seconds, memory every 5, and disks every minute. Set `interval` for another pace.
+"""
+example = '''
+local ui = require("minnow.ui")
+local system = require("minnow.system")
+
+local function megabytes(bytes)
+  return string.format("%.1f MB/s", (bytes or 0) / 1e6)
+end
+
+ui.bar {
+  id = "load",
+  content = function()
+    return ui.row {
+      gap = 12,
+      ui.text {
+        function() return "CPU " .. (system.cpu_percent or 0) .. "%" end,
+        tooltip = function() return (system.cpu_temperature or "?") .. " °C" end,
+      },
+      ui.text {
+        function() return "RAM " .. system.memory_percent .. "%" end,
+        tooltip = function()
+          return string.format("%.1f of %.1f GB", system.memory_used / 1e9, system.memory_total / 1e9)
+        end,
+      },
+      ui.text { function() return "↓ " .. megabytes(system.download) end },
+      ui.text { function() return "↑ " .. megabytes(system.upload) end },
+      ui.each {
+        items = function() return system.disks end,
+        key = "folder",
+        function(disk) return ui.text { disk.folder .. " " .. disk.percent .. "%" } end,
+      },
+    }
+  end,
+}
+'''
+
+[[field]]
+name = "interval"
+type = "number"
+unit = "seconds"
+writable = true
+low = 0.5
+high = 300
+summary = "How often to measure, for everybody who reads. Disks and sensors stay slower than this if it is short."
+synonyms = ["rate", "refresh", "every"]
+sample = 2
+example = '''
+local system = require("minnow.system")
+system.interval = 5
+'''
+
+[[field]]
+name = "cpu_percent"
+type = "number?"
+unit = "percent"
+absent = "It has not been measured yet, which takes a quarter of a second."
+summary = "How busy all cores of the processor are together."
+synonyms = ["cpu", "cpu_usage", "processor"]
+sample = 23
+
+[[field]]
+name = "cpu_cores"
+type = "number[]"
+unit = "percent"
+summary = "How busy each core is. Empty until it has been measured."
+synonyms = ["cores"]
+sample = [40, 10, 25, 5]
+example = '''
+local system = require("minnow.system")
+for number, percent in ipairs(system.cpu_cores) do print(number, percent) end
+'''
+
+[[field]]
+name = "cpu_temperature"
+type = "number?"
+unit = "°C"
+absent = "There is no sensor that Minnow knows."
+summary = "The temperature of the processor."
+synonyms = ["temperature", "cpu_temp"]
+sample = 52
+
+[[field]]
+name = "gpu_percent"
+type = "number?"
+unit = "percent"
+absent = "The driver does not say. Only the one for AMD cards does."
+summary = "How busy the graphics card is."
+synonyms = ["gpu", "gpu_usage"]
+sample = 8
+example = '''
+local system = require("minnow.system")
+print(system.gpu_percent)
+'''
+
+[[field]]
+name = "load"
+type = "number[]"
+summary = "How many programs want to run, averaged over the last minute, 5 minutes and 15 minutes."
+synonyms = ["load_average"]
+sample = [0.52, 0.48, 0.4]
+example = '''
+local system = require("minnow.system")
+print(system.load[1], "for", #system.cpu_cores, "cores")
+'''
+
+[[field]]
+name = "memory_percent"
+type = "number"
+unit = "percent"
+summary = "How much memory is in use. Memory that programs can get back at any time counts as free."
+synonyms = ["memory", "ram", "memory_usage"]
+sample = 41
+
+[[field]]
+name = "memory_used"
+type = "number"
+unit = "bytes"
+summary = "The same in bytes."
+sample = 6600000000
+
+[[field]]
+name = "memory_total"
+type = "number"
+unit = "bytes"
+summary = "How much memory there is."
+sample = 16000000000
+
+[[field]]
+name = "swap_percent"
+type = "number"
+unit = "percent"
+summary = "How much of the swap space is in use. 0 without swap."
+synonyms = ["swap"]
+sample = 3
+example = '''
+local system = require("minnow.system")
+print(system.swap_percent, system.swap_used, system.swap_total)
+'''
+
+[[field]]
+name = "swap_used"
+type = "number"
+unit = "bytes"
+summary = "The same in bytes."
+sample = 120000000
+
+[[field]]
+name = "swap_total"
+type = "number"
+unit = "bytes"
+summary = "How much swap space there is."
+sample = 4000000000
+
+[[field]]
+name = "uptime"
+type = "number"
+unit = "seconds"
+summary = "How long the computer has been running, including sleep. New every minute."
+sample = 86400
+example = '''
+local system = require("minnow.system")
+print(system.uptime // 3600, "hours")
+'''
+
+[[field]]
+name = "download"
+type = "number?"
+unit = "bytes per second"
+absent = "It has not been measured yet, which takes a quarter of a second."
+summary = "How much data comes in from the network. Traffic inside this computer does not count."
+synonyms = ["network", "down", "received"]
+sample = 1200000
+
+[[field]]
+name = "upload"
+type = "number?"
+unit = "bytes per second"
+absent = "It has not been measured yet, which takes a quarter of a second."
+summary = "How much data goes out."
+synonyms = ["up", "sent"]
+sample = 80000
+
+[[field]]
+name = "interfaces"
+type = "network_interface[]"
+summary = "The traffic of each network device, also of virtual ones. Empty until it has been measured."
+example = '''
+local system = require("minnow.system")
+for _, interface in ipairs(system.interfaces) do
+  print(interface.name, interface.download, interface.upload)
+end
+'''
+
+[[field]]
+name = "disks"
+type = "disk[]"
+summary = "All disks and partitions with files on them, except those on the network. New every minute."
+synonyms = ["storage", "mounts"]
+
+[[field]]
+name = "sensors"
+type = "sensor[]"
+summary = "All temperatures that the computer knows, except those of hard disks, which would never sleep. Asking takes a few milliseconds, so prefer `cpu_temperature`."
+synonyms = ["temperatures"]
+example = '''
+local system = require("minnow.system")
+for _, sensor in ipairs(system.sensors) do
+  print(sensor.chip, sensor.label, sensor.temperature)
+end
+'''
+
+[[record]]
+name = "network_interface"
+summary = "The traffic of one network device."
+field = [
+  { name = "name", type = "string", summary = "The name that Linux gave it, such as `wlan0`.", sample = "wlan0" },
+  { name = "download", type = "number", unit = "bytes per second", summary = "What comes in.", sample = 1200000 },
+  { name = "upload", type = "number", unit = "bytes per second", summary = "What goes out.", sample = 80000 },
+]
+
+[[record]]
+name = "disk"
+summary = "A disk or partition."
+field = [
+  { name = "folder", type = "string", summary = "Where its files are, such as `/`.", sample = "/" },
+  { name = "device", type = "string", summary = "The name that Linux gave it.", sample = "/dev/nvme0n1p2" },
+  { name = "file_system", type = "string", summary = "How files are stored, such as `ext4`.", sample = "ext4" },
+  { name = "total", type = "number", unit = "bytes", summary = "How large it is.", sample = 500000000000 },
+  { name = "used", type = "number", unit = "bytes", summary = "How much is in use.", sample = 200000000000 },
+  { name = "available", type = "number", unit = "bytes", summary = "How much you can still store.", sample = 275000000000 },
+  { name = "percent", type = "number", unit = "percent", summary = "How full it is, as `df` shows it.", sample = 43 },
+]
+
+[[record]]
+name = "sensor"
+summary = "One temperature."
+field = [
+  { name = "chip", type = "string", summary = "What the kernel calls the sensor, such as `k10temp`.", sample = "k10temp" },
+  { name = "label", type = "string", summary = "What it measures, such as `Tctl`. Often empty.", sample = "Tctl" },
+  { name = "temperature", type = "number", unit = "°C", summary = "How warm it is.", sample = 52.5 },
+]
