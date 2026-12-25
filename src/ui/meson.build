@@ -8,6 +8,7 @@ ui = declare_dependency(
     'edit_buffer.cpp',
     'layout.cpp',
     'node.cpp',
+    'paint.cpp',
     'props.cpp',
     'secret.cpp',
     'tree.cpp',
