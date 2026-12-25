@@ -29,8 +29,8 @@ struct Style {
 // Part of a text with another style or color.
 struct Span {
     std::size_t begin = 0, end = 0;
-    Style style;
-    paint::Color color;
+    Style style{};
+    paint::Color color{};
     bool has_color = false;
 };
 

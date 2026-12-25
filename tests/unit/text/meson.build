@@ -17,3 +17,5 @@ foreach name : ['unicode', 'bidi']
       cpp_args: '-DUNICODE_TESTS="@0@"'.format(meson.current_build_dir())),
     depends: unicode_tests, suite: 'unit')
 endforeach
+test('text-layout', executable('test-text-layout', 'layout_test.cpp', dependencies: [text, gtest]),
+  suite: 'unit')
