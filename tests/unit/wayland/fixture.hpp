@@ -1,6 +1,7 @@
 #pragma once
 
 #include "support/compositor.hpp"
+#include "text-input-unstable-v3-server.h"
 #include "wayland/connection.hpp"
 #include "wayland/window.hpp"
 #include "xdg-shell-server.h"

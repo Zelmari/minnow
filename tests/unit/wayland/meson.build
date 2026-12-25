@@ -8,7 +8,7 @@ foreach name : ['geometry', 'keyboard', 'cursor_image']
 endforeach
 
 # These talk to a compositor inside the test program.
-foreach name : ['connection', 'window']
+foreach name : ['connection', 'window', 'input', 'services']
   test('wayland-' + name.replace('_', '-'),
     executable('test-wayland-' + name, name + '_test.cpp',
       dependencies: [test_compositor, xkbcommon, gtest],
