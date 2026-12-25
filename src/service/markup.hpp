@@ -32,7 +32,7 @@ struct MarkedText {
 // Reads the text of a notification. It knows <b>, <i>, <u>, <a href="">, and
 // <br>, shows the alt text of <img>, and turns &lt; and the like into
 // characters. Everything else stays as it is, because many programs send text
-// that was never meant to be markup. Links lead to web pages, files and mail
+// that was never meant to be markup. Links lead to web pages and mail
 // addresses, nothing else. The result is valid UTF-8 of at most limit bytes,
 // which must be less than 65536.
 MarkedText read_markup(std::string_view markup, std::size_t limit);

@@ -191,7 +191,8 @@ std::string attribute(std::string_view attributes, std::string_view wanted) {
 }
 
 bool may_open(std::string_view link) {
-    constexpr std::array<std::string_view, 4> kinds = {"https:", "http:", "file:", "mailto:"};
+    // Not files: what a chat message says must not start anything on this computer.
+    constexpr std::array<std::string_view, 3> kinds = {"https:", "http:", "mailto:"};
     return link.size() <= MarkedText::max_link &&
            std::ranges::any_of(kinds, [&](std::string_view kind) {
                return same_word(link.substr(0, kind.size()), kind);

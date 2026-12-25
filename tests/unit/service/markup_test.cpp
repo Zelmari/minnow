@@ -101,12 +101,13 @@ TEST(Markup, TurnsPicturesAndBreaksIntoText) {
 }
 
 TEST(Markup, OnlyLinksToSafePlaces) {
-    for (const std::string address : {"javascript:alert(1)", "data:text/html,x", "x", "",
-                                      "-https://x", " https://x", "memory:1", "smb://x"}) {
+    for (const std::string address :
+         {"javascript:alert(1)", "data:text/html,x", "x", "", "-https://x", " https://x",
+          "memory:1", "smb://x", "file:///home/x.desktop", "FILE:/x"}) {
         EXPECT_EQ(show("<a href=\"" + address + "\">x</a>"), "x") << address;
     }
     EXPECT_EQ(show("<a href=\"HTTPS://x\">x</a>"), "[:x](HTTPS://x)");
-    EXPECT_EQ(show("<a href=\"file:///home\">x</a>"), "[:x](file:///home)");
+    EXPECT_EQ(show("<a href=\"mailto:a@b\">x</a>"), "[:x](mailto:a@b)");
     // Text that hides where a link leads cannot get control characters in.
     EXPECT_EQ(show("<a href=\"https://x&#10;y\">x</a>"), "[:x](https://x y)");
     const auto address = "https:" + std::string(MarkedText::max_link - 6, 'x');
