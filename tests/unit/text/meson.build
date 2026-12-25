@@ -25,3 +25,7 @@ test('text-font', executable('test-text-font', 'font_test.cpp', dependencies: [t
 test('text-glyphs', executable('test-text-glyphs', 'glyphs_test.cpp', dependencies: [text, gtest],
     cpp_args: fonts),
   suite: 'unit')
+
+pangocairo = dependency('pangocairo')
+test('pango', executable('test-pango', 'pango_test.cpp', dependencies: [text, gtest, pangocairo]),
+  suite: 'unit')

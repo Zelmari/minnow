@@ -198,10 +198,17 @@ std::shared_ptr<const Font> Shaper::choose_font(const TextStyle &style,
     if (missing == cluster.size())
         return style.font;
     auto fallback = fonts_.fallback(*style.family, style.size, cluster[missing], script, language);
-    // Another font helps only if it has more of the characters.
-    if (!fallback || (missing > 0 && first_missing(*fallback, cluster) < cluster.size()))
+    if (!fallback)
         return style.font;
-    return fallback;
+    const auto rest = first_missing(*fallback, cluster);
+    if (rest == cluster.size())
+        return fallback;
+    // Few fonts have the rare marks, so look for one that has the letter too.
+    auto other = fonts_.fallback(*style.family, style.size, cluster[rest], script, language);
+    if (other && first_missing(*other, cluster) == cluster.size())
+        return other;
+    // Another font helps only if it has more of the characters.
+    return missing > 0 ? style.font : fallback;
 }
 
 void Shaper::shape(const Paragraph &paragraph, std::vector<ShapedItem> &items) {
@@ -245,14 +252,20 @@ void Shaper::shape(const Paragraph &paragraph, std::vector<ShapedItem> &items) {
         }
         const auto script = scripts_[i - paragraph.begin];
         const auto language = script == HB_SCRIPT_HAN ? han_language_ : language_of(script);
+        const bool goes_on = i > start && script == scripts_[start - paragraph.begin] &&
+                             level_at(i) == level_at(start) && style.shapes_like(style_at(start));
         auto chosen = choose_font(style, paragraph.characters.subspan(i, next - i), script,
-                                  language, i > start ? font.get() : nullptr);
+                                  language, goes_on ? font.get() : nullptr);
         if (!chosen)
             chosen = font;
-        if (i > start && (chosen != font || script != scripts_[start - paragraph.begin] ||
-                          level_at(i) != level_at(start) || !style.shapes_like(style_at(start)))) {
-            flush(i);
-            start = i;
+        if (!goes_on || chosen != font) {
+            auto end = i;
+            // Spaces before a word in the main font are part of the main font too.
+            if (goes_on && chosen == style.font)
+                while (end > start && is_space(paragraph.characters[end - 1]))
+                    --end;
+            flush(end);
+            start = end;
         }
         font = std::move(chosen);
         i = next;
@@ -340,8 +353,10 @@ void Shaper::fill(const Paragraph &paragraph, const Request &request, hb_languag
     hb_buffer_set_direction(buffer, request.right_to_left ? HB_DIRECTION_RTL : HB_DIRECTION_LTR);
     hb_buffer_set_script(buffer, request.script);
     hb_buffer_set_language(buffer, language);
-    hb_buffer_set_flags(buffer,
-                        static_cast<hb_buffer_flags_t>(HB_BUFFER_FLAG_BOT | HB_BUFFER_FLAG_EOT));
+    // These flags are made to be combined.
+    // NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
+    constexpr auto flags = static_cast<hb_buffer_flags_t>(HB_BUFFER_FLAG_BOT | HB_BUFFER_FLAG_EOT);
+    hb_buffer_set_flags(buffer, flags);
 
     static constexpr auto no_ligatures = std::to_array<hb_feature_t>({
         {HB_TAG('l', 'i', 'g', 'a'), 0, HB_FEATURE_GLOBAL_START, HB_FEATURE_GLOBAL_END},
@@ -363,11 +378,25 @@ void Shaper::fill(const Paragraph &paragraph, const Request &request, hb_languag
     result.right_to_left = request.right_to_left;
     result.spacing = request.spacing;
     result.glyphs.reserve(count);
-    float ascent = 0, descent = 0;
+    // Whether space may go to the right of a glyph, and not inside of a character.
+    const auto ends_character = [&](unsigned i) {
+        if (i + 1 < count && infos[i + 1].cluster == infos[i].cluster)
+            return false;
+        if (i + 1 == count || paragraph.bounds.empty())
+            return true;
+        const auto offset = first + infos[request.right_to_left ? i : i + 1].cluster;
+        const auto place = std::ranges::lower_bound(paragraph.offsets, offset);
+        return (paragraph.bounds[static_cast<std::size_t>(place - paragraph.offsets.begin())] &
+                boundary::grapheme) != 0;
+    };
+    float ascent = 0, descent = 0, character_width = 0;
     for (unsigned i = 0; i < count; ++i) {
         float advance = static_cast<float>(positions[i].x_advance) * Font::unit;
-        if (request.spacing != 0 && (i + 1 == count || infos[i + 1].cluster != infos[i].cluster))
-            advance = std::max(0.0F, advance + request.spacing);
+        character_width += advance;
+        if (request.spacing != 0 && ends_character(i)) {
+            advance += std::max(request.spacing, -character_width);
+            character_width = 0;
+        }
         result.glyphs.push_back({infos[i].codepoint, infos[i].cluster, advance,
                                  offset(positions[i].x_offset), offset(positions[i].y_offset)});
         result.width += advance;

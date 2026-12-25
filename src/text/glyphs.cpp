@@ -215,11 +215,6 @@ struct GlyphCache::ColorPainter {
     ColorPainter &operator=(const ColorPainter &) = delete;
 };
 
-GlyphCache::GlyphCache() = default;
-GlyphCache::~GlyphCache() {
-    release();
-}
-
 // FreeType allocates and frees a lot. In the ordinary heap that would leave holes
 // between things that stay, so it has its own memory, which goes away with it.
 struct GlyphCache::FreeType {
@@ -306,6 +301,11 @@ struct GlyphCache::FreeType {
     FT_MemoryRec_ memory{};
     FT_Library library = nullptr;
 };
+
+GlyphCache::GlyphCache() = default;
+GlyphCache::~GlyphCache() {
+    release();
+}
 
 std::size_t GlyphCache::Hash::operator()(const Key &key) const noexcept {
     auto value =
