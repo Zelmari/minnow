@@ -17,12 +17,17 @@ import time
 
 
 def memory(pid):
-    """Private memory in KiB: what the computer gets back when the program ends."""
-    total = 0
-    for line in Path(f"/proc/{pid}/smaps_rollup").read_text().splitlines():
-        if line.startswith(("Private_Clean:", "Private_Dirty:", "SwapPss:")):
-            total += int(line.split()[1])
-    return total
+    """Memory in KiB that only this program uses, and what it reads from files.
+
+    Unchanged pages of files, such as code and fonts, are counted separately. The
+    kernel can drop them at any time, and how many of them belong to this program
+    alone depends on which other programs are open.
+    """
+    sizes = {}
+    for line in Path(f"/proc/{pid}/smaps_rollup").read_text().splitlines()[1:]:
+        name, size = line.split()[:2]
+        sizes[name] = int(size)
+    return sizes["Private_Dirty:"] + sizes["SwapPss:"], sizes["Private_Clean:"]
 
 
 def wakeups(pid):
@@ -44,8 +49,10 @@ def measure(pid, seconds):
     before, cpu, start = wakeups(pid), cpu_ms(pid), time.monotonic()
     time.sleep(seconds)
     took = time.monotonic() - start
+    private, files = memory(pid)
     return {
-        "private_kib": memory(pid),
+        "private_kib": private,
+        "file_kib": files,
         "threads": len(list(Path(f"/proc/{pid}/task").iterdir())),
         "open_files": len(list(Path(f"/proc/{pid}/fd").iterdir())),
         "wakeups_per_minute": round((wakeups(pid) - before) * 60 / took, 1),
@@ -55,7 +62,7 @@ def measure(pid, seconds):
 
 # How much worse a number may get before it counts. Memory varies a little
 # from run to run, because it is counted in whole pages.
-SLACK = {"private_kib": 48, "threads": 0, "open_files": 0, "wakeups_per_minute": 0,
+SLACK = {"private_kib": 24, "threads": 0, "open_files": 0, "wakeups_per_minute": 0,
          "cpu_ms_per_minute": 2}
 
 
