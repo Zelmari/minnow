@@ -38,13 +38,13 @@ inline constexpr std::uint32_t argb8888 = 0x34325241, xrgb8888 = 0x34325258;
 // The driver decides, and tells other programs in its own way.
 inline constexpr std::uint64_t any_modifier = 0x00ffffffffffffff;
 
-// Pixels in graphics memory: what a window shows, or what another program draws.
+// Pixels in graphics memory that the compositor can use as well: what a window
+// shows, or where the compositor puts what another window shows.
 class Picture {
   public:
     virtual ~Picture() = default;
     virtual int width() const noexcept = 0;
     virtual int height() const noexcept = 0;
-    // For the compositor.
     virtual Result<Dmabuf> share() const = 0;
 };
 
@@ -122,11 +122,9 @@ class Device {
     virtual bool lost() const noexcept = 0;
 
     virtual Canvas &canvas() noexcept = 0;
-    // An empty picture that can be shared. It uses one of these modifiers.
+    // A picture with one of these modifiers. Its pixels can be anything at first.
     virtual Result<std::unique_ptr<Picture>> create(int width, int height, std::uint32_t format,
                                                     std::span<const std::uint64_t> modifiers) = 0;
-    // A picture from another program.
-    virtual Result<std::unique_ptr<Picture>> import(const Dmabuf &dmabuf) = 0;
     // The name appears in messages about mistakes: "wave.glsl:3: ...".
     virtual Result<std::unique_ptr<Shader>> compile(std::string_view source,
                                                     std::string_view name) = 0;

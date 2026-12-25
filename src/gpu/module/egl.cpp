@@ -53,7 +53,7 @@ std::vector<std::string> graphics_cards(dev_t wanted) {
 
 } // namespace
 
-// A picture in memory from GBM, or from another program.
+// A picture in memory from GBM.
 class GlDevice::Shared final : public GlPicture {
   public:
     Shared(GlDevice &device, int width, int height) noexcept : device_(device) {
@@ -93,10 +93,11 @@ class GlDevice::Shared final : public GlPicture {
                                       std::to_string(width_) + "x" + std::to_string(height_),
                                   errno);
         }
-        return share().and_then([this](const Dmabuf &dmabuf) { return attach(dmabuf, true); });
+        return share().and_then([this](const Dmabuf &dmabuf) { return attach(dmabuf); });
     }
 
-    Result<void> attach(const Dmabuf &dmabuf, bool draw) {
+    // Lets OpenGL read and draw it.
+    Result<void> attach(const Dmabuf &dmabuf) {
         static constexpr std::array<std::array<EGLAttrib, 5>, 4> names = {{
             {EGL_DMA_BUF_PLANE0_FD_EXT, EGL_DMA_BUF_PLANE0_OFFSET_EXT, EGL_DMA_BUF_PLANE0_PITCH_EXT,
              EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT, EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT},
@@ -130,25 +131,15 @@ class GlDevice::Shared final : public GlPicture {
         }
         texture_ = make_texture();
         device_.image_to_texture_(GL_TEXTURE_2D, image_);
-        if (draw) {
-            GLuint name = 0;
-            glGenFramebuffers(1, &name);
-            framebuffer_ = Framebuffer(name);
-            glBindFramebuffer(GL_FRAMEBUFFER, name);
-            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
-                                   texture_.get(), 0);
-        }
+        framebuffer_ = make_framebuffer(texture_);
         if (glGetError() != GL_NO_ERROR ||
-            (draw && glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)) {
+            glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
             return failure("The graphics driver cannot use this kind of picture");
         }
         return {};
     }
 
     Result<Dmabuf> share() const override {
-        if (memory_ == nullptr) {
-            return failure("This picture belongs to another program");
-        }
         Dmabuf dmabuf{.width = width_,
                       .height = height_,
                       .format = gbm_bo_get_format(memory_),
@@ -177,7 +168,7 @@ class GlDevice::Shared final : public GlPicture {
         if (sync != EGL_NO_SYNC) {
             const Fd fence(device_.fence_to_fd_(device_.display_, sync));
             eglDestroySync(device_.display_, sync);
-            const Fd memory(memory_ != nullptr ? gbm_bo_get_fd(memory_) : -1);
+            const Fd memory(gbm_bo_get_fd(memory_));
             dma_buf_import_sync_file with{.flags = DMA_BUF_SYNC_WRITE, .fd = fence.get()};
             told =
                 fence && memory && ioctl(memory.get(), DMA_BUF_IOCTL_IMPORT_SYNC_FILE, &with) == 0;
@@ -340,21 +331,6 @@ Result<std::unique_ptr<Picture>> GlDevice::create(int width, int height, std::ui
     auto picture = std::make_unique<Shared>(*this, width, height);
     if (auto allocated = picture->allocate(format, modifiers); !allocated) {
         return std::unexpected(std::move(allocated.error()));
-    }
-    return picture;
-}
-
-Result<std::unique_ptr<Picture>> GlDevice::import(const Dmabuf &dmabuf) {
-    if (image_to_texture_ == nullptr) {
-        return failure("This graphics driver cannot show pictures from other programs");
-    }
-    if (dmabuf.width <= 0 || dmabuf.height <= 0 || dmabuf.plane_count < 1 ||
-        dmabuf.plane_count > static_cast<int>(dmabuf.planes.size())) {
-        return failure("This is not a usable picture");
-    }
-    auto picture = std::make_unique<Shared>(*this, dmabuf.width, dmabuf.height);
-    if (auto attached = picture->attach(dmabuf, false); !attached) {
-        return std::unexpected(std::move(attached.error()));
     }
     return picture;
 }

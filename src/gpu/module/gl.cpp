@@ -34,15 +34,18 @@ Texture make_texture(GLint filter) noexcept {
     return Texture(name);
 }
 
+Framebuffer make_framebuffer(const Texture &texture) noexcept {
+    GLuint name = 0;
+    glGenFramebuffers(1, &name);
+    glBindFramebuffer(GL_FRAMEBUFFER, name);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture.get(), 0);
+    return Framebuffer(name);
+}
+
 Surface make_surface(int width, int height, GLint filter) noexcept {
     Surface surface{make_texture(filter), {}, width, height};
     glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, width, height);
-    GLuint name = 0;
-    glGenFramebuffers(1, &name);
-    surface.framebuffer = Framebuffer(name);
-    glBindFramebuffer(GL_FRAMEBUFFER, name);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
-                           surface.texture.get(), 0);
+    surface.framebuffer = make_framebuffer(surface.texture);
     return surface;
 }
 

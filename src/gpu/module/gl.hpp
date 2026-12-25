@@ -49,7 +49,10 @@ using ShaderPart = Object<destroy_shader>;
 // A texture that is read pixel by pixel. It stays bound.
 Texture make_texture(GLint filter = GL_NEAREST) noexcept;
 
-// A texture to draw into.
+// To draw into this texture. It stays bound.
+Framebuffer make_framebuffer(const Texture &texture) noexcept;
+
+// A texture to draw into, made by us.
 struct Surface {
     Texture texture;
     Framebuffer framebuffer;

@@ -20,8 +20,10 @@ test('gpu-loader', executable('test-gpu-loader', 'loader_test.cpp',
 
 # With the real module. See devices.hpp for running them on the graphics card.
 test('gpu', executable('test-gpu',
-    'blur_test.cpp', 'canvas_test.cpp', 'shader_test.cpp',
-    dependencies: [gpu, picture, scenes, gtest],
+    'blur_test.cpp', 'canvas_test.cpp', 'device_test.cpp', 'shader_test.cpp',
+    # The headers of EGL, but not the library.
+    dependencies: [gpu, picture, scenes, gtest,
+      dependency('egl').partial_dependency(compile_args: true, includes: true)],
     cpp_args: '-DMINNOW_BUILT_GPU_MODULE="@0@"'.format(gpu_module.full_path()),
   ),
   depends: gpu_module,

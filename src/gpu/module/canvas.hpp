@@ -21,7 +21,6 @@ class GlPicture : public Picture {
     int width() const noexcept override { return width_; }
     int height() const noexcept override { return height_; }
     GLuint texture() const noexcept { return texture_.get(); }
-    // Null if it can only be read.
     GLuint framebuffer() const noexcept { return framebuffer_.get(); }
     // Everything drawn so far must be visible to other programs.
     virtual void finish() = 0;

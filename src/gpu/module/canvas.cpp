@@ -134,9 +134,6 @@ Result<void> GlCanvas::compile(GlShader &shader, std::string_view source, std::s
 
 Result<void> GlCanvas::begin(Picture &target, std::span<const Area> damage) {
     auto &picture = static_cast<GlPicture &>(target);
-    if (picture.framebuffer() == 0) {
-        return failure("The GPU cannot draw into this picture");
-    }
     target_ = &picture;
     pixels_ = {};
     state_ = {.framebuffer = picture.framebuffer()};
@@ -227,7 +224,7 @@ Result<void> GlCanvas::end() {
 
 void GlCanvas::copy(const Picture &from, std::span<const Area> areas) {
     const auto &picture = static_cast<const GlPicture &>(from);
-    if (is_empty(state_.bounds) || picture.framebuffer() == 0) {
+    if (is_empty(state_.bounds)) {
         return;
     }
     glBindFramebuffer(GL_READ_FRAMEBUFFER, picture.framebuffer());

@@ -1,0 +1,261 @@
+#include "devices.hpp"
+#include "gpu/module/egl.hpp"
+#include "paint/raster.hpp"
+#include "pictures/scenes.hpp"
+
+#include <algorithm>
+#include <array>
+#include <linux/dma-buf.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <vector>
+
+namespace minnow::gpu {
+namespace {
+
+using namespace paint;
+using test::Picture;
+
+Image image_of(const Picture &picture, std::uint64_t id) {
+    return {picture.pixels.data(), picture.width, picture.height, picture.width, id};
+}
+
+class DeviceTest : public GpuTest {
+  protected:
+    // What an image looks like in its own size.
+    Picture show(const Image &image) {
+        return draw(image.width, image.height, [&](Canvas &canvas) {
+            canvas.image(image,
+                         {0, 0, static_cast<float>(image.width), static_cast<float>(image.height)},
+                         {}, 1, nullptr);
+        });
+    }
+    // The same for a picture in graphics memory.
+    Picture show(const gpu::Picture &picture) {
+        return draw(picture.width(), picture.height(), [&](Canvas &canvas) {
+            canvas.picture(
+                picture,
+                {0, 0, static_cast<float>(picture.width()), static_cast<float>(picture.height())},
+                {}, 1);
+        });
+    }
+};
+
+TEST_P(DeviceTest, KeepsCopiesOfImagesAndGlyphs) {
+    const Picture red(30, 20, 0xffff0000), blue(30, 20, 0xff0000ff);
+    EXPECT_EQ(show(image_of(red, 5)).pixels, red.pixels);
+    EXPECT_EQ(show(image_of(blue, 5)).pixels, red.pixels) << "copied it again";
+    EXPECT_EQ(show(image_of(blue, 6)).pixels, blue.pixels);
+    // What has no name is never kept.
+    EXPECT_EQ(show(image_of(red, 0)).pixels, red.pixels);
+    EXPECT_EQ(show(image_of(blue, 0)).pixels, blue.pixels);
+    // Another size cannot be the same image.
+    const Picture larger(31, 20, 0xff00ff00);
+    EXPECT_EQ(show(image_of(larger, 5)).pixels, larger.pixels);
+
+    // Glyphs have names of their own.
+    const std::vector<std::uint8_t> coverage(30 * 20, 128);
+    const GlyphImage plain{coverage.data(), 30, 20, 30, false, 5};
+    const GlyphImage emoji{
+        reinterpret_cast<const std::uint8_t *>(blue.pixels.data()), 30, 20, 120, true, 5};
+    const std::array<PlacedGlyph, 2> glyphs = {{{&plain, 0, 0}, {&emoji, 30, 0}}};
+    const Picture both =
+        draw(60, 20, [&](Canvas &canvas) { canvas.glyphs(glyphs, {255, 255, 255}); });
+    EXPECT_EQ(both.at(3, 3), 0x80808080U);
+    EXPECT_EQ(both.at(33, 3), 0xff0000ffU);
+
+    device->trim();
+    EXPECT_EQ(show(image_of(blue, 5)).pixels, blue.pixels) << "still there after trim()";
+}
+
+class SmallDeviceTest : public DeviceTest {
+  protected:
+    SmallDeviceTest() { texture_limit = std::size_t{2} << 20; }
+};
+
+TEST_P(SmallDeviceTest, KeepsToTheLimit) {
+    std::vector<Picture> pictures;
+    for (int i = 0; i < 60; i++) {
+        // Some share a texture, some have their own.
+        const int side = i % 3 == 0 ? 200 : 40 + i;
+        pictures.emplace_back(side, side, 0xff000000 | static_cast<std::uint32_t>(i) * 263'000);
+    }
+    const auto paint = [&](paint::Canvas &canvas) {
+        canvas.clear({0, 0, 300, 180}, {0, 0, 0});
+        for (std::size_t i = 0; i < pictures.size(); i++) {
+            const Rect place{static_cast<float>(i % 10) * 30, static_cast<float>(i / 10) * 30, 28,
+                             28};
+            canvas.image(image_of(pictures[i], i + 1), place, {}, 1, nullptr);
+        }
+    };
+    // All of them together need about 5 MiB, and are right nevertheless.
+    Picture expected(300, 180);
+    Raster raster;
+    raster.begin(view(expected));
+    paint(raster);
+    raster.end();
+    for (int round = 0; round < 3; round++) {
+        EXPECT_TRUE(test::same_picture("gpu/many-images", draw(300, 180, paint), expected));
+        EXPECT_LE(device->memory(), texture_limit + 300 * 180 * 4);
+    }
+    // What is used again and again stays, whatever else comes and goes.
+    const Picture red(30, 20, 0xffff0000), other(30, 20, 0xff00ff00);
+    show(image_of(red, 1000));
+    for (std::size_t i = 0; i < pictures.size(); i++) {
+        show(image_of(pictures[i], 2000 + i));
+        ASSERT_EQ(show(image_of(other, 1000)).pixels, red.pixels) << i;
+    }
+    device->trim();
+    EXPECT_EQ(device->memory(), 0U);
+}
+
+GLenum GL_APIENTRY always_reset() {
+    return GL_GUILTY_CONTEXT_RESET_EXT;
+}
+
+TEST_P(DeviceTest, SurvivesALostGpu) {
+    auto shader = device->compile("vec4 color(vec2 p) { return vec4(1); }", "wave.glsl");
+    ASSERT_TRUE(shader);
+    EXPECT_EQ(device->objects(), 1);
+    int heard = 0;
+    const auto listener = gpu->on_lost.listen([&](const Error &) {
+        heard++;
+        shader->reset();
+        use = {};
+    });
+    static_cast<GlDevice *>(device)->reset_status = always_reset;
+    Picture picture(20, 20);
+    const Area all = whole(picture);
+    for (int i = 0; i < 2; i++) {
+        ASSERT_TRUE(device->canvas().begin(view(picture), {&all, 1}));
+        device->canvas().shader({0, 0, 20, 20}, {}, **shader, {}, 1);
+        device->canvas().blur({0, 0, 20, 20}, {}, 3);
+        const auto ended = device->canvas().end();
+        ASSERT_FALSE(ended);
+        EXPECT_EQ(ended.error().message, "The graphics driver has reset the GPU");
+        EXPECT_TRUE(device->lost());
+    }
+    gpu->check();
+    loop->turn(std::chrono::seconds(20));
+    EXPECT_EQ(heard, 1);
+    EXPECT_FALSE(gpu->loaded());
+
+    use = gpu->use({Feature::blur});
+    const auto again = use.device();
+    ASSERT_TRUE(again) << again.error().message;
+    device = *again;
+    EXPECT_EQ(show(image_of(picture, 1)).pixels, picture.pixels);
+}
+
+TEST_P(DeviceTest, SaysWhenItCannotShare) {
+    for (const auto &[width, height] : {std::pair{0, 10}, {10, 0}, {-3, 5}}) {
+        EXPECT_FALSE(device->create(width, height, argb8888, {}));
+    }
+    if (GetParam()) {
+        const auto picture = device->create(10, 10, argb8888, {});
+        ASSERT_FALSE(picture);
+        EXPECT_EQ(picture.error().message,
+                  "This graphics driver cannot share pictures with other programs");
+    } else {
+        EXPECT_FALSE(device->create(10, 10, 12345, {}));
+        EXPECT_FALSE(device->create(1 << 20, 1 << 20, argb8888, {}));
+        const std::array<std::uint64_t, 1> unknown = {0x00fffffffffffff0};
+        EXPECT_FALSE(device->create(10, 10, argb8888, unknown));
+    }
+    EXPECT_EQ(device->objects(), 0);
+}
+
+// Only drivers of graphics cards can do that.
+class SharedPictureTest : public DeviceTest {
+  protected:
+    std::unique_ptr<gpu::Picture> create(std::vector<std::uint64_t> modifiers) {
+        auto created = device->create(width, height, argb8888, modifiers);
+        EXPECT_TRUE(created) << created.error().message;
+        return created ? std::move(*created) : nullptr;
+    }
+    void draw_into(gpu::Picture &picture, std::span<const Area> damage, const auto &paint) {
+        const auto begun = device->canvas().begin(picture, damage);
+        ASSERT_TRUE(begun) << begun.error().message;
+        paint(device->canvas());
+        const auto ended = device->canvas().end();
+        EXPECT_TRUE(ended) << ended.error().message;
+    }
+
+    const test::Scene &scene = *std::ranges::find_if(test::scenes(), [](const test::Scene &scene) {
+        return scene.name == std::string("popup");
+    });
+    const int width = scene.width, height = scene.height;
+    const Area all{0, 0, width, height};
+};
+
+TEST_P(SharedPictureTest, ShowsWhatWasDrawn) {
+    const Picture expected = draw(width, height, scene.draw);
+    for (const std::vector<std::uint64_t> &modifiers :
+         {std::vector<std::uint64_t>{}, {any_modifier}, {0}, {any_modifier, 0}}) {
+        const auto picture = create(modifiers);
+        ASSERT_TRUE(picture);
+        draw_into(*picture, {&all, 1}, scene.draw);
+        EXPECT_EQ(show(*picture).pixels, expected.pixels);
+        const auto dmabuf = picture->share();
+        ASSERT_TRUE(dmabuf) << dmabuf.error().message;
+        EXPECT_EQ(dmabuf->width, width);
+        EXPECT_EQ(dmabuf->height, height);
+        EXPECT_EQ(dmabuf->format, argb8888);
+        EXPECT_GE(dmabuf->plane_count, 1);
+    }
+    EXPECT_EQ(device->objects(), 0);
+}
+
+// As another program sees it.
+TEST_P(SharedPictureTest, CanBeReadByOthers) {
+    const auto picture = create({0}); // rows of pixels
+    ASSERT_TRUE(picture);
+    draw_into(*picture, {&all, 1}, scene.draw);
+    const auto dmabuf = picture->share();
+    ASSERT_TRUE(dmabuf);
+    EXPECT_EQ(dmabuf->modifier, 0U);
+    ASSERT_EQ(dmabuf->plane_count, 1);
+    const auto &plane = dmabuf->planes[0];
+    const std::size_t size = plane.offset + std::size_t{plane.stride} * scene.height;
+    void *memory = mmap(nullptr, size, PROT_READ, MAP_SHARED, plane.fd.get(), 0);
+    if (memory == MAP_FAILED) {
+        GTEST_SKIP() << "This driver does not let programs read the memory";
+    }
+    // Waits for the GPU, as the compositor does.
+    dma_buf_sync sync{.flags = DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ};
+    EXPECT_EQ(ioctl(plane.fd.get(), DMA_BUF_IOCTL_SYNC, &sync), 0);
+    Picture seen(width, height);
+    for (int y = 0; y < height; y++) {
+        const auto *row = reinterpret_cast<const std::uint32_t *>(
+            static_cast<const std::byte *>(memory) + plane.offset + std::size_t{plane.stride} * y);
+        std::copy_n(row, width, &seen.at(0, y));
+    }
+    sync.flags = DMA_BUF_SYNC_END | DMA_BUF_SYNC_READ;
+    ioctl(plane.fd.get(), DMA_BUF_IOCTL_SYNC, &sync);
+    munmap(memory, size);
+    EXPECT_EQ(seen.pixels, draw(width, height, scene.draw).pixels);
+}
+
+TEST_P(SharedPictureTest, TakesTheRestFromAnotherPicture) {
+    const Picture expected = draw(width, height, scene.draw);
+    const auto first = create({}), second = create({});
+    ASSERT_TRUE(first);
+    ASSERT_TRUE(second);
+    draw_into(*first, {&all, 1}, scene.draw);
+    draw_into(*second, {&all, 1}, [&](Canvas &canvas) { canvas.clear(all, {255, 0, 0}); });
+    const Area drawn{10, 20, 50, 30};
+    const std::vector<Area> copied = {
+        {0, 0, width, 20}, {0, 20, 10, 30}, {60, 20, width - 60, 30}, {0, 50, width, height - 50}};
+    draw_into(*second, {&drawn, 1}, [&](Canvas &canvas) {
+        canvas.copy(*first, copied);
+        scene.draw(canvas);
+    });
+    EXPECT_EQ(show(*second).pixels, expected.pixels);
+}
+
+MINNOW_ON_EVERY_DEVICE(DeviceTest);
+MINNOW_ON_EVERY_DEVICE(SmallDeviceTest);
+INSTANTIATE_TEST_SUITE_P(Card, SharedPictureTest, testing::Values(false));
+
+} // namespace
+} // namespace minnow::gpu

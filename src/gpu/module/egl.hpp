@@ -26,7 +26,6 @@ class GlDevice final : public Device {
     Canvas &canvas() noexcept override { return canvas_; }
     Result<std::unique_ptr<Picture>> create(int width, int height, std::uint32_t format,
                                             std::span<const std::uint64_t> modifiers) override;
-    Result<std::unique_ptr<Picture>> import(const Dmabuf &dmabuf) override;
     Result<std::unique_ptr<Shader>> compile(std::string_view source,
                                             std::string_view name) override;
     std::size_t memory() const noexcept override { return canvas_.memory(); }

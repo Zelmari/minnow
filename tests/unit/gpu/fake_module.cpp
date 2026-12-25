@@ -23,9 +23,6 @@ class FakeDevice final : public Device {
                                             std::span<const std::uint64_t>) override {
         return failure("not possible");
     }
-    Result<std::unique_ptr<Picture>> import(const Dmabuf &) override {
-        return failure("not possible");
-    }
     Result<std::unique_ptr<Shader>> compile(std::string_view, std::string_view) override {
         return failure("not possible");
     }
