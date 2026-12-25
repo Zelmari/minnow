@@ -12,9 +12,10 @@ unicode_tests = custom_target('unicode-tests',
   command: [python, files('unpack.py'), '@OUTDIR@', '@INPUT@'],
   build_by_default: true,
 )
+fonts = '-DFONTS="@0@"'.format(meson.current_source_dir() / '../../data/fonts')
 foreach name : ['unicode', 'bidi', 'fuzz']
   test(name, executable('test-' + name, name + '_test.cpp', dependencies: [text, gtest],
-      cpp_args: '-DUNICODE_TESTS="@0@"'.format(meson.current_build_dir())),
+      cpp_args: ['-DUNICODE_TESTS="@0@"'.format(meson.current_build_dir()), fonts]),
     depends: unicode_tests, suite: 'unit', timeout: 120)
 endforeach
 test('text-layout', executable('test-text-layout', 'layout_test.cpp', dependencies: [text, gtest]),
@@ -22,5 +23,5 @@ test('text-layout', executable('test-text-layout', 'layout_test.cpp', dependenci
 test('text-font', executable('test-text-font', 'font_test.cpp', dependencies: [text, gtest]),
   suite: 'unit')
 test('text-glyphs', executable('test-text-glyphs', 'glyphs_test.cpp', dependencies: [text, gtest],
-    cpp_args: '-DFONTS="@0@"'.format(meson.current_source_dir() / '../../data/fonts')),
+    cpp_args: fonts),
   suite: 'unit')

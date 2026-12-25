@@ -998,6 +998,36 @@ TEST(Found, LetterSpacingAtTheEdgeHoldsNoCaret) {
     }
 }
 
+// Glyphs become huge in fonts that claim to have only a few units per em.
+TEST(Found, GlyphsOfBrokenFontsStaySmall) {
+    std::ifstream file(FONTS "/colr-gradient-alpha.ttf", std::ios::binary);
+    std::string data(std::istreambuf_iterator<char>(file), {});
+    const auto entry = data.find("head", 12);
+    ASSERT_LT(entry, 300U);
+    std::size_t head = 0;
+    for (std::size_t i = 8; i < 12; ++i)
+        head = head << 8 | static_cast<unsigned char>(data[entry + i]);
+    ASSERT_LT(head + 20, data.size());
+    const Folder folder;
+    const auto width = [&](int units, float size) {
+        data[head + 18] = static_cast<char>(units >> 8);
+        data[head + 19] = static_cast<char>(units & 255);
+        FontSource source;
+        source.path = folder.path / (std::to_string(units) + ".ttf");
+        source.colored = true;
+        std::ofstream(source.path, std::ios::binary) << data;
+        const auto font = std::make_shared<const Font>(FontFile::open(source), size);
+        hb_codepoint_t glyph = 0;
+        while (hb_ot_color_glyph_has_paint(font->file()->face(), glyph) == 0 && glyph < 100)
+            ++glyph;
+        GlyphCache cache;
+        return cache.find(font, glyph, 0, {})->image.width;
+    };
+    EXPECT_GT(width(1000, 13), 0);
+    EXPECT_EQ(width(16, 13), 0) << "wider than any letter";
+    EXPECT_EQ(width(128, 500), 0) << "too many pixels in all";
+}
+
 std::vector<pid_t> children() {
     std::ifstream file("/proc/self/task/" + std::to_string(gettid()) + "/children");
     std::vector<pid_t> result;
