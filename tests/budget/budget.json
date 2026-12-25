@@ -1,4 +1,11 @@
 {
+  "bar": {
+    "private_kib": 540,
+    "threads": 1,
+    "open_files": 6,
+    "wakeups_per_minute": 0,
+    "cpu_ms_per_minute": 0
+  },
   "empty": {
     "private_kib": 240,
     "threads": 1,
