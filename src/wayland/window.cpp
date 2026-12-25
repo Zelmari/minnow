@@ -352,6 +352,8 @@ void Window::commit(const Damage &damage, std::optional<std::uint32_t> solid) {
     }
     ask_for_callback();
     send_state();
+    solid_ = solid;
+    drawn_size_ = pixel_size();
     if (solid && solid_buffer_ != nullptr) {
         wl_surface_attach(surface_.get(), solid_buffer_.get(), 0, 0);
         wl_surface_damage_buffer(surface_.get(), 0, 0, 1, 1);
@@ -363,8 +365,6 @@ void Window::commit(const Damage &damage, std::optional<std::uint32_t> solid) {
             quiet_.start(quiet_time, quiet_slack);
         }
     }
-    solid_ = solid;
-    drawn_size_ = pixel_size();
     if (!std::exchange(mapped_, true)) {
         for (auto *popup : popups_) {
             popup->attach_to_parent();
@@ -467,8 +467,11 @@ void Window::set_text_field(std::optional<TextField> field) {
 void Window::set_buffers(std::unique_ptr<Buffers> buffers) {
     buffers_ = buffers != nullptr ? std::move(buffers) : shared_memory_buffers(connection_);
     buffers_->available = [this] { buffer_available(); };
-    drawn_size_ = {};
-    request_frame();
+    buffers_->lost = [this] {
+        drawn_size_ = {};
+        request_frame();
+    };
+    buffers_->lost();
 }
 
 } // namespace minnow::wayland
