@@ -1,0 +1,63 @@
+#pragma once
+
+#include "base/loop.hpp"
+#include "shell/pictures.hpp"
+#include "text/text.hpp"
+#include "ui/tree.hpp"
+
+#include <optional>
+#include <string_view>
+
+namespace minnow::shell {
+
+class View;
+
+// What elements are made with. All windows share it, also those of an old and a
+// new config during a reload.
+struct Toolkit {
+    Toolkit(Loop &the_loop, text::Engine &the_text, image::CacheOptions options,
+            std::function<void(const std::string &)> problem)
+        : loop(the_loop), text(the_text),
+          pictures(the_loop, std::move(options), std::move(problem)), elements(text, &pictures) {
+        pictures.set_elements(elements);
+    }
+
+    Loop &loop;
+    text::Engine &text;
+    Pictures pictures;
+    ui::Context elements;
+};
+
+// The elements of one window. They can be made before there is a window, so a
+// new config can be tried while the old one is still on screen.
+class Scene : public ui::Host {
+  public:
+    explicit Scene(Toolkit &toolkit);
+    ~Scene() override;
+    Scene(const Scene &) = delete;
+    Scene &operator=(const Scene &) = delete;
+
+    ui::Tree &tree() noexcept { return tree_; }
+
+    // The rest is for the tree. Everything that needs a window goes to the view.
+    void request_frame() final;
+    void wake_at(std::optional<ui::Time> time) final;
+    bool handle(ui::Node & /*node*/, std::uint32_t /*callback*/,
+                const ui::Event & /*event*/) override {
+        return false;
+    }
+    void cursor_changed(ui::Cursor cursor) final;
+    void tooltip_changed(ui::Node *node, std::string_view text) final;
+    void copy(std::string_view text, bool primary) final;
+    void request_paste(bool primary) final;
+    void text_input_changed(const ui::TextInput &input) final;
+    void closed() final;
+
+  private:
+    friend View;
+    View *view_ = nullptr; // null while there is no window
+    Loop::Timer timer_;
+    ui::Tree tree_;
+};
+
+} // namespace minnow::shell
