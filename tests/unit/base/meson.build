@@ -1,1 +1,4 @@
-test('loop', executable('test-loop', 'loop_test.cpp', dependencies: [base, gtest]), suite: 'unit')
+foreach name : ['loop', 'process']
+  test(name, executable('test-' + name, name + '_test.cpp', dependencies: [base, gtest]),
+    suite: 'unit')
+endforeach

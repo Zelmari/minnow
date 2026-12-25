@@ -1,0 +1,707 @@
+#include "base/process.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cerrno>
+#include <charconv>
+#include <csignal>
+#include <cstdio>
+#include <dirent.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <spawn.h>
+#include <sys/epoll.h>
+#include <sys/ioctl.h>
+#include <sys/pidfd.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+namespace minnow {
+namespace {
+
+using Clock = Loop::Clock;
+
+constexpr std::size_t read_at_once = std::size_t{64} << 10;
+constexpr std::size_t max_descendants = 4096;
+constexpr auto patience_at_exit = std::chrono::milliseconds(500);
+
+// These are addressed to Minnow itself and would confuse a program it starts.
+constexpr std::array<std::string_view, 14> private_variables{
+    "WAYLAND_SOCKET", "XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID", "NOTIFY_SOCKET",
+    "LISTEN_FDS",     "LISTEN_PID",           "LISTEN_FDNAMES",     "WATCHDOG_PID",
+    "WATCHDOG_USEC",  "INVOCATION_ID",        "JOURNAL_STREAM",     "MANAGERPID",
+    "MANAGERPIDFDID", "SYSTEMD_EXEC_PID"};
+
+struct Member {
+    pid_t pid;
+    Fd pidfd;
+};
+
+bool has_ended(const Fd &pidfd) noexcept {
+    pollfd item{.fd = pidfd.get(), .events = POLLIN, .revents = 0};
+    return poll(&item, 1, 0) > 0;
+}
+
+void wait_until(const Fd &pidfd, Clock::time_point deadline) noexcept {
+    const auto left = std::chrono::ceil<std::chrono::milliseconds>(deadline - Clock::now());
+    pollfd item{.fd = pidfd.get(), .events = POLLIN, .revents = 0};
+    poll(&item, 1, static_cast<int>(std::max<std::int64_t>(left.count(), 0)));
+}
+
+pid_t parent_of(pid_t pid) noexcept {
+    std::array<char, 32> path;
+    std::snprintf(path.data(), path.size(), "/proc/%d/stat", pid);
+    const Fd file(open(path.data(), O_RDONLY | O_CLOEXEC));
+    std::array<char, 512> text;
+    const auto size = file ? read(file.get(), text.data(), text.size()) : -1;
+    if (size <= 0) {
+        return -1;
+    }
+    // The name in the second field can hold anything, so look for its end.
+    const std::string_view stat(text.data(), static_cast<std::size_t>(size));
+    const auto name_end = stat.rfind(") ");
+    pid_t parent = -1;
+    if (name_end != std::string_view::npos && stat.size() > name_end + 4) {
+        std::from_chars(stat.data() + name_end + 4, stat.data() + stat.size(), parent);
+    }
+    return parent;
+}
+
+// Adds the children of a process, and theirs, unless they are listed already.
+void add_children(pid_t parent, std::vector<Member> &members) {
+    std::array<char, 64> path;
+    std::snprintf(path.data(), path.size(), "/proc/%d/task", parent);
+    const std::unique_ptr<DIR, decltype([](DIR *dir) { closedir(dir); })> threads(
+        opendir(path.data()));
+    std::vector<pid_t> children;
+    while (const auto *thread = threads ? readdir(threads.get()) : nullptr) {
+        if (thread->d_name[0] == '.') {
+            continue;
+        }
+        std::snprintf(path.data(), path.size(), "/proc/%d/task/%.16s/children", parent,
+                      thread->d_name);
+        const Fd file(open(path.data(), O_RDONLY | O_CLOEXEC));
+        std::string text;
+        std::array<char, 1024> buffer;
+        for (ssize_t size = 0;
+             file && (size = read(file.get(), buffer.data(), buffer.size())) > 0;) {
+            text.append(buffer.data(), static_cast<std::size_t>(size));
+        }
+        for (const char *at = text.data(), *end = at + text.size(); at < end; ++at) {
+            pid_t child = 0;
+            const auto parsed = std::from_chars(at, end, child);
+            if (parsed.ec != std::errc{}) {
+                break;
+            }
+            children.push_back(child);
+            at = parsed.ptr;
+        }
+    }
+    for (const pid_t child : children) {
+        if (members.size() >= max_descendants ||
+            std::ranges::find(members, child, &Member::pid) != members.end()) {
+            continue;
+        }
+        // Checking the parent after opening proves that the ID was not reused in between.
+        Fd pidfd(pidfd_open(child, 0));
+        if (pidfd && parent_of(child) == parent) {
+            members.push_back({child, std::move(pidfd)});
+            add_children(child, members);
+        }
+    }
+}
+
+struct Pipe {
+    Fd ours;
+    Fd theirs;
+};
+
+Result<Pipe> make_pipe(bool we_write) {
+    std::array<int, 2> ends;
+    if (pipe2(ends.data(), O_CLOEXEC) != 0) {
+        return system_failure("Could not create a pipe", errno);
+    }
+    Pipe pipe{Fd(ends[we_write ? 1 : 0]), Fd(ends[we_write ? 0 : 1])};
+    fcntl(pipe.ours.get(), F_SETFL, O_NONBLOCK);
+    return pipe;
+}
+
+// Where a program's standard streams lead. -1 means /dev/null.
+struct Streams {
+    int input = -1;
+    int output = -1;
+    int errors = -1;
+};
+
+struct Spawned {
+    pid_t pid;
+    Fd pidfd;
+};
+
+void end_now(pid_t pid) noexcept {
+    kill(-pid, SIGKILL);
+    while (waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {
+    }
+}
+
+Result<Spawned> spawn(const Command &command, const Streams &streams) {
+    if (command.arguments.empty() || command.arguments.front().empty()) {
+        return failure("Could not start a program: the command is empty", EINVAL);
+    }
+    const auto &program = command.arguments.front();
+    std::vector<char *> arguments;
+    for (const auto &argument : command.arguments) {
+        if (argument.contains('\0')) {
+            return failure("Could not start " + program + ": an argument contains a zero byte",
+                           EINVAL);
+        }
+        arguments.push_back(const_cast<char *>(argument.c_str()));
+    }
+    arguments.push_back(nullptr);
+
+    std::vector<std::string> added;
+    for (const auto &variable : command.environment) {
+        if (variable.name.empty() || variable.name.contains('=') || variable.name.contains('\0') ||
+            (variable.value && variable.value->contains('\0'))) {
+            return failure("Could not start " + program + ": \"" + variable.name +
+                               "\" is not a valid environment variable",
+                           EINVAL);
+        }
+        if (variable.value) {
+            added.push_back(variable.name + '=' + *variable.value);
+        }
+    }
+    std::vector<char *> environment;
+    for (char **entry = environ; *entry != nullptr; ++entry) {
+        const std::string_view text(*entry);
+        const auto name = text.substr(0, text.find('='));
+        if (std::ranges::find(private_variables, name) == private_variables.end() &&
+            std::ranges::find(command.environment, name, &Command::Variable::name) ==
+                command.environment.end()) {
+            environment.push_back(*entry);
+        }
+    }
+    for (auto &variable : added) {
+        environment.push_back(variable.data());
+    }
+    environment.push_back(nullptr);
+
+    posix_spawnattr_t attributes;
+    posix_spawn_file_actions_t actions;
+    posix_spawnattr_init(&attributes);
+    posix_spawn_file_actions_init(&actions);
+    sigset_t all, none;
+    sigfillset(&all);
+    sigemptyset(&none);
+    posix_spawnattr_setsigdefault(&attributes, &all);
+    posix_spawnattr_setsigmask(&attributes, &none);
+    // The program leads its own session, so its process group has its ID.
+    posix_spawnattr_setflags(&attributes,
+                             POSIX_SPAWN_SETSID | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK);
+    int error = 0;
+    const auto connect = [&](int from, int to, int flags) {
+        if (error == 0) {
+            error = from >= 0 ? posix_spawn_file_actions_adddup2(&actions, from, to)
+                              : posix_spawn_file_actions_addopen(&actions, to, "/dev/null",
+                                                                 flags | O_NOCTTY, 0);
+        }
+    };
+    connect(streams.input, STDIN_FILENO, O_RDONLY);
+    connect(streams.output, STDOUT_FILENO, O_WRONLY);
+    connect(streams.errors, STDERR_FILENO, O_WRONLY);
+    if (error == 0) {
+        error = posix_spawn_file_actions_addclosefrom_np(&actions, STDERR_FILENO + 1);
+    }
+    if (error == 0 && !command.folder.empty()) {
+        error = posix_spawn_file_actions_addchdir_np(&actions, command.folder.c_str());
+    }
+    pid_t pid = -1;
+    if (error == 0) {
+        error = posix_spawnp(&pid, program.c_str(), &actions, &attributes, arguments.data(),
+                             environment.data());
+    }
+    posix_spawn_file_actions_destroy(&actions);
+    posix_spawnattr_destroy(&attributes);
+    if (error != 0) {
+        if (!command.folder.empty() && access(command.folder.c_str(), X_OK) != 0) {
+            return system_failure("Could not start " + program + " in " + command.folder, errno);
+        }
+        if (error == ENOENT && access(program.c_str(), F_OK) != 0) {
+            return failure("Could not start " + program + ": there is no such program", error);
+        }
+        return system_failure("Could not start " + program, error);
+    }
+    // Nobody else waits for our children, so the ID still belongs to this one.
+    Fd pidfd(pidfd_open(pid, 0));
+    if (!pidfd) {
+        const int code = errno;
+        end_now(pid);
+        return system_failure("Could not watch " + program, code);
+    }
+    return Spawned{pid, std::move(pidfd)};
+}
+
+} // namespace
+
+Command Command::shell(std::string line) {
+    return {.arguments = {"/bin/sh", "-c", std::move(line)}};
+}
+
+struct Process::Child : std::enable_shared_from_this<Child> {
+    struct Stream {
+        Fd fd;
+        Loop::Watch watch;
+        Line on_line;
+        std::string line; // the start of a line whose end has not arrived
+        std::string Exit::*collected;
+        bool cut = false;
+    };
+
+    Child(Commands &commands, Options &&options)
+        : commands(&commands), on_exit(std::move(options.on_exit)),
+          output_limit(options.output_limit), timer(commands.loop_, [this] { time_over(); }),
+          collect(options.collect) {
+        output.on_line = std::move(options.on_line);
+        output.collected = &Exit::output;
+        errors.on_line = std::move(options.on_error_line);
+        errors.collected = &Exit::errors;
+    }
+
+    Result<void> watch(Stream &stream) {
+        if (!stream.fd) {
+            return {};
+        }
+        auto result = commands->loop_.watch(stream.fd.get(), EPOLLIN, [this, &stream](auto) {
+            const auto self = shared_from_this();
+            read(stream, read_at_once);
+        });
+        if (!result) {
+            return std::unexpected(std::move(result.error()));
+        }
+        stream.watch = std::move(*result);
+        return {};
+    }
+
+    void read(Stream &stream, std::size_t budget) {
+        std::array<char, 16384> buffer;
+        while (budget > 0 && stream.fd) {
+            const auto size =
+                ::read(stream.fd.get(), buffer.data(), std::min(buffer.size(), budget));
+            if (size > 0) {
+                budget -= static_cast<std::size_t>(size);
+                take(stream, {buffer.data(), static_cast<std::size_t>(size)});
+            } else if (size == 0 || (errno != EINTR && errno != EAGAIN)) {
+                close(stream);
+            } else if (errno == EAGAIN) {
+                return;
+            }
+        }
+    }
+
+    void take(Stream &stream, std::string_view data) {
+        if (collect) {
+            auto &text = exit.*stream.collected;
+            const auto room = output_limit - text.size();
+            text += data.substr(0, room);
+            if (data.size() > room && !exit.too_much_output) {
+                exit.too_much_output = true;
+                stop(default_patience);
+            }
+        }
+        while (stream.on_line && !released) {
+            const auto end = data.find('\n');
+            const auto part = data.substr(0, end);
+            const auto room = limits::command_line - stream.line.size();
+            if (end == std::string_view::npos) {
+                stream.line += part.substr(0, room);
+                return;
+            }
+            if (stream.line.empty()) {
+                call(stream.on_line, part.substr(0, room));
+            } else {
+                stream.line += part.substr(0, room);
+                call(stream.on_line, std::exchange(stream.line, {}));
+            }
+            data.remove_prefix(end + 1);
+        }
+    }
+
+    void close(Stream &stream) {
+        stream.watch = {};
+        stream.fd.reset();
+        if (!stream.line.empty() && !released) {
+            call(stream.on_line, std::exchange(stream.line, {}));
+        }
+    }
+
+    // Callbacks may release the handle they belong to, so they stay alive until they return.
+    template <typename Callback, typename... Arguments>
+    void call(Callback &callback, Arguments &&...arguments) {
+        ++calls;
+        callback(std::forward<Arguments>(arguments)...);
+        if (--calls == 0 && released) {
+            forget_callbacks();
+        }
+    }
+
+    void forget_callbacks() {
+        output.on_line = nullptr;
+        errors.on_line = nullptr;
+        on_exit = nullptr;
+    }
+
+    // The handle is gone and nobody listens any more.
+    void release() {
+        released = true;
+        if (calls == 0) {
+            forget_callbacks();
+        }
+        stop(default_patience);
+    }
+
+    Result<void> write(std::string_view text) {
+        if (!input || close_input_later) {
+            return failure("The program does not take any input", EPIPE);
+        }
+        if (text.size() > limits::message - pending.size()) {
+            return failure("The program does not read its input fast enough", EAGAIN);
+        }
+        pending += text;
+        return flush();
+    }
+
+    Result<void> flush() {
+        while (!pending.empty()) {
+            const auto size = ::write(input.get(), pending.data(), pending.size());
+            if (size >= 0) {
+                pending.erase(0, static_cast<std::size_t>(size));
+            } else if (errno == EAGAIN) {
+                if (!input_watch) {
+                    auto result = commands->loop_.watch(input.get(), EPOLLOUT, [this](auto) {
+                        const auto self = shared_from_this();
+                        static_cast<void>(flush());
+                    });
+                    if (!result) {
+                        return std::unexpected(std::move(result.error()));
+                    }
+                    input_watch = std::move(*result);
+                }
+                return {};
+            } else if (errno != EINTR) {
+                const int code = errno;
+                close_input();
+                return system_failure("The program closed its input", code);
+            }
+        }
+        std::string().swap(pending);
+        input_watch = {};
+        if (close_input_later) {
+            input.reset();
+        }
+        return {};
+    }
+
+    void close_input() noexcept {
+        input_watch = {};
+        input.reset();
+        pending.clear();
+    }
+
+    void signal_tree(int signal) noexcept {
+        kill(-pid, signal);
+        for (const auto &member : tree) {
+            if (getpgid(member.pid) != pid) {
+                pidfd_send_signal(member.pidfd.get(), signal, nullptr, 0);
+            }
+        }
+    }
+
+    void stop(Loop::Duration patience) {
+        if (ended || stopping) {
+            return;
+        }
+        stopping = true;
+        add_children(pid, tree);
+        signal_tree(SIGTERM);
+        signal_tree(SIGCONT);
+        timer.start(patience);
+    }
+
+    // Ends everything that is left without asking.
+    void force() {
+        forced = true;
+        timer.stop();
+        if (!ended) {
+            add_children(pid, tree);
+        }
+        for (std::size_t i = 0; i < tree.size(); ++i) {
+            if (!has_ended(tree[i].pidfd)) {
+                add_children(tree[i].pid, tree);
+            }
+        }
+        signal_tree(SIGKILL);
+    }
+
+    void time_over() {
+        const auto self = shared_from_this();
+        if (!stopping) {
+            exit.timed_out = true;
+            stop(default_patience);
+            return;
+        }
+        force();
+        if (ended) {
+            finish();
+        }
+    }
+
+    void program_ended() {
+        const auto self = shared_from_this();
+        exit_watch = {};
+        ended = true;
+        siginfo_t info{};
+        waitid(P_PIDFD, static_cast<id_t>(pidfd.get()), &info, WEXITED | WNOHANG | WNOWAIT);
+        if (info.si_code == CLD_EXITED) {
+            exit.code = info.si_status;
+        } else {
+            exit.signal = info.si_status;
+        }
+        // What it left in the background may keep writing, so read only what is there now.
+        for (auto *stream : {&output, &errors}) {
+            int available = 0;
+            if (stream->fd && ioctl(stream->fd.get(), FIONREAD, &available) == 0) {
+                read(*stream, static_cast<std::size_t>(available));
+            }
+            close(*stream);
+        }
+        close_input();
+        const bool others = std::ranges::any_of(
+            tree, [](const Member &member) { return !has_ended(member.pidfd); });
+        // Until the program is reaped, its ID stands for its process group.
+        if (!stopping || forced || !others) {
+            timer.stop();
+            finish();
+        }
+        if (on_exit && !released) {
+            call(on_exit, std::move(exit));
+        }
+        if (calls == 0) {
+            forget_callbacks();
+        }
+    }
+
+    void finish() {
+        if (stopping) {
+            kill(-pid, SIGKILL);
+        }
+        siginfo_t info{};
+        waitid(P_PIDFD, static_cast<id_t>(pidfd.get()), &info, WEXITED | WNOHANG);
+        pidfd.reset();
+        tree.clear();
+        if (commands != nullptr) {
+            std::erase_if(commands->children_,
+                          [&](const auto &item) { return item.get() == this; });
+        }
+    }
+
+    Commands *commands;
+    std::function<void(Exit)> on_exit;
+    std::size_t output_limit;
+    Loop::Timer timer; // the time limit, then the patience
+    pid_t pid = -1;
+    Fd pidfd;
+    Loop::Watch exit_watch;
+    Stream output;
+    Stream errors;
+    Fd input;
+    Loop::Watch input_watch;
+    std::string pending;
+    std::vector<Member> tree; // what the program had started when it was stopped
+    Exit exit;
+    int calls = 0;
+    bool collect;
+    bool close_input_later = false;
+    bool stopping = false;
+    bool forced = false;
+    bool ended = false;
+    bool released = false;
+};
+
+Process &Process::operator=(Process &&other) noexcept {
+    if (this != &other) {
+        const Process old(std::exchange(child_, std::move(other.child_)));
+    }
+    return *this;
+}
+
+Process::~Process() {
+    if (child_) {
+        child_->release();
+    }
+}
+
+bool Process::running() const noexcept {
+    return child_ && !child_->ended;
+}
+
+pid_t Process::pid() const noexcept {
+    return child_ ? child_->pid : -1;
+}
+
+Result<void> Process::write(std::string_view text) {
+    if (!running()) {
+        return failure("The program has ended", EPIPE);
+    }
+    const auto child = child_;
+    return child->write(text);
+}
+
+void Process::close_input() noexcept {
+    if (!child_) {
+        return;
+    }
+    if (child_->pending.empty()) {
+        child_->close_input();
+    } else {
+        child_->close_input_later = true;
+    }
+}
+
+void Process::send_signal(int signal) noexcept {
+    if (running()) {
+        pidfd_send_signal(child_->pidfd.get(), signal, nullptr, 0);
+    }
+}
+
+void Process::stop(Loop::Duration patience) noexcept {
+    if (child_) {
+        child_->stop(patience);
+    }
+}
+
+struct Commands::Launched {
+    Fd pidfd;
+    Loop::Watch watch;
+};
+
+Commands::Commands(Loop &loop) : loop_(loop) {
+    std::signal(SIGPIPE, SIG_IGN);
+    // Ignoring this, which can be inherited, would throw away exit codes.
+    std::signal(SIGCHLD, SIG_DFL);
+    // Pipes must never land on the numbers a program expects its streams on.
+    while (true) {
+        const int fd = open("/dev/null", O_RDWR | O_CLOEXEC);
+        if (fd < 0 || fd > STDERR_FILENO) {
+            Fd(fd).reset();
+            break;
+        }
+    }
+}
+
+Commands::~Commands() {
+    const auto children = std::exchange(children_, {});
+    for (const auto &child : children) {
+        child->release();
+        child->commands = nullptr;
+        child->exit_watch = {};
+        child->output.watch = {};
+        child->errors.watch = {};
+        child->close_input();
+    }
+    const auto deadline = Clock::now() + patience_at_exit;
+    for (const auto &child : children) {
+        wait_until(child->pidfd, deadline);
+        for (const auto &member : child->tree) {
+            wait_until(member.pidfd, deadline);
+        }
+    }
+    for (const auto &child : children) {
+        child->force();
+        wait_until(child->pidfd, Clock::now() + patience_at_exit);
+        child->finish();
+        child->ended = true;
+    }
+}
+
+Result<Process> Commands::start(const Command &command, Process::Options options) {
+    Streams streams{.input = -1, .output = -1, .errors = STDERR_FILENO};
+    Pipe input, output, errors;
+    const auto connect = [](Pipe &pipe, int &stream, bool we_write) -> Result<void> {
+        auto made = make_pipe(we_write);
+        if (!made) {
+            return std::unexpected(std::move(made.error()));
+        }
+        pipe = std::move(*made);
+        stream = pipe.theirs.get();
+        return {};
+    };
+    Result<void> connected;
+    if (options.input) {
+        connected = connect(input, streams.input, true);
+    }
+    if (connected && (options.collect || options.on_line)) {
+        connected = connect(output, streams.output, false);
+    }
+    if (connected && (options.collect || options.on_error_line)) {
+        connected = connect(errors, streams.errors, false);
+    }
+    if (!connected) {
+        return std::unexpected(std::move(connected.error()));
+    }
+
+    const auto time_limit = options.time_limit;
+    auto child = std::make_shared<Process::Child>(*this, std::move(options));
+    auto spawned = spawn(command, streams);
+    if (!spawned) {
+        return std::unexpected(std::move(spawned.error()));
+    }
+    child->pid = spawned->pid;
+    child->pidfd = std::move(spawned->pidfd);
+    child->input = std::move(input.ours);
+    child->output.fd = std::move(output.ours);
+    child->errors.fd = std::move(errors.ours);
+    auto watched = loop_.watch(child->pidfd.get(), EPOLLIN,
+                               [child = child.get()](auto) { child->program_ended(); });
+    if (watched) {
+        child->exit_watch = std::move(*watched);
+        connected = child->watch(child->output);
+    } else {
+        connected = std::unexpected(std::move(watched.error()));
+    }
+    if (connected) {
+        connected = child->watch(child->errors);
+    }
+    if (!connected) {
+        end_now(child->pid);
+        return std::unexpected(std::move(connected.error()));
+    }
+    if (time_limit > Loop::Duration::zero()) {
+        child->timer.start(time_limit);
+    }
+    children_.push_back(child);
+    return Process(std::move(child));
+}
+
+Result<void> Commands::launch(const Command &command) {
+    auto spawned = spawn(command, {});
+    if (!spawned) {
+        return std::unexpected(std::move(spawned.error()));
+    }
+    // It stays our child, so somebody has to notice its end. If Minnow ends
+    // first, the init process does.
+    auto launched = std::make_unique<Launched>(std::move(spawned->pidfd));
+    auto watch = loop_.watch(launched->pidfd.get(), EPOLLIN, [this, item = launched.get()](auto) {
+        siginfo_t info{};
+        waitid(P_PIDFD, static_cast<id_t>(item->pidfd.get()), &info, WEXITED | WNOHANG);
+        std::erase_if(launched_, [&](const auto &other) { return other.get() == item; });
+    });
+    if (!watch) {
+        end_now(spawned->pid);
+        return std::unexpected(std::move(watch.error()));
+    }
+    launched->watch = std::move(*watch);
+    launched_.push_back(std::move(launched));
+    return {};
+}
+
+} // namespace minnow
