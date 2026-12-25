@@ -1,2 +1,5 @@
+subdir('support')
+subdir('pictures')
 subdir('unit')
+subdir('bench')
 subdir('budget')

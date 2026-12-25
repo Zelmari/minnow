@@ -54,6 +54,8 @@ Timers need no file descriptor. `WallTimer` follows the clock on the wall, inclu
 
 `Canvas` in `src/paint/canvas.hpp` is the only way to draw. `Raster` implements it on the CPU, the GPU module implements it with OpenGL ES, and the same test pictures check both. Coordinates are real pixels: whoever calls the canvas has already applied the monitor's scale. Pixels are premultiplied ARGB, 8 bits each, blended in sRGB like browsers do.
 
+The formulas for edges, gradients, shadows and scaled images are in `src/paint/shade.hpp`, for both of them. `Raster` has its inner loops in `kernels.cpp`, which is compiled once for every kind of processor and gives the same pixels on all of them.
+
 A window redraws only the area that changed. The UI collects damage in pixels, clips the canvas to it, and tells the compositor the same area.
 
 ## Elements
@@ -148,7 +150,8 @@ ui.bar {
 ## Tests
 
 - **Unit tests** in `tests/unit`, one file per source file, with GoogleTest.
-- **Pictures**: drawing tests compare with Cairo and Pango, which only the tests link.
+- **Pictures**: `tests/support/picture.hpp` compares what a test draws with an accepted picture in `tests/pictures`. Run the test with `MINNOW_UPDATE_PICTURES=1` to accept a change, and look at the picture before you commit it. `tests/pictures/scenes.hpp` has scenes that every `Canvas` must draw alike. Drawing tests also compare with Cairo and Pango, which only the tests link.
+- **Speed**: `tests/bench` has programs to run by hand from a release build.
 - **Integration tests** in `tests/integration` run real compositors without a screen: sway and labwc through wlroots' headless backend.
 - **Budgets**: `tools/measure` runs a program for a while and reports private memory, threads, open files and wakeups. `tests/budget.json` holds the accepted numbers. A higher number fails the test until the file is changed, together with the reason in the commit message.
 - **On Seaside**, in a virtual machine: see [`tools/vm`](../tools/vm/README.md).

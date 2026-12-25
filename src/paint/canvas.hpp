@@ -8,7 +8,8 @@
 // OpenGL ES. Both must give the same picture.
 //
 // All positions and sizes are in real pixels with y pointing down. Rectangles
-// may lie between pixels; their edges are then smoothed.
+// may lie between pixels; their edges are then smoothed. Shapes that are empty or
+// not a number draw nothing. The formulas for both are in shade.hpp.
 namespace minnow::paint {
 
 struct Point {
@@ -47,13 +48,14 @@ struct Stop {
     Color color;
 };
 
-// How an area is filled. Gradients follow CSS: 0 degrees points up, 90 right.
+// How an area is filled. Gradients follow CSS: 0 degrees points up, 90 right,
+// radial ones reach the corners, and colors mix premultiplied.
 struct Fill {
     enum class Kind : std::uint8_t { none, solid, linear, radial, conic };
     Kind kind = Kind::none;
-    Color color;
+    Color color{};
     float angle = 0;
-    std::span<const Stop> stops;
+    std::span<const Stop> stops{};
 };
 
 struct Shadow {
@@ -108,6 +110,7 @@ class Canvas {
     virtual void box(const Rect &rect, const Corners &corners, const Fill &fill) = 0;
     virtual void border(const Rect &rect, const Corners &corners, const Border &border) = 0;
     virtual void shadow(const Rect &rect, const Corners &corners, const Shadow &shadow) = 0;
+    // Colored glyphs keep their colors and only take the alpha.
     virtual void glyphs(std::span<const PlacedGlyph> glyphs, Color color) = 0;
     // Scaled to fill rect. A tint replaces the color and keeps the alpha, for
     // single-color icons.
@@ -115,9 +118,12 @@ class Canvas {
                        const Color *tint) = 0;
     // An open line through the points, for graphs. Joints and ends are round.
     virtual void line(std::span<const Point> points, float width, Color color) = 0;
-    // The area between the points and the line y = base.
+    // The area between the points and the line y = base. A gradient spans the
+    // smallest rectangle around both.
     virtual void area_below(std::span<const Point> points, float base, const Fill &fill) = 0;
-    // A ring segment, for round progress. Angles in degrees, clockwise from the top.
+    // A ring segment, for round progress. Angles in degrees, clockwise from the
+    // top. A negative sweep goes the other way, 360 and more is the whole ring.
+    // The radius is measured to the middle of the ring.
     virtual void arc(Point center, float radius, float width, float from, float sweep,
                      bool round_ends, Color color) = 0;
 };
