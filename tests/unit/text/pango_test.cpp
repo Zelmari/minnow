@@ -189,7 +189,11 @@ class PangoTest : public testing::Test {
         if (created)
             engine_ = std::move(*created);
     }
-    static void TearDownTestSuite() { engine_.reset(); }
+    static void TearDownTestSuite() {
+        engine_.reset();
+        pango_cairo_font_map_set_default(nullptr);
+        cairo_debug_reset_static_data();
+    }
 
     void SetUp() override {
         if (!engine_)
