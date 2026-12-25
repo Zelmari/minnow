@@ -1,5 +1,5 @@
 # These talk to a compositor inside the test program.
-foreach name : ['windows']
+foreach name : ['windows', 'reload']
   test('shell-' + name,
     executable('test-shell-' + name, name + '_test.cpp', libwayland_leak,
       dependencies: [shell, test_compositor, xkbcommon, gtest],
