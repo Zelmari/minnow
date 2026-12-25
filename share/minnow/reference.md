@@ -63,6 +63,7 @@ ui.bar {
 - `minnow.media`: What music and video players are playing, and buttons to control them.
 - `minnow.network`: The connection in use, Wi-Fi networks, VPNs and airplane mode.
 - `minnow.power`: Suspend, restart, turn off, and how the computer trades speed for power.
+- `minnow.process`: Run programs, read what they print, and start others that stay.
 - `minnow.settings`: Values that your config remembers after a restart.
 - `minnow.system`: How busy the computer is: processor, memory, disks, network and temperatures.
 - `minnow.time`: The time and date, updated by one clock for the whole shell.
@@ -2090,6 +2091,139 @@ The computer is awake again.
 ```lua
 power.on_wake(function() if not power.lid_closed then print("good morning") end end)
 ```
+
+# minnow.process
+
+Run programs, read what they print, and start others that stay.
+
+A program that you `run` belongs to the part of the config that started it: it is stopped, together with everything it started, when that part goes away or the config is loaded again. Use `launch` for programs that should stay.
+
+A service of Minnow, such as `minnow.audio`, is always lighter than a program that you run again and again.
+
+```lua
+local minnow = require("minnow")
+local ui = require("minnow.ui")
+local process = require("minnow.process")
+
+local state = minnow.state { song = "" }
+
+process.run {
+  command = { "playerctl", "--follow", "metadata", "title" },
+  on_line = function(line) state.song = line end,
+}
+
+ui.bar {
+  id = "song",
+  content = function()
+    return ui.button {
+      function() return state.song end,
+      on_click = function() process.launch { command = { "xdg-open", "https://example.org" } } end,
+    }
+  end,
+}
+```
+
+## `process.run { ... }`
+
+Starts a program and tells you what it prints and how it ends.
+
+- `command`: list of string. The program and its arguments, such as `{ "ls", "-l" }`. They reach the program exactly as you write them.
+- `shell`: string. A line for the shell instead, such as `"ls | wc -l"`. Do not put text from others into it.
+- `on_exit`: `function(result)`. Runs when the program has ended.
+- `on_line`: `function(line)`. Runs for every line it prints, as soon as it is there. Then `on_exit` gets no `output` and `errors`.
+- `on_error_line`: `function(line)`. The same for error messages. Without it, they go where the messages of Minnow go.
+- `input`: string. Text that the program reads.
+- `keep_input`: true or false. Whether you want to `write` more later. Without it, the program knows that nothing more comes, which many wait for. Default: `false`.
+- `folder`: string. The folder it runs in, instead of the home folder.
+- `environment`: any value. Changes to its environment, such as `{ LANG = "C" }`. `false` removes a variable.
+- `time_limit`: number, 0.01 to 86400, seconds. Stops the program after this time.
+
+Returns `program`. The running program.
+
+Fails if: The program does not exist or cannot be started.
+
+Give either `command` or `shell`.
+
+```lua
+process.run {
+  command = { "git", "status", "--short" },
+  folder = "~/Projects/minnow",
+  environment = { LANG = "C", PAGER = false },
+  time_limit = 10,
+  on_exit = function(result)
+    if result.ok then
+      print(result.output)
+    else
+      print("failed", result.code, result.signal, result.timed_out, result.errors)
+    end
+  end,
+}
+
+process.run { shell = "ls ~ | wc -l", on_line = print, on_error_line = print }
+process.run { command = "wl-copy", input = "Hello" }
+
+-- One that stays and answers.
+local calculator = process.run { command = { "bc" }, keep_input = true, on_line = print }
+calculator:write("6 * 7\n")
+calculator:close_input()
+minnow.after(5, function()
+  if calculator.running then
+    print("still running", calculator.id)
+    calculator:stop()
+  end
+end)
+```
+
+## `process.launch { ... }`
+
+Starts a program that keeps running when Minnow ends, such as an app.
+
+- `command`: list of string. The program and its arguments.
+- `shell`: string. A line for the shell instead.
+- `folder`: string. The folder it runs in, instead of the home folder.
+- `environment`: any value. Changes to its environment.
+
+Fails if: The program does not exist or cannot be started.
+
+What it prints is thrown away. For installed apps, `minnow.apps` has a better `launch`.
+
+```lua
+process.launch { command = { "kitty", "--hold", "htop" } }
+```
+
+## program
+
+A program that was started with `run`.
+
+- `id`: whole number. The number that Linux gave it.
+- `running`: true or false. Whether it has not ended yet.
+
+### `program:write(text)`
+
+Gives the program text to read.
+
+- `text`: string. The text. Most programs wait for a line break at the end.
+
+Fails if: It has ended, or was started without `keep_input`.
+
+### `program:close_input()`
+
+Tells the program that nothing more will come. Many programs wait for this.
+
+### `program:stop()`
+
+Asks the program and everything it started to end, and forces them to after 2 seconds.
+
+## exit
+
+How a program ended.
+
+- `ok`: true or false. Whether it ended by itself with code 0.
+- `code`: whole number. Its exit code. 0 means that it worked.
+- `signal`: whole number. The number of the signal that ended it.
+- `timed_out`: true or false. Whether it took longer than `time_limit`.
+- `output`: string. Everything it printed, up to 4 MiB.
+- `errors`: string. Its error messages.
 
 # minnow.settings
 

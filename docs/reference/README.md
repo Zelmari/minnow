@@ -14,6 +14,7 @@
 - [minnow.media](media.md): What music and video players are playing, and buttons to control them.
 - [minnow.network](network.md): The connection in use, Wi-Fi networks, VPNs and airplane mode.
 - [minnow.power](power.md): Suspend, restart, turn off, and how the computer trades speed for power.
+- [minnow.process](process.md): Run programs, read what they print, and start others that stay.
 - [minnow.settings](settings.md): Values that your config remembers after a restart.
 - [minnow.system](system.md): How busy the computer is: processor, memory, disks, network and temperatures.
 - [minnow.time](time.md): The time and date, updated by one clock for the whole shell.

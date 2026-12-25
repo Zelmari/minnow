@@ -36,6 +36,7 @@ service_library = static_library(
   'network_module.cpp',
   'power.cpp',
   'power_module.cpp',
+  'process_module.cpp',
   'settings.cpp',
   'settings_module.cpp',
   'system.cpp',

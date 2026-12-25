@@ -50,9 +50,104 @@ class ComputerTest : public ScriptTest {
         EXPECT_TRUE(printed.contains(text)) << printed << all_problems();
         printed.clear();
     }
+    static bool alive(int pid) {
+        std::ifstream stream("/proc/" + std::to_string(pid) + "/stat");
+        const std::string stat{std::istreambuf_iterator<char>(stream), {}};
+        return !stat.empty() && !stat.contains(") Z ");
+    }
 
     std::string home;
 };
+
+TEST_F(ComputerTest, RunsPrograms) {
+    start("local process = require('minnow.process')\n"
+          "process.run { command = { 'sh', '-c', 'echo \"$1 $A\"; pwd; echo bad >&2; exit 3', 'x', "
+          "'a  b' },\n"
+          "  environment = { A = 5, HOME = false },\n"
+          "  on_exit = function(r) print(r.ok, r.code, r.signal, r.timed_out, r.output, r.errors) "
+          "end }\n");
+    expect("false\t3\tnil\tfalse\ta  b 5\n" + home + "\n\tbad\n");
+
+    start("local process = require('minnow.process')\n"
+          "process.run { shell = 'echo one; echo two', on_line = function(l) print('[' .. l .. "
+          "']') end,\n"
+          "  on_exit = function(r) print(r.ok, r.output == '') end }\n");
+    expect("[one]\n[two]\ntrue\ttrue\n");
+
+    start("local process = require('minnow.process')\n"
+          "process.run { command = 'cat', input = 'Hello', on_exit = function(r) print(r.output) "
+          "end }\n"
+          "process.run { command = { 'sleep', '100' }, time_limit = 0.05,\n"
+          "  on_exit = function(r) print(r.timed_out, r.code, r.signal) end }\n");
+    expect("Hello");
+    expect("true\tnil\t15");
+}
+
+TEST_F(ComputerTest, TalksToPrograms) {
+    start("local process = require('minnow.process')\n"
+          "local p p = process.run { command = 'cat', keep_input = true, on_line = print,\n"
+          "  on_exit = function() print('ended', p.running) end }\n"
+          "p:write('first\\n')\n"
+          "minnow.command('more', function() p:write('second\\n') p:close_input() end)\n"
+          "minnow.command('late', function() p:write('third\\n') end)\n"
+          "minnow.command('stop', function() p:stop() end)\n");
+    expect("first");
+    ASSERT_TRUE(engine->run_command("more", {}));
+    expect("second\nended\tfalse");
+    EXPECT_FALSE(engine->run_command("late", {}));
+    EXPECT_TRUE(engine->run_command("stop", {}));
+}
+
+TEST_F(ComputerTest, StopsProgramsWithTheirConfig) {
+    start("local process = require('minnow.process')\n"
+          "process.run { shell = 'echo $$; sleep 1000 & echo $!; wait', on_line = print }\n"
+          "process.launch { shell = 'echo $$ > stays; exec sleep 1000' }\n");
+    wait_for(
+        [&] { return std::ranges::count(printed, '\n') == 2 && get("stays").ends_with('\n'); });
+    const int first = std::stoi(printed);
+    const int second = std::stoi(printed.substr(printed.find('\n')));
+    const int stays = std::stoi(get("stays"));
+    EXPECT_TRUE(alive(first) && alive(second) && alive(stays));
+    restart();
+    wait_for([&] { return !alive(first) && !alive(second); });
+    EXPECT_TRUE(alive(stays));
+    kill(stays, SIGKILL);
+}
+
+TEST_F(ComputerTest, ForgetsProgramsThatEnded) {
+    // Not only when the config is loaded again.
+    start("local process = require('minnow.process')\n"
+          "local weak = setmetatable({}, { __mode = 'k' })\n"
+          "local p = process.run { command = 'true', on_exit = function() print('ended') end }\n"
+          "weak[p] = true\n"
+          "minnow.command('left', function()\n"
+          "  local p = next(weak)\n"
+          "  print('gone', p == nil or not p.exists)\n"
+          "end)\n");
+    expect("ended");
+    engine->collect_garbage();
+    loop->turn(std::chrono::milliseconds(1));
+    ASSERT_TRUE(engine->run_command("left", {}));
+    expect("gone\ttrue");
+    EXPECT_TRUE(engine->scope().empty());
+}
+
+TEST_F(ComputerTest, ExplainsWhatIsWrongWithAProgram) {
+    const std::string process = "require('minnow.process').";
+    EXPECT_EQ(message(process + "run {}"),
+              "Give a program either as 'command' or as a line for the 'shell'");
+    EXPECT_EQ(message(process + "run { command = {}, on_line = print }"), "'command' is empty");
+    EXPECT_EQ(message(process + "run { command = 'x', shell = 'y' }"),
+              "Give a program either as 'command' or as a line for the 'shell'");
+    EXPECT_TRUE(
+        message(process + "run { command = '/does/not/exist' }").contains("/does/not/exist"));
+    EXPECT_TRUE(
+        message(process + "launch { command = '/does/not/exist' }").contains("/does/not/exist"));
+    EXPECT_TRUE(message(process + "run { command = 'true', folder = 'x' }").contains("~/"));
+    EXPECT_TRUE(
+        message(process + "run { command = 'true', environment = { A = {} } }").contains("'A'"));
+    EXPECT_TRUE(message(process + "run { cmd = 'true' }").contains("cmd"));
+}
 
 TEST_F(ComputerTest, FollowsFiles) {
     put("a.txt", "one");
