@@ -4,8 +4,10 @@ desktop = declare_dependency(
   dependencies: [base, wayland],
   link_with: static_library('minnow-desktop',
     'channel.cpp',
+    'compositor.cpp',
     'desktop.cpp',
     'matcher.cpp',
+    'seaside.cpp',
     dependencies: [base, wayland, yyjson],
   ),
 )
