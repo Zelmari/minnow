@@ -1,16 +1,18 @@
 # Writing a Minnow config
 
-Minnow is a desktop shell for Wayland: bars, menus, launchers, notifications and widgets. It runs `~/.config/minnow/config.lua`, which is written in Lua 5.5. This page is for people and AI agents who write or change that config.
+Minnow is a desktop shell for Wayland: bars, menus, launchers, notifications and widgets. It runs `~/.config/minnow/init.lua`, which is written in Lua 5.5. This page is for people and AI agents who write or change that config.
 
 ## How to work
 
 1. **Look names up, never guess them.** `minnow doc` prints the whole reference, which you can read in one go. `minnow doc ui.text` or `minnow doc battery` prints one part.
-2. **Change the config.** `config.lua` may load other files of its folder: `require("theme")` loads `theme.lua`.
+2. **Change the config.** `init.lua` may load other files of its folder: `require("theme")` loads `theme.lua`.
 3. **Run `minnow check`.** It runs the config with sample values and without a window, and lists every mistake with its file, line and a suggestion. Go on until it finds nothing. `minnow check --json` is for tools.
 
 Minnow notices changed files and reloads by itself. If the new config has a mistake, the old one keeps running.
 
 <!-- guide -->
+Minnow draws bars, menus and popups on the CPU. It loads the graphics driver only when something on screen needs it, and `minnow check` tells you which line of your config caused that.
+
 ## How a config works
 
 ```lua

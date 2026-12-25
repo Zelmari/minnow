@@ -85,14 +85,18 @@ ui.bar { content = function() return ui.text { function() return lamp.percent ..
 )");
 }
 
-TEST_F(CheckTest, KeepsWhatAlwaysExistsWhenSomethingIsMissing) {
-    EXPECT_EQ(problems(R"(
-local ui, shelf = require('minnow.ui'), require('minnow.shelf')
-ui.bar { content = function() return ui.row { ui.each {
-  items = function() return shelf.books end, key = "id",
-  function(book) return ui.text { book.title } end,
-} } end })"),
-              "");
+TEST_F(CheckTest, KeepsWhatObjectsAlwaysHave) {
+    EXPECT_EQ(
+        problems(std::string(start) + R"(
+local shelf = require('minnow.shelf')
+ui.bar { content = function() return ui.row {
+  ui.each { items = function() return shelf.books end, key = "id", function(book)
+    return ui.text { function() return book.title .. ", " .. book.kind end,
+                     tooltip = function() return "by " .. book.author end }
+  end },
+} end })"),
+        R"(7:0 warning book.author can be nil, and then this fails: attempt to concatenate a nil value (field 'author')
+)");
 }
 
 TEST_F(CheckTest, WarnsAboutValuesThatDoNotUpdate) {
@@ -142,7 +146,7 @@ TEST_F(CheckTest, FindsMistakesInOtherFiles) {
 TEST_F(CheckTest, WritesJson) {
     const auto json = check("print('a\"\\n\\xff')\nlocal x = lampp.y").json();
     EXPECT_EQ(json, R"({"ok": false, "problems": [
-  {"severity": "error", "file": "config.lua", "line": 2, "column": 11, "message": "'lampp' is not declared.", "suggestion": null, "trace": []}
+  {"severity": "error", "file": "init.lua", "line": 2, "column": 11, "message": "'lampp' is not declared.", "suggestion": null, "trace": []}
 ], "output": ""}
 )");
     EXPECT_EQ(check("print('a\"\\n\\xff')").json(),

@@ -38,7 +38,7 @@ struct Type {
     void (*set)(lua_State *state, Source *source, unsigned member);
     int (*call)(lua_State *state, Source *source, unsigned member, int first);
     // which: the number of an object from 1, or 0 for a module. With the bit
-    // missing_sample: what there is without the battery and so on.
+    // missing_sample, a field that can have no value has none.
     void (*sample)(lua_State *state, unsigned member, unsigned which);
     // Creates a module. Null: the shell provides it, see Modules::provide().
     std::unique_ptr<Service> (*create)(Loop &loop);

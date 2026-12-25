@@ -77,12 +77,12 @@
 ---@field grow? (number|fun(): any) How much of the room that is left it takes, compared to its neighbours. 0 takes none.
 ---@field shrink? (number|fun(): any) How much it gives up when there is not enough room. 0 gives up nothing.
 ---@field basis? (number|string|fun(): any) Its size in the direction of the row or column before growing and shrinking.
----@field margin? (number|string|number[]|fun(): any) Empty space around it. `8`, `{ 4, 8 }` for top and bottom, then left and right, or `{ 1, 2, 3, 4 }` clockwise from the top.
+---@field margin? (number|string|number[]|table|fun(): any) Empty space around it. `8`, `{ 4, 8 }` for top and bottom, then left and right, or `{ 1, 2, 3, 4 }` clockwise from the top. Or by name: `{ x = 8, y = 4 }`, `{ left = 8 }`.
 ---@field margin_top? (number|string|fun(): any) Only at the top.
 ---@field margin_right? (number|string|fun(): any) Only on the right.
 ---@field margin_bottom? (number|string|fun(): any) Only at the bottom.
 ---@field margin_left? (number|string|fun(): any) Only on the left.
----@field padding? (number|string|number[]|fun(): any) Empty space inside, around its content. Written like `margin`.
+---@field padding? (number|string|number[]|table|fun(): any) Empty space inside, around its content. Written like `margin`.
 ---@field padding_top? (number|string|fun(): any) Only at the top.
 ---@field padding_right? (number|string|fun(): any) Only on the right.
 ---@field padding_bottom? (number|string|fun(): any) Only at the bottom.
@@ -97,8 +97,8 @@
 ---@field translate_y? (number|fun(): any) Moves it down without moving anything else. Cheap to animate.
 ---@field visible? (boolean|fun(): any) `false` removes it from the layout. While it is not visible, functions in it do not run.
 ---@field background? (string|table|fun(): any) A color or a gradient.
----@field radius? (number|number[]|fun(): any) How round the corners are. `8`, or `{ 8, 8, 0, 0 }` clockwise from the top left.
----@field border_width? (number|number[]|fun(): any) `1`, or different sides like `margin`.
+---@field radius? (number|number[]|table|fun(): any) How round the corners are. `8`, or `{ 8, 8, 0, 0 }` clockwise from the top left.
+---@field border_width? (number|number[]|table|fun(): any) `1`, or different sides like `margin`.
 ---@field border_color? (string|fun(): any) The color of the border.
 ---@field shadow? (table|fun(): any) `{ y = 2, blur = 8, color = "#00000080" }`. It also takes `x`, `spread` and `inside = true`. A list of them draws several.
 ---@field opacity? (number|fun(): any) From 0, which cannot be seen, to 1.
@@ -149,32 +149,32 @@
 ---@field gap? (number|fun(): any) Space between the elements inside.
 ---@field row_gap? (number|fun(): any) Only between elements below each other.
 ---@field column_gap? (number|fun(): any) Only between elements side by side.
----@field align? ("stretch"|"start"|"center"|"end"|"baseline"|fun(): any) Where elements are across the direction: up and down in a row, left and right in a column.
----@field justify? ("start"|"center"|"end"|"space_between"|"space_around"|"space_evenly"|fun(): any) Where elements are along the direction, if there is room left.
+---@field align? ("stretch"|"start"|"center"|"end"|"baseline"|fun(): any) Where elements are across the direction: up and down in a row, left and right in a column. Without it, `"stretch"`, and `"center"` in a button.
+---@field justify? ("start"|"center"|"end"|"space_between"|"space_around"|"space_evenly"|fun(): any) Where elements are along the direction, if there is room left. Without it, `"start"`, and `"center"` in a button.
 ---@field overflow? ("visible"|"hidden"|fun(): any) `"hidden"` cuts off what is too large, also at round corners.
 
 ---@class minnow.column_options: minnow.style
 ---@field gap? (number|fun(): any) Space between the elements inside.
 ---@field row_gap? (number|fun(): any) Only between elements below each other.
 ---@field column_gap? (number|fun(): any) Only between elements side by side.
----@field align? ("stretch"|"start"|"center"|"end"|"baseline"|fun(): any) Where elements are across the direction: up and down in a row, left and right in a column.
----@field justify? ("start"|"center"|"end"|"space_between"|"space_around"|"space_evenly"|fun(): any) Where elements are along the direction, if there is room left.
+---@field align? ("stretch"|"start"|"center"|"end"|"baseline"|fun(): any) Where elements are across the direction: up and down in a row, left and right in a column. Without it, `"stretch"`, and `"center"` in a button.
+---@field justify? ("start"|"center"|"end"|"space_between"|"space_around"|"space_evenly"|fun(): any) Where elements are along the direction, if there is room left. Without it, `"start"`, and `"center"` in a button.
 ---@field overflow? ("visible"|"hidden"|fun(): any) `"hidden"` cuts off what is too large, also at round corners.
 
 ---@class minnow.box_options: minnow.style
 ---@field gap? (number|fun(): any) Space between the elements inside.
 ---@field row_gap? (number|fun(): any) Only between elements below each other.
 ---@field column_gap? (number|fun(): any) Only between elements side by side.
----@field align? ("stretch"|"start"|"center"|"end"|"baseline"|fun(): any) Where elements are across the direction: up and down in a row, left and right in a column.
----@field justify? ("start"|"center"|"end"|"space_between"|"space_around"|"space_evenly"|fun(): any) Where elements are along the direction, if there is room left.
+---@field align? ("stretch"|"start"|"center"|"end"|"baseline"|fun(): any) Where elements are across the direction: up and down in a row, left and right in a column. Without it, `"stretch"`, and `"center"` in a button.
+---@field justify? ("start"|"center"|"end"|"space_between"|"space_around"|"space_evenly"|fun(): any) Where elements are along the direction, if there is room left. Without it, `"start"`, and `"center"` in a button.
 ---@field overflow? ("visible"|"hidden"|fun(): any) `"hidden"` cuts off what is too large, also at round corners.
 
 ---@class minnow.button_options: minnow.style
 ---@field gap? (number|fun(): any) Space between the elements inside.
 ---@field row_gap? (number|fun(): any) Only between elements below each other.
 ---@field column_gap? (number|fun(): any) Only between elements side by side.
----@field align? ("stretch"|"start"|"center"|"end"|"baseline"|fun(): any) Where elements are across the direction: up and down in a row, left and right in a column.
----@field justify? ("start"|"center"|"end"|"space_between"|"space_around"|"space_evenly"|fun(): any) Where elements are along the direction, if there is room left.
+---@field align? ("stretch"|"start"|"center"|"end"|"baseline"|fun(): any) Where elements are across the direction: up and down in a row, left and right in a column. Without it, `"stretch"`, and `"center"` in a button.
+---@field justify? ("start"|"center"|"end"|"space_between"|"space_around"|"space_evenly"|fun(): any) Where elements are along the direction, if there is room left. Without it, `"start"`, and `"center"` in a button.
 ---@field overflow? ("visible"|"hidden"|fun(): any) `"hidden"` cuts off what is too large, also at round corners.
 ---@field text? (string|fun(): any) What it shows. The same as an entry without a name: `ui.text { "Hello" }`.
 ---@field max_lines? (number|fun(): any) The most lines, and 0 for any number.
@@ -184,8 +184,8 @@
 ---@field gap? (number|fun(): any) Space between the elements inside.
 ---@field row_gap? (number|fun(): any) Only between elements below each other.
 ---@field column_gap? (number|fun(): any) Only between elements side by side.
----@field align? ("stretch"|"start"|"center"|"end"|"baseline"|fun(): any) Where elements are across the direction: up and down in a row, left and right in a column.
----@field justify? ("start"|"center"|"end"|"space_between"|"space_around"|"space_evenly"|fun(): any) Where elements are along the direction, if there is room left.
+---@field align? ("stretch"|"start"|"center"|"end"|"baseline"|fun(): any) Where elements are across the direction: up and down in a row, left and right in a column. Without it, `"stretch"`, and `"center"` in a button.
+---@field justify? ("start"|"center"|"end"|"space_between"|"space_around"|"space_evenly"|fun(): any) Where elements are along the direction, if there is room left. Without it, `"start"`, and `"center"` in a button.
 ---@field overflow? ("visible"|"hidden"|fun(): any) `"hidden"` cuts off what is too large, also at round corners.
 ---@field horizontal? (boolean|fun(): any) Scrolls to the side.
 ---@field scrollbar? (boolean|fun(): any) Whether to show where you are.
@@ -195,8 +195,8 @@
 ---@field gap? (number|fun(): any) Space between the elements inside.
 ---@field row_gap? (number|fun(): any) Only between elements below each other.
 ---@field column_gap? (number|fun(): any) Only between elements side by side.
----@field align? ("stretch"|"start"|"center"|"end"|"baseline"|fun(): any) Where elements are across the direction: up and down in a row, left and right in a column.
----@field justify? ("start"|"center"|"end"|"space_between"|"space_around"|"space_evenly"|fun(): any) Where elements are along the direction, if there is room left.
+---@field align? ("stretch"|"start"|"center"|"end"|"baseline"|fun(): any) Where elements are across the direction: up and down in a row, left and right in a column. Without it, `"stretch"`, and `"center"` in a button.
+---@field justify? ("start"|"center"|"end"|"space_between"|"space_around"|"space_evenly"|fun(): any) Where elements are along the direction, if there is room left. Without it, `"start"`, and `"center"` in a button.
 ---@field overflow? ("visible"|"hidden"|fun(): any) `"hidden"` cuts off what is too large, also at round corners.
 ---@field scrollbar? (boolean|fun(): any) Whether to show where you are.
 ---@field scrollbar_color? (string|fun(): any) Its color.
@@ -283,8 +283,8 @@
 ---Options that every window has.
 ---@class minnow.shared_window_options
 ---@field background? (string|table|fun(): any) A color or a gradient.
----@field radius? (number|number[]|fun(): any) How round the corners are. `8`, or `{ 8, 8, 0, 0 }` clockwise from the top left.
----@field border_width? (number|number[]|fun(): any) `1`, or different sides like `margin`.
+---@field radius? (number|number[]|table|fun(): any) How round the corners are. `8`, or `{ 8, 8, 0, 0 }` clockwise from the top left.
+---@field border_width? (number|number[]|table|fun(): any) `1`, or different sides like `margin`.
 ---@field border_color? (string|fun(): any) The color of the border.
 ---@field shadow? (table|fun(): any) `{ y = 2, blur = 8, color = "#00000080" }`. It also takes `x`, `spread` and `inside = true`. A list of them draws several.
 ---@field opacity? (number|fun(): any) From 0, which cannot be seen, to 1.
@@ -300,14 +300,14 @@
 ---@field line_height? (number|fun(): any) The height of a line as a multiple of the size, such as `1.5`. 0 leaves it to the font.
 ---@field text_align? ("start"|"center"|"end"|"left"|"right"|fun(): any) Where lines are if there is room left. `"start"` is the right side for Arabic and Hebrew.
 ---@field wrap? (boolean|"none"|"word"|"anywhere"|fun(): any) `true` or `"word"` starts a new line when the text is too wide, `"anywhere"` also inside of words.
----@field padding? (number|string|number[]|fun(): any) Empty space inside, around its content. Written like `margin`.
+---@field padding? (number|string|number[]|table|fun(): any) Empty space inside, around its content. Written like `margin`.
 ---@field padding_top? (number|string|fun(): any) Only at the top.
 ---@field padding_right? (number|string|fun(): any) Only on the right.
 ---@field padding_bottom? (number|string|fun(): any) Only at the bottom.
 ---@field padding_left? (number|string|fun(): any) Only on the left.
 ---@field gap? (number|fun(): any) Space between the elements inside.
----@field align? ("stretch"|"start"|"center"|"end"|"baseline"|fun(): any) Where elements are across the direction: up and down in a row, left and right in a column.
----@field justify? ("start"|"center"|"end"|"space_between"|"space_around"|"space_evenly"|fun(): any) Where elements are along the direction, if there is room left.
+---@field align? ("stretch"|"start"|"center"|"end"|"baseline"|fun(): any) Where elements are across the direction: up and down in a row, left and right in a column. Without it, `"stretch"`, and `"center"` in a button.
+---@field justify? ("start"|"center"|"end"|"space_between"|"space_around"|"space_evenly"|fun(): any) Where elements are along the direction, if there is room left. Without it, `"start"`, and `"center"` in a button.
 ---@field overflow? ("visible"|"hidden"|fun(): any) `"hidden"` cuts off what is too large, also at round corners.
 ---@field enter? minnow.style Where it starts when it appears, such as `{ opacity = 0 }`.
 ---@field leave? minnow.style Where it goes before it disappears.
@@ -325,7 +325,7 @@
 ---@field monitor? (string|string[]|fun(): any) Where to show it.
 ---@field height? (number|fun(): any) The height of a bar at the top or bottom. Without it, as high as its content.
 ---@field width? (number|fun(): any) The width of a bar on the left or right. Without it, as wide as its content.
----@field margin? (number|number[]|fun(): any) Space between the bar and the edges of the monitor.
+---@field margin? (number|number[]|table|fun(): any) Space between the bar and the edges of the monitor.
 ---@field reserve? (boolean|fun(): any) Whether other windows leave room.
 ---@field layer? (minnow.layer|fun(): any) What it is in front of.
 ---@field keyboard? (minnow.keyboard_mode|fun(): any) When it gets the keyboard.
@@ -335,7 +335,7 @@
 ---@field monitor? (string|string[]|fun(): any) Where to show it.
 ---@field width? (number|"fill"|fun(): any) Its width, or `"fill"` for the whole monitor. Without it, as wide as its content.
 ---@field height? (number|"fill"|fun(): any) Its height, or `"fill"`. Without it, as high as its content.
----@field margin? (number|number[]|fun(): any) Space between it and the edges it is at.
+---@field margin? (number|number[]|table|fun(): any) Space between it and the edges it is at.
 ---@field reserve? (boolean|fun(): any) Whether other windows leave room.
 ---@field layer? (minnow.layer|fun(): any) What it is in front of. Use `"overlay"` for volume popups, and `"background"` for a wallpaper.
 ---@field keyboard? (minnow.keyboard_mode|fun(): any) When it gets the keyboard.

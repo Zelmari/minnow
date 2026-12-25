@@ -193,7 +193,7 @@ int read_member(lua_State *state) {
         const auto missing = engine.options().missing;
         const bool left_out = missing != Missing::nothing &&
                               (missing == Missing::modules) == (type.module != nullptr);
-        type.sample(state, number, instance.sample | (left_out ? missing_sample : 0));
+        type.sample(state, number, instance.sample | (left_out ? missing_sample : 0U));
         if (left_out && lua_isnil(state, -1)) {
             engine.left_out(std::string(type.name) + "." + member_name(type, number));
         }

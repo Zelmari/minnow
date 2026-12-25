@@ -104,8 +104,8 @@ class Rehearsal final : public WindowHost {
     Rehearsal(const Rehearsal &) = delete;
     Rehearsal &operator=(const Rehearsal &) = delete;
 
-    void run() {
-        if (!engine_ || !engine_->run_file("config.lua")) {
+    void run(const std::string &file) {
+        if (!engine_ || !engine_->run_file(file)) {
             return;
         }
         // Handlers may add windows, elements and more handlers.
@@ -188,12 +188,12 @@ class Rehearsal final : public WindowHost {
     std::vector<std::unique_ptr<Filled>> filled_;
 };
 
-Check check(Loop &loop, const std::string &folder, std::span<const SourceFile> files,
-            std::span<const Type *const> extra) {
+Check check(Loop &loop, const std::string &folder, const std::string &file,
+            std::span<const SourceFile> files, std::span<const Type *const> extra) {
     Modules modules(loop, extra);
     const auto run = [&](Rehearsal::Missing missing) {
         Rehearsal rehearsal(modules, folder, files, missing);
-        rehearsal.run();
+        rehearsal.run(file);
         return std::move(rehearsal.result);
     };
     auto result = run(Rehearsal::Missing::nothing);
@@ -291,15 +291,16 @@ std::string Check::json() const {
     return result + "\n], \"output\": " + quoted(output) + "}\n";
 }
 
-Check check_folder(Loop &loop, const std::string &folder, std::span<const Type *const> extra) {
-    return check(loop, folder, {}, extra);
+Check check_file(Loop &loop, const std::string &folder, const std::string &file,
+                 std::span<const Type *const> extra) {
+    return check(loop, folder, file, {}, extra);
 }
 
 Check check_text(Loop &loop, const std::string &text, std::span<const SourceFile> files,
                  std::span<const Type *const> extra) {
     std::vector<SourceFile> all(files.begin(), files.end());
-    all.push_back({"config.lua", text});
-    return check(loop, "/dev/null", all, extra);
+    all.push_back({"init.lua", text});
+    return check(loop, "/dev/null", "init.lua", all, extra);
 }
 
 } // namespace minnow::script

@@ -233,6 +233,11 @@ class Writer:
                 text += "".join(f"- `{entry['name']}`: `{entry['type']}`. "
                                 f"{sentence(entry['summary'])}\n"
                                 for entry in element["options"]) + "\n"
+            own = [entry.name for entry in interface.of(element["name"])
+                   if self.elements(entry, interface).startswith(" For")]
+            if own:
+                text += "Options that not all elements have: "
+                text += ", ".join(f"`{name}`" for name in own) + ".\n\n"
             text += code(element["example"]) + "\n\n"
         text += f"{mark} Options of elements\n\n"
         text += ("Every option can be a function that returns the value, except handlers, states "
