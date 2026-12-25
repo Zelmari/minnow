@@ -28,7 +28,7 @@ class WindowServer {
 
     explicit WindowServer(Compositor &compositor) : compositor_(compositor) {
         display_ = wl_global_get_display(compositor.outputs.front()->global);
-        wl_display_add_protocol_logger(
+        logger_.object = wl_display_add_protocol_logger(
             display_,
             [](void *data, wl_protocol_logger_type type,
                const wl_protocol_logger_message *message) {
@@ -37,6 +37,10 @@ class WindowServer {
                     std::string_view(message->message->name) == "sync";
             },
             this);
+        logger_.listener.notify = [](wl_listener *listener, void *) {
+            wl_protocol_logger_destroy(reinterpret_cast<Logger *>(listener)->object);
+        };
+        wl_display_add_destroy_listener(display_, &logger_.listener);
         managers_ = wl_global_create(display_, &zwlr_foreign_toplevel_manager_v1_interface, 3, this,
                                      bind_control);
         lists_ =
@@ -293,8 +297,15 @@ class WindowServer {
         .set_fullscreen = [](wl_client *, wl_resource *r, wl_resource *) { note(r, "fullscreen"); },
         .unset_fullscreen = [](wl_client *, wl_resource *r) { note(r, "unfullscreen"); }};
 
+    // The display does not free it. It must go first.
+    struct Logger {
+        wl_listener listener{};
+        wl_protocol_logger *object = nullptr;
+    };
+
     Compositor &compositor_;
     wl_display *display_;
+    Logger logger_;
     wl_global *managers_, *lists_, *workspaces_;
 };
 
