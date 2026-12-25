@@ -1,0 +1,11 @@
+[wrap-file]
+# The unchanged release from https://www.lua.org/ftp/, kept in packagefiles so that builds work
+# offline. packagefiles/lua adds the build file and one patch.
+directory = lua-5.5.1
+source_filename = lua-5.5.1.tar.gz
+source_hash = 1c4b4068d67061f2a2231ad2b5422e77acea1487ea9890f6320af614f4373dce
+patch_directory = lua
+diff_files = lua/stop-long-matches.patch
+
+[provide]
+lua-minnow = lua_dep
