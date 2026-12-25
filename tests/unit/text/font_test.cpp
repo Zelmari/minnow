@@ -135,8 +135,9 @@ TEST(FontTest, VariableFontsGetTheirWeight) {
         EXPECT_LT(hb_font_get_glyph_h_advance(light->shaper(), glyph),
                   hb_font_get_glyph_h_advance(heavy->shaper(), glyph));
         // Most fonts have no name for this weight.
+        const auto normal = book.primary(book.family(name, 400, false), 20);
         const auto between = book.primary(book.family(name, 450, false), 20);
-        EXPECT_LT(hb_font_get_glyph_h_advance(light->shaper(), glyph),
+        EXPECT_LT(hb_font_get_glyph_h_advance(normal->shaper(), glyph),
                   hb_font_get_glyph_h_advance(between->shaper(), glyph));
         EXPECT_LT(hb_font_get_glyph_h_advance(between->shaper(), glyph),
                   hb_font_get_glyph_h_advance(heavy->shaper(), glyph));
