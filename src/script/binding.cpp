@@ -342,6 +342,7 @@ void push_object(lua_State *state, const Type &type, Object *object) {
     }
     lua_pop(state, 1);
     push_instance(state, type, object);
+    object->belong_to(Engine::from(state).scope());
     lua_pushvalue(state, -1);
     lua_rawsetp(state, -3, object);
     lua_remove(state, -2);
