@@ -1,4 +1,4 @@
-foreach name : ['airplane', 'battery', 'bus', 'media', 'network', 'power', 'settings', 'tray']
+foreach name : ['airplane', 'battery', 'bluetooth', 'bus', 'media', 'network', 'power', 'settings', 'tray']
   test(name, executable('test-' + name, name + '_test.cpp', dependencies: [service, gtest]),
     suite: 'unit', timeout: 120,
   )
