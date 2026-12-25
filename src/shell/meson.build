@@ -2,6 +2,7 @@ shell = declare_dependency(
   include_directories: include,
   dependencies: [script, control_protocol],
   link_with: static_library('minnow-shell',
+    'config.cpp',
     'config_scene.cpp',
     'config_view.cpp',
     'convert.cpp',
