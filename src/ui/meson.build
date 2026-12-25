@@ -7,6 +7,7 @@ ui = declare_dependency(
     'animate.cpp',
     'damage.cpp',
     'edit_buffer.cpp',
+    'input.cpp',
     'layout.cpp',
     'node.cpp',
     'paint.cpp',
