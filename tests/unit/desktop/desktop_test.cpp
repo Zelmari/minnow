@@ -258,9 +258,9 @@ TEST_F(DesktopTest, SortsAndNumbersWorkspacesPerMonitor) {
     auto &c = create("c");
     auto &a = create("a");
     auto &b = create("b");
-    desktop.set<&Workspace::monitors>(a, std::vector{MonitorId{1}});
-    desktop.set<&Workspace::monitors>(b, std::vector{MonitorId{1}});
-    desktop.set<&Workspace::monitors>(c, std::vector{MonitorId{2}});
+    desktop.set<&Workspace::monitors>(a, std::vector<std::string>{"DP-1"});
+    desktop.set<&Workspace::monitors>(b, std::vector<std::string>{"DP-1"});
+    desktop.set<&Workspace::monitors>(c, std::vector<std::string>{"DP-2"});
     auto &read = reader([&] { desktop.workspaces(); });
     desktop.sort_workspaces({a.id, b.id, c.id});
     Reactor::run_effects();

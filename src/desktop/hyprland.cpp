@@ -18,11 +18,8 @@ class Hyprland final : public Compositor {
     static Result<std::unique_ptr<Compositor>> connect(Loop &loop, const Address &address,
                                                        Handler handler) {
         auto self = std::unique_ptr<Hyprland>(new Hyprland(loop, address, std::move(handler)));
-        auto events = address;
-        events.path += "/.socket2.sock";
-        self->address_.path += "/.socket.sock";
         auto channel = connect_channel(
-            loop, events, Channel::Framing::lines,
+            loop, address, Channel::Framing::lines,
             {.message = [self = self.get()](std::uint32_t,
                                             std::string_view body) { self->event(body); },
              .closed = [self = self.get()] { self->end(false); }});
@@ -80,7 +77,8 @@ class Hyprland final : public Compositor {
         auto channel = connect_channel(
             loop_, address_, Channel::Framing::whole,
             {.message = [this](std::uint32_t, std::string_view body) { answered(body); },
-             .closed = [this] { end(false); }});
+             .closed = [this] { end(false); }},
+            "/.socket.sock");
         if (!channel) {
             failure_.start({});
             return;
@@ -253,7 +251,6 @@ class Hyprland final : public Compositor {
     }
 
     Loop &loop_;
-    // Where to ask.
     Address address_;
     // Ends the connection later, because ask() can be called from anywhere.
     Loop::Timer failure_;

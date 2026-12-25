@@ -39,6 +39,17 @@ std::vector<Compositor::Address> Compositor::addresses(const GetVariable &variab
     return result;
 }
 
+Compositor::Address Compositor::choose(Loop &loop, const std::vector<Address> &addresses,
+                                       int process) {
+    for (auto address : addresses) {
+        address.process = process;
+        if (connect_channel(loop, address, Channel::Framing::lines, {})) {
+            return address;
+        }
+    }
+    return {};
+}
+
 Result<std::unique_ptr<Compositor>> Compositor::connect(Loop &loop, const Address &address,
                                                         Handler handler) {
     switch (address.kind) {
@@ -85,11 +96,13 @@ std::string Compositor::workspace_name(std::string_view name) {
 }
 
 Result<std::unique_ptr<Channel>> connect_channel(Loop &loop, const Compositor::Address &address,
-                                                 Channel::Framing framing,
-                                                 Channel::Handler handler) {
-    auto channel = Channel::connect(loop, address.path, framing, std::move(handler));
+                                                 Channel::Framing framing, Channel::Handler handler,
+                                                 const char *file) {
+    const auto path =
+        address.kind == Compositor::Kind::hyprland ? address.path + file : address.path;
+    auto channel = Channel::connect(loop, path, framing, std::move(handler));
     if (channel && address.process != 0 && (*channel)->peer() != address.process) {
-        return failure(address.path + " belongs to another compositor");
+        return failure(path + " belongs to another compositor");
     }
     return channel;
 }

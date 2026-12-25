@@ -15,15 +15,13 @@
 // The open windows and the workspaces, the same on every compositor.
 //
 //   Desktop desktop(loop);
-//   Wayland wayland(desktop, connection);   // fills it, see wayland.hpp
+//   WaylandBackend backend(desktop, connection);   // fills it
 //
 // An effect that reads something here runs again when it changes. Nothing
 // connects to the compositor before the first read, and everything closes after
 // the last reader has gone.
 namespace minnow::desktop {
 
-// The number of a monitor's wl_output global.
-enum class MonitorId : std::uint32_t {};
 // IDs are never used again, so the ID of a closed window finds nothing.
 enum class WindowId : std::uint64_t { none };
 enum class WorkspaceId : std::uint64_t { none };
@@ -34,9 +32,9 @@ struct Window : Source {
     std::string title;
     // The name the app gives itself. Any app can claim any name.
     std::string app_id;
-    // Where it can be seen. Some compositors, such as Sway, name none for a
-    // window on a hidden workspace.
-    std::vector<MonitorId> monitors;
+    // The names of the monitors on which it can be seen, such as DP-1. Some compositors, such as
+    // Sway, name none for a window on a hidden workspace.
+    std::vector<std::string> monitors;
     // The window it is a dialog of.
     WindowId parent{};
     // It has the keyboard. While a panel has it, no window is active.
@@ -67,9 +65,9 @@ struct Workspace : Source {
     WorkspaceId id{};
     // For people. Two workspaces can have the same name.
     std::string name;
-    // Usually one. All of them if the compositor shares its workspaces between
-    // monitors, as labwc does, and none if no monitor is plugged in.
-    std::vector<MonitorId> monitors;
+    // The names of its monitors, usually one. All of them if the compositor shares its workspaces
+    // between monitors, as labwc does, and none if no monitor is plugged in.
+    std::vector<std::string> monitors;
     // Its place among the workspaces of its monitor, from 1.
     std::uint32_t order = 0;
     // It is shown on its monitor, so with two monitors two can be active. On

@@ -62,6 +62,10 @@ class Compositor {
     // The compositors the variables lead to, the most likely one first.
     static std::vector<Address> addresses(const GetVariable &variable);
 
+    // The first address where that process listens. 0 stands for any process.
+    // Connects for a moment to find out.
+    static Address choose(Loop &loop, const std::vector<Address> &addresses, int process);
+
     static Result<std::unique_ptr<Compositor>> connect(Loop &loop, const Address &address,
                                                        Handler handler);
 

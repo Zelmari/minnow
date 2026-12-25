@@ -3,6 +3,7 @@
 #include "desktop/adapters.hpp"
 #include "desktop/json.hpp"
 
+#include <algorithm>
 #include <utility>
 
 namespace minnow::desktop {
@@ -30,6 +31,10 @@ class Sway final : public Compositor {
     }
 
     void move(std::uint64_t window, const std::string &workspace, const std::string &) override {
+        // Sway would create a workspace that does not exist.
+        if (workspace.empty() || !std::ranges::contains(workspaces_, workspace, &Workspace::name)) {
+            return;
+        }
         std::string quoted;
         for (const char c : workspace) {
             if (c == '"' || c == '\\') {
