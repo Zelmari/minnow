@@ -218,7 +218,7 @@ struct Yoga {
             const auto count = std::floor(node.get(Prop::count).number());
             const float gap = node.get(Prop::gap).number();
             const float row = list.seen != 0 && node.get(Prop::row_height_varies).boolean()
-                                  ? list.average
+                                  ? static_cast<float>(list.average)
                                   : node.get(Prop::row_height).number() + gap;
             return {0, std::fmax(count * row - gap, 0.F) * scale};
         }

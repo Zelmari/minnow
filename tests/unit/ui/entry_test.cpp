@@ -297,8 +297,7 @@ TEST(Password, LeavesNoCopyInMemory) {
     for (std::size_t i = 0; i < length; ++i) {
         const char typed = letter(i);
         window.tree.key_press(
-            {.key = static_cast<Key>(typed), .text = std::string_view(&typed, 1), .modifiers = {}},
-            window.now);
+            {.key = Key::none, .text = std::string_view(&typed, 1), .modifiers = {}}, window.now);
         window.settle();
     }
     ASSERT_EQ(entry.node->secret().size(), length);
