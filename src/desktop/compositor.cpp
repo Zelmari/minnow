@@ -44,6 +44,8 @@ Result<std::unique_ptr<Compositor>> Compositor::connect(Loop &loop, const Addres
     switch (address.kind) {
     case Kind::seaside:
         return connect_seaside(loop, address, std::move(handler));
+    case Kind::sway:
+        return connect_sway(loop, address, std::move(handler));
     default:
         break;
     }
