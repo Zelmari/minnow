@@ -58,6 +58,22 @@ TEST_F(BatteryTest, ShowsTheChargeAndItsChanges) {
     int runs = 0;
     effects.add<Watch>(runs, [&] { battery.percent(); });
     EXPECT_FALSE(battery.available());
+    // The two answers it needs may come at different times.
+    std::optional<Message> late;
+    const auto usual = std::exchange(peer->on_call, [&](const Message &call) {
+        if (call.path() != upower_path) {
+            return false;
+        }
+        late = call;
+        return true;
+    });
+    until([&] { return late && peer->count("GetAll " + total) == 1; });
+    settle();
+    EXPECT_FALSE(battery.available());
+    peer->on_call = usual;
+    auto reply = Bus::answer(*late);
+    Peer::append(reply, peer->objects[upower_path][upower]);
+    peer->send(reply);
     until([&] { return battery.available(); });
     EXPECT_EQ(battery.percent(), 57);
     EXPECT_EQ(battery.state(), ChargeState::discharging);
