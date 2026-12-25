@@ -31,3 +31,5 @@ test('script-doc',
     cpp_args: '-DMINNOW_DATA="' + meson.project_source_root() / 'share/minnow' + '"'),
   suite: 'unit',
 )
+# To look at the windows of a config, see the top of the file.
+executable('draw-config', 'draw_config.cpp', dependencies: [script, text, picture, gtest])
