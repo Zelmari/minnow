@@ -1,4 +1,4 @@
-#include "wayland/clipboard.hpp"
+#include "wayland/clipboard_device.hpp"
 
 #include "base/memory.hpp"
 #include "wayland/internal.hpp"
@@ -97,39 +97,46 @@ struct Clipboard::Sending {
 };
 
 struct Clipboard::Events {
-    static void introduce(Clipboard &self, ext_data_control_offer_v1 *offer) {
-        self.introduced_.reset(offer);
-        self.introduced_types_.clear();
-        ext_data_control_offer_v1_add_listener(offer, &Events::offer, &self);
+    static void introduce(Device &device, ext_data_control_offer_v1 *offer) {
+        device.introduced.reset(offer);
+        device.introduced_types.clear();
+        ext_data_control_offer_v1_add_listener(offer, &Events::offer, &device);
     }
-    static void type(Clipboard &self, const char *type) {
-        if (self.introduced_types_.size() < most_types &&
+    static void type(Device &device, const char *type) {
+        if (device.introduced_types.size() < most_types &&
             std::string_view(type).size() <= limits::name) {
-            self.introduced_types_.emplace_back(type);
+            device.introduced_types.emplace_back(type);
         }
     }
-    static void selection(Clipboard &self, ext_data_control_offer_v1 *offer) {
-        if (offer != nullptr && offer != self.introduced_.get()) {
+    static void selection(Device &device, ext_data_control_offer_v1 *offer) {
+        if (offer != nullptr && offer != device.introduced.get()) {
             return;
         }
-        self.offer_ = std::move(self.introduced_);
-        self.types_ = std::move(self.introduced_types_);
-        self.introduced_types_.clear();
-        self.changed_();
-    }
-    // What was selected last with the mouse, which has its own clipboard.
-    static void primary(Clipboard &self, ext_data_control_offer_v1 *offer) {
-        if (offer == self.introduced_.get()) {
-            self.introduced_.reset();
-            self.introduced_types_.clear();
+        device.offer = std::move(device.introduced);
+        device.types = std::move(device.introduced_types);
+        device.introduced_types.clear();
+        device.known = true;
+        if (device.user != nullptr) {
+            device.user->tell();
         }
     }
-    static void finished(Clipboard &self) {
-        self.device_.reset();
-        self.introduced_.reset();
-        self.offer_.reset();
-        self.types_.clear();
-        self.changed_();
+    // What was selected last with the mouse, which has its own clipboard.
+    static void primary(Device &device, ext_data_control_offer_v1 *offer) {
+        if (offer == device.introduced.get()) {
+            device.introduced.reset();
+            device.introduced_types.clear();
+        }
+    }
+    static void finished(Device &device) {
+        device.object.reset();
+        device.introduced.reset();
+        device.offer.reset();
+        device.types.clear();
+        if (device.user != nullptr) {
+            device.user->tell();
+        } else {
+            std::erase_if(*device.all, [&](const auto &item) { return item.get() == &device; });
+        }
     }
 
     static void send(Clipboard &self, const char *, std::int32_t fd) { self.send(Fd(fd)); }
@@ -148,10 +155,28 @@ struct Clipboard::Events {
     };
 };
 
-Clipboard::Clipboard(Connection &connection, std::function<void()> changed)
-    : connection_(connection), changed_(std::move(changed)) {}
+Clipboard::Clipboard(Connection &connection, Device &device, std::function<void()> changed)
+    : connection_(connection), changed_(std::move(changed)), device_(device),
+      first_(connection.loop(), [this] { tell(); }) {
+    device.user = this;
+    if (device.known) {
+        first_.start({});
+    }
+}
 
-Clipboard::~Clipboard() = default;
+Clipboard::~Clipboard() {
+    device_.user = nullptr;
+    if (device_.object == nullptr) {
+        std::erase_if(connection_.internal().clipboards,
+                      [this](const auto &item) { return item.get() == &device_; });
+    }
+}
+
+// The callback may destroy this.
+void Clipboard::tell() {
+    first_.stop();
+    changed_();
+}
 
 Result<std::unique_ptr<Clipboard>> Clipboard::create(Connection &connection,
                                                      std::function<void()> changed) {
@@ -163,16 +188,33 @@ Result<std::unique_ptr<Clipboard>> Clipboard::create(Connection &connection,
     if (internal.seats.empty()) {
         return failure("The clipboard needs an input device");
     }
-    std::unique_ptr<Clipboard> result(new Clipboard(connection, std::move(changed)));
-    result->device_.reset(
-        ext_data_control_manager_v1_get_data_device(manager, internal.seats.front()->object()));
-    ext_data_control_device_v1_add_listener(result->device_.get(), &Events::device, result.get());
-    return result;
+    const auto &seat = *internal.seats.front();
+    auto &all = internal.clipboards;
+    auto place = std::ranges::find_if(all, [&](const auto &device) {
+        return device->user == nullptr && device->seat == seat.name();
+    });
+    if (place == all.end()) {
+        auto device = std::make_unique<Device>(&all);
+        device->object.reset(ext_data_control_manager_v1_get_data_device(manager, seat.object()));
+        device->seat = seat.name();
+        ext_data_control_device_v1_add_listener(device->object.get(), &Events::device,
+                                                device.get());
+        place = all.insert(all.end(), std::move(device));
+    }
+    return std::unique_ptr<Clipboard>(new Clipboard(connection, **place, std::move(changed)));
+}
+
+const std::vector<std::string> &Clipboard::types() const noexcept {
+    return device_.types;
+}
+
+bool Clipboard::usable() const noexcept {
+    return device_.object != nullptr;
 }
 
 std::string_view Clipboard::text_type() const noexcept {
     for (const std::string_view type : text_types) {
-        if (std::ranges::contains(types_, type)) {
+        if (std::ranges::contains(device_.types, type)) {
             return type;
         }
     }
@@ -182,7 +224,7 @@ std::string_view Clipboard::text_type() const noexcept {
 void Clipboard::read(const std::string &type, Read done, std::size_t limit) {
     reading_ = std::make_unique<Reading>(*this, std::move(done), limit);
     std::array<int, 2> ends{-1, -1};
-    if (offer_ == nullptr || !std::ranges::contains(types_, type) ||
+    if (device_.offer == nullptr || !std::ranges::contains(device_.types, type) ||
         pipe2(ends.data(), O_CLOEXEC | O_NONBLOCK) != 0) {
         reading_->timeout.start({});
         return;
@@ -199,7 +241,7 @@ void Clipboard::read(const std::string &type, Read done, std::size_t limit) {
     reading_->timeout.start(patience);
     // Other programs may not expect a pipe that refuses to block.
     fcntl(theirs.get(), F_SETFL, 0);
-    ext_data_control_offer_v1_receive(offer_.get(), type.c_str(), theirs.get());
+    ext_data_control_offer_v1_receive(device_.offer.get(), type.c_str(), theirs.get());
 }
 
 void Clipboard::cancel_read() noexcept {
@@ -238,7 +280,7 @@ void Clipboard::write_text(std::shared_ptr<const std::string> text) {
 
 void Clipboard::write(Content content) {
     auto *manager = connection_.internal().manager<ext_data_control_manager_v1>();
-    if (manager == nullptr || device_ == nullptr) {
+    if (manager == nullptr || !usable()) {
         return;
     }
     Owned<ext_data_control_source_v1> source(
@@ -247,14 +289,14 @@ void Clipboard::write(Content content) {
     for (const auto &type : content.types) {
         ext_data_control_source_v1_offer(source.get(), type.c_str());
     }
-    ext_data_control_device_v1_set_selection(device_.get(), source.get());
+    ext_data_control_device_v1_set_selection(device_.object.get(), source.get());
     content_ = std::move(content);
     source_ = std::move(source);
 }
 
 void Clipboard::clear() {
-    if (device_ != nullptr) {
-        ext_data_control_device_v1_set_selection(device_.get(), nullptr);
+    if (usable()) {
+        ext_data_control_device_v1_set_selection(device_.object.get(), nullptr);
         forget_content();
     }
 }

@@ -410,6 +410,82 @@ TEST_F(ClipboardHistoryTest, WhatMinnowCopiedStaysAfterNobodyReads) {
     EXPECT_EQ(paste(plain), "two");
 }
 
+// An offer brings an ID that the compositor chose. If it is lost, one of the next
+// offers ends the connection.
+class ClipboardOffersTest : public ClipboardHistoryTest,
+                            public testing::WithParamInterface<const char *> {
+  protected:
+    void SetUp() override {
+        ClipboardHistoryTest::SetUp();
+        start({.without = {"ext_data_control_manager_v1"}});
+        compositor->announce(GetParam());
+        until([&] { return connection->ready(); });
+        lost_ = connection->on_lost.listen([](const Error &error) { FAIL() << error.message; });
+    }
+
+  private:
+    Signal<const Error &>::Listener lost_;
+};
+
+TEST_P(ClipboardOffersTest, StopsWhileSomebodyCopies) {
+    for (int i = 0; i < 5; ++i) {
+        read();
+        offer({{plain, "a"}});
+        EXPECT_EQ(current(), "a");
+        hold = {};
+        Reactor::stop_unused_services();
+        compositor->offer({{plain, "b"}}); // before it knows that nobody reads
+        settle();
+    }
+    // It knows what was copied meanwhile, and has not read it before.
+    read();
+    EXPECT_EQ(current(), "b");
+    EXPECT_EQ(previews(), Texts{"b"});
+    offer({{plain, "c"}});
+    offer({{plain, "d"}});
+    EXPECT_EQ(previews(), (Texts{"d", "c", "b"}));
+    EXPECT_EQ(compositor->clipboard_devices(), 1U) << "each start added one";
+}
+
+TEST_P(ClipboardOffersTest, OthersCopyTwiceAfterMinnow) {
+    for (int i = 0; i < 5; ++i) {
+        ASSERT_TRUE(history->copy("from a config"));
+        settle();
+        compositor->offer({{plain, "b"}});
+        until([&] { return !history->available(); });
+        compositor->offer({{plain, "c"}});
+        settle();
+    }
+    EXPECT_EQ(compositor->clipboard_devices(), 1U);
+    read();
+    EXPECT_EQ(current(), "c");
+}
+
+TEST_P(ClipboardOffersTest, TheDeviceEndsWhileNobodyReads) {
+    read();
+    offer({{plain, "a"}});
+    stop_reading();
+    compositor->finish_clipboard();
+    settle();
+    read();
+    EXPECT_TRUE(history->available());
+    offer({{plain, "b"}});
+    EXPECT_EQ(current(), "b");
+    EXPECT_EQ(compositor->clipboard_devices(), 1U);
+    // Also while somebody does.
+    compositor->finish_clipboard();
+    settle();
+    EXPECT_FALSE(history->available());
+    ASSERT_TRUE(history->copy("again"));
+    settle();
+    EXPECT_EQ(paste(plain), "again");
+}
+
+INSTANTIATE_TEST_SUITE_P(, ClipboardOffersTest,
+                         testing::Values("ext_data_control_manager_v1",
+                                         "zwlr_data_control_manager_v1"),
+                         [](const auto &name) { return std::string(name.param, 3); });
+
 TEST_F(ClipboardHistoryTest, SaysWhenThereIsNone) {
     start({.without = {"ext_data_control_manager_v1"}});
     read();
