@@ -522,6 +522,57 @@ TEST(Input, ClickingAButtonLeavesTheFocusInTheEntry) {
     EXPECT_TRUE(button->has_state(State::focused));
 }
 
+TEST(Input, HandlersCannotMoveTheFocusForever) {
+    Window window;
+    Node *a = window.add(Type::entry);
+    Node *b = window.add(Type::entry);
+    int focused = 0;
+    int refused = 0;
+    const auto take = [&](Node *other) {
+        return window.on([&, other](Node &, const Event &) {
+            ++focused;
+            refused += other->focus() ? 0 : 1;
+            return true;
+        });
+    };
+    a->set(Prop::on_focus, take(b));
+    b->set(Prop::on_focus, take(a));
+    window.frame();
+    // Each time that the user does something, it starts again.
+    for (int time = 1; time <= 3; ++time) {
+        window.tree.clear_focus();
+        EXPECT_TRUE(a->focus());
+        EXPECT_EQ(refused, time);
+        EXPECT_LT(focused, time * 20);
+        EXPECT_NE(window.tree.focused(), nullptr);
+    }
+    // Also if both of them want to keep it.
+    a->unset(Prop::on_focus);
+    b->unset(Prop::on_focus);
+    a->set(Prop::on_blur, take(a));
+    b->set(Prop::on_blur, take(b));
+    focused = 0;
+    a->focus();
+    b->focus();
+    EXPECT_GT(focused, 0);
+    EXPECT_LT(focused, 40);
+}
+
+TEST(Input, TheFocusComesOnce) {
+    Window window;
+    Node *a = window.add(Type::entry);
+    Node *b = window.add(Type::entry);
+    Node *c = window.add(Type::entry);
+    a->set(Prop::on_blur, window.on([&](Node &, const Event &) { return c->focus(); }));
+    b->set(Prop::on_focus, window.note());
+    c->set(Prop::on_focus, window.note());
+    window.frame();
+    a->focus();
+    b->focus();
+    EXPECT_EQ(window.tree.focused(), c);
+    EXPECT_EQ(window.take_log(), "on_focus ");
+}
+
 TEST(Input, AutofocusWorksWhenItAppears) {
     Window window;
     window.frame();

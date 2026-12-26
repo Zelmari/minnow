@@ -1861,7 +1861,14 @@ class FoundElement final : public api::Element {
         return std::string(node->type() == ui::Type::entry ? node->text()
                                                            : node->get(Prop::text).text());
     }
-    Result<void> focus() override { return with(&ui::Node::focus); }
+    Result<void> focus() override {
+        auto *node = elements_.context().find(handle_);
+        if (node && !node->focus()) {
+            return failure("elements take the focus from each other without an end. Look at "
+                           "on_focus and on_blur of both");
+        }
+        return node ? Result<void>() : gone();
+    }
     Result<void> clear() override { return with(&ui::Node::clear); }
     Result<void> select_all() override { return with(&ui::Node::select_all); }
     Result<void> scroll_into_view() override { return with(&ui::Node::scroll_into_view); }
@@ -1877,12 +1884,15 @@ class FoundElement final : public api::Element {
     Result<void> with(Function function, Arguments... arguments) {
         auto *node = elements_.context().find(handle_);
         if (!node) {
-            return failure("this element is no longer on screen. Call ui.find again");
+            return gone();
         }
         (node->*function)(arguments...);
         return {};
     }
     Elements &elements_;
+    static Result<void> gone() {
+        return failure("this element is no longer on screen. Call ui.find again");
+    }
     ui::Handle handle_;
 };
 

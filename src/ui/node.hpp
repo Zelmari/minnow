@@ -96,7 +96,9 @@ class Node {
     }
 
     // Shows where the focus is, unless the user used the pointer last.
-    void focus();
+    // Handlers of on_focus and on_blur can take the focus from each other without
+    // an end. After a few times the focus stays, and this returns false.
+    bool focus();
     // Scrolls the areas around it until it can be seen.
     void scroll_into_view();
 
