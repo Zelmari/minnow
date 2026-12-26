@@ -1,4 +1,5 @@
 base = declare_dependency(
   include_directories: include,
-  link_with: static_library('minnow-base', 'loop.cpp', 'reactive.cpp', include_directories: include),
+  link_with: static_library('minnow-base', 'loop.cpp', 'reactive.cpp', 'utf8.cpp',
+    include_directories: include),
 )
