@@ -704,9 +704,23 @@ options = [
   { name = "resizable", type = "boolean", default = true, summary = "Whether the user can change its size." },
 ]
 
+[[window]]
+name = "lock_screen"
+summary = "Covers every monitor while the screen is locked. Only for `lock.lua`, see [minnow.lock_screen](lock_screen.md)."
+description = """
+There can be only one. It is always open, and handlers in it never run.
+"""
+example = '''
+ui.lock_screen {
+  background = "#101218", align = "center", justify = "center",
+  content = function(monitor) return ui.entry { width = 320, placeholder = "Password" } end,
+}
+'''
+options = []
+
 [[object]]
 name = "window_handle"
-summary = "What `ui.bar`, `ui.panel`, `ui.popup` and `ui.window` return."
+summary = "What `ui.bar`, `ui.panel` and other functions for windows return."
 samples = 1
 
 [[object.field]]

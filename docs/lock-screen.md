@@ -1,0 +1,78 @@
+# The lock screen
+
+`minnow-lock` locks the screen until you type your password. It is a program of its own: it works without Minnow's shell, and a mistake in your config or a crash cannot unlock anything.
+
+```sh
+minnow-lock                                         # returns when it is unlocked
+minnow-lock --background                            # returns as soon as the desktop is hidden
+minnow-lock --background && systemctl suspend       # so the desktop never shows after waking up
+```
+
+Your compositor must support `ext-session-lock-v1`. Seaside, sway, labwc, Hyprland and niri do.
+
+| Key | What it does |
+|---|---|
+| Enter | Checks the password. Without one it starts a check that needs none, such as a fingerprint |
+| Escape | Clears the password, or stops a check that takes too long |
+| Ctrl+U, Ctrl+Backspace | Clears the password |
+
+You can go on typing while a password is being checked.
+
+## What it looks like
+
+Without a config you get a clock, the password, Caps Lock, the keyboard layout and messages. To change that, create `lock.lua` next to `init.lua`. Files that you load with `require`, such as a `theme.lua`, work in both.
+
+```lua
+-- lock.lua
+local ui = require("minnow.ui")
+local time = require("minnow.time")
+local lock_screen = require("minnow.lock_screen")
+
+ui.lock_screen {
+  background = { from = "#1e1e2e", to = "#11111b", angle = 180 },
+  color = "#cdd6f4", padding = 40, justify = "center", align = "center", gap = 24,
+  content = function(monitor)
+    return ui.column {
+      align = "center", gap = 20,
+      ui.text { size = 96, weight = 200, function() return time.format("%H:%M") end },
+      ui.text { size = 18, function() return time.format("%A, %-d %B") end },
+      ui.entry {
+        width = 300, padding = { x = 16, y = 10 }, radius = 20, background = "#ffffff14",
+        border_width = 1,
+        border_color = function() return lock_screen.problem and "#f38ba8" or "#ffffff30" end,
+        placeholder = function() return lock_screen.checking and "Checking…" or "Password" end,
+      },
+      ui.row {
+        gap = 12,
+        ui.text { "Caps Lock is on", color = "#f9e2af", visible = function() return lock_screen.caps_lock end },
+        ui.text { function() return lock_screen.layout or "" end },
+      },
+      ui.text { color = "#f38ba8", function() return lock_screen.problem or "" end },
+      ui.text { function() return lock_screen.message or "" end },
+    }
+  end,
+}
+```
+
+Try it out with `minnow check ~/.config/minnow/lock.lua` before you lock the screen. If the file has a mistake, also one that only shows up later, Minnow goes back to the plain lock screen and you can still type.
+
+- [minnow.lock_screen](reference/lock_screen.md) lists everything it can show.
+- `ui.entry` shows a dot for each letter. Your config never gets the password.
+- Nothing can be clicked, so buttons and handlers do nothing here.
+- Only `minnow`, `minnow.ui`, `minnow.time` and `minnow.lock_screen` exist in this file.
+
+## How passwords are checked
+
+`minnow-auth` asks PAM, the part of Linux that also checks your login. The rules are in `/etc/pam.d/minnow-lock`, which says that everything is as for a normal login. Fingerprint readers and security keys work if they are set up there.
+
+`minnow-lock` does not lock the screen if `minnow-auth` is missing, because nothing could unlock it again.
+
+## If something goes wrong
+
+If the lock screen crashes, the screen stays locked and a plain lock screen appears after a moment. If you ever see only a single color and no lock screen, switch to a console with Ctrl+Alt+F3, log in, and run this, with the name of your own Wayland display:
+
+```sh
+WAYLAND_DISPLAY=wayland-1 minnow-lock --background
+```
+
+Then go back to your session and type your password.

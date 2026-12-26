@@ -356,6 +356,8 @@
 ---@field height? (number|fun(): any) Its height at first. Without it, as high as its content.
 ---@field resizable? (boolean|fun(): any) Whether the user can change its size.
 
+---@class minnow.lock_screen_options: minnow.shared_window_options
+
 ---An element on screen, from `ui.find`.
 ---@class minnow.element
 ---@field text string What it shows, or what the user typed into an entry.
@@ -382,7 +384,7 @@ function element:scroll_to(position) end
 ---@param row integer Its position, counted from 1.
 function element:scroll_to_row(row) end
 
----What `ui.bar`, `ui.panel`, `ui.popup` and `ui.window` return.
+---What `ui.bar`, `ui.panel` and other functions for windows return.
 ---@class minnow.window_handle
 ---@field id string Its `id`.
 ---@field is_open boolean Whether it is on screen.
@@ -533,5 +535,10 @@ function ui.popup(options) end
 ---@param options minnow.window_options
 ---@return minnow.window_handle
 function ui.window(options) end
+
+---Covers every monitor while the screen is locked. Only for `lock.lua`, see [minnow.lock_screen](lock_screen.md).
+---@param options minnow.lock_screen_options
+---@return minnow.window_handle
+function ui.lock_screen(options) end
 
 return ui

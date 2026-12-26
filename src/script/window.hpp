@@ -13,13 +13,14 @@
 
 namespace minnow::script {
 
-// A window as a config describes it with ui.bar, ui.panel, ui.popup or
-// ui.window. A WindowHost turns it into real ones, for example a bar into one on
+// A window as a config describes it with ui.bar, ui.panel and so on.
+// A WindowHost turns it into real ones, for example a bar into one on
 // each monitor.
 class Window final : public api::WindowHandle, public Owned {
   public:
     using Options =
-        std::variant<api::BarOptions, api::PanelOptions, api::PopupOptions, api::WindowOptions>;
+        std::variant<api::BarOptions, api::PanelOptions, api::PopupOptions, api::WindowOptions,
+                     api::LockScreenOptions>;
 
     // Takes the table with options at 1 of the stack.
     Window(Elements &elements, lua_State *state, WindowKind kind);

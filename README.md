@@ -62,6 +62,7 @@ init.lua:1:20: error: Unknown option 'colour' for ui.text. Did you mean 'color'?
 - [Colors, fonts and animations](docs/styling.md).
 - [Splitting a config into files](docs/files.md).
 - [Recipes](docs/recipes.md): a calendar, a launcher, a taskbar, a power menu and more, each a whole config.
+- [The lock screen](docs/lock-screen.md): how to lock the screen, and how to change its look.
 - [Reference](docs/reference/README.md): every module, element and option. `minnow doc NAME` prints one part of it.
 - [For AI agents](share/minnow/AGENTS.md): how to work on a config, with the [whole reference in one file](share/minnow/reference.md).
 - [How Minnow is built](docs/architecture.md) and [adding a module](docs/adding-a-module.md), for people who work on Minnow.

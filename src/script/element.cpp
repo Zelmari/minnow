@@ -172,7 +172,9 @@ void complain(Engine &engine, const Place &place, std::string message, std::stri
 } // namespace
 
 std::string_view window_name(WindowKind kind) noexcept {
-    static constexpr std::array names{"ui.bar", "ui.panel", "ui.popup", "ui.window"};
+    static constexpr std::array names{"ui.bar", "ui.panel", "ui.popup", "ui.window",
+                                      "ui.lock_screen"};
+    static_assert(names.size() == std::size(window_types));
     return names[static_cast<std::size_t>(kind)];
 }
 
@@ -1728,7 +1730,7 @@ Content::Content(Elements &elements, ui::Node &root, const Reference &options,
     const Untracked untracked;
     const Engine::InScope scope(engine, scope_);
     Place place{.line = origin.line, .file = origin.file, .type = root.type()};
-    for (std::int8_t kind = 0; kind < 4; ++kind) {
+    for (std::int8_t kind = 0; kind < std::ssize(window_types); ++kind) {
         if (window_name(static_cast<WindowKind>(kind)) == origin.element) {
             place.window = kind;
         }

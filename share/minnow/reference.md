@@ -53,6 +53,7 @@ ui.bar {
 
 - `minnow`: Values that update what is shown, timers, and control over Minnow itself.
 - `minnow.ui`: Windows, and the elements inside them.
+- `minnow.lock_screen`: What the lock screen has to say. Only for `lock.lua`.
 - `minnow.time`: The time and date, updated by one clock for the whole shell.
 
 # minnow
@@ -392,6 +393,19 @@ minnow.command("settings", function() settings:open() end)
 - `width`: number, 1 to 16384. Its width at first. Without it, as wide as its content.
 - `height`: number, 1 to 16384. Its height at first. Without it, as high as its content.
 - `resizable`: true or false. Whether the user can change its size. Default: `true`.
+
+### ui.lock_screen
+
+Covers every monitor while the screen is locked. Only for `lock.lua`, see [minnow.lock_screen](lock_screen.md).
+
+There can be only one. It is always open, and handlers in it never run.
+
+```lua
+ui.lock_screen {
+  background = "#101218", align = "center", justify = "center",
+  content = function(monitor) return ui.entry { width = 320, placeholder = "Password" } end,
+}
+```
 
 ### Options of all windows
 
@@ -951,7 +965,7 @@ ui.find("history"):scroll_to_row(20)
 
 ## window_handle
 
-What `ui.bar`, `ui.panel`, `ui.popup` and `ui.window` return.
+What `ui.bar`, `ui.panel` and other functions for windows return.
 
 - `id`: string. Its `id`.
 - `is_open`: true or false. Whether it is on screen.
@@ -1044,6 +1058,53 @@ When a window gets the keyboard.
 - `"none"`: Never.
 - `"on_click"`: After the user clicked it.
 - `"always"`: As long as it is open.
+
+# minnow.lock_screen
+
+What the lock screen has to say. Only for `lock.lua`.
+
+The lock screen is a program of its own, `minnow-lock`. It looks as `lock.lua` says, which is next to `init.lua`. Without that file, or if it has a mistake, Minnow shows a plain lock screen instead.
+
+In `lock.lua` there are only `minnow`, `minnow.ui`, `minnow.time` and this module. Every `ui.entry` shows a dot for each letter of the password. No config ever gets the password, and none can unlock the screen. Nothing on the lock screen can be clicked.
+
+Show at least `problem` and `message`, because they say what to do.
+
+```lua
+local ui = require("minnow.ui")
+local time = require("minnow.time")
+local lock_screen = require("minnow.lock_screen")
+
+ui.lock_screen {
+  background = "#101218", color = "#eceff4", gap = 16, align = "center", justify = "center",
+  content = function()
+    return ui.column {
+      gap = 12, align = "center",
+      ui.text { size = 84, function() return time.format("%H:%M") end },
+      ui.entry {
+        width = 320, padding = 12, radius = 12, background = "#ffffff12",
+        placeholder = function() return lock_screen.checking and "Checking…" or "Password" end,
+      },
+      ui.text { visible = function() return lock_screen.caps_lock end, "Caps Lock is on" },
+      ui.text { function() return lock_screen.layout or "" end },
+      ui.text { color = "#ff8078", function() return lock_screen.problem or "" end },
+      ui.text { function() return lock_screen.message or "" end },
+      ui.text {
+        visible = function() return lock_screen.typed > 0 end,
+        "Press Enter",
+      },
+    }
+  end,
+}
+```
+
+## Values of minnow.lock_screen
+
+- `checking`: true or false. Whether the password is being checked.
+- `typed`: whole number. How many letters of the password were typed.
+- `problem`: string or `nil`. What went wrong, such as `Wrong password`. `nil`: Nothing is wrong.
+- `message`: string or `nil`. What the system says or asks, such as `Place your finger on the reader`. `nil`: There is nothing to say.
+- `caps_lock`: true or false. Whether Caps Lock is on.
+- `layout`: string or `nil`. The name of the keyboard layout, such as `English (US)`. `nil`: There is no keyboard.
 
 # minnow.time
 

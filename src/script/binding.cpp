@@ -291,6 +291,12 @@ Modules::Modules(Loop &loop, std::span<const Type *const> more) : loop_(loop) {
     }
 }
 
+Modules::Modules(Loop &loop, Only only) : loop_(loop) {
+    for (const auto *type : only.types) {
+        entries_.push_back({type, {}, {}});
+    }
+}
+
 Modules::~Modules() = default;
 
 void Modules::provide(const Type &type, std::function<std::unique_ptr<Service>()> create) {

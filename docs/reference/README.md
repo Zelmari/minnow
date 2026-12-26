@@ -4,4 +4,5 @@
 
 - [minnow](minnow.md): Values that update what is shown, timers, and control over Minnow itself.
 - [minnow.ui](ui.md): Windows, and the elements inside them.
+- [minnow.lock_screen](lock_screen.md): What the lock screen has to say. Only for `lock.lua`.
 - [minnow.time](time.md): The time and date, updated by one clock for the whole shell.

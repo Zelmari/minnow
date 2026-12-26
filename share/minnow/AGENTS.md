@@ -64,5 +64,6 @@ ui.bar {
 <!-- modules -->
 - `minnow`: Values that update what is shown, timers, and control over Minnow itself.
 - `minnow.ui`: Windows, and the elements inside them.
+- `minnow.lock_screen`: What the lock screen has to say. Only for `lock.lua`.
 - `minnow.time`: The time and date, updated by one clock for the whole shell.
 <!-- /modules -->
