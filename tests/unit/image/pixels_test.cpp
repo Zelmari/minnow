@@ -4,10 +4,13 @@
 #include "image/raw.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdlib>
 #include <fcntl.h>
 #include <gtest/gtest.h>
 #include <limits>
+#include <span>
 #include <sys/mman.h>
 #include <unistd.h>
 #include <vector>
@@ -249,6 +252,93 @@ TEST(Raw, ShrinksToTheSizeShown) {
     ASSERT_TRUE(icon);
     EXPECT_EQ(icon->width(), 24);
     EXPECT_EQ(at(*icon, 12, 12), 0xffffffffU);
+}
+
+// The shell does this itself, so a huge picture must not take it long.
+TEST(Raw, LooksAtFewPixelsOfAHugePicture) {
+    constexpr int side = 4096;
+    constexpr Target small{.width = 64, .height = 64};
+    // Memory that nobody has touched costs nothing until it is read.
+    constexpr std::size_t bytes = std::size_t{side} * side * 4;
+    void *memory = mmap(nullptr, bytes, PROT_READ | PROT_WRITE,
+                        MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    ASSERT_NE(memory, MAP_FAILED);
+    madvise(memory, bytes, MADV_NOHUGEPAGE);
+    const std::span data(static_cast<const std::uint8_t *>(memory), bytes);
+    const auto result = from_raw(
+        {.data = data, .width = side, .height = side, .format = RawImage::Format::rgba}, small);
+    ASSERT_TRUE(result);
+    EXPECT_EQ(result->width(), 64);
+    const auto page = static_cast<std::size_t>(sysconf(_SC_PAGESIZE));
+    std::vector<unsigned char> pages(bytes / page);
+    ASSERT_EQ(mincore(memory, bytes, pages.data()), 0);
+    const auto read = std::ranges::count_if(pages, [](auto flags) { return (flags & 1) != 0; });
+    EXPECT_GT(read, 0);
+    EXPECT_LT(static_cast<std::size_t>(read), pages.size() / 8);
+    munmap(memory, bytes);
+}
+
+TEST(Raw, HugePicturesLookLikeSmallOnes) {
+    // A disc of half see-through orange, off the middle, on blue.
+    const auto draw = [](int side) {
+        std::vector<std::uint8_t> data;
+        for (int y = 0; y < side; ++y) {
+            for (int x = 0; x < side; ++x) {
+                const double across = (x + 0.5) / side - 0.4;
+                const double down = (y + 0.5) / side - 0.6;
+                const bool inside = across * across + down * down < 0.09;
+                const std::array<std::uint8_t, 4> color{
+                    static_cast<std::uint8_t>(inside ? 255 : 0),
+                    static_cast<std::uint8_t>(inside ? 128 : 0),
+                    static_cast<std::uint8_t>(inside ? 0 : 255),
+                    static_cast<std::uint8_t>(inside ? 128 : 255)};
+                data.insert(data.end(), color.begin(), color.end());
+            }
+        }
+        return data;
+    };
+    constexpr int shown = 64;
+    // At this size, every pixel still counts.
+    const auto exact = draw(shown * 3);
+    const auto wanted = from_raw(
+        {.data = exact, .width = shown * 3, .height = shown * 3, .format = RawImage::Format::rgba},
+        {.width = shown, .height = shown});
+    ASSERT_TRUE(wanted);
+    for (const int side : {shown * 4, 777, 1999}) {
+        const auto data = draw(side);
+        const auto result = from_raw(
+            {.data = data, .width = side, .height = side, .format = RawImage::Format::rgba},
+            {.width = shown, .height = shown});
+        ASSERT_TRUE(result);
+        double difference = 0;
+        for (int i = 0; i < shown * shown; ++i) {
+            for (const unsigned shift : {0U, 8U, 16U, 24U}) {
+                const int one = static_cast<int>(result->data()[i] >> shift & 0xff);
+                const int other = static_cast<int>(wanted->data()[i] >> shift & 0xff);
+                ASSERT_NEAR(one, other, 64) << side << " at " << i;
+                difference += std::abs(one - other);
+            }
+        }
+        EXPECT_LT(difference / (shown * shown * 4), 1) << side;
+    }
+}
+
+TEST(Raw, CutsTheMiddleOutOfAHugePicture) {
+    // Red, green and blue, one after the other.
+    minnow::Pixels source{.width = 3000, .height = 1000, .data = {}};
+    for (int i = 0; i < source.width * source.height; ++i) {
+        source.data.push_back(0xff000000U | 0xff0000U >> (i % source.width / 1000 * 8));
+    }
+    const auto result = from_memory(source, {.width = 20, .height = 20, .fit = Fit::cover});
+    ASSERT_TRUE(result);
+    EXPECT_EQ(result->width(), 20);
+    EXPECT_EQ(at(*result, 1, 1), 0xff00ff00U);
+    EXPECT_EQ(at(*result, 18, 18), 0xff00ff00U);
+    const auto whole = from_memory(source, {.width = 30, .height = 30});
+    ASSERT_TRUE(whole);
+    EXPECT_EQ(whole->height(), 10);
+    EXPECT_EQ(at(*whole, 3, 5), 0xffff0000U);
+    EXPECT_EQ(at(*whole, 26, 5), 0xff0000ffU);
 }
 
 } // namespace
