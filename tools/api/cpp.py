@@ -276,12 +276,10 @@ def binding_call(owner, member):
 
 
 def api_name(kind, text):
-    """Adds the namespace to types from api/."""
-    names = [name for name in [*kind.api.names, "password"]
-             if re.search(rf"\b{camel(name)}\b", text)]
-    for name in names:
-        text = re.sub(rf"\b(?<!::){camel(name)}\b", "api::" + camel(name), text)
-    return text
+    """Adds the namespace to types from api/, but not to the same words in a text."""
+    names = "|".join(camel(name) for name in [*kind.api.names, "password"])
+    return re.sub(rf'"(?:\\.|[^"\\])*"|\b(?<!::)({names})\b',
+                  lambda match: "api::" + match[1] if match[1] else match[0], text)
 
 
 def argument_type(kind):

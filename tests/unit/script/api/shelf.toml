@@ -122,7 +122,7 @@ name = "title"
 type = "string"
 summary = "Its title."
 writable = true
-samples = ["Emma", "Dracula", "Ulysses"]
+samples = ["Emma", "Dracula", "The \"Little\" Book"]
 
 [[object.field]]
 name = "author"

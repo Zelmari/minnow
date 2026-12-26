@@ -240,8 +240,9 @@ TEST_F(ShelfTest, Simulates) {
                     "shelf.weigh(shelf.books, function(w) print(w.grams, w.exact) end)\n"
                     "shelf.on_fall(function(book, places) print(book.title, #places) end)\n"))
         << all_problems();
-    EXPECT_EQ(printed, "1\tEmma\tnovel\ttrue\n2\tDracula\tnovel\ttrue\n3\tUlysses\tnovel\ttrue\n"
-                       "true\ttrue\n");
+    EXPECT_EQ(printed,
+              "1\tEmma\tnovel\ttrue\n2\tDracula\tnovel\ttrue\n3\tThe \"Little\" Book\tnovel\ttrue\n"
+              "true\ttrue\n");
     printed.clear();
     for (const auto &callback : engine->take_rehearsals()) {
         callback();
