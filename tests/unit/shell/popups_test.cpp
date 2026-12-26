@@ -138,6 +138,33 @@ TEST_F(PopupTest, HearsTheKeyboard) {
     EXPECT_EQ(command("closed"), "1");
 }
 
+TEST_F(PopupTest, WorksWithoutAPointer) {
+    start(R"(
+        local minnow = require("minnow")
+        local ui = require("minnow.ui")
+        local state = minnow.state { pressed = "" }
+        local function entry(name)
+          return ui.button { name, on_click = function() state.pressed = state.pressed .. name end }
+        end
+        local menu = ui.panel {
+          id = "menu", open = true, keyboard = "always",
+          content = function() return ui.column { entry("a"), entry("b"), entry("c") } end,
+        }
+        minnow.command("pressed", function() return state.pressed end)
+    )");
+    seat().focus(window("minnow-menu"));
+    settle();
+    for (const auto key : {KEY_TAB, KEY_ENTER, KEY_TAB, KEY_SPACE, KEY_TAB, KEY_TAB, KEY_ENTER}) {
+        tap_key(key);
+    }
+    EXPECT_EQ(command("pressed"), "aba") << "after the last one comes the first";
+    seat().modifiers(1); // Shift
+    tap_key(KEY_TAB);
+    seat().modifiers(0);
+    tap_key(KEY_ENTER);
+    EXPECT_EQ(command("pressed"), "abac");
+}
+
 TEST_F(PopupTest, FollowsItsElement) {
     start(menu());
     command("toggle");
