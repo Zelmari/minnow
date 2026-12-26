@@ -523,6 +523,10 @@ const Monitor *Connection::monitor(const wl_output *output) const noexcept {
     return found == monitors_.end() ? nullptr : found->get();
 }
 
+void Connection::report(Error problem) {
+    internal_->problem(std::move(problem));
+}
+
 void Connection::after_sync(std::function<void()> callback) {
     if (lost_) {
         return;
