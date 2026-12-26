@@ -14,6 +14,8 @@ These exist so Minnow can work well, but all except step 4 help any shell on Sea
 
 ## 1.1 The steps, in order
 
+**All nine steps are done and merged into Seaside's `main`.** Nothing is pushed or released yet. What is left is trying them on real hardware, together with Minnow.
+
 | Step | Change | Size | Minnow needs it for |
 |---|---|---|---|
 | 1 (done) | Focus any window by ID, and remember which windows want attention | Small | Taskbar |
@@ -25,7 +27,7 @@ These exist so Minnow can work well, but all except step 4 help any shell on Sea
 | 6 (done) | A setting that lets overlays show above fullscreen windows, off by default | Small | Volume and notification popups |
 | 7 (done) | Blur behind bars and panels (`ext_background_effect_v1`) | Medium | Blur without loading the GPU in Minnow |
 | 8 (done) | Remove the 100 ms timer | Medium | A desktop that truly sleeps |
-| 9 | Session lock (`ext_session_lock_v1`) | Large | Lock screen |
+| 9 (done) | Session lock (`ext_session_lock_v1`) | Large | Lock screen |
 
 Step 1 comes first because steps 2 to 4 all use it. Lock comes last because it must also block everything the earlier steps add. Each addition gets its own branch, with tests and documentation, and is merged when it passes.
 
@@ -142,7 +144,7 @@ No standard says which workspace a window is on, so Minnow gets that from Seasid
 - **Who decides:** a bar or menu gets blur only where it asks for it. A window gets it everywhere unless it names a region; an empty region means none.
 - **What it costs:** a frame takes about 0.03 ms without blur, 0.24 ms with one blurred bar and 0.77 ms with 40 rounded buttons, measured offscreen on a Radeon. Nothing when nobody uses it.
 - **Also fixed:** blur no longer spills past a window's edge, and narrow blurred strips are redrawn completely.
-- **Known, being fixed:** a line of old pixels can stay behind when a surface that is partly off the screen redraws. This was there before, also without blur.
+- **Known, being fixed on its own branch:** a line of old pixels can stay behind when a surface that is partly off the screen redraws. This was there before, also without blur.
 - **Not explained:** one monitor in the VM once stood still for about 20 seconds during these tests. It did not happen again in ten more runs, and may not be related to blur.
 
 ### Step 8: remove the 100 ms timer
@@ -156,6 +158,13 @@ No standard says which workspace a window is on, so Minnow gets that from Seasid
 - **Not traced:** one wakeup in 10 seconds without any monitor.
 
 ### Step 9: session lock
+**Status:** done and merged. An independent review tried to get past the lock and could not. Tested in the VM with a real `swaylock`: passwords, killing the lock screen, unplugging monitors, other consoles and suspend.
+
+- **Limits we accept:** a program that runs as you can still stop Seaside itself, or read window titles. If Seaside is killed while locked, you land on the console it was started from, so start it with `exec seaside`.
+- **Not tested:** real monitors and graphics cards, and suspend on a real computer.
+- **Also found and fixed:** a crash when a drag ended together with a popup, and Seaside running out of open files because of a single app.
+
+What it had to do:
 A mistake here exposes someone's desktop, so it gets the most testing.
 - **One check, blocked by default.** While locked, refuse every shortcut, IPC action, `automation.*` call, launch, activation, and request from steps 2 and 3. Anything added later is refused unless it is put on a short allow list. Allow switching consoles and turning the display on or off.
 - **Input** goes only to the lock screen. This includes virtual keyboards, input methods, clipboard popups, and overlays from step 6.
@@ -740,7 +749,12 @@ We have reported nothing. The strongest candidates are the two lock-screen reloa
 8. **Remove the timer that wakes Seaside 10 times a second** (**done**)
    - An idle desktop now causes no wakeups in Seaside at all
    - A service that keeps failing is tried less and less often, up to once a minute
-9. **Session lock.** Largest and riskiest, so it goes last
+9. **Session lock,** the largest and riskiest step (**done**)
+   - Nothing of the desktop can be seen or reached while locked, also if the lock screen crashes or a monitor is plugged in
+   - Start Seaside with `exec seaside`, so that a crash never leaves an open console behind
+   - Works with any lock screen made for the standard protocol, such as `swaylock`
+
+**All nine are done.** Still to do: trying them on real monitors, and with Minnow on top
 
 **Don't:** invent Minnow-only protocols, put shell features in Seaside, announce features that don't work, or ship half a lock.
 
