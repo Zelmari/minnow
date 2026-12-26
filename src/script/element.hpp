@@ -33,6 +33,7 @@ class ChangingDefaults;
 class Content;
 class Handler;
 class ListRows;
+class Step;
 class Window;
 enum class WindowKind : std::uint8_t;
 
@@ -76,6 +77,8 @@ class Elements {
     // The element whose handler is running.
     ui::Handle current() const noexcept { return current_; }
     bool in_handler() const noexcept { return current_ || rehearsing_; }
+    // Acts as if one were running. Returns whether it did before.
+    bool set_rehearsing(bool rehearsing) noexcept { return std::exchange(rehearsing_, rehearsing); }
 
     // An element with this id in any window, or null.
     ui::Node *find(std::string_view id) const;
@@ -87,6 +90,8 @@ class Elements {
     // All windows of the config, also closed ones.
     std::vector<Window *> windows;
     Window *find_window(std::string_view id) const;
+    // Stops everything that updates the content of a window, or starts it again.
+    void pause(const Window &window, bool paused);
 
     // What the config said with ui.defaults, or null.
     const std::shared_ptr<ui::Defaults> &defaults() const noexcept { return defaults_; }
@@ -109,8 +114,8 @@ class Elements {
     // Gives a handler the number that elements know it by.
     std::uint32_t add(Handler &handler);
     void remove(std::uint32_t number) noexcept;
-    // How many elements are inside of each other where one is being made.
-    int depth = 0;
+    // What is being made right now, or null.
+    const Step *step = nullptr;
     // While checking a config: every id that an element ever had.
     std::vector<std::string> seen_ids;
 
@@ -139,13 +144,14 @@ class Elements {
 // updates the elements. The elements themselves belong to their tree.
 class Content {
   public:
+    // window: whose content it is.
     // root: a column, usually Tree::root(). options: a table whose entries from
     // names, such as "background|", are for the root. content: a function that
     // returns the element, or the element itself. push adds the arguments of the
     // function and returns how many.
     // origin: the call that made the window, whose element is "ui.bar" or so.
-    Content(Elements &elements, ui::Node &root, const Reference &options, std::string_view names,
-            const Reference &content, const Origin &origin,
+    Content(Elements &elements, const Window &window, ui::Node &root, const Reference &options,
+            std::string_view names, const Reference &content, const Origin &origin,
             std::function<int(lua_State *)> push = {});
     // The same for a tooltip. The function of the handler may also return a text.
     Content(Elements &elements, ui::Node &box, const Handler &tooltip);
@@ -153,14 +159,11 @@ class Content {
     Content(const Content &) = delete;
     Content &operator=(const Content &) = delete;
 
-    // While the window cannot be seen, but should come back as it was.
-    void pause() noexcept { scope_.pause(); }
-    void resume() { scope_.resume(); }
-
   private:
     friend Elements;
     void use_defaults(ui::Node &root) const;
     Elements *elements_; // null once the config is gone
+    const Window *window_;
     ui::Handle root_;
     ui::Surface surface_;
     std::unique_ptr<Block> block_;

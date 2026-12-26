@@ -14,6 +14,8 @@ These exist so Minnow can work well, but all except step 4 help any shell on Sea
 
 ## 1.1 The steps, in order
 
+**All nine steps are done and merged into Seaside's `main`.** Nothing is pushed or released yet. What is left is trying them on real hardware, together with Minnow.
+
 | Step | Change | Size | Minnow needs it for |
 |---|---|---|---|
 | 1 (done) | Focus any window by ID, and remember which windows want attention | Small | Taskbar |
@@ -25,7 +27,7 @@ These exist so Minnow can work well, but all except step 4 help any shell on Sea
 | 6 (done) | A setting that lets overlays show above fullscreen windows, off by default | Small | Volume and notification popups |
 | 7 (done) | Blur behind bars and panels (`ext_background_effect_v1`) | Medium | Blur without loading the GPU in Minnow |
 | 8 (done) | Remove the 100 ms timer | Medium | A desktop that truly sleeps |
-| 9 | Session lock (`ext_session_lock_v1`) | Large | Lock screen |
+| 9 (done) | Session lock (`ext_session_lock_v1`) | Large | Lock screen |
 
 Step 1 comes first because steps 2 to 4 all use it. Lock comes last because it must also block everything the earlier steps add. Each addition gets its own branch, with tests and documentation, and is merged when it passes.
 
@@ -142,7 +144,7 @@ No standard says which workspace a window is on, so Minnow gets that from Seasid
 - **Who decides:** a bar or menu gets blur only where it asks for it. A window gets it everywhere unless it names a region; an empty region means none.
 - **What it costs:** a frame takes about 0.03 ms without blur, 0.24 ms with one blurred bar and 0.77 ms with 40 rounded buttons, measured offscreen on a Radeon. Nothing when nobody uses it.
 - **Also fixed:** blur no longer spills past a window's edge, and narrow blurred strips are redrawn completely.
-- **Known, being fixed:** a line of old pixels can stay behind when a surface that is partly off the screen redraws. This was there before, also without blur.
+- **Known, being fixed on its own branch:** a line of old pixels can stay behind when a surface that is partly off the screen redraws. This was there before, also without blur.
 - **Not explained:** one monitor in the VM once stood still for about 20 seconds during these tests. It did not happen again in ten more runs, and may not be related to blur.
 
 ### Step 8: remove the 100 ms timer
@@ -156,6 +158,13 @@ No standard says which workspace a window is on, so Minnow gets that from Seasid
 - **Not traced:** one wakeup in 10 seconds without any monitor.
 
 ### Step 9: session lock
+**Status:** done and merged. An independent review tried to get past the lock and could not. Tested in the VM with a real `swaylock`: passwords, killing the lock screen, unplugging monitors, other consoles and suspend.
+
+- **Limits we accept:** a program that runs as you can still stop Seaside itself, or read window titles. If Seaside is killed while locked, you land on the console it was started from, so start it with `exec seaside`.
+- **Not tested:** real monitors and graphics cards, and suspend on a real computer.
+- **Also found and fixed:** a crash when a drag ended together with a popup, and Seaside running out of open files because of a single app.
+
+What it had to do:
 A mistake here exposes someone's desktop, so it gets the most testing.
 - **One check, blocked by default.** While locked, refuse every shortcut, IPC action, `automation.*` call, launch, activation, and request from steps 2 and 3. Anything added later is refused unless it is put on a short allow list. Allow switching consoles and turning the display on or off.
 - **Input** goes only to the lock screen. This includes virtual keyboards, input methods, clipboard popups, and overlays from step 6.
@@ -380,6 +389,7 @@ They are internal libraries in this repo (`src/paint` and `src/text`), not separ
 
 | Do | Don't |
 |---|---|
+| Let the user's Lua decide every look, layout, timing and format. Defaults only fill in what a config does not say, and `ui.defaults` changes them | Fix a color, size, position, delay or text format in the code |
 | Draw on the CPU first | Create a graphics context at startup |
 | Make popups the size of their content | Cover the screen with a see-through window. It wastes memory and can stop tearing in games |
 | Free a window's buffers when it hides | Keep hidden windows ready "just in case" |
@@ -392,6 +402,7 @@ They are internal libraries in this repo (`src/paint` and `src/text`), not separ
 | Turn a dead object into a clear Lua error | Give Lua raw C++ pointers. This is a leading cause of Quickshell's crashes |
 | Check a new config fully, then swap | Reload while locked, or exit because of a typo |
 | Match windows on reload by ID and monitor | Match by position in the file |
+| Let services give plain values, such as numbers and times | Let them give finished text that a config cannot format its own way |
 | Limit the size of everything other apps send | Trust notification images, tray menus or titles |
 | Reject unknown options and suggest the right one | Ignore a misspelling |
 | Describe each function once and generate the rest | Write docs by hand beside the code |
@@ -420,17 +431,41 @@ Starts after Part 1. **A feature is finished only when** it has a description, a
 | 10 | **Lock screen and idle** | Every lock test passes in the VM |
 | 11 | **More compositors and services:** Hyprland, niri and Sway IPC, Bluetooth pairing, admin password prompts, clipboard history, still window previews | **1.0** |
 
-**Where it stands**
-- **In `main`:** the event loop, the CPU painter, icons and pictures through `minnow-image`, the text layer, the elements with their layout, Wayland windows and input, and the Lua engine with its generated docs. Tests run on real compositors without a screen.
-- **Next:** the shell itself, which puts these together into the first real bar and completes steps 2, 3 and 4. After it the window list, the services, notifications, the GPU module and the lock screen. They are built at the same time, each on its own branch, and merged when their tests and a review by someone else have passed.
-- **Memory of their own:** the empty program needs about 0.2 MiB and a small Lua config without a window about 0.45 MiB.
+**Where it stands** (26 December 2026)
+- **In `main`:** steps 1 to 6 and most of 7 and 8. The shell runs a whole bar with workspaces, a taskbar, tray, clock, sound, network, media, clipboard history, a launcher and notifications, reloads on every save, and was tried on Seaside in a VM.
+- **From here on one part at a time,** in the order below. A part is finished when it is tested, reviewed by someone other than its author, merged and pushed. Then the next one starts. Building many parts at once was fast, but the last steps (review, fixes, merging) piled up.
+- **Memory of their own:** the empty program needs about 0.2 MiB, a small Lua config without a window about 0.45 MiB, and two bars on Seaside with a taskbar and tray 1.8 MiB. Nothing wakes up while nothing changes.
 - [`docs/architecture.md`](docs/architecture.md) says what each part of the code does and what it may use. Read it before changing Minnow.
-- **Still open:** the checks for every push are written but have never run, because nothing is pushed.
+
+**What is left, in this order**
+
+| | Part | State |
+|---|---|---|
+| | **Until 0.1** | |
+| 1 | **Seaside fixes:** menus of a bar stay open; unplugging a monitor never ends Seaside; no old pixels beside cut-off windows | Written, final tests missing |
+| 2 | **Everything configurable:** `ui.defaults`, and options for all that was fixed | Mostly written, has to be brought together with `main` |
+| 3 | **Notifications:** what the review found, such as popups that are never seen when many come at once | Decided, not written |
+| 4 | **Popups for volume and brightness** | Not started |
+| 5 | **Nothing from outside may freeze or end the shell:** pictures on a dead network drive, a font that is overwritten, very many emoji | Found by review, not started |
+| 6 | **The shell:** come back after a lost connection, shadows of bars and panels, start tokens, tests on Seaside | Partly done |
+| 7 | **Docs trial:** AI agents write configs from the docs alone, and the docs are fixed until that works | First round done |
+| | **Until 1.0** | |
+| 8 | **Text with bold, colored and clickable parts** | Form decided, base written |
+| 9 | **Less memory for modules that aren't used** | Measured, not started |
+| 10 | **Lock screen,** then locking and idle from Lua | Works on Seaside, Sway and labwc; 7 review points open, one of them serious |
+| 11 | **GPU module** used from Lua: shaders, blur inside a window, live previews | Module works; review half done, connection to Lua half done |
+| 12 | **Still pictures of windows** for switchers | Works, not finished |
+| 13 | **Administrator password prompts,** then Bluetooth pairing | Works with a stand-in; one serious point open |
+| 14 | **Hyprland and niri,** real computers, a long run of 24 hours | Not started |
 
 **What the reviews taught us**
 - **Test D-Bus code with dbus-broker as well as dbus-daemon.** Arch uses the broker. Bluetooth worked in every test and would never have updated on a real computer.
 - **Reading a value must not start a system service.** Showing the power profile would have stopped TLP. The one exception is UPower, on computers with a battery.
 - **A config can go wrong in more ways than errors:** a component that contains itself, or a loop inside of one of Lua's own functions. These need limits as well.
+- **A closed password prompt can count as a wrong password.** With the usual setup of Arch, three of them lock the account for 10 minutes. Start the check only when there is an answer.
+- **Lock first, then load the look.** A lock screen that reads its config first shows the desktop until that is done.
+- **Never throw away a Wayland object while the compositor may still send something new for it.** That ended the connection, and Minnow with it.
+- **Even asking for the size of a file can wait forever,** on a network drive that is gone. Only helpers may touch files that others name.
 - **Never call into a config or an owner in the middle of a change.** It may close the very window that is being changed. Tell it from the event loop.
 
 **Why this order**
@@ -738,7 +773,12 @@ We have reported nothing. The strongest candidates are the two lock-screen reloa
 8. **Remove the timer that wakes Seaside 10 times a second** (**done**)
    - An idle desktop now causes no wakeups in Seaside at all
    - A service that keeps failing is tried less and less often, up to once a minute
-9. **Session lock.** Largest and riskiest, so it goes last
+9. **Session lock,** the largest and riskiest step (**done**)
+   - Nothing of the desktop can be seen or reached while locked, also if the lock screen crashes or a monitor is plugged in
+   - Start Seaside with `exec seaside`, so that a crash never leaves an open console behind
+   - Works with any lock screen made for the standard protocol, such as `swaylock`
+
+**All nine are done.** Still to do: trying them on real monitors, and with Minnow on top
 
 **Don't:** invent Minnow-only protocols, put shell features in Seaside, announce features that don't work, or ship half a lock.
 
@@ -772,20 +812,38 @@ We have reported nothing. The strongest candidates are the two lock-screen reloa
 - **Supported:** Hyprland, niri, Sway, labwc
 - **Not planned:** KDE and GNOME, which lack the standard protocols
 
-## Minnow's build order
-1. Project base, with memory and wakeup limits checked from day one (**done**)
-2. One bar drawn on the CPU (**parts done: painter, text, elements, windows**)
-3. Lua and its docs together (**engine and docs done**)
-4. Config reload (**being finished with the shell**)
-5. Windows and workspaces (**taskbar works**)
-6. Battery, volume, tray, network, media
-7. Popups, launcher, text entry
-8. Notifications and volume popups (**first release, 0.1**)
-9. GPU module
-10. Lock screen and idle
-11. More compositors and services (**1.0**)
+## Minnow: what is done
+- The base with its memory limits, bars drawn on the CPU, Lua with its docs, reload
+- Windows and workspaces, and all everyday services: sound, brightness, battery, tray, network, media, clipboard, apps, system stats
+- Menus, panels, a launcher, text entry, notifications
+
+## Minnow: what is left, one part at a time
+**Until 0.1**
+1. **Seaside fixes:** menus of a bar stay open, unplugging a monitor never ends Seaside (**only final tests left**)
+2. **Everything configurable,** also the defaults (**mostly written**)
+3. **Notifications:** fix what the review found
+4. **Popups for volume and brightness**
+5. **Nothing from outside may freeze or end the shell,** such as a picture on a dead network drive
+6. **The shell:** comes back by itself, shadows, more tests on Seaside
+7. **Docs trial:** AI agents write configs from the docs alone
+
+**Until 1.0**
+
+8. Text with bold, colored and clickable parts
+9. Less memory for modules that aren't used
+10. Lock screen, then locking and idle from Lua (**works, 7 review points open**)
+11. GPU effects from Lua (**module works, not connected yet**)
+12. Still pictures of windows
+13. Administrator password prompts, then Bluetooth pairing (**don't use before point 13 is done: a closed prompt can lock your account for 10 minutes**)
+14. Hyprland and niri, real computers, a run of 24 hours
+
+## Everything comes from your Lua
+- **Nothing about looks is built in.** Alignment, colors, sizes, fonts, spacing, positions, animations, timings and text formats are all options
+- **Defaults only fill the gaps** when your config says nothing. `ui.defaults` changes them for all elements at once (**being built**)
+- This includes tooltips, scroll bars and the window that shows mistakes in a config
 
 ## Minnow: don't
+- Fix a look or a format in the code
 - Load the GPU, or any service, at startup
 - Start a system service just because a config reads its value
 - Let a mistake in a config crash or freeze the shell

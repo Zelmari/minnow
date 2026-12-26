@@ -26,6 +26,7 @@ class Tray : public api::Tray {
     std::function<std::string()> activation_token;
 
     static constexpr std::size_t max_items = 128;
+    static constexpr std::size_t max_items_of_one = 32;
 
   private:
     class Item;
@@ -34,6 +35,8 @@ class Tray : public api::Tray {
     void start() override;
     void stop() noexcept override;
     void watcher_changed(const std::string &owner);
+    // Whether an icon answers.
+    bool works(const std::string &address) const;
     void add(const std::string &address);
     void remove(const std::string &address);
     void update();

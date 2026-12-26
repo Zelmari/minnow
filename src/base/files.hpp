@@ -11,15 +11,31 @@
 
 namespace minnow {
 
+// The full path of what a person wrote: "~/notes" is in the home folder. Fails
+// if it begins with neither / nor ~/, because Minnow has no folder to start from.
+Result<std::string> full_path(std::string_view path);
+
 // Reads a whole file, also from /proc and /sys. Refuses files over the limit
 // and everything that is not a plain file, because a pipe could wait forever.
 Result<std::string> read_file(const std::string &path, std::size_t limit = limits::file);
 
 // Replaces a file in one step: after a crash or on a full disk there is still
 // the old file or the new one, never half of it. Links to the file and its
-// permissions stay. Missing folders are created. This waits for the disk; in
-// the shell use FileWriter.
+// permissions stay. Missing folders are created. What programs left in the
+// folder that were killed in the middle of this is removed. This waits for the
+// disk; in the shell use FileWriter.
 Result<void> write_file(const std::string &path, std::string_view text);
+
+// Gets the text of a file, or why it cannot be read, and returns the new one.
+using FileChange = std::function<Result<std::string>(Result<std::string> old)>;
+
+// Changes a file that other programs may change in the same moment, such as a
+// second Minnow. A lock on PATH.lock lets one in after the other, so nobody
+// writes over what somebody else has just saved. The lock file stays, because
+// removing it would let two in. Fails if others keep it locked for too long.
+Result<void> update_file(const std::string &path, const FileChange &change,
+                         std::size_t limit = limits::file,
+                         Loop::Duration patience = std::chrono::seconds(5));
 
 // Writes files the same way without holding up the loop, one after another. A
 // thread does the waiting and ends when nothing is left to write.
@@ -36,10 +52,15 @@ class FileWriter {
     // A newer text for a file that is still waiting replaces the older one, and
     // both callbacks get the result of the newer one.
     void write(std::string path, std::string text, Done done = {});
+    // Calls update_file(). The change runs in the thread, so it must not use
+    // anything of the shell. Here, too, a newer one replaces one that waits.
+    void update(std::string path, FileChange change, std::size_t limit, Done done = {});
 
   private:
     struct Job;
     struct State;
+    void add(std::string path, std::function<Result<void>(const std::string &path)> work,
+             Done done);
     void start_next();
     void finished();
     Loop &loop_;

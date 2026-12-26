@@ -97,6 +97,9 @@ end)
 name = "after"
 custom = true
 summary = "Runs a function once, later."
+description = """
+With 0 seconds it runs right after everything that happens now. Timers under 0.1 seconds that start each other again and again wait for 0.1 seconds after the tenth, so that they do not keep the processor busy. To do something regularly, use `minnow.every`.
+"""
 parameters = [
   { name = "seconds", type = "number", unit = "seconds", low = 0, high = 31536000, summary = "How long to wait." },
   { name = "run", type = "function()", summary = "What to do then." },

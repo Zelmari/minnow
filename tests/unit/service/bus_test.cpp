@@ -219,6 +219,7 @@ TEST_F(BusCallTest, SendsManyCallsLittleByLittle) {
                  [&](const Bus::Reply &reply) { ++(reply ? answers : failures); })
             .detach();
     }
+    until([&] { return held.size() >= Bus::max_calls_to_one; });
     settle();
     EXPECT_EQ(held.size(), Bus::max_calls_to_one);
     // Each answer makes room for the next one.
@@ -263,6 +264,7 @@ TEST_F(BusCallTest, ASilentProgramDelaysNobodyElse) {
                                     [&](const Bus::Reply &) { ++answers; }));
         }
     }
+    until([&] { return received >= Bus::max_calls - Bus::max_calls_to_one; });
     settle();
     EXPECT_EQ(received, Bus::max_calls - Bus::max_calls_to_one);
 }
@@ -406,6 +408,8 @@ TEST_F(BusCallTest, OffersObjects) {
     until([&] { return reply.has_value(); });
     EXPECT_TRUE(sd_bus_message_get_error(reply->get()));
     claim.reset();
+    // The bus may hear the peer before us, and then the name is still ours.
+    settle();
     call(peer.method(thing, thing_path, thing, "Double").add("i", 21));
     until([&] { return reply.has_value(); });
     EXPECT_STREQ(sd_bus_message_get_error(reply->get())->name, SD_BUS_ERROR_SERVICE_UNKNOWN);

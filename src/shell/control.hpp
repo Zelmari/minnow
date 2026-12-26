@@ -62,6 +62,7 @@ class Control {
     Handler handler_;
     Fd socket_;
     Loop::Watch watch_;
+    Loop::Timer retry_; // after there was no room for a client
     std::vector<std::shared_ptr<Request::Client>> clients_;
 };
 

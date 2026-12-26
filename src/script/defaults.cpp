@@ -101,7 +101,7 @@ class Reader {
 
     // Whether this property can have a default here.
     bool allows(Group group, Prop prop, State state) const {
-        if (!ui::is_common(prop) || (state != State::normal && !ui::has_states(prop))) {
+        if (!ui::is_common(prop) || !ui::allowed_in(prop, state)) {
             return false;
         }
         if (group == Group::all()) {

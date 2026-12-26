@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# Tests an installed Minnow in a real Seaside session, in a virtual machine that is
+# already running Seaside (see tools/vm):
+#
+#     tests/vm/run N [PICTURES [CHECK...]]
+#
+# It installs the release build, starts Minnow as a service with the config next to
+# this file, and runs check.py. The pictures go to a folder, to look at them. At the
+# end it removes everything from the virtual machine again.
+set -euo pipefail
+
+here=$(dirname "$(readlink -f "$0")")
+source=$(readlink -f "$here/../..")
+build=${MINNOW_BUILD:-$source/build-release}
+tool=${MINNOW_VM_TOOL:-$source/tools/vm/vm}
+number=${1:?which virtual machine?}
+pictures=${2:-$build/tests/vm/pictures}
+checks_wanted=("${@:3}") # all of them if there are none
+
+guest() { "$tool" ssh "$number" "bash -c $(printf '%q' "$*")"; }
+session() {
+    for _ in $(seq 60); do
+        if guest 'test -S /run/user/$UID/seaside/wayland-0.sock' </dev/null 2>/dev/null; then
+            sleep 1
+            return
+        fi
+        sleep 0.5
+    done
+    echo "Seaside did not start" >&2
+    return 1
+}
+
+stage=$(mktemp -d)
+clean() {
+    set +e
+    files=$(cd "$stage" && find . \( -type f -o -type l \) -printf '/%P\n')
+    guest "systemctl --user stop minnow; rm -rf ~/minnow-test ~/.config/minnow
+        [ -e ~/seaside-config ] && mv ~/seaside-config ~/.config/seaside/config.toml
+        sudo rm -f $(echo $files); sudo rm -rf /usr/local/share/minnow /usr/local/libexec/minnow
+        systemctl --user daemon-reload" </dev/null
+    "$tool" render "$number" cpu && session
+    rm -rf "$stage"
+}
+trap clean EXIT
+
+guest 'test ! -e ~/.config/minnow && test ! -e ~/minnow-test' </dev/null || {
+    trap - EXIT
+    echo "the virtual machine has a Minnow config already" >&2
+    exit 1
+}
+# Blur needs OpenGL.
+"$tool" render "$number" gl
+meson install -C "$build" --no-rebuild --quiet --destdir "$stage"
+# Without the folders themselves. For a moment tar would close even / to everybody,
+# just while Seaside starts.
+(cd "$stage" && find . ! -type d -print0 | tar --null -T - --owner=0 --group=0 -cf -) |
+    guest 'sudo tar -C / --no-overwrite-dir --warning=no-timestamp -xf -'
+guest 'mkdir -p ~/minnow-test ~/.config/minnow'
+tar -cf - -C "$here" init.lua check.py uinput.py -C "$source/tools" measure \
+    -C "$build/tests/vm" tray-app |
+    guest 'tar -C ~/minnow-test --warning=no-timestamp -xf -
+        mv ~/minnow-test/init.lua ~/.config/minnow/'
+guest 'sudo pacman -S --needed --noconfirm harfbuzz freetype2 yyjson libwebp libjpeg-turbo \
+    adwaita-icon-theme >/dev/null 2>&1; systemctl --user daemon-reload
+    cp ~/.config/seaside/config.toml ~/seaside-config; ! ldd /usr/local/bin/minnow | grep "not found"' </dev/null
+session
+
+mkdir -p "$pictures"
+code=0
+coproc checks { "$tool" ssh "$number" \
+    "export XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-0
+     python3 -u ~/minnow-test/check.py ${checks_wanted[*]} 2>&1"; }
+pid=$checks_PID
+exec {answers}>&"${checks[1]}" {lines}<&"${checks[0]}"
+while read -r line <&"$lines"; do
+    case $line in
+    "HOST monitor "*)
+        read -r _ _ monitor state <<<"$line"
+        "$tool" monitor "$number" "$monitor" "$state" </dev/null && echo ok >&"$answers"
+        ;;
+    *) echo "$line" ;;
+    esac
+done
+wait "$pid" || code=$?
+guest 'tar -C ~/minnow-test/pictures -cf - .' </dev/null | tar -C "$pictures" -xf -
+exit "$code"

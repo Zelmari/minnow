@@ -31,7 +31,7 @@ ui.bar {
   background = "#181820e6",
   content = function(monitor)
     return ui.row {
-      padding = { 0, 12 }, gap = 8, align = "center",
+      padding = { 0, 12 }, gap = 8,
       ui.text { "Hello" },
       ui.spacer(),
       ui.text { function() return time.format("%H:%M") end },
@@ -46,7 +46,7 @@ ui.bar {
 name = "row"
 summary = "Places elements side by side."
 example = '''
-ui.row { gap = 8, align = "center", ui.icon { name = "audio-volume-high" }, ui.text { "Sound" } }
+ui.row { gap = 8, ui.icon { name = "audio-volume-high" }, ui.text { "Sound" } }
 '''
 
 [[element]]
@@ -303,7 +303,7 @@ name = "Icons and pictures"
 summary = "Icons are as high and wide as their `size`."
 properties = [
   { name = "name", summary = "The name of an icon, such as `\"firefox\"`, or the path of a picture.", synonyms = ["icon", "icon_name"] },
-  { name = "source", summary = "The path of a picture. `~` is your home folder.", synonyms = ["src", "path", "file", "image", "url"] },
+  { name = "source", summary = "The path of a picture, or a picture from another program, such as `item.icon` of a tray icon. `~` is your home folder.", synonyms = ["src", "path", "file", "image", "url"] },
   { name = "fit", summary = "`\"contain\"` shows all of it, `\"cover\"` fills the space and cuts off the rest, `\"fill\"` stretches it.", synonyms = ["object_fit", "fill_mode", "content_fit"] },
 ]
 

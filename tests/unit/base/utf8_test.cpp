@@ -42,5 +42,10 @@ TEST(CleanLine, TurnsControlCharactersIntoSpaces) {
     EXPECT_EQ(clean_line("a\u0085b\u00a0c", 100), "a b\u00a0c");
 }
 
+TEST(CleanText, KeepsLineBreaks) {
+    EXPECT_EQ(clean_text("a\nb\r\tc\xff\n", 100), "a\nb  c\ufffd\n");
+    EXPECT_EQ(clean_text("a\nb", 2), "a\n");
+}
+
 } // namespace
 } // namespace minnow

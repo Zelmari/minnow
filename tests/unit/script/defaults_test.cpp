@@ -70,7 +70,7 @@ TEST_F(DefaultsTest, CanBeFunctionsAndCanBeAddedTo) {
 TEST_F(DefaultsTest, WindowsHaveTheirOwnOptions) {
     ASSERT_TRUE(show(R"(
         shared = minnow.state { side = "left" }
-        ui.panel { id = "early", content = function() return ui.row {} end }
+        ui.panel { id = "early", open = true, content = function() return ui.row {} end }
         ui.defaults {
           panel = { position = function() return shared.side end, margin = 7, background = "#ff0000" },
           bar = { height = 50, position = "bottom" },
@@ -99,6 +99,29 @@ TEST_F(DefaultsTest, WindowsHaveTheirOwnOptions) {
     EXPECT_EQ(panel("early").margin.top, 1);
     EXPECT_EQ(panel("early").position, api::PanelPosition::right);
     EXPECT_EQ(panel("late").margin.top, 9);
+    EXPECT_EQ(all_problems(), "");
+}
+
+TEST_F(DefaultsTest, ReachAClosedWindowWhenItOpens) {
+    ASSERT_TRUE(show(R"(
+        shared = minnow.state { side = "left", open = true }
+        ui.panel { id = "menu", open = function() return shared.open end,
+          position = function() return shared.side end,
+          content = function() return ui.row {} end }
+    )")) << all_problems();
+    update();
+    const auto options = [&] {
+        return std::get<api::PanelOptions>(engine->elements()->find_window("menu")->options());
+    };
+    // It may still be fading out, so it stays where it is.
+    then("shared.open = false; ui.defaults { panel = { margin = 7 } }");
+    update();
+    EXPECT_EQ(options().position, api::PanelPosition::left);
+    EXPECT_EQ(options().margin.top, 0);
+    then("shared.open = true; shared.side = 'right'");
+    update();
+    EXPECT_EQ(options().position, api::PanelPosition::right);
+    EXPECT_EQ(options().margin.top, 7);
     EXPECT_EQ(all_problems(), "");
 }
 

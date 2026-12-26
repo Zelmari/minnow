@@ -1,5 +1,6 @@
 #include "script/binding.hpp"
 
+#include "script/element.hpp"
 #include "script/suggest.hpp"
 
 #include <algorithm>
@@ -257,9 +258,11 @@ void push_metatable(lua_State *state, const Type &type) {
 }
 
 Instance &push_instance(lua_State *state, const Type &type, Object *object) {
+    // First what can fail, because only the metatable destroys an instance.
+    push_metatable(state, type);
     auto *instance = new (lua_newuserdatauv(state, sizeof(Instance), 0))
         Instance{.type = &type, .object = Object::Handle(object)};
-    push_metatable(state, type);
+    lua_insert(state, -2);
     lua_setmetatable(state, -2);
     return *instance;
 }
@@ -353,6 +356,7 @@ void push_object(lua_State *state, const Type &type, Object *object) {
     }
     lua_pop(state, 1);
     push_instance(state, type, object);
+    object->belong_to(Engine::from(state).scope());
     lua_pushvalue(state, -1);
     lua_rawsetp(state, -3, object);
     lua_remove(state, -2);
@@ -444,6 +448,19 @@ std::string number_text(double number) {
 
 } // namespace
 
+MaybeInHandler::MaybeInHandler(Engine &engine, bool event) noexcept
+    : elements_(event ? engine.elements() : nullptr) {
+    if (elements_) {
+        previous_ = elements_->set_rehearsing(true);
+    }
+}
+
+MaybeInHandler::~MaybeInHandler() {
+    if (elements_) {
+        elements_->set_rehearsing(previous_);
+    }
+}
+
 double number_argument(lua_State *state, int index, const Expected &expected, bool whole) {
     int is_number = 0;
     const double value = lua_tonumberx(state, index, &is_number);
@@ -499,11 +516,25 @@ void push_choice(lua_State *state, std::string_view choices, unsigned number) {
 namespace {
 
 constexpr int max_data_depth = 32;
+constexpr std::size_t max_data_size = std::size_t{16} << 20;
 
-Data read_data(lua_State *state, int index, const Expected &expected, int depth) {
+// left: how much more there may be. A table can be in many places at once, so
+// little in Lua can become a lot here.
+Data read_data(lua_State *state, int index, const Expected &expected, std::size_t &left,
+               int depth) {
     if (depth > max_data_depth) {
         wrong_type(state, index, expected, "a table that does not contain itself");
     }
+    std::size_t size = 0;
+    if (lua_type(state, index) == LUA_TSTRING) {
+        lua_tolstring(state, index, &size);
+    }
+    size += sizeof(Data);
+    if (size > left) {
+        wrong_type(state, index, expected,
+                   "at most " + std::to_string(max_data_size >> 20) + " MiB of data");
+    }
+    left -= size;
     luaL_checkstack(state, 4, nullptr);
     index = lua_absindex(state, index);
     switch (lua_type(state, index)) {
@@ -528,7 +559,7 @@ Data read_data(lua_State *state, int index, const Expected &expected, int depth)
     const auto count = luaL_len(state, index);
     for (lua_Integer i = 1; i <= count; ++i) {
         lua_geti(state, index, i);
-        list.push_back(read_data(state, -1, expected, depth + 1));
+        list.push_back(read_data(state, -1, expected, left, depth + 1));
         lua_pop(state, 1);
     }
     Data::Table table;
@@ -545,7 +576,8 @@ Data read_data(lua_State *state, int index, const Expected &expected, int depth)
             break;
         }
         if (lua_type(state, -2) == LUA_TSTRING) {
-            table.emplace_back(lua_tostring(state, -2), read_data(state, -1, expected, depth + 1));
+            table.emplace_back(lua_tostring(state, -2),
+                               read_data(state, -1, expected, left, depth + 1));
         } else if (!lua_isinteger(state, -2) || lua_tointeger(state, -2) < 1 ||
                    lua_tointeger(state, -2) > count) {
             wrong_type(state, index, expected, "a list without gaps or a table with names");
@@ -565,7 +597,8 @@ Data read_data(lua_State *state, int index, const Expected &expected, int depth)
 } // namespace
 
 Data data_argument(lua_State *state, int index, const Expected &expected) {
-    return read_data(state, index, expected, 0);
+    std::size_t left = max_data_size;
+    return read_data(state, index, expected, left, 0);
 }
 
 void push_data(lua_State *state, const Data &data) {

@@ -39,7 +39,8 @@ class Helper {
     Helper &operator=(const Helper &) = delete;
 
     // The message is a wire::Request with its texts. It goes out on the next turn.
-    void send(std::uint32_t id, std::string message);
+    // The file goes with it, if there is one.
+    void send(std::uint32_t id, std::string message, Fd file = {});
     // Forgets a request that has not gone out yet. Returns whether it had not.
     bool cancel(std::uint32_t id);
     // Whether a helper process exists.
@@ -50,13 +51,19 @@ class Helper {
     struct Item {
         std::uint32_t id;
         std::string message;
+        Fd file;
+        bool again = false; // a helper stopped while it had this
+        bool alone = false; // not together with others, because it may be the reason
     };
+    // What to do with the requests that a stopped helper had. None goes out more
+    // than twice.
+    enum class Retry : std::uint8_t { no, together, alone };
 
     Result<void> start();
     void flush();
     void receive();
     // The helper closed its end, by crashing or being stopped.
-    void lost(const char *reason);
+    void lost(const char *reason, Retry retry);
     // Lets the helper exit.
     void release();
     void reaped(const Process *process);
@@ -69,7 +76,7 @@ class Helper {
     // Helpers that were told to exit and have not done so yet.
     std::vector<std::unique_ptr<Process>> ending_;
     std::vector<Item> queue_;
-    std::vector<std::uint32_t> sent_;
+    std::vector<Item> sent_;
     Loop::Timer flush_;
     Loop::Timer linger_;
     Loop::Timer patience_;

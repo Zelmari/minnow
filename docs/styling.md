@@ -38,7 +38,7 @@ ui.bar {
   height = 32, background = "#1e1e2e", color = "#cdd6f4", font = "Inter, sans-serif", size = 13,
   content = function()
     return ui.row {
-      gap = 12, align = "center",
+      gap = 12,
       ui.text { "Everything has the color of the bar" },
       ui.text { "except this", color = "#f38ba8" },
     }
@@ -325,6 +325,12 @@ All defaults of Minnow are in these tables. To change one for everything, write 
 | `drag_distance` | `4` |
 | `touch_drag_distance` | `8` |
 | `role` | `"none"` |
+
+#### `ui.row`: `row`
+
+| Option | If you say nothing |
+| --- | --- |
+| `align` | `"center"` |
 
 #### `ui.button`: `button`
 

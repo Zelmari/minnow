@@ -280,6 +280,9 @@ bool Node::set(Prop prop, Value value, State state) {
     if (state == State::tooltip ? !for_tooltip(prop) : !row.accepts(type_)) {
         return false;
     }
+    if (prop == Prop::visible && parent_ != nullptr && parent_->type_ == Type::list) {
+        return false; // the list decides which rows there are
+    }
     if (!value) {
         unset(prop, state);
         return true;
@@ -288,7 +291,7 @@ bool Node::set(Prop prop, Value value, State state) {
         return false;
     }
     if (state != State::normal &&
-        (!has_states(prop) || (type_ == Type::entry && prop == Prop::text))) {
+        (!allowed_in(prop, state) || (type_ == Type::entry && prop == Prop::text))) {
         return false;
     }
     if (type_ == Type::entry && prop == Prop::text) {
@@ -425,7 +428,9 @@ void Node::refresh_enabled() {
     const bool on = (parent_ == nullptr || parent_->enabled()) && get(Prop::enabled).boolean();
     if (!on) {
         set_state(State::hover, false);
-        set_state(State::pressed, false);
+        if (tree_ != nullptr) {
+            tree_->end_presses(*this);
+        }
     }
     set_state(State::disabled, !on);
     if (tree_ != nullptr) {
@@ -589,10 +594,8 @@ void Node::style_tooltip(Node &box) const {
     });
 }
 
-void Node::focus() {
-    if (tree_ != nullptr) {
-        tree_->set_focus(this, !tree_->uses_pointer_);
-    }
+bool Node::focus() {
+    return tree_ == nullptr || tree_->set_focus(this, !tree_->uses_pointer_);
 }
 
 std::string_view Node::text() const noexcept {

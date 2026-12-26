@@ -57,7 +57,8 @@ class Node {
 
     // Sets a property, for a state such as State::hover if you name one.
     // Returns false and changes nothing if this type of element does not accept
-    // the property or this kind of value, or if it has no states. Numbers that are too large or too
+    // the property or this kind of value, or if it has no states. Rows cannot
+    // be hidden, as they belong to their list. Numbers that are too large or too
     // small are moved to the nearest allowed one. Runs the property's
     // transition if the element is on screen.
     bool set(Prop prop, Value value, State state = State::normal);
@@ -104,7 +105,9 @@ class Node {
     bool is_set(Prop prop) const noexcept { return configured(prop, states_) != nullptr; }
 
     // Shows where the focus is, unless the user used the pointer last.
-    void focus();
+    // Handlers of on_focus and on_blur can take the focus from each other without
+    // an end. After a few times the focus stays, and this returns false.
+    bool focus();
     // Scrolls the areas around it until it can be seen.
     void scroll_into_view();
 

@@ -221,6 +221,9 @@ class Compositor {
 
     // Data that another program offers on the clipboard.
     void offer(std::map<std::string, std::string> data);
+    // Ends the clipboard as compositors do when its seat goes.
+    void finish_clipboard();
+    std::size_t clipboard_devices() const noexcept { return data_devices_.size(); }
     // Asks the client that owns the clipboard for its data.
     Fd paste(const std::string &type);
 

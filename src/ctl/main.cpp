@@ -12,6 +12,7 @@
 #include <string>
 #include <string_view>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <sys/un.h>
 
 namespace minnow::ctl {
@@ -35,6 +36,8 @@ way, and with 3 if Minnow is not running.
 using Clock = std::chrono::steady_clock;
 // A config may take a while to check.
 constexpr auto patience = std::chrono::seconds(40);
+// Taking a request needs no time, unless Minnow hangs.
+constexpr timeval request_patience{.tv_sec = 2, .tv_usec = 0};
 
 struct Failure {
     Code code;
@@ -55,7 +58,12 @@ std::expected<std::string, Failure> exchange(std::string_view request) {
     address.sun_family = AF_UNIX;
     std::memcpy(address.sun_path, path->c_str(), path->size() + 1);
     if (!fd ||
+        setsockopt(fd.get(), SOL_SOCKET, SO_SNDTIMEO, &request_patience,
+                   sizeof(request_patience)) != 0 ||
         connect(fd.get(), reinterpret_cast<const sockaddr *>(&address), sizeof(address)) != 0) {
+        if (errno == EAGAIN) {
+            return fail(Code::failed, "Minnow does not answer");
+        }
         return fail(Code::not_running,
                     errno == ENOENT || errno == ECONNREFUSED
                         ? "Minnow is not running on this display"
@@ -64,7 +72,8 @@ std::expected<std::string, Failure> exchange(std::string_view request) {
     while (!request.empty()) {
         const auto sent = send(fd.get(), request.data(), request.size(), MSG_NOSIGNAL);
         if (sent < 0 && errno != EINTR) {
-            return fail(Code::failed, "Minnow has closed the connection");
+            return fail(Code::failed, errno == EAGAIN ? "Minnow does not answer"
+                                                      : "Minnow has closed the connection");
         }
         request.remove_prefix(sent > 0 ? static_cast<std::size_t>(sent) : 0);
     }

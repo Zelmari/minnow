@@ -2,6 +2,7 @@
 #include "fixture.hpp"
 #include "shell/control.hpp"
 
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -137,9 +138,12 @@ TEST_F(ControlTest, AnswersQuestions) {
 TEST_F(ControlTest, TellsWhyAReloadFailed) {
     start(config);
     listen();
+    const int before = shell->reloads();
     write("nonsense");
     const auto answer = ask("reload");
     EXPECT_TRUE(answer.contains("broken-config") && answer.contains("init.lua:1")) << answer;
+    // Minnow notices the change by itself as well, a little later.
+    until([&] { return shell->reloads() == before + 2; });
     expected = messages;
 }
 
@@ -190,6 +194,25 @@ TEST_F(ControlTest, SurvivesBadClients) {
     }
     settle();
     EXPECT_TRUE(ask("status").contains(R"("ok":true)"));
+}
+
+TEST_F(ControlTest, WaitsQuietlyWithoutFreeFiles) {
+    start(config);
+    listen();
+    const auto fd = connect();
+    send(fd, "{\"v\":1,\"id\":1,\"method\":\"status\"}\n");
+    rlimit before{};
+    ASSERT_EQ(getrlimit(RLIMIT_NOFILE, &before), 0);
+    const Fd next(dup(fd.get()));
+    const rlimit none{.rlim_cur = static_cast<rlim_t>(next.get()), .rlim_max = before.rlim_max};
+    ASSERT_EQ(setrlimit(RLIMIT_NOFILE, &none), 0);
+    int turns = 0;
+    for (const auto end = Loop::Clock::now() + 500ms; Loop::Clock::now() < end; ++turns) {
+        loop->turn(100ms);
+    }
+    setrlimit(RLIMIT_NOFILE, &before);
+    EXPECT_LT(turns, 50);
+    EXPECT_TRUE(receive(fd).contains(R"("ok":true)")) << "it gets its answer later";
 }
 
 TEST_F(ControlTest, CanEndMinnow) {

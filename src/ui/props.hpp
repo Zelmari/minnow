@@ -87,9 +87,9 @@ int find_choice(Choices choices, std::string_view name) noexcept;
 
 // Whether elements inside use the value too, unless they have their own.
 bool inherited(Prop prop) noexcept;
-// Whether it can have another value while the element is in a state such as
-// hover. Handlers cannot, nor what decides about the state itself.
-bool has_states(Prop prop) noexcept;
+// Whether it can have another value in this state, such as hover. Handlers
+// cannot, nor what decides about the state itself.
+bool allowed_in(Prop prop, State state) noexcept;
 // Whether it can have a default for all elements of a kind. The others say what
 // one element shows or does, such as its text.
 bool is_common(Prop prop) noexcept;

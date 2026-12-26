@@ -8,8 +8,6 @@
 namespace minnow::shell {
 namespace {
 
-using namespace std::chrono_literals;
-
 std::optional<std::vector<script::Problem>> read_problems(std::string_view json) {
     const auto doc = ctl::parse(json);
     auto *list = yyjson_obj_get(yyjson_doc_get_root(doc.get()), "problems");
@@ -43,6 +41,21 @@ std::optional<std::vector<script::Problem>> read_problems(std::string_view json)
     return problems;
 }
 
+script::Problem failed_check(const std::string &file, const Exit &exit) {
+    script::Problem problem{.severity = script::Problem::Severity::error, .file = file};
+    if (exit.timed_out) {
+        problem.message = "Checking the config took too long, so it was not loaded. "
+                          "Look for something that never ends";
+    } else if (exit.signal != 0) {
+        problem.message = "Checking the config crashed, so it was not loaded";
+    } else {
+        // It has a line break at the end.
+        problem.message = "The config could not be checked, so it was not loaded: " +
+                          exit.errors.substr(0, exit.errors.find('\n'));
+    }
+    return problem;
+}
+
 } // namespace
 
 void Checker::check(const ConfigFile &file, Done done) {
@@ -52,15 +65,18 @@ void Checker::check(const ConfigFile &file, Done done) {
     }
     // The result may destroy or restart the process, so it is kept until then.
     auto finished = std::make_shared<Done>(std::move(done));
-    auto started = commands_.start({.arguments = {program_, "check", "--json", file.path()}},
-                                   {.on_exit =
-                                        [finished](const Exit &exit) {
-                                            (*finished)(exit.signal != 0 || exit.too_much_output
-                                                            ? std::nullopt
-                                                            : read_problems(exit.output));
-                                        },
-                                    .collect = true,
-                                    .time_limit = 20s});
+    auto started =
+        commands_.start({.arguments = {program_, "check", "--json", file.path()}},
+                        {.on_exit =
+                             [finished, name = file.name](const Exit &exit) {
+                                 const bool ended =
+                                     exit.signal == 0 && !exit.timed_out && !exit.too_much_output;
+                                 auto problems = ended ? read_problems(exit.output) : std::nullopt;
+                                 (*finished)(problems ? std::move(*problems)
+                                                      : std::vector{failed_check(name, exit)});
+                             },
+                         .collect = true,
+                         .time_limit = time_limit});
     if (!started) {
         (*finished)(std::nullopt);
         return;
@@ -68,23 +84,27 @@ void Checker::check(const ConfigFile &file, Done done) {
     process_ = std::move(*started);
 }
 
-void ConfigWatcher::watch(const std::string &folder, const std::vector<std::string> &files,
-                          bool complete) {
-    std::erase_if(files_,
-                  [&](const File &file) { return !std::ranges::contains(files, file.name); });
-    for (const auto &name : files) {
-        if (std::ranges::contains(files_, name, &File::name)) {
-            continue;
-        }
-        if (auto watch = watcher_.file(folder + "/" + name, changed_)) {
-            files_.push_back({name, std::move(*watch)});
-        }
-    }
-    if (complete) {
-        folder_ = {};
-    } else if (!folder_) {
+void ConfigWatcher::add_folder(const std::string &folder) {
+    if (!folder_) {
         folder_ = watcher_.folder(folder, changed_).value_or(FileWatcher::Watch{});
     }
+}
+
+bool ConfigWatcher::add(const std::string &folder, const std::string &name) {
+    if (std::ranges::contains(files_, name, &File::name)) {
+        return false;
+    }
+    auto watch = watcher_.file(folder + "/" + name, changed_);
+    if (watch) {
+        files_.push_back({name, std::move(*watch)});
+    }
+    return watch.has_value();
+}
+
+void ConfigWatcher::complete(const std::vector<std::string> &files) {
+    std::erase_if(files_,
+                  [&](const File &file) { return !std::ranges::contains(files, file.name); });
+    folder_ = {};
 }
 
 } // namespace minnow::shell

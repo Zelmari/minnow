@@ -244,7 +244,7 @@
 ---@field name? (string|fun(): any) The name of an icon, such as `"firefox"`, or the path of a picture.
 
 ---@class minnow.image_options: minnow.style
----@field source? (string|fun(): any) The path of a picture. `~` is your home folder.
+---@field source? (string|fun(): any) The path of a picture, or a picture from another program, such as `item.icon` of a tray icon. `~` is your home folder.
 ---@field fit? ("contain"|"cover"|"fill"|"none"|fun(): any) `"contain"` shows all of it, `"cover"` fills the space and cuts off the rest, `"fill"` stretches it.
 
 ---@class minnow.spacer_options: minnow.style

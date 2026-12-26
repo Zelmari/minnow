@@ -15,6 +15,8 @@ using namespace std::chrono_literals;
 // second, did not flick.
 constexpr auto flick_pause = 80ms;
 constexpr float slowest_flick = 50;
+// How often handlers may move the focus before it stays where it is.
+constexpr int most_focus_moves = 8;
 
 Clock::duration seconds(const Value &value) {
     return std::chrono::duration_cast<Clock::duration>(
@@ -62,13 +64,6 @@ bool types_text(const KeyInput &input) noexcept {
                       static_cast<unsigned char>(input.text.front()) >= 0x20 &&
                       input.text.front() != 0x7f;
     return !shortcut && (letter || text);
-}
-
-bool is_part_of(const Node *node, const Node &outer) noexcept {
-    while (node != nullptr && node != &outer) {
-        node = node->parent();
-    }
-    return node != nullptr;
 }
 
 } // namespace
@@ -247,6 +242,9 @@ void Tree::wake(Time now) {
         press.used = true;
         emit(press.node, {.handler = Prop::on_long_press});
     }
+    if (hover_stale_) {
+        refresh_hover();
+    }
     if (tooltip_ && tooltip_state_ == Tooltip::waiting && now >= tooltip_time_) {
         if (Node *node = context_.find(tooltip_)) {
             tooltip_state_ = Tooltip::shown;
@@ -395,13 +393,17 @@ void Tree::press(Button button, Modifiers modifiers, Time now) {
             refresh_timer();
         }
         node->set_state(State::pressed, true);
+        if (!press.active) {
+            return; // it hides when it is pressed
+        }
         // Clicking a button leaves the focus where it is, so a search entry
         // keeps the keyboard.
         const Value *focusable = node->configured(Prop::focusable, node->states_);
         if (focusable != nullptr ? focusable->boolean() : node->type_ == Type::entry) {
             set_focus(node, false);
         }
-        if ((node = context_.find(handle)) == nullptr) {
+        node = context_.find(handle);
+        if (node == nullptr || !press.active) {
             return;
         }
         if (node->type_ == Type::slider) {
@@ -507,6 +509,9 @@ void Tree::drag(Time now) {
     const Handle handle = press.node;
     if (first) {
         emit(handle, {.handler = Prop::on_drag, .phase = Event::Phase::start});
+        if (!press.active) {
+            return;
+        }
     }
     emit(handle, {.handler = Prop::on_drag, .delta = moved, .phase = Event::Phase::move});
 }
@@ -552,7 +557,8 @@ void Tree::release(Button button, Modifiers modifiers, Time now) {
         if (node != nullptr && node->type_ == Type::slider && button == Button::left) {
             Event event{.handler = Prop::on_change, .value = node->target(Prop::value).number()};
             emit(*node, event);
-        } else if (node != nullptr && inside && !press.used && node->enabled()) {
+        } else if (node != nullptr && node->has(flag::placed) && !node->has(flag::hiding) &&
+                   inside && !press.used && node->enabled()) {
             if (button == Button::left) {
                 click(*node, modifiers);
             } else if (button == Button::right || button == Button::middle) {
@@ -590,6 +596,39 @@ void Tree::activate(Node &node, Modifiers modifiers) {
     }
     emit(handle,
          {.handler = Prop::on_click, .modifiers = modifiers, .clicks = std::max(clicks_, 1)});
+}
+
+// Ends every press inside of a node that goes away.
+void Tree::end_presses(const Node &around) {
+    for (Press &press : presses_) {
+        Node *node = press.active ? context_.find(press.node) : nullptr;
+        if (node == nullptr || !is_part_of(node, around)) {
+            continue;
+        }
+        if (press.dragging) {
+            ended_.emplace_back(press.node,
+                                Event{.handler = Prop::on_drag, .phase = Event::Phase::end});
+        }
+        press = {};
+        node->set_state(State::pressed, false);
+    }
+    refresh_timer();
+}
+
+// Ends whatever the user is doing with something inside of a node that goes away.
+void Tree::end_input(const Node &around) {
+    end_presses(around);
+    if (is_part_of(focused(), around)) {
+        drop_focus();
+    }
+    hover_stale_ = true;
+    request_frame();
+}
+
+void Tree::run_ended() {
+    for (const auto &[node, event] : std::exchange(ended_, {})) {
+        emit(node, event);
+    }
 }
 
 void Tree::cancel_press() {
@@ -771,9 +810,9 @@ bool Tree::slider_key(Node &node, Key key) {
 
 // --- Keyboard ---
 
-void Tree::set_focus(Node *node, bool visible) {
+bool Tree::set_focus(Node *node, bool visible) {
     if (node != nullptr && (!node->enabled() || node->tree_ != this || node->gone())) {
-        return;
+        return true;
     }
     Node *old = focused();
     if (node == old) {
@@ -781,8 +820,29 @@ void Tree::set_focus(Node *node, bool visible) {
             focus_visible_ = true;
             node->set_state(State::focused, true);
         }
-        return;
+        return true;
     }
+    if (node != nullptr && focus_moves_ >= most_focus_moves) {
+        return false;
+    }
+    const bool first = focus_moves_ == 0;
+    ++focus_moves_;
+    const Handle before = move_focus(node, visible);
+    const Handle after = focus_;
+    run_ended();
+    emit(before, {.handler = Prop::on_blur});
+    if (focus_ == after) {
+        emit(after, {.handler = Prop::on_focus});
+    }
+    if (first) {
+        focus_moves_ = 0;
+    }
+    return true;
+}
+
+// Runs no handlers. Returns what had the focus before.
+Handle Tree::move_focus(Node *node, bool visible) {
+    Node *old = focused();
     const Handle before = std::exchange(focus_, node != nullptr ? node->handle() : Handle{});
     focus_visible_ = visible;
     if (old != nullptr) {
@@ -804,8 +864,14 @@ void Tree::set_focus(Node *node, bool visible) {
         }
     }
     request_frame();
-    emit(before, {.handler = Prop::on_blur});
-    emit(focus_, {.handler = Prop::on_focus});
+    return before;
+}
+
+// Takes the focus away in the middle of a change.
+void Tree::drop_focus() {
+    if (focused() != nullptr) {
+        ended_.emplace_back(move_focus(nullptr, false), Event{.handler = Prop::on_blur});
+    }
 }
 
 void Tree::clear_focus() {

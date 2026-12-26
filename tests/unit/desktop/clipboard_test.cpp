@@ -194,6 +194,17 @@ TEST_F(ClipboardHistoryTest, NeverKeepsSecrets) {
     EXPECT_EQ(previews().size(), 2U);
 }
 
+TEST_F(ClipboardHistoryTest, FindsTheHintBehindManyTypes) {
+    read();
+    Data data{{plain, "password"}, {hint, "secret"}};
+    for (int i = 0; i < 100; ++i) {
+        data["video/" + std::to_string(i)] = "x"; // after the text, before the hint
+    }
+    offer(data);
+    EXPECT_EQ(current(), "nothing");
+    EXPECT_EQ(previews(), Texts());
+}
+
 TEST_F(ClipboardHistoryTest, SkipsWhatIsOfNoUse) {
     read();
     offer({{plain, "a"}});
@@ -272,18 +283,21 @@ TEST_F(LargeClipboardTest, KeepsAtMostSoManyBytes) {
 // Sanitizers keep freed memory on purpose.
 #ifndef __SANITIZE_ADDRESS__
 TEST_F(LargeClipboardTest, GivesMemoryBack) {
-    // Only what belongs to this process alone.
+    // Without the pages of the program itself, which count as private or as shared
+    // depending on whether another test runs the same program.
     const auto used = [] {
         std::ifstream file("/proc/self/smaps_rollup");
         std::size_t total = 0;
         for (std::string line; std::getline(file, line);) {
-            if (line.starts_with("Private_Dirty:")) {
+            if (line.starts_with("Anonymous:")) {
                 total += std::stoul(line.substr(line.find_first_of("0123456789"))) * 1024;
             }
         }
         return total;
     };
     constexpr std::size_t megabyte = std::size_t{1} << 20, size = 10 * megabyte;
+    // The kernel may use a huge page of 2 MiB at each end of the heap.
+    constexpr std::size_t margin = 4 * megabyte;
     read();
     // The C library learns from this that such sizes are usual, and keeps them.
     copy("image/png", filled(limits::clipboard_picture, 'x'));
@@ -298,16 +312,16 @@ TEST_F(LargeClipboardTest, GivesMemoryBack) {
     }
     ASSERT_EQ(history->entries().size(), 3U);
     malloc_trim(0); // for what the test itself has used
-    EXPECT_LT(used(), before + 3 * size + 2 * megabyte);
+    EXPECT_LT(used(), before + 3 * size + margin);
     history->entries()[1]->remove();
-    EXPECT_LT(used(), before + 2 * size + 2 * megabyte);
+    EXPECT_LT(used(), before + 2 * size + margin);
     history->clear();
     settle();
-    EXPECT_LT(used(), before + 2 * megabyte);
+    EXPECT_LT(used(), before + margin);
     copy("image/png", filled(size, 'e'));
     malloc_trim(0);
     stop_reading();
-    EXPECT_LT(used(), before + 2 * megabyte);
+    EXPECT_LT(used(), before + margin);
 }
 #endif
 
@@ -343,6 +357,52 @@ TEST_F(ClipboardHistoryTest, RemovesEntries) {
     EXPECT_EQ(previews(), Texts());
     EXPECT_EQ(current(), "nothing");
     EXPECT_TRUE(compositor->clipboard.empty());
+}
+
+TEST_F(ClipboardHistoryTest, RemovingAnOldOneLeavesTheNewOne) {
+    read();
+    offer({{plain, "old"}});
+    // Another program is slow to send what it has copied.
+    compositor->stall_clipboard = true;
+    offer({{plain, "new"}});
+    ASSERT_EQ(compositor->stalled.size(), 1U);
+    history->entries()[0]->remove();
+    EXPECT_EQ(current(), "nothing");
+    settle();
+    EXPECT_FALSE(compositor->clipboard.empty());
+    ASSERT_EQ(write(compositor->stalled.front().get(), "new", 3), 3);
+    compositor->stalled.clear();
+    until([&] { return current() == "new"; });
+    // The same while it is not clear yet whether it is a secret.
+    offer({{plain, "public"}, {hint, "no"}});
+    history->entries()[0]->remove();
+    settle();
+    EXPECT_FALSE(compositor->clipboard.empty());
+    compositor->stalled.clear();
+    compositor->stall_clipboard = false;
+    settle();
+    // And if Minnow has just copied it itself.
+    offer({{plain, "older"}});
+    ASSERT_TRUE(history->copy("own"));
+    history->entries()[0]->remove();
+    settle();
+    EXPECT_EQ(current(), "own");
+    EXPECT_EQ(paste(plain), "own");
+}
+
+TEST_F(ClipboardHistoryTest, CopyingWhatIsThereKeepsItsFormats) {
+    read();
+    offer({{plain, "first"}});
+    offer({{plain, "bold"}, {"text/html", "<b>bold</b>"}});
+    EXPECT_TRUE(history->entries()[0]->copy());
+    settle();
+    EXPECT_EQ(compositor->data_source, nullptr) << "Minnow took it over";
+    EXPECT_TRUE(compositor->clipboard.contains("text/html"));
+    // It is needed once something else is there.
+    EXPECT_TRUE(history->entries()[1]->copy());
+    EXPECT_TRUE(history->entries()[0]->copy());
+    settle();
+    EXPECT_EQ(paste(plain), "bold");
 }
 
 TEST_F(ClipboardHistoryTest, NothingComesBackAfterItWasCleared) {
@@ -409,6 +469,104 @@ TEST_F(ClipboardHistoryTest, WhatMinnowCopiedStaysAfterNobodyReads) {
     settle();
     EXPECT_EQ(paste(plain), "two");
 }
+
+// An offer brings an ID that the compositor chose. If it is lost, one of the next
+// offers ends the connection.
+class ClipboardOffersTest : public ClipboardHistoryTest,
+                            public testing::WithParamInterface<const char *> {
+  protected:
+    void SetUp() override {
+        ClipboardHistoryTest::SetUp();
+        start({.without = {"ext_data_control_manager_v1"}});
+        compositor->announce(GetParam());
+        until([&] { return connection->ready(); });
+        lost_ = connection->on_lost.listen([](const Error &error) { FAIL() << error.message; });
+    }
+
+  private:
+    Signal<const Error &>::Listener lost_;
+};
+
+TEST_P(ClipboardOffersTest, StopsWhileSomebodyCopies) {
+    for (int i = 0; i < 5; ++i) {
+        read();
+        offer({{plain, "a"}});
+        EXPECT_EQ(current(), "a");
+        hold = {};
+        Reactor::stop_unused_services();
+        compositor->offer({{plain, "b"}}); // before it knows that nobody reads
+        settle();
+    }
+    // It knows what was copied meanwhile, and has not read it before.
+    read();
+    EXPECT_EQ(current(), "b");
+    EXPECT_EQ(previews(), Texts{"b"});
+    offer({{plain, "c"}});
+    offer({{plain, "d"}});
+    EXPECT_EQ(previews(), (Texts{"d", "c", "b"}));
+    EXPECT_EQ(compositor->clipboard_devices(), 1U) << "each start added one";
+}
+
+TEST_P(ClipboardOffersTest, OthersCopyTwiceAfterMinnow) {
+    for (int i = 0; i < 5; ++i) {
+        ASSERT_TRUE(history->copy("from a config"));
+        settle();
+        compositor->offer({{plain, "b"}});
+        until([&] { return !history->available(); });
+        compositor->offer({{plain, "c"}});
+        settle();
+    }
+    EXPECT_EQ(compositor->clipboard_devices(), 1U);
+    read();
+    EXPECT_EQ(current(), "c");
+}
+
+TEST_P(ClipboardOffersTest, TheDeviceEndsWhileNobodyReads) {
+    read();
+    offer({{plain, "a"}});
+    stop_reading();
+    compositor->finish_clipboard();
+    settle();
+    read();
+    EXPECT_TRUE(history->available());
+    offer({{plain, "b"}});
+    EXPECT_EQ(current(), "b");
+    EXPECT_EQ(compositor->clipboard_devices(), 1U);
+    // Also while somebody does.
+    compositor->finish_clipboard();
+    settle();
+    EXPECT_TRUE(history->available());
+    EXPECT_EQ(compositor->clipboard_devices(), 1U);
+    ASSERT_TRUE(history->copy("again"));
+    settle();
+    EXPECT_EQ(paste(plain), "again");
+}
+
+TEST_P(ClipboardOffersTest, AnotherInputDevice) {
+    for (const bool at_once : {true, false}) {
+        read();
+        offer({{plain, "a"}});
+        auto &old = *compositor->seats.front();
+        compositor->finish_clipboard();
+        compositor->remove_seat(old);
+        if (!at_once) {
+            settle();
+            EXPECT_FALSE(history->available());
+        }
+        compositor->add_seat(WL_SEAT_CAPABILITY_POINTER);
+        settle();
+        EXPECT_TRUE(history->available());
+        offer({{plain, "b"}});
+        EXPECT_EQ(current(), "b");
+        history->clear();
+        settle();
+    }
+}
+
+INSTANTIATE_TEST_SUITE_P(, ClipboardOffersTest,
+                         testing::Values("ext_data_control_manager_v1",
+                                         "zwlr_data_control_manager_v1"),
+                         [](const auto &name) { return std::string(name.param, 3); });
 
 TEST_F(ClipboardHistoryTest, SaysWhenThereIsNone) {
     start({.without = {"ext_data_control_manager_v1"}});

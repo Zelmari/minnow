@@ -87,6 +87,22 @@ TEST(Damage, RingGoesWhenTheConfigSaysHowFocusLooks) {
     window.check_picture();
 }
 
+TEST(Damage, PictureOnePixelTooLargeStaysInside) {
+    Window window(200, 100, 2);
+    window.pictures.natural = {24, 12};
+    Node *image = window.add(Type::image);
+    image->set(Prop::align_self, Value::choice(Align::start));
+    image->set(Prop::source, Value::text("cat.png"));
+    // 47 real pixels for a picture of 48.
+    image->set(Prop::width, px(23.5F));
+    window.settle();
+    ASSERT_EQ(window.canvas.images.back().width, 48);
+    window.check_picture();
+    image->set(Prop::margin_left, px(40));
+    window.frame();
+    window.check_picture();
+}
+
 TEST(Damage, OldShadowIsRemoved) {
     Card card(1.5F);
     Window &window = card.window;
@@ -334,6 +350,24 @@ TEST(Paint, CoverFillsAndIsCutOff) {
     window.check_picture();
     EXPECT_EQ(window.canvas.at(49, 49).alpha, 255);
     EXPECT_EQ(window.canvas.at(51, 25).alpha, 0);
+}
+
+TEST(Paint, BordersHaveTheColorOfTheText) {
+    for (const Type type : {Type::row, Type::box, Type::button}) {
+        Window window;
+        Node *node = window.add(type);
+        node->set(Prop::height, px(40));
+        node->set(Prop::border_width, px(4));
+        node->set(Prop::color, Value::color({0, 0, 255, 255}));
+        node->set(Prop::color, Value::color({255, 0, 0, 255}), State::hover);
+        window.frame();
+        EXPECT_EQ(window.canvas.at(1, 1).red, 0);
+        window.move(20, 20);
+        ASSERT_TRUE(window.frame_wanted);
+        window.frame();
+        EXPECT_EQ(window.canvas.at(1, 1).red, 255) << name(type);
+        window.check_picture();
+    }
 }
 
 TEST(Paint, BordersAndFocusRing) {

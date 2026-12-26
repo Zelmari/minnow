@@ -1,4 +1,5 @@
 #include "fixture.hpp"
+#include "support/runaway.hpp"
 
 #include <malloc.h>
 
@@ -52,6 +53,21 @@ TEST_F(ReloadTest, ChangesTheContentOfTheSameWindow) {
     EXPECT_EQ(compositor->surfaces.size(), 1U);
 }
 
+class RunawayTest : public ReloadTest, public testing::WithParamInterface<test::Runaway> {};
+INSTANTIATE_TEST_SUITE_P(Configs, RunawayTest, testing::ValuesIn(test::runaways));
+
+TEST_P(RunawayTest, DoesNotStopMinnow) {
+    start(test::runaway_config(GetParam()));
+    if (!GetParam().message.empty()) {
+        ASSERT_FALSE(messages.empty());
+        EXPECT_TRUE(messages.front().contains(GetParam().message)) << messages.front();
+        messages.clear();
+    }
+    write(bar("#00ff00"));
+    EXPECT_TRUE(reload());
+    EXPECT_EQ(window("minnow-main").pixel(5, 5), green);
+}
+
 TEST_F(ReloadTest, WindowsComeAndGo) {
     start(bar("#ff0000", R"(
         ui.bar { id = "old", height = 20, content = function() return ui.row {} end }
@@ -75,6 +91,20 @@ TEST_F(ReloadTest, WindowsComeAndGo) {
     EXPECT_EQ(&window("minnow-main"), &before);
     EXPECT_EQ(before.pixels.height, 50);
     EXPECT_EQ(before.pixel(5, 45), blue);
+}
+
+TEST_F(ReloadTest, AnotherKindOfWindowIsANewOne) {
+    const auto config = [](const std::string &kind) {
+        return bar("#ff0000",
+                   "ui." + kind + R"( { id = "side", open = true, width = 50, height = 50,
+                                 content = function() return ui.row {} end })");
+    };
+    start(config("panel"));
+    EXPECT_EQ(windows("minnow-side").size(), 1U);
+    write(config("window"));
+    EXPECT_TRUE(reload());
+    EXPECT_EQ(windows("minnow-side").size(), 0U);
+    EXPECT_EQ(compositor->window_count(), 2U) << "the bar and a normal window";
 }
 
 TEST_F(ReloadTest, KeepsWhatTheUserHasOpened) {
@@ -130,6 +160,58 @@ TEST_F(ReloadTest, ABrokenConfigChangesNothing) {
     EXPECT_EQ(compositor->window_count(), 0U);
 }
 
+// A program that takes the place of "minnow check".
+class FakeCheckTest : public ReloadTest {
+  protected:
+    void check_with(std::string_view script) {
+        const auto path = folder / "check";
+        std::ofstream(path) << "#!/bin/sh\n" << script << "\n";
+        std::filesystem::permissions(path, std::filesystem::perms::owner_all);
+        program = path;
+    }
+    // Reloads a config that is fine itself.
+    void expect_refusal(std::string_view script, std::string_view reason) {
+        check_with(script);
+        start(bar("#ff0000"));
+        seen = shell->reloads();
+        auto &before = window("minnow-main");
+        write(bar("#00ff00"));
+        EXPECT_FALSE(reload());
+        EXPECT_EQ(before.pixel(5, 5), red);
+        ASSERT_EQ(shell->problems().size(), 1U);
+        const auto &problem = shell->problems().front();
+        EXPECT_TRUE(problem.message.contains(reason)) << problem.message;
+        EXPECT_EQ(problem.file, "init.lua");
+        EXPECT_EQ(windows("minnow-message").size(), 1U);
+    }
+};
+
+TEST_F(FakeCheckTest, ThatHangsKeepsTheOldConfig) {
+    expect_refusal("exec sleep 60", "took too long");
+    const auto lines = take_messages();
+    ASSERT_EQ(lines.size(), 2U);
+    EXPECT_TRUE(lines.front().contains("longer than usual")) << lines.front();
+}
+
+TEST_F(FakeCheckTest, ThatCrashesKeepsTheOldConfig) {
+    expect_refusal("kill -SEGV $$", "crashed");
+    take_messages();
+}
+
+TEST_F(FakeCheckTest, ThatMakesNoSenseKeepsTheOldConfig) {
+    expect_refusal("echo nonsense; echo 'no memory left' >&2; exit 3", "no memory left");
+    take_messages();
+}
+
+TEST_F(FakeCheckTest, ThatCannotStartIsLeftOut) {
+    program = folder / "nothing";
+    start(bar("#ff0000"));
+    write(bar("#00ff00"));
+    EXPECT_TRUE(reload());
+    EXPECT_EQ(window("minnow-main").pixel(5, 5), green);
+    EXPECT_EQ(take_messages().size(), 1U);
+}
+
 TEST_F(ReloadTest, WaitsForAFixAtTheStart) {
     start("local ui = require('missing')");
     seen = shell->reloads();
@@ -166,6 +248,53 @@ TEST_F(ReloadTest, FollowsAllFilesOfTheConfig) {
     EXPECT_EQ(window("minnow-main").pixel(5, 5), blue);
 }
 
+TEST_F(ReloadTest, NoticesChangesWhileItReads) {
+    // The config itself changes a file that it has just read.
+    write("return '#ff0000'", "colors.lua");
+    start(R"(
+        local ui = require("minnow.ui")
+        local color = require("colors")
+        if color == "#ff0000" then
+          local file = io.open(")" +
+          (folder / "colors.lua").string() + R"(", "w")
+          file:write("return '#00ff00'")
+          file:close()
+        end
+        ui.bar { id = "main", height = 30, background = color,
+                 content = function() return ui.row {} end }
+    )");
+    until([this] { return window("minnow-main").pixel(5, 5) == green; });
+}
+
+TEST_F(ReloadTest, NoticesChangesWhileItChecks) {
+    // A new file, and one in a folder that nothing has been loaded from so far.
+    // The first check ends with a mistake, but by then it is corrected.
+    std::filesystem::create_directory(folder / "parts");
+    write("nonsense", "parts/color.lua");
+    write("#!/bin/sh\n" MINNOW " \"$@\"\n"
+          "cd " +
+              folder.string() +
+              "\n"
+              "for file in color.lua parts/color.lua; do\n"
+              "  grep -qs 00ff00 $file || echo 'return \"#00ff00\"' > $file\n"
+              "done\n",
+          "check");
+    std::filesystem::permissions(folder / "check", std::filesystem::perms::owner_all);
+    program = (folder / "check").string();
+    start(bar("#ff0000"));
+    for (const std::string name : {"parts.color", "color"}) {
+        std::filesystem::remove(folder / "color.lua");
+        write(bar("#ff0000", "ui.bar { id = 'new', height = 30, background = require('" + name +
+                                 "'), content = function() return ui.row {} end }"));
+        until([this] { return windows("minnow-new").size() == 1; });
+        settle();
+        EXPECT_EQ(window("minnow-new").pixel(5, 5), green);
+        change(bar("#ff0000"));
+        until([this] { return windows("minnow-new").empty(); });
+    }
+    take_messages();
+}
+
 TEST_F(ReloadTest, MistakesWhileRunningAreShown) {
     start(bar("#ff0000", R"(
         minnow.command("fail", function() minnow.after(0.01, function() error("oh no") end) end)
@@ -177,6 +306,32 @@ TEST_F(ReloadTest, MistakesWhileRunningAreShown) {
     const auto lines = take_messages();
     ASSERT_EQ(lines.size(), 1U);
     EXPECT_TRUE(lines.front().contains("oh no")) << lines.front();
+}
+
+TEST_F(ReloadTest, TooltipsBelongToTheirElement) {
+    const std::string config = R"(
+        local ui = require("minnow.ui")
+        ui.bar { id = "main", height = 30, content = function()
+          return ui.row { ui.box { width = 50, height = 30, tooltip = "Explains it" } }
+        end }
+    )";
+    // The bar, and a tooltip if there is one.
+    const auto shown = [this] { return compositor->window_count(); };
+    start(config);
+    seat().enter(window("minnow-main"), 10, 10);
+    until([&] { return shown() == 2; });
+    // The new element is below the pointer too, but the pointer leaves it.
+    EXPECT_TRUE(reload());
+    until([&] { return shown() == 2; });
+    EXPECT_TRUE(reload());
+    seat().leave(window("minnow-main"));
+    until([&] { return shown() == 1; });
+
+    seat().enter(window("minnow-main"), 10, 10);
+    until([&] { return shown() == 2; });
+    write(bar("#ff0000"));
+    EXPECT_TRUE(reload());
+    EXPECT_EQ(shown(), 1U) << "the element is gone";
 }
 
 TEST_F(ReloadTest, TheConfigCanReload) {

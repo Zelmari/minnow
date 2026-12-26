@@ -1,5 +1,6 @@
 #include "support/desktop.hpp"
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <csignal>
@@ -13,6 +14,8 @@
 #include <spawn.h>
 #include <stdexcept>
 #include <string>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
@@ -249,6 +252,30 @@ TEST_P(ShellTest, ProgramsEndWithTheRightCode) {
     EXPECT_EQ(ctl({"status"}).code, 3);
 }
 
+TEST_P(ShellTest, ACommandDoesNotWaitForeverIfMinnowHangs) {
+    start(bar("#ff0000"));
+    sockaddr_un address{};
+    address.sun_family = AF_UNIX;
+    for (const auto &file : std::filesystem::directory_iterator(folder / "run" / "minnow")) {
+        if (file.is_socket()) {
+            file.path().string().copy(address.sun_path, sizeof(address.sun_path) - 1);
+        }
+    }
+    kill(minnow, SIGSTOP);
+    // Others wait already, as many as there is room for.
+    std::vector<int> others;
+    do {
+        others.push_back(socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0));
+    } while (
+        connect(others.back(), reinterpret_cast<const sockaddr *>(&address), sizeof(address)) == 0);
+    const auto answer = ctl({"status"});
+    EXPECT_EQ(answer.code, 1);
+    EXPECT_TRUE(answer.output.contains("does not answer")) << answer.output;
+    std::ranges::for_each(others, close);
+    kill(minnow, SIGCONT);
+    until([] { return ctl({"status"}).code == 0; });
+}
+
 // Green buttons are active, blue ones are not. The workspaces come first.
 constexpr const char *taskbar = R"(
     local minnow = require("minnow")
@@ -389,6 +416,19 @@ TEST_P(ShellTest, ToolsTellWhetherTheyWorked) {
     EXPECT_EQ(word.code, 0);
     EXPECT_TRUE(word.output.contains("minnow.workspaces")) << word.output;
     EXPECT_EQ(run({MINNOW, "doc", "xyzzyx"}).code, 1);
+}
+
+TEST_P(ShellTest, AConfigThatNeverEndsIsNotLoaded) {
+    start(bar("#ff0000"));
+    expect_color("HEADLESS-1", 500, 15, red);
+    // Each function is stopped, but together they take too long.
+    write(bar("#00ff00") +
+          "for i = 1, 100 do minnow.after(1, function() while true do end end) end");
+    const auto reload = ctl({"reload"});
+    EXPECT_EQ(reload.code, 1);
+    EXPECT_TRUE(reload.output.contains("init.lua")) << reload.output;
+    EXPECT_EQ(ctl({"call", "get"}).output, "false\n");
+    expect_color("HEADLESS-1", 500, 15, red);
 }
 
 TEST_P(ShellTest, NoticesTheEndOfTheCompositor) {

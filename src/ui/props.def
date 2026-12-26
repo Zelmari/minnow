@@ -229,7 +229,7 @@ PROPERTY(label, text, none, all, 0, 0, none)
 
 // Other values for some properties while an element is in this state. In C++
 // they are set one by one with Node::set(prop, value, State::hover). See
-// has_states() for the ones that cannot be in there.
+// allowed_in() for the ones that cannot be in there.
 PROPERTY(hover, style, none, all, 0, 0, none)
 PROPERTY(pressed, style, none, all, 0, 0, none)
 PROPERTY(focused, style, none, all, 0, 0, none)

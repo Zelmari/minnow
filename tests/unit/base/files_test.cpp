@@ -5,9 +5,13 @@
 #include <algorithm>
 #include <cerrno>
 #include <csignal>
+#include <fcntl.h>
 #include <filesystem>
+#include <sys/file.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
+#include <thread>
 #include <unistd.h>
 
 namespace minnow {
@@ -27,6 +31,18 @@ class ReadWriteTest : public testing::LoopFixture {
         return result;
     }
 };
+
+TEST_F(ReadWriteTest, FindsTheHomeFolder) {
+    setenv("HOME", "/home/me", 1);
+    EXPECT_EQ(full_path("~/a b"), "/home/me/a b");
+    EXPECT_EQ(full_path("~"), "/home/me");
+    EXPECT_EQ(full_path("/etc/x"), "/etc/x");
+    for (const auto *path : {"", "x", "./x", "~you/x"}) {
+        EXPECT_FALSE(full_path(path)) << path;
+    }
+    unsetenv("HOME");
+    EXPECT_FALSE(full_path("~/x"));
+}
 
 TEST_F(ReadWriteTest, ReadsFiles) {
     EXPECT_EQ(read_file(put("empty", "")), "");
@@ -99,6 +115,32 @@ TEST_F(ReadWriteTest, LeavesTheOldFileWhenWritingFails) {
     EXPECT_EQ(names(), std::vector<std::string>{"file"});
 }
 
+TEST_F(ReadWriteTest, RemovesWhatKilledProgramsLeft) {
+    const pid_t ended = fork();
+    if (ended == 0) {
+        _exit(0);
+    }
+    ASSERT_EQ(waitpid(ended, nullptr, 0), ended);
+    const std::string dead = ".minnow-" + std::to_string(ended), alive = ".minnow-1";
+    const auto old = fs::file_time_type::clock::now() - 2min;
+    // The first two are what such a program leaves.
+    for (const auto &name :
+         {dead + "-0", dead + "-12", alive + "-0", dead, dead + "-", dead + "-1x", dead + "-1.txt",
+          std::string(".minnow-x-1"), std::string(".minnow--5-1"), std::string("minnow-1-1")}) {
+        fs::last_write_time(put(name, "half"), old);
+    }
+    static_cast<void>(put(dead + "-1", "maybe from another computer, just now"));
+    fs::create_directory(path(dead + "-2"));
+    fs::last_write_time(path(dead + "-2"), old);
+    auto expected = names();
+    std::erase(expected, dead + "-0");
+    std::erase(expected, dead + "-12");
+    expected.emplace_back("file");
+    std::ranges::sort(expected);
+    ASSERT_TRUE(write_file(path("file"), "text"));
+    EXPECT_EQ(names(), expected);
+}
+
 TEST_F(ReadWriteTest, RefusesToReplaceSpecialFiles) {
     ASSERT_EQ(mkfifo(path("pipe").c_str(), 0600), 0);
     EXPECT_EQ(write_file(path("pipe"), "x").error().code, EINVAL);
@@ -157,6 +199,53 @@ TEST_F(ReadWriteTest, WriterFinishesBeforeItIsGone) {
     loop->turn(0ms);
     EXPECT_EQ(fs::file_size(path("a")), 1000000U);
     EXPECT_EQ(text_of(path("b")), "b");
+}
+
+TEST_F(ReadWriteTest, ChangesAFileTogetherWithOthers) {
+    const auto file = path("new folder/number");
+    const auto one_more = [](Result<std::string> old) -> Result<std::string> {
+        return std::to_string(std::stoi(old.value_or("0")) + 1);
+    };
+    {
+        std::vector<std::jthread> others;
+        for (int i = 0; i < 4; ++i) {
+            others.emplace_back([&] {
+                for (int j = 0; j < 25; ++j) {
+                    EXPECT_TRUE(update_file(file, one_more, limits::file, 60s));
+                }
+            });
+        }
+    }
+    EXPECT_EQ(read_file(file), "100");
+}
+
+TEST_F(ReadWriteTest, GivesUpOnAFileThatStaysLocked) {
+    const auto file = put("a", "old");
+    const Fd lock(open((file + ".lock").c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600));
+    ASSERT_EQ(flock(lock.get(), LOCK_EX), 0);
+    const auto start = Loop::Clock::now();
+    const auto result =
+        update_file(file, [](const Result<std::string> &) { return "new"; }, limits::file, 50ms);
+    ASSERT_FALSE(result);
+    EXPECT_GE(Loop::Clock::now() - start, 50ms);
+    EXPECT_EQ(result.error().code, EWOULDBLOCK);
+    EXPECT_EQ(read_file(file), "old");
+}
+
+TEST_F(ReadWriteTest, LeavesAFileAloneIfTheChangeFails) {
+    const auto file = put("a", "old");
+    FileWriter writer(*loop);
+    std::string said, given;
+    writer.update(
+        file,
+        [&](const Result<std::string> &old) -> Result<std::string> {
+            given = *old;
+            return failure("no");
+        },
+        limits::file, [&](const Result<void> &result) { said = result.error().message; });
+    ASSERT_TRUE(until([&] { return !said.empty(); }));
+    EXPECT_EQ(said + given, "noold");
+    EXPECT_EQ(read_file(file), "old");
 }
 
 TEST_F(ReadWriteTest, WriterWorksWithoutThreads) {

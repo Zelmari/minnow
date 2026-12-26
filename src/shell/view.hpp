@@ -1,6 +1,7 @@
 #pragma once
 
 #include "paint/raster.hpp"
+#include "shell/activation.hpp"
 #include "shell/placement.hpp"
 #include "shell/scene.hpp"
 #include "wayland/clipboard.hpp"
@@ -36,6 +37,7 @@ class Screen {
     // The last click, key press or touch in one of our windows, if it was just
     // now. The compositor wants to see it before it opens a menu.
     std::optional<wayland::UserAction> user_action() const;
+    ActivationTokens &activation() noexcept { return activation_; }
     // The monitor of that window. With several monitors, this is the best guess
     // for where the user is looking. Empty if there is no monitor.
     std::string likely_monitor() const;
@@ -74,6 +76,7 @@ class Screen {
     wayland::UserAction action_;
     Loop::Clock::time_point action_time_{};
     std::string action_monitor_;
+    ActivationTokens activation_;
     std::unique_ptr<wayland::Clipboard> clipboard_;
     View *pasting_ = nullptr;
     bool clipboard_known_ = false;

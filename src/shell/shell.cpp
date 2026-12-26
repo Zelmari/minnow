@@ -1,6 +1,9 @@
 #include "shell/shell.hpp"
 
+#include "desktop/clipboard.hpp"
 #include "desktop/modules.hpp"
+#include "service/notifications.hpp"
+#include "service/tray.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -42,7 +45,11 @@ void add_text(yyjson_mut_doc *doc, yyjson_mut_val *object, const char *key, std:
 Shell::Shell(Loop &loop, std::unique_ptr<wayland::Connection> connection, Options options)
     : loop_(loop), options_(std::move(options)), connection_(std::move(connection)), reactor_(loop),
       watcher_(loop, [this] { reload(); }), checker_(loop, options_.program),
-      reload_(loop, [this] { reload(); }) {}
+      reload_(loop, [this] { reload(); }), slow_(loop, [this] {
+          log(Level::warning, "Checking the config takes longer than usual");
+          show_message("Checking the config", "This takes longer than usual. Until it is done, "
+                                              "Minnow goes on with the old one.");
+      }) {}
 
 Result<std::unique_ptr<Shell>>
 Shell::create(Loop &loop, std::unique_ptr<wayland::Connection> connection, Options options) {
@@ -71,6 +78,18 @@ Result<void> Shell::start() {
     modules_->provide(script::Windows_type, [this] { return desktop::make_windows(desktop()); });
     modules_->provide(script::Workspaces_type,
                       [this] { return desktop::make_workspaces(desktop()); });
+    modules_->provide(script::Clipboard_type,
+                      [this] { return std::make_unique<desktop::ClipboardHistory>(*connection_); });
+    modules_->provide(script::Tray_type, [this] {
+        auto tray = api::Tray::create(loop_);
+        static_cast<Tray &>(*tray).activation_token = activation_tokens();
+        return tray;
+    });
+    modules_->provide(script::Notifications_type, [this] {
+        auto notifications = api::Notifications::create(loop_);
+        static_cast<Notifications &>(*notifications).activation_token = activation_tokens();
+        return notifications;
+    });
     toolkit_ = std::make_unique<Toolkit>(
         loop_, *text_, options_.images,
         [this](const std::string &message) { log(Level::warning, message); });
@@ -99,6 +118,11 @@ desktop::Desktop &Shell::desktop() {
     return *desktop_;
 }
 
+std::function<std::string()> Shell::activation_tokens() {
+    screen_->activation().enable();
+    return [this] { return screen_->activation().take(); };
+}
+
 void Shell::ready() {
     if (!connection_->supports(wayland::Protocol::layer_shell)) {
         log(Level::warning, "This compositor has no support for bars and panels "
@@ -112,7 +136,10 @@ void Shell::reload(std::function<void(bool)> done) {
     if (done) {
         waiting_.push_back(std::move(done));
     }
+    slow_.start(std::chrono::seconds(2));
+    watcher_.add_folder(options_.config.folder);
     checker_.check(options_.config, [this](const auto &problems) {
+        slow_.stop();
         if (!problems) {
             log(Level::warning, "The config could not be checked before the reload");
         }
@@ -120,37 +147,42 @@ void Shell::reload(std::function<void(bool)> done) {
             load();
             return;
         }
+        // A mistake may be in a file that the config has not loaded so far. That one
+        // may have changed since it was checked.
+        bool added = false;
+        for (const auto &problem : *problems) {
+            added |= !problem.file.empty() && watcher_.add(options_.config.folder, problem.file);
+        }
+        if (added) {
+            reload();
+            return;
+        }
         problems_.clear();
         for (const auto &problem : *problems) {
             add_problem(problem);
         }
-        // The mistake may be in a file that the config has not loaded so far.
-        auto files = config_ ? config_->engine().files() : std::vector{options_.config.name};
-        for (const auto &problem : *problems) {
-            if (!problem.file.empty() && !std::ranges::contains(files, problem.file)) {
-                files.push_back(problem.file);
-            }
-        }
-        watcher_.watch(options_.config.folder, files, false);
         finish_reload(false);
     });
 }
 
 void Shell::load() {
-    auto loaded =
-        Config::load(*screen_, *modules_, options_.config,
-                     {
-                         .problem =
-                             [this](const script::Problem &problem) {
-                                 add_problem(problem);
-                                 show_problems();
-                             },
-                         .log = [this](Level level, std::string_view text) { log(level, text); },
-                         // They come from inside of the config, which must not end there.
-                         .reload = [this] { reload_.start({}); },
-                         .quit = [this] { loop_.quit(); },
-                     },
-                     config_.get());
+    watcher_.add_folder(options_.config.folder);
+    auto loaded = Config::load(
+        *screen_, *modules_, options_.config,
+        {
+            .reading =
+                [this](const std::string &name) { watcher_.add(options_.config.folder, name); },
+            .problem =
+                [this](const script::Problem &problem) {
+                    add_problem(problem);
+                    show_problems();
+                },
+            .log = [this](Level level, std::string_view text) { log(level, text); },
+            // They come from inside of the config, which must not end there.
+            .reload = [this] { reload_.start({}); },
+            .quit = [this] { loop_.quit(); },
+        },
+        config_.get());
     if (!loaded) {
         log(Level::error, loaded.error().message);
         finish_reload(false);
@@ -162,16 +194,15 @@ void Shell::load() {
         add_problem(problem);
     }
     const bool fine = !broken(next->problems());
-    auto files = next->engine().files();
+    const auto files = next->engine().files();
     // At the start, a config with a small mistake is better than none.
     if (config_ ? fine : next->usable()) {
         next->show(config_.get());
         config_ = std::move(next);
-    } else if (config_) {
-        std::ranges::copy_if(config_->engine().files(), std::back_inserter(files),
-                             [&](const auto &file) { return !std::ranges::contains(files, file); });
     }
-    watcher_.watch(options_.config.folder, files, fine);
+    if (fine) {
+        watcher_.complete(files);
+    }
     finish_reload(fine);
 }
 
@@ -229,6 +260,10 @@ void Shell::show_problems() {
     if (errors > 1) {
         first += "\n\nand " + std::to_string(errors - 1) + " more";
     }
+    show_message("The config has a mistake", first);
+}
+
+void Shell::show_message(std::string_view title, std::string_view text) {
     if (!notice_) {
         notice_ =
             std::make_unique<Notice>(*screen_, [this] { screen_->retire(std::move(notice_)); });
@@ -237,7 +272,7 @@ void Shell::show_problems() {
             return;
         }
     }
-    notice_->set("The config has a mistake", first);
+    notice_->set(title, text);
 }
 
 void Shell::handle(Control::Request request) {

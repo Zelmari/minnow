@@ -46,7 +46,7 @@ std::vector<wayland::Area> rounded(wayland::Size size, const paint::Corners &cor
 
 Screen::Screen(Toolkit &toolkit, wayland::Connection &connection)
     : toolkit_(toolkit), connection_(connection), quiet_(toolkit.loop, [this] { empty(); }),
-      hook_(toolkit.loop.on_prepare([this] {
+      activation_(connection), hook_(toolkit.loop.on_prepare([this] {
           if (tooltip_ && tooltip_->empty()) {
               hide_tooltip(); // its function returns nothing any more
           }
@@ -80,6 +80,7 @@ View *Screen::find(const ui::Tree *tree) const noexcept {
 void Screen::acted(const View &view, const wayland::UserAction &action) {
     action_ = action;
     action_time_ = Loop::Clock::now();
+    activation_.acted(view.window(), action, action_time_);
     if (auto monitor = view.monitor(); !monitor.empty()) {
         action_monitor_ = std::move(monitor);
     }
@@ -190,6 +191,8 @@ wayland::Size View::room() const {
 void View::set_scene(std::unique_ptr<Scene> scene) {
     const auto old = std::exchange(scene_, std::move(scene));
     if (old) {
+        // Its tooltip has to go now, because it cannot say so any more.
+        screen_.show_tooltip(*this, nullptr);
         old->view_ = nullptr;
     }
     scene_->view_ = this;

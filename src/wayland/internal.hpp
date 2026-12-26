@@ -1,5 +1,6 @@
 #pragma once
 
+#include "wayland/clipboard.hpp"
 #include "wayland/connection.hpp"
 #include "wayland/protocols.hpp"
 #include "wayland/window.hpp"
@@ -78,6 +79,8 @@ struct Connection::Internal {
     std::array<Manager, protocol_count> managers;
     std::vector<std::unique_ptr<Output>> outputs;
     std::vector<std::unique_ptr<Seat>> seats;
+    std::vector<std::unique_ptr<Clipboard::Device>> clipboards;
+    std::vector<std::unique_ptr<Clipboard::Paste>> pastes;
     std::deque<std::unique_ptr<Sync>> syncs; // answered in this order
     std::vector<Window *> windows;           // visible ones
     // Nobody is told anything from inside a call to this part, because the owner

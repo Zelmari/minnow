@@ -14,8 +14,11 @@ using Kind = Value::Kind;
 
 constexpr float undefined = YGUndefined;
 
+// Up to here, a float holds every whole pixel.
+constexpr float most_pixels = 1 << 24;
+
 float finite(float value) noexcept {
-    return std::isfinite(value) ? std::clamp(value, -1e6F, 1e6F) : 0;
+    return std::isfinite(value) ? std::clamp(value, -most_pixels, most_pixels) : 0;
 }
 
 YGAlign align_of(const Value &value) noexcept {
@@ -213,13 +216,9 @@ struct Yoga {
             return {line, line};
         }
         case Type::list: {
-            const auto &list = node.part<ListPart>();
-            const auto count = std::floor(node.get(Prop::count).number());
-            const float gap = node.get(Prop::gap).number();
-            const float row = list.seen != 0 && node.get(Prop::row_height_varies).boolean()
-                                  ? static_cast<float>(list.average)
-                                  : node.get(Prop::row_height).number() + gap;
-            return {0, std::fmax(count * row - gap, 0.F) * scale};
+            auto &list = node.part<ListPart>();
+            list.natural = static_cast<float>(list.length(node)) * scale;
+            return {0, list.natural};
         }
         default:
             return {};
@@ -535,6 +534,7 @@ void Tree::sync_children(Node &node) {
     for (const NodePtr &child : node.children_) {
         if (!child->has(flag::leaving | flag::hiding) && !child->get(Prop::visible).boolean()) {
             if (child->yoga_ != nullptr) {
+                end_input(*child);
                 forget_layout(*child);
             }
             continue;
@@ -815,7 +815,7 @@ void Tree::place(Node &node, double x, double y, const paint::Area &clip, bool m
 void Tree::place_children(Node &node, double x, double y, const paint::Area &clip, bool moved,
                           bool covered) {
     if (node.type_ == Type::list) {
-        arrange_rows(node);
+        arrange_rows(node, y + static_cast<double>(content_box(node).y) - node.box_.y, clip);
     }
     if (node.children_.empty()) {
         return;

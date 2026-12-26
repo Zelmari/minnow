@@ -14,6 +14,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // Elements on screen: layout, drawing, input and animation of one window.
@@ -171,7 +172,9 @@ class Picture {
 class Pictures {
   public:
     struct Request {
-        std::string_view source; // the name of an icon, or the path of a file
+        // The name of an icon, the path of a file, or the name of a
+        // minnow::Picture.
+        std::string_view source;
         bool icon = false;
         // Logical pixels. 0 leaves a side of a picture free.
         int width = 0, height = 0;
@@ -395,9 +398,10 @@ class Tree {
     void limit_scroll(Node &node, double content);
     void damage_thumb(const Node &node);
     void sync_rows(Node &list);
-    void arrange_rows(Node &list);
+    void arrange_rows(Node &list, double top, const paint::Area &clip);
     NodePtr make_row(Node &list, std::size_t index);
     void advance_scrolling(Time now);
+    void end_scrolling(const Node &around);
     paint::Rect scroll_thumb(const Node &node) const noexcept;
 
     // paint.cpp
@@ -423,6 +427,7 @@ class Tree {
     // animate.cpp
     bool animate(Node &node, Prop prop, const Value &from, const Value &to, bool always = false);
     void advance(Time now);
+    void refresh_animated(Node &node) noexcept;
     void stop_animations(Node &node, bool below);
     void start_enter(Node &node);
     bool start_leave(Node &node);
@@ -439,8 +444,14 @@ class Tree {
     void drag(Time now);
     void click(Node &node, Modifiers modifiers);
     void cancel_press();
+    void end_presses(const Node &around);
+    void end_input(const Node &around);
+    void run_ended();
     void activate(Node &node, Modifiers modifiers);
-    void set_focus(Node *node, bool visible);
+    // Returns false if handlers have moved the focus too often, see Node::focus().
+    bool set_focus(Node *node, bool visible);
+    Handle move_focus(Node *node, bool visible);
+    void drop_focus();
     bool slider_key(Node &node, Key key);
     void set_slider(Node &node, float value, bool dragging);
     void refresh_timer();
@@ -483,6 +494,8 @@ class Tree {
     int hover_changes_ = 0; // since the user last did something
     bool has_keyboard_ = false;
     bool focus_visible_ = false;
+    // Handlers can move the focus again. This counts how often they did.
+    std::uint8_t focus_moves_ = 0;
     bool uses_pointer_ = false; // the last thing the user did was not a key
     Cursor cursor_ = Cursor::default_;
     Handle hovered_; // the deepest one
@@ -493,6 +506,9 @@ class Tree {
     bool tooltip_stale_ = false; // it has another text
     Time tooltip_time_{};
     std::array<Press, 6> presses_{}; // by Button
+    // What ended because its element went away. Handlers can change anything, so
+    // they have to wait until the change is complete.
+    std::vector<std::pair<Handle, Event>> ended_;
     std::optional<int> finger_;
     Handle last_click_;
     Time last_click_time_{};

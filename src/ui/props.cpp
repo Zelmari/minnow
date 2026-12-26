@@ -170,7 +170,14 @@ bool inherited(Prop prop) noexcept {
     return (prop >= Prop::color && prop <= Prop::text_align) || prop == Prop::cursor;
 }
 
-bool has_states(Prop prop) noexcept {
+bool allowed_in(Prop prop, State state) noexcept {
+    if (state == State::normal) {
+        return true;
+    }
+    if (prop == Prop::visible) {
+        // Hiding ends the others, which would show it again at once.
+        return state == State::disabled;
+    }
     switch (info(prop).effect) {
     case Effect::none:
         return prop == Prop::transition;
@@ -211,7 +218,7 @@ bool breaks_lines(Prop prop) noexcept {
 
 bool for_tooltip(Prop prop) noexcept {
     return breaks_lines(prop) ||
-           (is_common(prop) && has_states(prop) && info(prop).accepts(Type::column));
+           (is_common(prop) && allowed_in(prop, State::tooltip) && info(prop).accepts(Type::column));
 }
 
 bool animatable(Prop prop) noexcept {

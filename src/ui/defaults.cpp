@@ -30,7 +30,7 @@ const Value &initial_value(Surface surface, Prop prop) noexcept {
 
 bool Defaults::set(Group group, Prop prop, Value value, State state) {
     const PropInfo &row = info(prop);
-    if (!is_common(prop) || (state != State::normal && !has_states(prop))) {
+    if (!is_common(prop) || !allowed_in(prop, state)) {
         return false;
     }
     if (state == State::tooltip) {

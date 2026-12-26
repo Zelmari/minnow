@@ -192,6 +192,7 @@ bool Tree::animate(Node &node, Prop prop, const Value &from, const Value &to, bo
         if (old != animations_.end()) {
             animations_.erase(old);
             node.discard(prop, running);
+            refresh_animated(node);
         }
         return false;
     }
@@ -215,6 +216,13 @@ bool Tree::animate(Node &node, Prop prop, const Value &from, const Value &to, bo
     }
     request_frame();
     return true;
+}
+
+void Tree::refresh_animated(Node &node) noexcept {
+    if (std::ranges::none_of(animations_,
+                             [&](const Animation &animation) { return animation.node == &node; })) {
+        node.flags_ &= ~flag::animated;
+    }
 }
 
 // Moves everything on to the time of this frame.
@@ -242,8 +250,10 @@ void Tree::advance(Time now) {
             continue;
         }
         if (t > 0) {
+            // Some curves go too far on purpose, but not every property can.
             Value value = mix(animation.from, animation.to, animation.easing.at(t));
-            if (const Value before = node.get(prop); !(before == value)) {
+            if (const Value before = node.get(prop);
+                tidy(info(prop), value) && !(before == value)) {
                 node.store(prop, running, std::move(value));
                 invalidate(node, prop, before);
             }
@@ -251,10 +261,7 @@ void Tree::advance(Time now) {
         ++i;
     }
     for (Node *node : finished) {
-        if (std::ranges::none_of(
-                animations_, [&](const Animation &animation) { return animation.node == node; })) {
-            node->flags_ &= ~flag::animated;
-        }
+        refresh_animated(*node);
     }
     // Nodes that have finished fading out. Each one can take others with it.
     for (std::size_t i = 0; i < leaving_.size();) {

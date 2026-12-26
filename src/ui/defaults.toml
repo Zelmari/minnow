@@ -114,6 +114,9 @@ justify = "center"
 focusable = true
 role = "button"
 
+[row]
+align = "center"
+
 [list]
 role = "list"
 

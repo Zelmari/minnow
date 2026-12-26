@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -109,11 +110,18 @@ struct ListPart : ScrollPart {
     };
     std::vector<Row> rows;
     std::size_t first = 0;
-    double average = 0; // the height of the rows that have been seen, with the gap
+    double average = 0; // the height of the rows that have been seen
     std::size_t seen = 0;
+    // The height that the last layout was asked for, in real pixels.
+    float natural = std::numeric_limits<float>::infinity();
     std::ptrdiff_t wanted = -1; // scroll here after the next layout
     int tries = 0;
     bool refill = false;
+
+    // From one row to the next. Never 0, or there would be no end to them.
+    double pitch(const Node &node) const noexcept;
+    // The height of all rows, as far as it is known.
+    double length(const Node &node) const noexcept;
 };
 
 struct EditPart : Part {
@@ -153,6 +161,14 @@ inline bool is_scroller(Type type) noexcept {
 }
 inline bool holds_children(Type type) noexcept {
     return type <= Type::scroll;
+}
+
+// Whether a node is the other one, or somewhere inside of it.
+inline bool is_part_of(const Node *node, const Node &outer) noexcept {
+    while (node != nullptr && node != &outer) {
+        node = node->parent();
+    }
+    return node != nullptr;
 }
 
 // Real pixels. Halves go down and right, and noise from adding up is ignored,

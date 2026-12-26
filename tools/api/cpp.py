@@ -238,7 +238,7 @@ def binding_call(owner, member):
                           for entry in member.parameters)
         text += (f"check_count(state, first);\n"
                  f"auto callback = argument<std::function<void({kinds})>>"
-                 f"(state, first, {{.name = {quoted(member.name)}}});\n"
+                 f"(state, first, {{.name = {quoted(member.name)}, .event = true}});\n"
                  "if (self) {\n"
                  f"    Engine::from(state).scope().add<Listening>(*self, self->{member.cpp}, "
                  "std::move(callback));\n}\nreturn 0;\n")
@@ -264,7 +264,7 @@ def binding_call(owner, member):
             names.append(entry.cpp)
     text += "if (!self) {\n"
     if member.returns:
-        text += f"    {sample_value(member.returns, member.table.get('sample'))};\n    return 1;\n}}\n"
+        text += f"    {api_name(member.returns, sample_value(member.returns, member.table.get('sample')))};\n    return 1;\n}}\n"
     else:
         text += "    return 0;\n}\n"
     call = f"self->{member.cpp}({', '.join(f'std::move({name})' for name in names)})"

@@ -52,6 +52,21 @@ TEST(Props, NamesHaveNoTrailingUnderscore) {
     EXPECT_EQ(choice_name(Choices::Cursor, 0), "default");
 }
 
+TEST(Props, WhatDecidesAboutAStateHasNoStates) {
+    for (const Prop prop : {Prop::visible, Prop::enabled, Prop::focusable, Prop::on_click}) {
+        EXPECT_FALSE(allowed_in(prop, State::hover)) << info(prop).name;
+        EXPECT_TRUE(allowed_in(prop, State::normal)) << info(prop).name;
+    }
+    for (const Prop prop : {Prop::opacity, Prop::width, Prop::text, Prop::cursor}) {
+        EXPECT_TRUE(allowed_in(prop, State::hover)) << info(prop).name;
+    }
+    for (const State state :
+         {State::hover, State::focused, State::pressed, State::enter, State::leave}) {
+        EXPECT_FALSE(allowed_in(Prop::visible, state));
+    }
+    EXPECT_TRUE(allowed_in(Prop::visible, State::disabled));
+}
+
 TEST(Props, FindsChoices) {
     EXPECT_EQ(find_choice(Choices::Align, "center"), static_cast<int>(Align::center));
     EXPECT_EQ(find_choice(Choices::Cursor, "row_resize"), static_cast<int>(Cursor::row_resize));
