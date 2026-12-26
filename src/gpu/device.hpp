@@ -77,11 +77,7 @@ class Shader {
     virtual std::span<const Declared> inputs() const noexcept = 0;
 };
 
-// The largest deviation of a blur. More looks the same.
-inline constexpr float most_blur = 1000;
-inline int blur_reach(float deviation) noexcept {
-    return static_cast<int>(std::ceil(4 * std::fmin(std::fmax(deviation, 0.0F), most_blur))) + 4;
-}
+using paint::blur_reach, paint::most_blur;
 
 // Draws with the GPU, and can do more than other canvases. Everything between
 // begin() and end() goes into one picture.

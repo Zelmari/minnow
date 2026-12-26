@@ -3,6 +3,7 @@ base = declare_dependency(
   link_with: static_library(
     'minnow-base',
     'files.cpp',
+    'gpu_reason.cpp',
     'loop.cpp',
     'picture.cpp',
     'process.cpp',

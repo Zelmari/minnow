@@ -261,7 +261,7 @@ namespace {
 
 // How far a blurred edge reaches, in standard deviations. Beyond this less than
 // half a level is left.
-constexpr float blur_reach = 3;
+constexpr float shadow_reach = 3;
 // Which rows count for another one. Many of them add up, so this is further.
 constexpr float row_reach = 3.5F;
 
@@ -315,7 +315,7 @@ ShadowShape::ShadowShape(const RoundedBox &box, const Shadow &shadow, Scratch &s
     add_corners(sides.y0, above, false);
     add_corners(sides.y1, below, true);
 
-    const float reach = blur_reach * deviation_;
+    const float reach = shadow_reach * deviation_;
     float inner_left = sides.x0, inner_right = sides.x1;
     for (const ShadowSample &sample : scratch_.samples) {
         inner_left = std::max(inner_left, sample.left);
@@ -361,7 +361,7 @@ Area shadow_area(const RoundedBox &box, const RoundedBox &caster, float deviatio
     if (sides.empty()) {
         return {};
     }
-    const float more = blur_reach * deviation;
+    const float more = shadow_reach * deviation;
     sides = {sides.x0 - more, sides.y0 - more, sides.x1 + more, sides.y1 + more};
     return sides.pixels();
 }
@@ -457,7 +457,7 @@ Span ShadowShape::blurred(const Kernels &kernels, const Row &row, int first, int
     if (sharp_) {
         return caster_.row(kernels, {row.y, first, last}, mask + (first - row.left));
     }
-    const float reach = blur_reach * deviation_;
+    const float reach = shadow_reach * deviation_;
     float left = caster_.sides.x0, right = caster_.sides.x1;
     for (const int i : scratch_.nearby) {
         left = std::max(left, scratch_.samples[static_cast<std::size_t>(i)].left);
