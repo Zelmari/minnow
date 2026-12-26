@@ -249,6 +249,22 @@ TEST_F(ShelfTest, PlainDataGoesBothWays) {
         std::string::npos);
 }
 
+// The first two need little memory in Lua, but would need gigabytes here.
+TEST_F(ShelfTest, RefusesTooMuchData) {
+    for (const std::string text : {
+             "local t = {} for _ = 1, 30 do t = { t, t } end shelf.note = t",
+             "local t, x = {}, ('x'):rep(1000000) for i = 1, 1000 do t[i] = x end shelf.note = t",
+             "shelf.note = setmetatable({}, { __len = function() return math.maxinteger end })",
+         }) {
+        EXPECT_TRUE(message(begin + text).contains("must be at most 16 MiB of data")) << text;
+    }
+    EXPECT_TRUE(message(begin + "local all = { __len = function() return math.maxinteger end }\n"
+                                "shelf.add { title = 'x', authors = setmetatable({}, all) }")
+                    .contains("must be a list with at most 100000 entries"));
+    EXPECT_TRUE(run(begin + "local t = {} for i = 1, 100000 do t[i] = i end shelf.note = t"))
+        << all_problems();
+}
+
 TEST_F(ShelfTest, Simulates) {
     restart({.simulate = true});
     ASSERT_TRUE(run(begin +
