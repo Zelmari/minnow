@@ -1,5 +1,6 @@
 #include "wayland/connection.hpp"
 
+#include "wayland/clipboard_device.hpp"
 #include "wayland/internal.hpp"
 #include "wayland/output.hpp"
 #include "wayland/seat.hpp"

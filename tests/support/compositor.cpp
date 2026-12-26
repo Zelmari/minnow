@@ -1672,6 +1672,12 @@ void Compositor::offer_selection() {
     }
 }
 
+void Compositor::finish_clipboard() {
+    for (auto *device : std::exchange(data_devices_, {})) {
+        ext_data_control_device_v1_send_finished(device);
+    }
+}
+
 Fd Compositor::paste(const std::string &type) {
     int ends[2];
     if (pipe2(ends, O_CLOEXEC | O_NONBLOCK) != 0) {
