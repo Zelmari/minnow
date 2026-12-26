@@ -1,5 +1,7 @@
 #include "desktop/modules.hpp"
 
+#include "desktop/window_picture.hpp"
+
 #include <algorithm>
 #include <utility>
 
@@ -42,7 +44,8 @@ template <typename Wrapper, typename Model> Wrapper *object_of(Desktop &desktop,
 
 class WindowObject final : public api::Window {
   public:
-    WindowObject(Desktop &desktop, desktop::Window &window) : desktop_(desktop), window_(window) {}
+    WindowObject(Desktop &desktop, desktop::Window &window)
+        : desktop_(desktop), window_(window), picture_(desktop, desktop.loop(), window) {}
 
     std::int64_t id() override { return static_cast<std::int64_t>(window_.id); }
     std::string title() override { return desktop_.get<&desktop::Window::title>(window_); }
@@ -76,6 +79,13 @@ class WindowObject final : public api::Window {
         const auto &name = desktop_.get<&desktop::Window::sandbox>(window_);
         return name.empty() ? std::nullopt : std::optional(name);
     }
+    std::optional<std::string> picture() override {
+        auto name = picture_.name();
+        return name.empty() ? std::nullopt : std::optional(std::move(name));
+    }
+    Result<void> take_picture(std::int64_t width, std::int64_t height) override {
+        return picture_.take(static_cast<int>(width), static_cast<int>(height));
+    }
     Result<void> focus() override { return desktop_.focus(window_.id); }
     Result<void> close() override { return desktop_.close(window_.id); }
     Result<void> move_to(api::Workspace *workspace) override {
@@ -85,6 +95,7 @@ class WindowObject final : public api::Window {
   private:
     Desktop &desktop_;
     desktop::Window &window_;
+    WindowPicture picture_;
 };
 
 class WindowsModule final : public api::Windows {
@@ -132,6 +143,8 @@ class WindowsModule final : public api::Windows {
             return desktop_.supports(Feature::attention);
         case api::WindowFeature::sandbox:
             return desktop_.supports(Feature::sandbox);
+        case api::WindowFeature::picture:
+            return desktop_.supports(Feature::picture);
         }
         std::unreachable();
     }

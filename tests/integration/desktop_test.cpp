@@ -1,4 +1,5 @@
 #include "desktop/backend.hpp"
+#include "desktop/window_picture.hpp"
 #include "integration/compositor.hpp"
 #include "wayland/window.hpp"
 
@@ -174,6 +175,22 @@ class DesktopTest : public testing::Test {
         std::erase_if(opened, [&](const auto &other) { return other.get() == &app; });
     }
     void show_taskbar() { taskbar = &scope.add<Taskbar>(desktop); }
+    void check_picture(const char *title) {
+        auto *window = desktop.window(taskbar->find(title)->id);
+        ASSERT_NE(window, nullptr);
+        WindowPicture picture(desktop, *loop, *window);
+        ASSERT_TRUE(picture.take(50, 40));
+        const Source::Hold hold(picture);
+        until([&] { return !picture.name().empty(); });
+        const auto pixels = Picture::find(picture.name())->content().pixels;
+        EXPECT_TRUE(pixels->width == 50 || pixels->height == 40);
+        EXPECT_LE(pixels->width, 50);
+        EXPECT_LE(pixels->height, 40);
+        const auto middle =
+            static_cast<std::size_t>(pixels->width) * static_cast<std::size_t>(pixels->height / 2) +
+            static_cast<std::size_t>(pixels->width / 2);
+        EXPECT_EQ(pixels->data.at(middle), 0xff336699) << title;
+    }
     std::vector<bool> supported() {
         std::vector<bool> result;
         for (int i = 0; i < static_cast<int>(Feature::count); ++i) {
@@ -345,6 +362,15 @@ TEST_F(SwayTest, MonitorsComeAndGo) {
     });
 }
 
+TEST_F(SwayTest, PicturesOfWindows) {
+    show_taskbar();
+    sway("layout tabbed");
+    open_and_wait("hidden");
+    open_and_wait("shown");
+    check_picture("hidden");
+    check_picture("shown");
+}
+
 TEST_F(SwayTest, NothingRunsBeforeAndAfterReading) {
     open("one");
     run_for(200ms);
@@ -427,6 +453,14 @@ TEST_F(LabwcTest, WorksWithoutASocket) {
     until([&] { return taskbar->windows.size() == 1; });
 }
 
+TEST_F(LabwcTest, PicturesOfWindows) {
+    show_taskbar();
+    open_and_wait("one");
+    open_and_wait("two");
+    check_picture("one");
+    check_picture("two");
+}
+
 class NiriTest : public DesktopTest {
   protected:
     void SetUp() override {
@@ -446,7 +480,7 @@ TEST_F(NiriTest, WindowsAndTheirWorkspaces) {
     until([&] { return taskbar->workspaces.size() == 2; });
     EXPECT_EQ(taskbar->workspace_names(), (Names{"chat", "2"}));
     EXPECT_EQ(supported(), (std::vector<bool>{true, true, false, true, true, true, true, false,
-                                              true, true, true, true}));
+                                              true, true, true, true, false}));
     auto &one = open_and_wait("one");
     open_and_wait("two");
     until([&] { return taskbar->active() == "two" && taskbar->workspace_of("two") == "chat"; });

@@ -1,7 +1,10 @@
 #include "desktop/backend.hpp"
 
+#include "base/memory.hpp"
 #include "ext-foreign-toplevel-list-v1-client.h"
 #include "ext-workspace-v1-client.h"
+#include "image/pixels.hpp"
+#include "wayland/capture.hpp"
 #include "wayland/protocols.hpp"
 #include "wlr-foreign-toplevel-management-unstable-v1-client.h"
 
@@ -11,6 +14,34 @@
 #include <utility>
 
 namespace minnow::desktop {
+namespace {
+
+Result<std::shared_ptr<const Pixels>> small_copy(const wayland::Capture::Image &captured,
+                                                 const image::Target &target) {
+    if (captured.transform != WL_OUTPUT_TRANSFORM_NORMAL) {
+        return failure("The compositor sent a turned picture, which Minnow cannot use");
+    }
+    const auto [width, height] = captured.size;
+    auto full = image::Pixels::create(width, height);
+    if (!full) {
+        return std::unexpected(std::move(full.error()));
+    }
+    const std::uint32_t always = captured.opaque ? 0xff000000 : 0;
+    std::transform(captured.pixels, captured.pixels + full->size(), full->data(),
+                   [always](std::uint32_t pixel) { return pixel | always; });
+    const auto bytes = full->bytes();
+    auto fitted = image::fit(std::move(*full), width, height, target);
+    if (!fitted) {
+        return std::unexpected(std::move(fitted.error()));
+    }
+    auto result = std::make_shared<Pixels>(fitted->width(), fitted->height());
+    result->data.assign(fitted->data(), fitted->data() + fitted->size());
+    *fitted = {};
+    return_memory(bytes);
+    return result;
+}
+
+} // namespace
 
 WaylandBackend::WaylandBackend(Desktop &desktop, wayland::Connection &connection,
                                const Compositor::GetVariable &variable)
@@ -153,6 +184,8 @@ void WaylandBackend::show_features() {
     desktop_.set_supported(Feature::move_window, socket && workspaces);
     desktop_.set_supported(Feature::workspaces, workspaces);
     desktop_.set_supported(Feature::activate, workspaces);
+    desktop_.set_supported(Feature::picture,
+                           identifiers && wayland::Capture::supported(connection_));
 }
 
 void WaylandBackend::focus(Window &window) {
@@ -195,6 +228,34 @@ void WaylandBackend::activate(Workspace &workspace) {
     if (workspaces_) {
         workspaces_->activate(workspace);
     }
+}
+
+Result<std::shared_ptr<void>> WaylandBackend::take_picture(Window &window, int width, int height,
+                                                           Desktop::PictureTaken done) {
+    auto *toplevel = identifiers_ ? identifiers_->find(window.identifier) : nullptr;
+    if (toplevel == nullptr) {
+        return failure("This window no longer exists");
+    }
+    // It may be shown on any monitor.
+    float scale = 1;
+    for (const auto &monitor : connection_.monitors()) {
+        scale = std::max(scale, static_cast<float>(monitor->scale));
+    }
+    const image::Target target{.width = image::to_pixels(width, scale),
+                               .height = image::to_pixels(height, scale)};
+    auto capture = wayland::Capture::window(
+        connection_, toplevel,
+        [target, done = std::move(done)](Result<wayland::Capture::Image> captured) {
+            if (!captured) {
+                done(std::unexpected(std::move(captured.error())));
+            } else {
+                done(small_copy(*captured, target));
+            }
+        });
+    if (!capture) {
+        return std::unexpected(std::move(capture.error()));
+    }
+    return std::shared_ptr<void>(std::move(*capture));
 }
 
 } // namespace minnow::desktop

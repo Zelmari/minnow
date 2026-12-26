@@ -29,6 +29,9 @@ class IdentifierList final : public WindowList::Watcher {
     IdentifierList(const IdentifierList &) = delete;
     IdentifierList &operator=(const IdentifierList &) = delete;
 
+    // Null if there is no such window any more.
+    ext_foreign_toplevel_handle_v1 *find(const std::string &identifier) const noexcept;
+
     // The same as WindowList::stop().
     void stop(std::function<void()> finished);
 

@@ -5,7 +5,7 @@
 
 namespace minnow::desktop {
 
-Desktop::Desktop(Loop &loop) : text_timer_(loop, [this] { report_text(); }) {}
+Desktop::Desktop(Loop &loop) : loop_(loop), text_timer_(loop, [this] { report_text(); }) {}
 
 Desktop::~Desktop() {
     set_backend(nullptr);
@@ -199,6 +199,15 @@ Result<void> Desktop::activate(WorkspaceId workspace) {
     }
     backend_->activate(*target);
     return {};
+}
+
+Result<std::shared_ptr<void>> Desktop::take_picture(Window &window, int width, int height,
+                                                    PictureTaken done) {
+    const Untracked untracked;
+    if (!backend_ || !supports(Feature::picture)) {
+        return failure("This compositor cannot take pictures of windows");
+    }
+    return backend_->take_picture(window, width, height, std::move(done));
 }
 
 void Desktop::set_supported(Feature feature, bool supported) {

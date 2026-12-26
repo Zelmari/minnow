@@ -1,4 +1,5 @@
-foreach name : ['channel', 'compositor', 'desktop', 'hyprland', 'matcher', 'niri', 'seaside', 'sway']
+foreach name : ['channel', 'compositor', 'desktop', 'hyprland', 'matcher', 'niri', 'seaside', 'sway',
+  'window_picture']
   test('desktop-' + name,
     executable('test-desktop-' + name, name + '_test.cpp', dependencies: [desktop, gtest]),
     suite: 'unit',

@@ -95,6 +95,11 @@ IdentifierList::IdentifierList(wayland::Connection &connection, WindowList &wind
 
 IdentifierList::~IdentifierList() = default;
 
+ext_foreign_toplevel_handle_v1 *IdentifierList::find(const std::string &identifier) const noexcept {
+    const auto place = std::ranges::find(toplevels_, identifier, &Toplevel::identifier);
+    return place != toplevels_.end() ? (*place)->handle.get() : nullptr;
+}
+
 void IdentifierList::stop(std::function<void()> finished) {
     finished_ = std::move(finished);
     handler_ = {};

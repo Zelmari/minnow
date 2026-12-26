@@ -33,6 +33,9 @@ class FakeBackend final : public Desktop::Backend {
         log += "move " + window.title + " to " + workspace.name;
     }
     void activate(Workspace &workspace) override { log += "activate " + workspace.name; }
+    Result<std::shared_ptr<void>> take_picture(Window &, int, int, Desktop::PictureTaken) override {
+        return failure("no camera");
+    }
 
     Desktop &desktop;
     std::function<void(Desktop::Part)> on_start;

@@ -9,6 +9,7 @@ They come from standard protocols, so a taskbar works on Seaside, Sway, labwc, n
 | `maximize` | yes | | yes | yes | yes |
 | `workspace`, `attention`, `move` | yes | yes | | yes | yes |
 | `sandbox` | yes | yes | | | |
+| `picture` | yes | yes | yes | | yes |
 
 Titles and app names are chosen by the apps. An app can claim any name, so do not trust them. Minnow updates titles at most ten times a second.
 """
@@ -148,6 +149,7 @@ value = [
   { name = "workspace", summary = "`window.workspace` and `windows.on()`" },
   { name = "attention", summary = "`window.attention`" },
   { name = "sandbox", summary = "`window.sandbox`" },
+  { name = "picture", summary = "`window:take_picture()`" },
 ]
 
 [[object]]
@@ -260,6 +262,58 @@ local windows = require("minnow.windows")
 minnow.watch(function()
   local window = windows.active
   if window then print(window.sandbox or "not sandboxed, or unknown") end
+end)
+'''
+
+[[object.field]]
+name = "picture"
+type = "string?"
+summary = "How the window looked when `take_picture` was called last, as a name for `ui.image`. It is not a live video."
+absent = "None was taken, it has not arrived yet, or the compositor could not take it."
+synonyms = ["preview", "thumbnail", "screenshot"]
+
+[[object.function]]
+name = "take_picture"
+summary = "Takes a new picture of the window, also if it is behind others. It arrives in `picture` a moment later."
+description = "The picture fits into the size and keeps its shape. Ask only for the size you show, because larger pictures take more memory. It is freed a few seconds after nothing reads `picture` any more."
+parameters = [
+  { name = "width", type = "integer", default = 320, low = 1, high = 4096, summary = "How wide it may be." },
+  { name = "height", type = "integer", default = 200, low = 1, high = 4096, summary = "How high it may be." },
+]
+errors = "The compositor cannot do it."
+synonyms = ["capture", "screenshot", "update_picture"]
+example = '''
+local minnow = require("minnow")
+local ui = require("minnow.ui")
+local windows = require("minnow.windows")
+
+local overview = ui.panel {
+  id = "overview", position = "center", width = 700,
+  content = function()
+    return ui.row {
+      gap = 8,
+      ui.each {
+        items = function() return windows.all end,
+        key = "id",
+        function(window)
+          return ui.button {
+            on_click = function() window:focus() end,
+            ui.image {
+              visible = function() return window.picture ~= nil end,
+              source = function() return window.picture or "" end,
+              width = 200, height = 120, fit = "contain",
+            },
+          }
+        end,
+      },
+    }
+  end,
+}
+minnow.command("overview", function()
+  if windows.supports("picture") then
+    for _, window in ipairs(windows.all) do window:take_picture(200, 120) end
+  end
+  overview:toggle()
 end)
 '''
 

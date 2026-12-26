@@ -11,6 +11,7 @@
 ---| '"workspace"' # `window.workspace` and `windows.on()`
 ---| '"attention"' # `window.attention`
 ---| '"sandbox"' # `window.sandbox`
+---| '"picture"' # `window:take_picture()`
 
 ---One window.
 ---@class minnow.window
@@ -26,8 +27,16 @@
 ---@field fullscreen boolean Whether it covers the whole monitor. Set it to change that.
 ---@field attention boolean Whether its app wants you to look at it.
 ---@field sandbox? string The name by which a sandbox such as Flatpak knows the app. Unlike `app_id`, the app cannot fake it.
+---@field picture? string How the window looked when `take_picture` was called last, as a name for `ui.image`. It is not a live video.
 ---@field exists boolean Whether it is still there.
 local window = {}
+
+---Takes a new picture of the window, also if it is behind others. It arrives in `picture` a moment later.
+---
+---The picture fits into the size and keeps its shape. Ask only for the size you show, because larger pictures take more memory. It is freed a few seconds after nothing reads `picture` any more.
+---@param width? integer How wide it may be.
+---@param height? integer How high it may be.
+function window:take_picture(width, height) end
 
 ---Gives it the keyboard, and shows its workspace.
 function window:focus() end

@@ -34,6 +34,8 @@ class WaylandBackend final : public Desktop::Backend {
     void set_fullscreen(Window &window, bool fullscreen) override;
     void move(Window &window, Workspace &workspace) override;
     void activate(Workspace &workspace) override;
+    Result<std::shared_ptr<void>> take_picture(Window &window, int width, int height,
+                                               Desktop::PictureTaken done) override;
 
   private:
     bool &running(Desktop::Part part) noexcept { return running_[static_cast<std::size_t>(part)]; }

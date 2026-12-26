@@ -3,10 +3,12 @@
 #include "base/error.hpp"
 #include "base/loop.hpp"
 #include "base/object.hpp"
+#include "base/picture.hpp"
 #include "base/reactive.hpp"
 
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <span>
 #include <string>
@@ -122,6 +124,7 @@ enum class Feature : std::uint8_t {
     move_window,      // to another workspace
     workspaces,       // Desktop::workspaces()
     activate,         // a workspace
+    picture,          // of a window
     count,
 };
 
@@ -132,6 +135,7 @@ class Desktop {
 
     // Fills the desktop and carries out actions. It is called only while it is
     // set, and only about windows and workspaces that exist.
+    using PictureTaken = std::function<void(Result<std::shared_ptr<const Pixels>> pixels)>;
     class Backend {
       public:
         virtual ~Backend() = default;
@@ -149,12 +153,18 @@ class Desktop {
         // The details have started, but may not have arrived yet.
         virtual void move(Window &window, Workspace &workspace) = 0;
         virtual void activate(Workspace &workspace) = 0;
+        // The identifier of the window is known. Destroying the result cancels it.
+        // Otherwise it calls back once, later, and may be destroyed by that.
+        virtual Result<std::shared_ptr<void>> take_picture(Window &window, int width, int height,
+                                                           PictureTaken done) = 0;
     };
 
     explicit Desktop(Loop &loop);
     ~Desktop();
     Desktop(const Desktop &) = delete;
     Desktop &operator=(const Desktop &) = delete;
+
+    Loop &loop() const noexcept { return loop_; }
 
     // Reading. In an effect, these also remember what was read.
 
@@ -199,6 +209,9 @@ class Desktop {
     // the old and the new one are hidden.
     Result<void> move(WindowId window, WorkspaceId workspace);
     Result<void> activate(WorkspaceId workspace);
+    // See Backend. WindowPicture is what to use.
+    Result<std::shared_ptr<void>> take_picture(Window &window, int width, int height,
+                                               PictureTaken done);
 
     // The rest is for the backend.
 
@@ -265,6 +278,7 @@ class Desktop {
     void report_text();
     Result<Window *> target(WindowId id, Feature feature, const char *action);
 
+    Loop &loop_;
     // Sorted by ID.
     std::vector<std::unique_ptr<Window>> windows_;
     std::vector<std::unique_ptr<Workspace>> workspaces_;

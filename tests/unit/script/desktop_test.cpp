@@ -25,6 +25,10 @@ class NoCompositor final : public Desktop::Backend {
     void activate(desktop::Workspace &workspace) override {
         log += "activate " + workspace.name + "\n";
     }
+    Result<std::shared_ptr<void>> take_picture(desktop::Window &, int, int,
+                                               Desktop::PictureTaken) override {
+        return failure("no camera");
+    }
     int parts = 0;
     std::string log;
 
