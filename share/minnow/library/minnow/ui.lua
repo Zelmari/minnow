@@ -103,6 +103,9 @@
 ---@field shadow? (table|fun(): any) `{ y = 2, blur = 8, color = "#00000080" }`. It also takes `x`, `spread` and `inside = true`. A list of them draws several.
 ---@field opacity? (number|fun(): any) From 0, which cannot be seen, to 1.
 ---@field transition? (number|table|fun(): any) How long changes take. `0.2` seconds for everything, or `{ background = 0.2, width = { duration = 0.3, easing = "ease_out", delay = 0.1 } }`. Easings are `linear`, `ease`, `ease_in`, `ease_out`, `ease_in_out`, or the four numbers of a CSS `cubic-bezier`.
+---@field focus_color? (string|fun(): any) The color of the ring around the element that has the keyboard.
+---@field focus_width? (number|fun(): any) How thick this ring is. 0 draws none. Without this option, there is also none if the element has `focused`.
+---@field focus_offset? (number|fun(): any) Space between the element and the ring. Negative is inside.
 ---@field color? (string|fun(): any) The color of texts and symbolic icons.
 ---@field font? (string|fun(): any) The name of a font. A list such as `"Inter, sans-serif"` is tried in order.
 ---@field size? (number|fun(): any) The size of the letters, or of an icon.

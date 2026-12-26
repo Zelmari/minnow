@@ -158,5 +158,49 @@ TEST_F(WithDefaults, ReachTheLayoutAtOnce) {
     EXPECT_EQ(second->box().x, 14);
 }
 
+// --- What used to be the same for everybody ---
+
+TEST_F(WithDefaults, TheRingAroundTheFocus) {
+    Node *button = window.add(Type::button);
+    for (const Prop margin : {Prop::margin_left, Prop::margin_top}) {
+        button->set(margin, px(20));
+    }
+    button->set(Prop::width, px(40));
+    button->set(Prop::height, px(20));
+    button->set(Prop::align_self, Value::choice(Align::start));
+    window.frame();
+    button->focus();
+    window.frame();
+    window.check_picture();
+    // Outside of the element, which has to be drawn and removed as well.
+    button->set(Prop::focus_width, px(3));
+    button->set(Prop::focus_offset, px(4));
+    button->set(Prop::focus_color, Value::color(red));
+    window.frame();
+    window.check_picture();
+    EXPECT_EQ(window.canvas.at(14, 30), red);
+    button->set(Prop::focus_offset, px(-3));
+    window.frame();
+    window.check_picture();
+    EXPECT_NE(window.canvas.at(14, 30), red);
+    EXPECT_EQ(window.canvas.at(21, 30), red);
+    button->set(Prop::focus_offset, px(4));
+    window.frame();
+    window.tree.clear_focus();
+    window.frame();
+    window.check_picture();
+    EXPECT_NE(window.canvas.at(14, 30), red);
+    // An element that says how it looks with the focus needs no ring, unless it
+    // asks for one.
+    button->unset(Prop::focus_width);
+    button->set(Prop::background, Value::color(blue), State::focused);
+    button->focus();
+    window.frame();
+    EXPECT_NE(window.canvas.at(14, 30), red);
+    button->set(Prop::focus_width, px(3));
+    window.frame();
+    EXPECT_EQ(window.canvas.at(14, 30), red);
+}
+
 } // namespace
 } // namespace minnow::ui

@@ -383,8 +383,7 @@ void Node::set_state(State state, bool on) {
     refresh_ring(state);
 }
 
-// The ring that shows the focus is not a property, and it is not drawn if any
-// property has a value for this state.
+// The ring that shows the focus can be larger than the element.
 void Node::refresh_ring(State state) {
     if (state == State::focused && tree_ != nullptr) {
         tree_->damage(*this);

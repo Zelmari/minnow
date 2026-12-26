@@ -34,6 +34,9 @@ radius = 0
 border_width = 0
 opacity = 1
 transition = 0
+focus_color = "#60a0ff"
+focus_width = 2
+focus_offset = -2
 # Text
 color = "#ffffff"
 font = "sans-serif"
@@ -135,6 +138,7 @@ focusable = true
 role = "switch"
 
 [entry]
+focus_width = 0
 focusable = true
 role = "text_entry"
 

@@ -336,6 +336,10 @@ void Tree::invalidate(Node &node, Prop prop, const Value &before) {
         if (node.has(flag::placed) && prop == Prop::shadow) {
             add_damage(
                 intersection(with_shadows(node.box_, before.shadows(), scale_), clip_around(node)));
+        } else if (prop == Prop::focus_width) {
+            damage_ring(node, before.number(), node.get(Prop::focus_offset).number());
+        } else if (prop == Prop::focus_offset) {
+            damage_ring(node, ring_width(node), before.number());
         } else if (prop == Prop::overflow) {
             // Also what is outside, and was visible until now.
             for (const NodePtr &child : node.children_) {
@@ -508,7 +512,18 @@ paint::Area Tree::clip_around(const Node &node) const noexcept {
     return clip;
 }
 
-// The box together with its shadow and the letters that stick out.
+void Tree::damage_ring(const Node &node, float width, float offset) {
+    const float reach = ring_reach(width, offset);
+    if (width > 0 && reach > 0 && node.has(flag::placed)) {
+        const int more = to_pixel(reach);
+        const paint::Area &box = node.box_;
+        add_damage(
+            intersection({box.x - more, box.y - more, box.width + 2 * more, box.height + 2 * more},
+                         clip_around(node)));
+    }
+}
+
+// The box together with its shadow, its ring and the letters that stick out.
 paint::Area Tree::drawn_area(const Node &node) const noexcept {
     const paint::Area &box = node.box_;
     paint::Area area = box;
@@ -517,6 +532,12 @@ paint::Area Tree::drawn_area(const Node &node) const noexcept {
         ink.x += box.x;
         ink.y += box.y;
         area = bounds(area, ink);
+    }
+    if (const float width = ring_width(node); width > 0) {
+        const int more =
+            std::max(to_pixel(ring_reach(width, node.get(Prop::focus_offset).number())), 0);
+        area =
+            bounds(area, {box.x - more, box.y - more, box.width + 2 * more, box.height + 2 * more});
     }
     return bounds(area, with_shadows(box, node.get(Prop::shadow).shadows(), scale_));
 }

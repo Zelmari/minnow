@@ -688,6 +688,9 @@ A gradient is a list of colors: `{ "#ff0000", "#0000ff", angle = 90 }`. An angle
 - `shadow`: table. `{ y = 2, blur = 8, color = "#00000080" }`. It also takes `x`, `spread` and `inside = true`. A list of them draws several.
 - `opacity`: number, 0 to 1, default `1`. From 0, which cannot be seen, to 1.
 - `transition`: number, table, 0 to 60. How long changes take. `0.2` seconds for everything, or `{ background = 0.2, width = { duration = 0.3, easing = "ease_out", delay = 0.1 } }`. Easings are `linear`, `ease`, `ease_in`, `ease_out`, `ease_in_out`, or the four numbers of a CSS `cubic-bezier`.
+- `focus_color`: color, default `"#60a0ff"`. The color of the ring around the element that has the keyboard.
+- `focus_width`: number, 0 to 1000, default `2`, `0` for `entry`. How thick this ring is. 0 draws none. Without this option, there is also none if the element has `focused`.
+- `focus_offset`: number, -1000 to 1000, default `-2`. Space between the element and the ring. Negative is inside.
 
 ### Text
 

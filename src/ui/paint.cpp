@@ -9,8 +9,6 @@
 namespace minnow::ui {
 namespace {
 
-constexpr paint::Color focus_color{96, 160, 255, 255};
-
 paint::Color faded(paint::Color color, float opacity) noexcept {
     color.alpha = static_cast<std::uint8_t>(
         std::lround(static_cast<float>(color.alpha) * std::clamp(opacity, 0.F, 1.F)));
@@ -209,19 +207,48 @@ void Tree::paint_node(paint::Canvas &canvas, Node &node, const paint::Area &area
             canvas.box(thumb, round(thumb), node.get(Prop::scrollbar_color).fill());
         }
     }
-    // Keyboard users have to see where they are, even if the config does not
-    // say how a focused element looks.
-    if (visible && node.has_state(State::focused) && node.type_ != Type::entry &&
-        std::ranges::none_of(node.values_, [](const Value &value) {
-            return value.state_ == static_cast<std::uint8_t>(State::focused);
-        })) {
-        const float width = border(2);
-        canvas.border(to_rect(node.box_), corners(node),
-                      {{width, width, width, width}, focus_color});
+    if (visible) {
+        paint_ring(canvas, node);
     }
     if (group) {
         canvas.pop();
     }
+}
+
+// Keyboard users have to see where they are, so there is a ring unless the config
+// says how a focused element looks.
+float Tree::ring_width(const Node &node) const noexcept {
+    if (!node.has_state(State::focused)) {
+        return 0;
+    }
+    if (node.configured(Prop::focus_width, node.states_) == nullptr &&
+        node.has_values_for(State::focused)) {
+        return 0;
+    }
+    return node.get(Prop::focus_width).number();
+}
+
+float Tree::ring_reach(float width, float offset) const noexcept {
+    return std::round((width + offset) * scale_);
+}
+
+void Tree::paint_ring(paint::Canvas &canvas, const Node &node) {
+    const float width = ring_width(node);
+    if (width <= 0) {
+        return;
+    }
+    const float reach = ring_reach(width, node.get(Prop::focus_offset).number());
+    const paint::Rect box = shrunk(to_rect(node.box_), {-reach, -reach, -reach, -reach});
+    if (box.width <= 0 || box.height <= 0) {
+        return;
+    }
+    paint::Corners round = corners(node);
+    for (float *corner :
+         {&round.top_left, &round.top_right, &round.bottom_right, &round.bottom_left}) {
+        *corner = *corner > 0 ? std::fmax(*corner + reach, 0.F) : 0;
+    }
+    const float line = border(width);
+    canvas.border(box, round, {{line, line, line, line}, node.get(Prop::focus_color).color()});
 }
 
 // Shadows, background and border.

@@ -132,6 +132,9 @@ PROPERTY(border_color, color, paint, all, 0, 0, none)
 PROPERTY(shadow, shadows, paint, all, 0, 0, none)
 PROPERTY(opacity, number, paint, all, 0, 1, none)
 PROPERTY(transition, number | transitions, none, all, 0, 60, none)
+PROPERTY(focus_color, color, paint, all, 0, 0, none)
+PROPERTY(focus_width, number, paint, all, 0, 1000, none)
+PROPERTY(focus_offset, number, paint, all, -1000, 1000, none)
 
 // Text. Everything from color to text_align also counts for the elements inside.
 PROPERTY(color, color, color, all, 0, 0, none)

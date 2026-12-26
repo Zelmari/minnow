@@ -351,6 +351,7 @@ class Tree {
     void destroy(Node &node);
     void hide_now(Node &node);
     void damage(const Node &node);
+    void damage_ring(const Node &node, float width, float offset);
     void damage_everything(const Node &node);
     void damage_color(const Node &node);
     void add_damage(const paint::Area &area) noexcept;
@@ -398,6 +399,11 @@ class Tree {
     // paint.cpp
     void paint_node(paint::Canvas &canvas, Node &node, const paint::Area &area);
     void paint_box(paint::Canvas &canvas, const Node &node);
+    void paint_ring(paint::Canvas &canvas, const Node &node);
+    // How thick the ring around an element with the focus is, in real pixels.
+    float ring_width(const Node &node) const noexcept;
+    // How far it reaches out of the element. Negative if it does not.
+    float ring_reach(float width, float offset) const noexcept;
     void paint_content(paint::Canvas &canvas, Node &node, float opacity);
     void paint_text(paint::Canvas &canvas, Node &node, paint::Color color);
     void find_ink(Node &node);
