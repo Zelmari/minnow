@@ -1,1 +1,2 @@
 subdir('wayland')
+subdir('lock')

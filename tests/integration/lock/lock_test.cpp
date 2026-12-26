@@ -1,0 +1,484 @@
+#include "base/loop.hpp"
+#include "support/desktop.hpp"
+#include "support/owner.hpp"
+#include "wayland/connection.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <csignal>
+#include <cstdlib>
+#include <fcntl.h>
+#include <filesystem>
+#include <fstream>
+#include <gtest/gtest.h>
+#include <linux/input-event-codes.h>
+#include <map>
+#include <set>
+#include <stdexcept>
+#include <sys/wait.h>
+#include <unistd.h>
+
+// The real program on a real compositor. Only the program that checks passwords
+// is replaced, see fake_auth.cpp.
+
+namespace minnow::lock {
+namespace {
+
+using namespace std::chrono_literals;
+
+constexpr std::uint32_t green = 0xff00ff00;
+constexpr std::uint32_t red_text = 0xffff8078, orange_text = 0xffffc85a;
+constexpr const char *usual = "hPassword: |read|expect secret|y|exit 0";
+
+// A minnow-lock in its own process.
+class Program {
+  public:
+    Program(const test::Desktop &desktop, const std::string &auth,
+            std::vector<std::string> options) {
+        log_ = desktop.folder() / "lock-log";
+        int ready[2];
+        if (pipe2(ready, O_CLOEXEC | O_NONBLOCK) != 0) {
+            throw std::runtime_error("cannot create a pipe");
+        }
+        options.insert(options.begin(), MINNOW_LOCK);
+        options.insert(options.end(), {"--ready-fd", std::to_string(ready[1])});
+        process_ = fork();
+        if (process_ == 0) {
+            setpgid(0, 0);
+            setenv("WAYLAND_DISPLAY", desktop.socket(), 1);
+            setenv("XDG_RUNTIME_DIR", desktop.folder().c_str(), 1);
+            setenv("MINNOW_TEST_AUTH", auth.c_str(), 1);
+            const int log = open(log_.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0600);
+            dup2(log, 1);
+            dup2(log, 2);
+            fcntl(ready[1], F_SETFD, 0);
+            std::vector<char *> arguments;
+            for (auto &option : options) {
+                arguments.push_back(option.data());
+            }
+            arguments.push_back(nullptr);
+            execv(MINNOW_LOCK, arguments.data());
+            _exit(127);
+        }
+        setpgid(process_, process_);
+        close(ready[1]);
+        ready_ = ready[0];
+    }
+    ~Program() {
+        kill(-process_, SIGKILL);
+        for (const pid_t helper : screens()) {
+            kill(helper, SIGKILL);
+        }
+        if (!code_) {
+            waitpid(process_, nullptr, 0);
+        }
+        close(ready_);
+    }
+    Program(const Program &) = delete;
+    Program &operator=(const Program &) = delete;
+
+    bool locked() {
+        char byte = 0;
+        locked_ = locked_ || (read(ready_, &byte, 1) == 1 && byte == '\n');
+        return locked_;
+    }
+    // Nobody holds on to the descriptor, for those who read until its end.
+    bool let_go() const {
+        char byte = 0;
+        return read(ready_, &byte, 1) == 0;
+    }
+    // The exit code, or 1000 and the signal.
+    std::optional<int> ended() {
+        int status = 0;
+        if (!code_ && waitpid(process_, &status, WNOHANG) == process_) {
+            code_ = WIFEXITED(status) ? WEXITSTATUS(status) : 1000 + WTERMSIG(status);
+        }
+        return code_;
+    }
+    // The processes that show the lock screen, without the one that watches them.
+    std::set<pid_t> screens() const {
+        std::ifstream children("/proc/" + std::to_string(process_) + "/task/" +
+                               std::to_string(process_) + "/children");
+        std::set<pid_t> result;
+        for (pid_t child = 0; children >> child;) {
+            result.insert(child);
+        }
+        return result;
+    }
+    pid_t process() const { return process_; }
+    std::string log() const {
+        std::ifstream file(log_);
+        return {std::istreambuf_iterator<char>(file), {}};
+    }
+
+  private:
+    pid_t process_ = -1;
+    int ready_ = -1;
+    bool locked_ = false;
+    std::optional<int> code_;
+    std::filesystem::path log_;
+};
+
+class LockTest : public testing::TestWithParam<const char *> {
+  protected:
+    void SetUp() override {
+        desktop = test::Desktop::start(GetParam(), 2);
+        if (desktop == nullptr) {
+            GTEST_SKIP() << GetParam() << " is not installed";
+        }
+        desktop->add_keyboard();
+        auto connected = wayland::Connection::connect(*loop, desktop->socket());
+        ASSERT_TRUE(connected) << connected.error().message;
+        connection = std::move(*connected);
+        until([&] { return connection->ready() && connection->monitors().size() == 2; });
+        // Something private, with the keyboard.
+        for (const char *monitor : {"HEADLESS-1", "HEADLESS-2"}) {
+            auto &owner = owners[monitor];
+            auto window = std::make_unique<wayland::LayerWindow>(
+                *connection, owner,
+                wayland::LayerWindow::Options{
+                    .name = "private",
+                    .monitor = monitor,
+                    .layer = wayland::Layer::overlay,
+                    .anchors = {.top = true, .bottom = true, .left = true, .right = true},
+                    .keyboard = wayland::KeyboardMode::exclusive});
+            owner.window = window.get();
+            owner.background = green;
+            ASSERT_TRUE(window->show());
+            windows.push_back(std::move(window));
+        }
+        until([&] { return shows(green, "HEADLESS-1") && shows(green, "HEADLESS-2"); });
+        check(usual);
+    }
+    void TearDown() override {
+        if (HasFailure() && program) {
+            std::printf("minnow-lock said:\n%s\n", program->log().c_str());
+        }
+    }
+
+    void until(const std::function<bool()> &condition) {
+        const auto deadline = Loop::Clock::now() + 30s;
+        while (!condition()) {
+            if (Loop::Clock::now() > deadline) {
+                throw std::runtime_error("nothing happened");
+            }
+            loop->turn(20ms);
+        }
+    }
+    void pass(Loop::Duration time) {
+        const auto end = Loop::Clock::now() + time;
+        while (Loop::Clock::now() < end) {
+            loop->turn(10ms);
+        }
+    }
+    // What minnow-auth does from now on.
+    void check(const std::string &steps) {
+        const auto file = desktop->folder() / "auth.new";
+        std::ofstream(file) << "#!/bin/sh\nMINNOW_FAKE_AUTH='" << steps << "' exec " MINNOW_FAKE
+                            << "\n";
+        std::filesystem::permissions(file, std::filesystem::perms::owner_all);
+        std::filesystem::rename(file, auth());
+    }
+    std::string auth() const { return desktop->folder() / "auth"; }
+    Program &start(std::vector<std::string> options = {}) {
+        program = std::make_unique<Program>(*desktop, auth(), std::move(options));
+        return *program;
+    }
+    Program &lock() {
+        start();
+        until([&] { return program->locked() || program->ended(); });
+        EXPECT_FALSE(program->ended()) << program->log();
+        return *program;
+    }
+    bool shows(std::uint32_t color, const std::string &monitor) const {
+        const auto picture = desktop->screenshot(monitor);
+        return std::ranges::count(picture.pixels, color) > 600 * 1000;
+    }
+    // How many pixels have a color, on the second monitor.
+    long count(std::uint32_t color) const {
+        return std::ranges::count(desktop->screenshot("HEADLESS-2").pixels, color);
+    }
+    // Where the built-in look says what the keyboard does.
+    std::vector<std::uint32_t> keyboard_line() const {
+        const auto picture = desktop->screenshot("HEADLESS-2");
+        const auto row = [&](int y) {
+            return picture.pixels.begin() + std::ptrdiff_t{y} * picture.width;
+        };
+        return {row(375), row(405)};
+    }
+    // No pixel of the desktop may be left, on any monitor.
+    void expect_hidden(const std::vector<std::string> &monitors = {"HEADLESS-1", "HEADLESS-2"}) {
+        for (const auto &monitor : monitors) {
+            const auto picture = desktop->screenshot(monitor);
+            EXPECT_EQ(std::ranges::count(picture.pixels, green), 0) << monitor;
+        }
+    }
+    // Which monitors show the lock screen itself, not only a color of the compositor.
+    bool shows_lock(const std::string &monitor) const {
+        const auto picture = desktop->screenshot(monitor);
+        const std::set<std::uint32_t> colors(picture.pixels.begin(), picture.pixels.end());
+        return std::ranges::count(picture.pixels, 0xff101218) > 400 * 1000 && colors.size() > 10;
+    }
+    void enter(const std::string &password) {
+        desktop->type(password);
+        desktop->tap(KEY_ENTER);
+    }
+    void expect_unlocked() {
+        until([&] { return program->ended().has_value(); });
+        EXPECT_EQ(program->ended(), 0) << program->log();
+        until([&] { return shows(green, "HEADLESS-1") && shows(green, "HEADLESS-2"); });
+    }
+    std::size_t keys_seen() {
+        std::size_t result = 0;
+        for (const auto &[name, owner] : owners) {
+            result += owner.keys.size();
+        }
+        return result;
+    }
+
+    std::unique_ptr<Loop> loop = std::move(*Loop::create());
+    std::unique_ptr<test::Desktop> desktop;
+    std::unique_ptr<wayland::Connection> connection;
+    std::map<std::string, wayland::Owner> owners;
+    std::vector<std::unique_ptr<wayland::LayerWindow>> windows;
+    std::unique_ptr<Program> program;
+};
+
+TEST_P(LockTest, HidesEverythingUntilThePasswordIsRight) {
+    desktop->type("a");
+    until([&] { return keys_seen() > 0; });
+    const auto before = keys_seen();
+    lock();
+    until([&] { return program->let_go(); });
+    expect_hidden();
+    until([&] { return shows_lock("HEADLESS-1") && shows_lock("HEADLESS-2"); });
+    enter("wrong");
+    until([&] { return count(red_text) > 20; });
+    enter("secret");
+    expect_unlocked();
+    // Keys that were still down may be announced again, but nothing was typed there.
+    EXPECT_LE(keys_seen(), before + 2);
+}
+
+TEST_P(LockTest, ShowsCapsLockAndTheLayout) {
+    lock();
+    until([&] { return shows_lock("HEADLESS-2"); });
+    const auto english = keyboard_line();
+    desktop->tap(KEY_CAPSLOCK);
+    until([&] { return count(orange_text) > 4; });
+    desktop->tap(KEY_CAPSLOCK);
+    until([&] { return keyboard_line() == english; });
+    desktop->use_layout(1);
+    until([&] { return keyboard_line() != english; });
+    EXPECT_EQ(count(orange_text), 0);
+    // On the German layout, this key is a z. The dots cannot say so, the check can.
+    check("hPassword: |read|expect z|y|exit 0");
+    desktop->tap(KEY_Y);
+    desktop->tap(KEY_ENTER);
+    expect_unlocked();
+}
+
+TEST_P(LockTest, StaysLockedWhateverHappensToTheCheck) {
+    lock();
+    for (const char *steps : {"die", "y|die", "y|exit 1", "hPassword: |die", "exit 0", ""}) {
+        check(steps);
+        desktop->type("x");
+        until([&] { return count(red_text) == 0; });
+        desktop->tap(KEY_ENTER);
+        until([&] { return count(red_text) > 20; });
+        expect_hidden();
+        ASSERT_FALSE(program->ended()) << steps;
+    }
+    // The program disappears.
+    std::filesystem::remove(auth());
+    desktop->type("x");
+    until([&] { return count(red_text) == 0; });
+    desktop->tap(KEY_ENTER);
+    until([&] { return count(red_text) > 20; });
+    expect_hidden();
+    // It never answers. Escape ends the check.
+    check("hPassword: |hang");
+    enter("secret");
+    until([&] { return count(red_text) == 0; });
+    pass(200ms);
+    expect_hidden();
+    EXPECT_FALSE(program->ended());
+    desktop->tap(KEY_ESC);
+    check(usual);
+    enter("secret");
+    expect_unlocked();
+}
+
+TEST_P(LockTest, DoesNotLockWithoutAWayBack) {
+    std::filesystem::remove(auth());
+    start();
+    until([&] { return program->ended().has_value(); });
+    EXPECT_EQ(program->ended(), 1);
+    EXPECT_FALSE(program->locked());
+    EXPECT_TRUE(shows(green, "HEADLESS-1"));
+}
+
+TEST_P(LockTest, ComesBackWhenItCrashes) {
+    lock();
+    until([&] { return shows_lock("HEADLESS-2"); });
+    for (const int signal : {SIGKILL, SIGTERM, SIGSEGV}) {
+        const auto before = program->screens();
+        ASSERT_EQ(before.size(), 1U);
+        kill(*before.begin(), signal);
+        until([&] {
+            expect_hidden();
+            const auto now = program->screens();
+            return now.size() == 1 && now != before && shows_lock("HEADLESS-1") &&
+                   shows_lock("HEADLESS-2");
+        });
+    }
+    enter("wrong");
+    until([&] { return count(red_text) > 20; });
+    enter("secret");
+    expect_unlocked();
+}
+
+TEST_P(LockTest, AnotherOneCanTakeOver) {
+    lock();
+    const auto helper = *program->screens().begin();
+    kill(program->process(), SIGKILL);
+    until([&] { return program->ended().has_value(); });
+    // Without the one that watches it, it still works.
+    until([&] { return shows_lock("HEADLESS-2"); });
+    kill(helper, SIGKILL);
+    until([&] { return !shows_lock("HEADLESS-1") && !shows_lock("HEADLESS-2"); });
+    pass(200ms);
+    expect_hidden();
+    desktop->type("x");
+    EXPECT_EQ(keys_seen(), 0U);
+    lock();
+    expect_hidden();
+    until([&] { return shows_lock("HEADLESS-1") && shows_lock("HEADLESS-2"); });
+    enter("secret");
+    expect_unlocked();
+}
+
+TEST_P(LockTest, CannotBeInterrupted) {
+    lock();
+    for (const int signal : {SIGINT, SIGHUP, SIGQUIT, SIGPIPE}) {
+        kill(-program->process(), signal);
+    }
+    pass(200ms);
+    expect_hidden();
+    EXPECT_FALSE(program->ended());
+    enter("secret");
+    expect_unlocked();
+}
+
+TEST_P(LockTest, CoversMonitorsThatComeAndGo) {
+    lock();
+    until([&] { return shows_lock("HEADLESS-1") && shows_lock("HEADLESS-2"); });
+    desktop->type("se");
+    desktop->set_monitor("HEADLESS-1", false);
+    until([&] { return connection->monitors().size() == 1; });
+    expect_hidden({"HEADLESS-2"});
+    until([&] { return shows_lock("HEADLESS-2"); });
+    // Long enough to get the keyboard back, which sway takes away.
+    pass(1000ms);
+    desktop->type("cr");
+    desktop->set_monitor("HEADLESS-1", true, 2);
+    until([&] { return connection->monitors().size() == 2; });
+    until([&] {
+        expect_hidden();
+        return shows_lock("HEADLESS-1") && shows_lock("HEADLESS-2");
+    });
+    // The keyboard follows, and what was typed is still there.
+    desktop->set_monitor("HEADLESS-2", false);
+    until([&] { return connection->monitors().size() == 1; });
+    pass(1000ms);
+    until([&] { return shows_lock("HEADLESS-1"); });
+    enter("et");
+    until([&] { return program->ended().has_value(); });
+    EXPECT_EQ(program->ended(), 0) << program->log();
+}
+
+TEST_P(LockTest, SurvivesWithoutAnyMonitor) {
+    lock();
+    desktop->set_monitor("HEADLESS-1", false);
+    desktop->set_monitor("HEADLESS-2", false);
+    until([&] { return connection->monitors().empty(); });
+    pass(200ms);
+    EXPECT_FALSE(program->ended());
+    desktop->set_monitor("HEADLESS-1", true);
+    desktop->set_monitor("HEADLESS-2", true);
+    until([&] { return connection->monitors().size() == 2; });
+    until([&] {
+        expect_hidden();
+        return shows_lock("HEADLESS-1") && shows_lock("HEADLESS-2");
+    });
+    enter("secret");
+    until([&] { return program->ended().has_value(); });
+    EXPECT_EQ(program->ended(), 0) << program->log();
+}
+
+TEST_P(LockTest, ASecondOneIsRefused) {
+    lock();
+    until([&] { return shows_lock("HEADLESS-2"); });
+    {
+        Program second(*desktop, auth(), {});
+        until([&] { return second.ended().has_value(); });
+        EXPECT_EQ(second.ended(), 3);
+        EXPECT_FALSE(second.locked());
+    }
+    until([&] { return shows_lock("HEADLESS-1") && shows_lock("HEADLESS-2"); });
+    enter("secret");
+    expect_unlocked();
+}
+
+TEST_P(LockTest, ReturnsOnceTheDesktopIsHidden) {
+    start({"--background"});
+    until([&] { return program->ended().has_value(); });
+    EXPECT_EQ(program->ended(), 0) << program->log();
+    EXPECT_TRUE(program->locked());
+    until([&] { return program->let_go(); });
+    expect_hidden();
+    until([&] { return shows_lock("HEADLESS-1") && shows_lock("HEADLESS-2"); });
+
+    Program second(*desktop, auth(), {"--background"});
+    until([&] { return second.ended().has_value(); });
+    EXPECT_EQ(second.ended(), 3);
+
+    enter("secret");
+    until([&] { return shows(green, "HEADLESS-1") && shows(green, "HEADLESS-2"); });
+}
+
+TEST_P(LockTest, ThePointerDoesNothing) {
+    lock();
+    until([&] { return shows_lock("HEADLESS-1") && shows_lock("HEADLESS-2"); });
+    desktop->type("sec");
+    pass(200ms);
+    const auto before = desktop->screenshot("HEADLESS-1").pixels;
+    // Over the entry, where another program has a menu, a selection or a tooltip.
+    desktop->move_pointer(505, 340);
+    for (const std::uint32_t button : {BTN_LEFT, BTN_RIGHT, BTN_MIDDLE}) {
+        desktop->press(button, true);
+        desktop->move_pointer(560, 341);
+        desktop->press(button, false);
+    }
+    desktop->scroll(15, 1);
+    pass(1200ms);
+    until([&] { return desktop->screenshot("HEADLESS-1").pixels == before; });
+    enter("ret");
+    expect_unlocked();
+}
+
+TEST_P(LockTest, EndsWithTheCompositor) {
+    if (GetParam() != std::string_view("sway")) {
+        GTEST_SKIP() << "takes 20 seconds, and is the same everywhere";
+    }
+    lock();
+    desktop->signal(SIGKILL);
+    until([&] { return program->ended().has_value(); });
+    EXPECT_NE(program->ended(), 0);
+}
+
+INSTANTIATE_TEST_SUITE_P(Compositors, LockTest, testing::Values("sway", "labwc"),
+                         [](const auto &item) { return std::string(item.param); });
+
+} // namespace
+} // namespace minnow::lock
