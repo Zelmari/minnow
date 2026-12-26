@@ -62,7 +62,7 @@ class Sharing {
   private:
     struct Events;
     struct Offer {
-        Sharing &sharing;
+        Sharing *sharing; // null after its end
         wayland::Owned<zwp_linux_buffer_params_v1> object;
         std::weak_ptr<void> asking;
         Done done;
@@ -72,7 +72,7 @@ class Sharing {
     Gpu &gpu_;
     wayland::Owned<zwp_linux_dmabuf_v1> manager_;
     wayland::Owned<zwp_linux_dmabuf_feedback_v1> feedback_;
-    std::vector<std::unique_ptr<Offer>> offers_;
+    std::vector<std::shared_ptr<Offer>> offers_;
     // Entries of the compositor's table that are of use to us.
     struct Entry {
         std::uint16_t index;

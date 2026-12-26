@@ -78,10 +78,12 @@ struct Sharing::Events {
 
     static void answered(Offer &offer, wl_buffer *object) {
         Owned<wl_buffer> buffer(object);
-        auto &offers = offer.sharing.offers_;
         const auto done = std::move(offer.done);
         const auto asking = offer.asking.lock();
-        std::erase_if(offers, [&](const auto &item) { return item.get() == &offer; });
+        if (offer.sharing != nullptr) {
+            std::erase_if(offer.sharing->offers_,
+                          [&](const auto &item) { return item.get() == &offer; });
+        }
         if (asking != nullptr) {
             done(std::move(buffer));
         }
@@ -109,15 +111,24 @@ Sharing::Sharing(wayland::Connection &connection, Gpu &gpu) : connection_(connec
     zwp_linux_dmabuf_feedback_v1_add_listener(feedback_.get(), &Events::feedback, this);
 }
 
-Sharing::~Sharing() = default;
+Sharing::~Sharing() {
+    // If an offer were destroyed right before its answer comes, libwayland would give
+    // up the connection.
+    for (const auto &offer : offers_) {
+        offer->sharing = nullptr;
+    }
+    if (!offers_.empty()) {
+        connection_.after_sync([offers = std::move(offers_)] {});
+    }
+}
 
 Result<void> Sharing::offer(const Picture &picture, std::weak_ptr<void> asking, Done done) {
     const auto dmabuf = picture.share();
     if (!dmabuf) {
         return std::unexpected(dmabuf.error());
     }
-    auto &offer = *offers_.emplace_back(std::make_unique<Offer>(
-        *this, Owned<zwp_linux_buffer_params_v1>(zwp_linux_dmabuf_v1_create_params(manager_.get())),
+    auto &offer = *offers_.emplace_back(std::make_shared<Offer>(
+        this, Owned<zwp_linux_buffer_params_v1>(zwp_linux_dmabuf_v1_create_params(manager_.get())),
         std::move(asking), std::move(done)));
     auto *object = offer.object.get();
     zwp_linux_buffer_params_v1_add_listener(object, &Events::offered, &offer);

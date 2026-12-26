@@ -373,6 +373,23 @@ TEST_F(GpuWindowTest, KeepsShadersWhileTheyAreUsed) {
     EXPECT_FALSE(owner.buffers->shader(fake_shader, "wave.glsl")) << "outside of a frame";
 }
 
+TEST_F(GpuWindowTest, SurvivesTheEndOfItsPartsWhileTheCompositorAnswers) {
+    for (int turns = 0; turns < 8; turns++) {
+        Owner owner;
+        auto window = std::make_unique<LayerWindow>(*connection, owner, bar());
+        owner.window = window.get();
+        auto buffers = std::make_unique<WindowBuffers>(*sharing, wave);
+        owner.buffers = buffers.get();
+        window->set_buffers(std::move(buffers));
+        ASSERT_TRUE(window->show());
+        for (int i = 0; i < turns; i++) {
+            loop->turn(1ms);
+        }
+        window.reset();
+        begin();
+    }
+}
+
 TEST_F(GpuWindowTest, SurvivesTheEndOfTheCompositor) {
     expect_loss = true;
     Owner owner;
