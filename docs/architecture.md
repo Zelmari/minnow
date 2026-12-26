@@ -98,6 +98,39 @@ Two things may look odd, and both save memory:
 
 `tests/budget/text_memory.cpp` holds the accepted memory of each step, from a Latin bar to Chinese and Arabic.
 
+## The shell
+
+`src/shell` is `minnow` itself. It adds no features of its own, it connects the other parts.
+
+| File | Job |
+|---|---|
+| `shell` | Owns everything, reloads the config, answers `minnowctl` |
+| `config` | One config: its Lua state and its windows. During a reload there are two |
+| `windows` | The `WindowHost` of the scripts. Decides which window is on which monitor |
+| `scene` | The elements of one window. Exists without a window, so a new config can be tried |
+| `view` | A window that shows a scene: passes on input, draws, and lets the user close it |
+| `config_view` | Views for bars and panels, popups and normal windows, with their size and place |
+| `notice` | The message about a broken config. It uses no Lua, so it always works |
+| `control` | The socket for `minnowctl` |
+
+**A reload** happens when a file that the config has loaded changes, or with `minnowctl reload`:
+
+1. `minnow check` runs on the new config, in another process. It also finds mistakes in windows that are closed. Its memory is gone when it ends.
+2. The new config runs next to the old one and fills its windows, but shows nothing.
+3. If both went well, the windows of the new config take over those of the old one with the same `id`, kind and monitor. They keep their place on the screen and draw once. Panels that the user has opened stay open.
+
+If anything goes wrong before the third step, the old config stays as it is, and a message says what to fix. Only at the start, a config with a small mistake is shown anyway.
+
+**`minnowctl`** writes a line of JSON to `$XDG_RUNTIME_DIR/minnow/$WAYLAND_DISPLAY.sock` and reads one back:
+
+```json
+{"v":1,"id":1,"method":"call","params":{"name":"toggle-menu","arguments":[]}}
+{"v":1,"id":1,"ok":true,"result":{"text":""}}
+{"v":1,"id":2,"ok":false,"error":{"code":"unknown-method","message":"There is no method 'x'"}}
+```
+
+The methods are `reload`, `quit`, `status`, `tree` and `call`. Only the same user can open the socket. A second Minnow on the same display finds it in use and ends.
+
 ## Icons and pictures
 
 The shell never decodes a file. `image::Cache` sends requests to `minnow-image`, which finds icons in the theme, starts one process for each file and returns the pixels in sealed memory files. It exits 200 ms after the last answer.
@@ -160,9 +193,11 @@ Every function, element, property, field and event a config can use is described
 
 - the table the script engine checks every call against, including "did you mean" suggestions,
 - the enums and names the C++ code uses,
-- type hints for editors (`minnow.lua` for the Lua language server),
-- the reference in `docs/reference/` and the single-file version for AI agents,
-- a test that runs every example.
+- type hints for the Lua language server in `share/minnow/library`,
+- the reference in `docs/reference/`, and in one file in `share/minnow/reference.md`, which `minnow doc` reads,
+- a test that checks every piece of Lua code in the docs.
+
+`tools/generate-api --docs` writes the reference and the hints. Run it after every change in `api/`, and after a merge that touches it: conflicts in generated files never have to be solved by hand.
 
 A description without an implementation, or an implementation without a description, fails the build or a test. Never write reference docs by hand.
 
@@ -226,6 +261,16 @@ ui.bar {
 | `minnow.process`, `files`, `settings`, `apps`, `clipboard`, `notifications`, `idle`, `lock` | Building blocks |
 
 `require` starts nothing. A service starts when one of its fields is first read inside something visible.
+
+## Running a config
+
+`script::Engine` runs the files of a config and reports everything that is wrong as a `Problem`, with file, line, column and a suggestion. It never throws, and a mistake in one function stops nothing else. Code that runs for more than half a second of processor time is stopped.
+
+- `Modules` holds what `require("minnow...")` finds. It outlives the engine, so that a reload keeps services running.
+- `Elements` turns the tables of the config into elements. Give it to `ui::Host`: `handle()` and `fill_row()` run the right function of the config.
+- `WindowHost` is implemented by the shell. It hears about every window that the config describes, and about changes once per loop turn. `Window::fill()` puts the content into a tree and keeps it up to date until the returned `Content` is destroyed.
+
+`script::check_file()` is `minnow check`. It runs the config with the sample values from `api/`, fills every window, and tries both sides of each condition and every handler. Nothing outside of Minnow changes. Then it does the same as if there was no battery, no network and so on, and warns about what fails then. `script::find_doc()` and `script::init_config()` are `minnow doc` and `minnow init`.
 
 ## Tests
 

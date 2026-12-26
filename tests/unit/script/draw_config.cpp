@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <exception>
 #include <filesystem>
 #include <memory>
 #include <span>
@@ -232,5 +233,10 @@ int main(int argc, char **argv) {
         std::fputs("Usage: draw-config FOLDER/init.lua PICTURES\n", stderr);
         return 2;
     }
-    return minnow::script::draw_config(argv[1], argv[2]);
+    try {
+        return minnow::script::draw_config(argv[1], argv[2]);
+    } catch (const std::exception &error) {
+        std::fprintf(stderr, "%s\n", error.what());
+        return 1;
+    }
 }

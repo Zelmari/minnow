@@ -1,0 +1,32 @@
+#pragma once
+
+#include "script/engine.hpp"
+#include "script/window.hpp"
+#include "shell/scene.hpp"
+#include "wayland/monitor.hpp"
+
+#include <memory>
+#include <string_view>
+
+namespace minnow::shell {
+
+// What a window from a config shows on one monitor.
+class ConfigScene final : public Scene {
+  public:
+    // Runs the content function of the window, which gets the monitor.
+    ConfigScene(Toolkit &toolkit, script::Engine &engine, const script::Window &window,
+                const wayland::Monitor &monitor);
+
+    // Ends everything that updates the elements. They stay as they are.
+    void stop() noexcept { content_.reset(); }
+
+    bool handle(ui::Node &node, std::uint32_t callback, const ui::Event &event) override;
+    void fill_row(ui::Node &list, std::uint32_t callback, std::size_t index,
+                  ui::Node &row) override;
+
+  private:
+    script::Engine &engine_;
+    std::unique_ptr<script::Content> content_; // goes before the tree
+};
+
+} // namespace minnow::shell

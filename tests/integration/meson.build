@@ -11,3 +11,4 @@ foreach name : ['desktop', 'clipboard']
   )
 endforeach
 subdir('wayland')
+subdir('shell')

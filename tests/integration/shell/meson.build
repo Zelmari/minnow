@@ -1,0 +1,10 @@
+test('shell-desktop',
+  executable('test-shell-desktop', 'shell_test.cpp',
+    dependencies: [test_desktop, gtest],
+    cpp_args: ['-DMINNOW="@0@"'.format(minnow.full_path()),
+      '-DMINNOWCTL="@0@"'.format(minnowctl.full_path())],
+  ),
+  depends: [minnow, minnowctl],
+  suite: 'integration',
+  timeout: 240,
+)

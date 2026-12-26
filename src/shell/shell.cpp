@@ -1,0 +1,341 @@
+#include "shell/shell.hpp"
+
+#include "desktop/modules.hpp"
+
+#include <algorithm>
+#include <cstdio>
+#include <span>
+#include <unistd.h>
+#include <utility>
+
+namespace minnow::shell {
+
+using Level = script::Engine::Level;
+using Severity = script::Problem::Severity;
+
+namespace {
+
+bool broken(std::span<const script::Problem> problems) {
+    return std::ranges::contains(problems, Severity::error, &script::Problem::severity);
+}
+
+const char *name(script::WindowKind kind) {
+    switch (kind) {
+    case script::WindowKind::bar:
+        return "bar";
+    case script::WindowKind::panel:
+        return "panel";
+    case script::WindowKind::popup:
+        return "popup";
+    case script::WindowKind::window:
+        break;
+    }
+    return "window";
+}
+
+void add_text(yyjson_mut_doc *doc, yyjson_mut_val *object, const char *key, std::string_view text) {
+    yyjson_mut_obj_add_strncpy(doc, object, key, text.data(), text.size());
+}
+
+} // namespace
+
+Shell::Shell(Loop &loop, std::unique_ptr<wayland::Connection> connection, Options options)
+    : loop_(loop), options_(std::move(options)), connection_(std::move(connection)), reactor_(loop),
+      watcher_(loop, [this] { reload(); }), checker_(loop, options_.program),
+      reload_(loop, [this] { reload(); }) {}
+
+Result<std::unique_ptr<Shell>>
+Shell::create(Loop &loop, std::unique_ptr<wayland::Connection> connection, Options options) {
+    std::unique_ptr<Shell> shell(new Shell(loop, std::move(connection), std::move(options)));
+    if (auto started = shell->start(); !started) {
+        return std::unexpected(std::move(started.error()));
+    }
+    return shell;
+}
+
+Shell::~Shell() {
+    config_.reset();
+    notice_.reset();
+    Reactor::stop_unused_services();
+}
+
+Result<void> Shell::start() {
+    auto text = text::Engine::create();
+    if (!text) {
+        return std::unexpected(std::move(text.error()));
+    }
+    text_ = std::move(*text);
+    // Modules that need more than the loop. They are created when a config
+    // requires them for the first time, and stay for the next one.
+    modules_ = std::make_unique<script::Modules>(loop_);
+    modules_->provide(script::Windows_type, [this] { return desktop::make_windows(desktop()); });
+    modules_->provide(script::Workspaces_type,
+                      [this] { return desktop::make_workspaces(desktop()); });
+    toolkit_ = std::make_unique<Toolkit>(
+        loop_, *text_, options_.images,
+        [this](const std::string &message) { log(Level::warning, message); });
+    toolkit_->pictures.cache().set_icon_theme(icon_theme());
+    toolkit_->pictures.set_folder(options_.config.folder);
+    screen_ = std::make_unique<Screen>(*toolkit_, *connection_);
+    problem_ = connection_->on_problem.listen(
+        [this](const Error &error) { log(Level::warning, error.message); });
+    lost_ = connection_->on_lost.listen([this](const Error &error) {
+        log(Level::error, error.message);
+        loop_.quit(1);
+    });
+    if (connection_->ready()) {
+        ready();
+    } else {
+        ready_ = connection_->on_ready.listen([this] { ready(); });
+    }
+    return {};
+}
+
+desktop::Desktop &Shell::desktop() {
+    if (!desktop_) {
+        desktop_ = std::make_unique<desktop::Desktop>(loop_);
+        desktop_backend_ = std::make_unique<desktop::WaylandBackend>(*desktop_, *connection_);
+    }
+    return *desktop_;
+}
+
+void Shell::ready() {
+    if (!connection_->supports(wayland::Protocol::layer_shell)) {
+        log(Level::warning, "This compositor has no support for bars and panels "
+                            "(wlr-layer-shell). Only normal windows can be shown");
+    }
+    // Nothing can break yet, so it need not be checked first.
+    load();
+}
+
+void Shell::reload(std::function<void(bool)> done) {
+    if (done) {
+        waiting_.push_back(std::move(done));
+    }
+    checker_.check(options_.config, [this](const auto &problems) {
+        if (!problems) {
+            log(Level::warning, "The config could not be checked before the reload");
+        }
+        if (!problems || !broken(*problems)) {
+            load();
+            return;
+        }
+        problems_.clear();
+        for (const auto &problem : *problems) {
+            add_problem(problem);
+        }
+        // The mistake may be in a file that the config has not loaded so far.
+        auto files = config_ ? config_->engine().files() : std::vector{options_.config.name};
+        for (const auto &problem : *problems) {
+            if (!problem.file.empty() && !std::ranges::contains(files, problem.file)) {
+                files.push_back(problem.file);
+            }
+        }
+        watcher_.watch(options_.config.folder, files, false);
+        finish_reload(false);
+    });
+}
+
+void Shell::load() {
+    auto loaded =
+        Config::load(*screen_, *modules_, options_.config,
+                     {
+                         .problem =
+                             [this](const script::Problem &problem) {
+                                 add_problem(problem);
+                                 show_problems();
+                             },
+                         .log = [this](Level level, std::string_view text) { log(level, text); },
+                         // They come from inside of the config, which must not end there.
+                         .reload = [this] { reload_.start({}); },
+                         .quit = [this] { loop_.quit(); },
+                     },
+                     config_.get());
+    if (!loaded) {
+        log(Level::error, loaded.error().message);
+        finish_reload(false);
+        return;
+    }
+    auto next = std::move(*loaded);
+    problems_.clear();
+    for (const auto &problem : next->problems()) {
+        add_problem(problem);
+    }
+    const bool fine = !broken(next->problems());
+    auto files = next->engine().files();
+    // At the start, a config with a small mistake is better than none.
+    if (config_ ? fine : next->usable()) {
+        next->show(config_.get());
+        config_ = std::move(next);
+    } else if (config_) {
+        std::ranges::copy_if(config_->engine().files(), std::back_inserter(files),
+                             [&](const auto &file) { return !std::ranges::contains(files, file); });
+    }
+    watcher_.watch(options_.config.folder, files, fine);
+    finish_reload(fine);
+}
+
+void Shell::finish_reload(bool worked) {
+    ++reloads_;
+    show_problems();
+    screen_->tidy_later(std::chrono::seconds(1)); // loading leaves the most behind
+    for (const auto &done : std::exchange(waiting_, {})) {
+        done(worked);
+    }
+}
+
+void Shell::log(Level level, std::string_view text) const {
+    if (options_.log) {
+        options_.log(level, text);
+        return;
+    }
+    const char *word = level == Level::error     ? "error: "
+                       : level == Level::warning ? "warning: "
+                                                 : "";
+    std::fprintf(stderr, "minnow: %s%.*s\n", word, static_cast<int>(text.size()), text.data());
+}
+
+void Shell::add_problem(const script::Problem &problem) {
+    log(Level::info, problem.text());
+    constexpr std::size_t most = 50;
+    if (problems_.size() < most) {
+        problems_.push_back(problem);
+    }
+}
+
+std::string Shell::problem_text() const {
+    std::string text;
+    for (const auto &problem : problems_) {
+        text += (text.empty() ? "" : "\n") + problem.text();
+    }
+    return text;
+}
+
+void Shell::show_problems() {
+    std::string first;
+    std::size_t errors = 0;
+    for (const auto &problem : problems_) {
+        if (problem.severity == Severity::error && errors++ == 0) {
+            first = problem.text();
+        }
+    }
+    if (errors == 0) {
+        if (notice_) {
+            notice_->hide();
+            screen_->retire(std::move(notice_));
+        }
+        return;
+    }
+    if (errors > 1) {
+        first += "\n\nand " + std::to_string(errors - 1) + " more";
+    }
+    if (!notice_) {
+        notice_ =
+            std::make_unique<Notice>(*screen_, [this] { screen_->retire(std::move(notice_)); });
+        if (const auto shown = notice_->show(); !shown) {
+            screen_->retire(std::move(notice_));
+            return;
+        }
+    }
+    notice_->set("The config has a mistake", first);
+}
+
+void Shell::handle(Control::Request request) {
+    const auto method = request.method();
+    if (method == "reload") {
+        // Shared, because std::function wants to be copied.
+        auto waiting = std::make_shared<Control::Request>(std::move(request));
+        reload([this, waiting](bool worked) {
+            if (worked) {
+                waiting->answer([this](yyjson_mut_doc *doc, yyjson_mut_val *result) {
+                    add_text(doc, result, "problems", problem_text());
+                });
+            } else {
+                waiting->refuse("broken-config", problem_text());
+            }
+        });
+    } else if (method == "quit") {
+        request.answer();
+        loop_.quit();
+    } else if (method == "status") {
+        request.answer(
+            [this](yyjson_mut_doc *doc, yyjson_mut_val *result) { describe(doc, result); });
+    } else if (method == "tree") {
+        const std::string id(ctl::text_of(yyjson_obj_get(request.params(), "window")));
+        const auto shown = config_ ? config_->windows().shown() : std::vector<Windows::Shown>{};
+        if (!id.empty() && !std::ranges::contains(
+                               shown, id, [](const auto &entry) { return entry.window.id(); })) {
+            request.refuse("unknown-window", "No window with the id '" + id + "' is on screen");
+            return;
+        }
+        request.answer([&](yyjson_mut_doc *doc, yyjson_mut_val *result) {
+            auto *windows = yyjson_mut_obj_add_arr(doc, result, "windows");
+            for (const auto &entry : shown) {
+                if (id.empty() || entry.window.id() == id) {
+                    auto *window = yyjson_mut_arr_add_obj(doc, windows);
+                    describe(doc, window, entry);
+                    const auto tree = entry.view.scene()->tree().dump();
+                    yyjson_mut_obj_add_val(doc, window, "elements",
+                                           yyjson_mut_rawncpy(doc, tree.data(), tree.size()));
+                }
+            }
+        });
+    } else if (method == "call") {
+        if (!config_) {
+            request.refuse("no-config", "The config is broken, so it has no commands");
+            return;
+        }
+        const std::string name(ctl::text_of(yyjson_obj_get(request.params(), "name")));
+        std::vector<std::string> arguments;
+        std::size_t index = 0, count = 0;
+        yyjson_val *argument = nullptr;
+        yyjson_arr_foreach(yyjson_obj_get(request.params(), "arguments"), index, count, argument) {
+            arguments.emplace_back(ctl::text_of(argument));
+        }
+        const auto answer = config_->engine().run_command(name, arguments);
+        if (!answer) {
+            request.refuse("failed", answer.error().message);
+            return;
+        }
+        request.answer([&](yyjson_mut_doc *doc, yyjson_mut_val *result) {
+            add_text(doc, result, "text", *answer);
+        });
+    } else {
+        request.refuse("unknown-method", "There is no method '" + std::string(method) + "'");
+    }
+}
+
+void Shell::describe(yyjson_mut_doc *doc, yyjson_mut_val *result) const {
+    yyjson_mut_obj_add_int(doc, result, "pid", getpid());
+    add_text(doc, result, "config", options_.config.path());
+    yyjson_mut_obj_add_bool(doc, result, "loaded", config_ != nullptr);
+    auto *problems = yyjson_mut_obj_add_arr(doc, result, "problems");
+    for (const auto &problem : problems_) {
+        const auto text = problem.text();
+        yyjson_mut_arr_add_strncpy(doc, problems, text.data(), text.size());
+    }
+    auto *commands = yyjson_mut_obj_add_arr(doc, result, "commands");
+    auto *windows = yyjson_mut_obj_add_arr(doc, result, "windows");
+    if (!config_) {
+        return;
+    }
+    for (const auto &command : config_->engine().command_names()) {
+        yyjson_mut_arr_add_strncpy(doc, commands, command.data(), command.size());
+    }
+    for (const auto &entry : config_->windows().shown()) {
+        describe(doc, yyjson_mut_arr_add_obj(doc, windows), entry);
+    }
+    yyjson_mut_obj_add_uint(doc, result, "lua_bytes", config_->engine().memory());
+}
+
+void Shell::describe(yyjson_mut_doc *doc, yyjson_mut_val *result, const Windows::Shown &shown) {
+    const auto &window = shown.view.window();
+    add_text(doc, result, "id", shown.window.id());
+    yyjson_mut_obj_add_str(doc, result, "kind", name(shown.window.kind()));
+    add_text(doc, result, "monitor", shown.view.monitor());
+    yyjson_mut_obj_add_int(doc, result, "width", window.size().width);
+    yyjson_mut_obj_add_int(doc, result, "height", window.size().height);
+    yyjson_mut_obj_add_real(doc, result, "scale", window.scale());
+}
+
+} // namespace minnow::shell
