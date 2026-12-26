@@ -1,6 +1,7 @@
 #include "base/process.hpp"
 
 #include "../support/loop_fixture.hpp"
+#include "base/files.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -42,9 +43,10 @@ class ProcessTest : public testing::LoopFixture {
     }
 
     static bool alive(pid_t pid) {
-        // A killed process whose parent has not looked yet is dead, too.
-        const auto stat = text_of("/proc/" + std::to_string(pid) + "/stat");
-        return !stat.empty() && !stat.contains(") Z ");
+        // A killed process whose parent has not looked yet is dead, too. And one
+        // that ends while this reads, which is an error then.
+        const auto stat = read_file("/proc/" + std::to_string(pid) + "/stat");
+        return stat && !stat->contains(") Z ");
     }
 
     static bool has_children() {
