@@ -1,6 +1,7 @@
 #include "fixture.hpp"
 #include "support/runaway.hpp"
 
+#include <algorithm>
 #include <malloc.h>
 
 namespace minnow::shell {
@@ -248,6 +249,27 @@ TEST_F(ReloadTest, FollowsAllFilesOfTheConfig) {
     EXPECT_EQ(window("minnow-main").pixel(5, 5), blue);
 }
 
+TEST_F(ReloadTest, ForgetsFilesThatAreNoLongerUsed) {
+    write("return '#00ff00'", "colors.lua");
+    const std::string config = R"(
+        local ui = require("minnow.ui")
+        ui.bar { id = "main", height = 30, background = require("colors"),
+                 content = function() return ui.row {} end }
+    )";
+    start(config);
+    seen = shell->reloads();
+    change(bar("#ff0000"));
+    // Neither the old file nor one that was never used matters now.
+    write("return '#0000ff'", "colors.lua");
+    write("return 1", "notes.lua");
+    for (const auto end = Loop::Clock::now() + 1s; Loop::Clock::now() < end;) {
+        loop->turn(50ms);
+    }
+    EXPECT_EQ(shell->reloads(), seen);
+    change(config);
+    EXPECT_EQ(window("minnow-main").pixel(5, 5), blue);
+}
+
 TEST_F(ReloadTest, NoticesChangesWhileItReads) {
     // The config itself changes a file that it has just read.
     write("return '#ff0000'", "colors.lua");
@@ -306,6 +328,49 @@ TEST_F(ReloadTest, MistakesWhileRunningAreShown) {
     const auto lines = take_messages();
     ASSERT_EQ(lines.size(), 1U);
     EXPECT_TRUE(lines.front().contains("oh no")) << lines.front();
+}
+
+TEST_F(ReloadTest, InputGoesOnWithoutNewEvents) {
+    // The compositor doesn't know about reloads, so it doesn't say again where
+    // the pointer and the keyboard are.
+    const auto config = [](const std::string &name) {
+        return bar("#ff0000", R"(
+            local state = minnow.state { said = "", clicks = 0 }
+            ui.panel { id = "side", width = 100, height = 60, open = true, keyboard = "on_click",
+              content = function()
+                return ui.column {
+                  ui.entry { height = 30, autofocus = true, color = "#00ff00",
+                             on_change = function(text) state.said = ")" +
+                                  name + R"( " .. text end },
+                  ui.button { height = 30, width = 100, hover = { background = "#0000ff" },
+                              on_click = function() state.clicks = state.clicks + 1 end },
+                }
+              end }
+            minnow.command("said", function() return state.said end)
+            minnow.command("clicks", function() return tostring(state.clicks) end)
+        )");
+    };
+    start(config("old"));
+    auto &side = window("minnow-side");
+    seat().focus(side);
+    settle();
+    const auto has_caret = [&] { return std::ranges::contains(side.content, green); };
+    EXPECT_TRUE(has_caret());
+    tap_key(KEY_A);
+    EXPECT_EQ(command("said"), "old a");
+    seat().enter(side, 50, 45);
+    settle();
+    EXPECT_EQ(side.pixel(50, 45), blue);
+
+    write(config("new"));
+    EXPECT_TRUE(reload());
+    EXPECT_EQ(&window("minnow-side"), &side);
+    EXPECT_TRUE(has_caret());
+    tap_key(KEY_B);
+    EXPECT_EQ(command("said"), "new b");
+    EXPECT_EQ(side.pixel(50, 45), blue) << "the pointer is still there";
+    press();
+    EXPECT_EQ(command("clicks"), "1");
 }
 
 TEST_F(ReloadTest, TooltipsBelongToTheirElement) {

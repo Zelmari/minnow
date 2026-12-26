@@ -172,6 +172,20 @@ TEST_F(PopupTest, HearsTheKeyboard) {
     EXPECT_EQ(command("closed"), "1");
 }
 
+TEST_F(PopupTest, AClickOnlyCountsForAMoment) {
+    start(menu());
+    // The other button, which does not open anything.
+    click(window("minnow-main"), 160, 10);
+    EXPECT_EQ(command("clicked"), "1");
+    for (const auto end = Loop::Clock::now() + 1100ms; Loop::Clock::now() < end;) {
+        loop->turn(50ms);
+    }
+    // Compositors close a menu at once if the click it names is too long ago.
+    command("toggle");
+    ASSERT_EQ(popups().size(), 1U);
+    EXPECT_FALSE(popups().front()->grab);
+}
+
 TEST_F(PopupTest, WorksWithoutAPointer) {
     start(R"(
         local minnow = require("minnow")

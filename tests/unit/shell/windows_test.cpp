@@ -445,6 +445,13 @@ TEST_F(ShellTest, DoesNotFightWithTheCompositor) {
     expected = messages;
     settle();
     EXPECT_TRUE(windows("minnow-main").empty());
+    // Other monitors are a reason to try again, and to have as many tries as before.
+    compositor->add_output({.compositor = *compositor, .name = "TEST-2", .x = 1920});
+    until([this] { return windows("minnow-main").size() == 2; });
+    settle();
+    windows("minnow-main").front()->close();
+    until([this] { return windows("minnow-main").size() == 1; });
+    until([this] { return windows("minnow-main").size() == 2; });
 }
 
 TEST_F(ShellTest, EndsWhenTheCompositorDoes) {
