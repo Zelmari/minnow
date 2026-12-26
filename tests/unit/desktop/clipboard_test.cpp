@@ -198,7 +198,7 @@ TEST_F(ClipboardHistoryTest, FindsTheHintBehindManyTypes) {
     read();
     Data data{{plain, "password"}, {hint, "secret"}};
     for (int i = 0; i < 100; ++i) {
-        data["a/" + std::to_string(i)] = "x"; // sorted before the hint
+        data["video/" + std::to_string(i)] = "x"; // after the text, before the hint
     }
     offer(data);
     EXPECT_EQ(current(), "nothing");
