@@ -1598,6 +1598,31 @@ TEST_F(Finder, FontsCanChangeDuringAQuestion) {
     unsetenv("FONTCONFIG_FILE");
 }
 
+TEST_F(Finder, FontsComeBackWhenFilesCanBeOpenedAgain) {
+    rlimit before{};
+    ASSERT_EQ(getrlimit(RLIMIT_NOFILE, &before), 0);
+    const std::string text = "one أيضا 漢字";
+    const Style serif{.family = "serif", .weight = 700};
+    auto engine = std::move(*Engine::create());
+    const float expected = engine->layout(text, serif, {})->width();
+    engine->fonts_changed();
+    engine->layout("one", {}, {});
+    engine->shrink();
+    const auto files = open_files();
+    // With some to spare it finds the fonts, but cannot open them.
+    for (rlim_t spare = 0; spare < 6; ++spare) {
+        rlimit few = before;
+        few.rlim_cur = files + spare;
+        ASSERT_EQ(setrlimit(RLIMIT_NOFILE, &few), 0);
+        engine->layout(text, serif, {});
+        setrlimit(RLIMIT_NOFILE, &before);
+        EXPECT_EQ(engine->layout(text, serif, {})->width(), expected) << spare;
+        engine->fonts_changed();
+        engine->layout("one", {}, {});
+        engine->shrink();
+    }
+}
+
 TEST_F(Finder, SurvivesRunningOutOfFiles) {
     rlimit before{};
     ASSERT_EQ(getrlimit(RLIMIT_NOFILE, &before), 0);

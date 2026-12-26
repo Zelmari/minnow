@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <cmath>
 #include <cstdlib>
 #include <utility>
@@ -50,17 +51,25 @@ std::uint64_t coarse_time() noexcept {
            static_cast<std::uint64_t>(now.tv_nsec) / 1'000'000;
 }
 
-std::shared_ptr<FontFile> FontFile::open(FontSource source) {
+std::shared_ptr<FontFile> FontFile::open(FontSource source, bool *passing) {
+    const auto failed = [&] {
+        if (passing != nullptr)
+            *passing = errno == EMFILE || errno == ENFILE || errno == ENOMEM || errno == EAGAIN ||
+                       errno == EINTR;
+        return nullptr;
+    };
     std::shared_ptr<FontFile> file(new FontFile(std::move(source)));
     file->fd_.reset(::open(file->source_.path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK));
+    if (!file->fd_)
+        return failed();
     struct statx info{};
-    if (!file->fd_ || statx(file->fd_.get(), "", AT_EMPTY_PATH, STATX_BASIC_STATS, &info) != 0 ||
+    if (statx(file->fd_.get(), "", AT_EMPTY_PATH, STATX_BASIC_STATS, &info) != 0 ||
         !S_ISREG(info.stx_mode) || info.stx_size == 0)
         return nullptr;
     const auto size = static_cast<std::size_t>(info.stx_size);
     void *const data = mmap(nullptr, size, PROT_READ, MAP_PRIVATE, file->fd_.get(), 0);
     if (data == MAP_FAILED)
-        return nullptr;
+        return failed();
     file->data_ = {static_cast<const std::byte *>(data), size};
     file->written_ = nanoseconds(info.stx_mtime);
     file->changed_ = nanoseconds(info.stx_ctime);
@@ -248,14 +257,16 @@ std::shared_ptr<FontFile> FontBook::file(std::uint32_t slot) {
     const auto change = last_change(known.source.path);
     if (known.broken == change)
         return nullptr;
-    auto file = FontFile::open(known.source);
+    const bool failed_before = known.broken || known.waiting;
+    known.broken.reset();
+    known.waiting = false;
+    auto file = FontFile::open(known.source, &known.waiting);
     known.file = file;
     if (file) {
         files_.push_back(file);
-        if (known.broken)
+        if (failed_before)
             tell();
-        known.broken.reset();
-    } else {
+    } else if (!known.waiting) {
         known.broken = change;
     }
     return file;
@@ -336,7 +347,7 @@ std::optional<std::uint32_t> FontBook::first_usable(const FontQuery &query, bool
         if (colored && !source.colored)
             continue;
         const auto place = slot(source);
-        if (file(place))
+        if (file(place) || waiting(place))
             return place;
     }
     return no_font;
@@ -388,6 +399,8 @@ FontFamily &FontBook::family(std::string_view names, int weight, bool italic) {
 std::shared_ptr<const Font> FontBook::primary(FontFamily &family, float size) {
     if (auto found = font(family.primary, size))
         return found;
+    if (waiting(family.primary))
+        return font(any_family().primary, size);
     if (!family.substitute)
         family.substitute = first_usable(family);
     auto found = font(family.substitute.value_or(no_font), size);

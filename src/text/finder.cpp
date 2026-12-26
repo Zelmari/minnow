@@ -19,6 +19,7 @@
 #include <sys/epoll.h>
 #include <sys/pidfd.h>
 #include <sys/prctl.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -407,6 +408,12 @@ class Answerer {
     // The other files of this process must close when it closes them.
     dup2(socket, 3);
     close_range(4, ~0U, 0);
+    // With too few files, Fontconfig would leave out fonts without an error.
+    rlimit files{};
+    if (getrlimit(RLIMIT_NOFILE, &files) == 0) {
+        files.rlim_cur = files.rlim_max;
+        setrlimit(RLIMIT_NOFILE, &files);
+    }
     Fontconfig fc;
     if (!fc.load())
         _exit(1);
@@ -481,12 +488,10 @@ CharacterRange script_range(char32_t character) noexcept {
 bool FontFinder::start() {
     if (socket_ >= 0)
         return true;
-    if (stuck()) {
-        busy_ = true;
-        return false;
-    }
+    // Too many files or processes may be a matter of moments too.
+    busy_ = true;
     std::array<int, 2> sockets{};
-    if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sockets.data()) != 0)
+    if (stuck() || socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sockets.data()) != 0)
         return false;
     often_ = asked_ != Clock::time_point() && Clock::now() - asked_ < while_asked_often;
     const auto parent = getpid();
@@ -497,6 +502,7 @@ bool FontFinder::start() {
     socket_ = sockets[0];
     if (child_ < 0)
         end();
+    busy_ = child_ < 0;
     return child_ > 0;
 }
 

@@ -36,8 +36,9 @@ std::uint64_t coarse_time() noexcept;
 // which have checked the old ones. So check() has to come before the file is used.
 class FontFile {
   public:
-    // Nothing if the file is missing or not a font.
-    static std::shared_ptr<FontFile> open(FontSource source);
+    // Nothing if the file is missing or not a font. If it only cannot be opened right
+    // now, for example because too many files are open, passing becomes true.
+    static std::shared_ptr<FontFile> open(FontSource source, bool *passing = nullptr);
     ~FontFile();
     FontFile(const FontFile &) = delete;
     FontFile &operator=(const FontFile &) = delete;
@@ -157,11 +158,15 @@ class FontBook {
         // When a file that is not a font was changed last. It gets another chance
         // after the next change.
         std::optional<std::int64_t> broken;
+        bool waiting = false; // it could not be opened, but not because of the file
     };
 
     FontFamily &any_family(); // for when nothing else is found
     std::uint32_t slot(const FontSource &source);
     std::shared_ptr<FontFile> file(std::uint32_t slot);
+    bool waiting(std::uint32_t slot) const {
+        return slot != FontRange::none && slots_[slot].waiting;
+    }
     std::shared_ptr<const Font> font(std::uint32_t slot, float size);
     // Nothing if Fontconfig has no answer yet.
     std::optional<std::uint32_t> first_usable(const FontQuery &query, bool colored);
