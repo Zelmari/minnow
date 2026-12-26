@@ -52,7 +52,8 @@ class RestartTest : public testing::Test {
         sockaddr_un address{};
         address.sun_family = AF_UNIX;
         socket_path().copy(address.sun_path, sizeof(address.sun_path) - 1);
-        if (bind(listener.get(), reinterpret_cast<const sockaddr *>(&address), sizeof(address)) !=
+        if (!listener ||
+            bind(listener.get(), reinterpret_cast<const sockaddr *>(&address), sizeof(address)) !=
                 0 ||
             ::listen(listener.get(), 5) != 0) {
             throw std::runtime_error("no socket");
