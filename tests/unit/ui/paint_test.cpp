@@ -1,3 +1,4 @@
+#include "paint/raster.hpp"
 #include "support.hpp"
 
 #include <gtest/gtest.h>
@@ -416,6 +417,93 @@ TEST(Damage, HugeShadowsReachEverywhere) {
         box->set(Prop::shadow, Value::shadows({&shadow, 1}));
         window.frame();
         window.check_picture();
+    }
+}
+
+// With real fonts and pixels: only what was damaged is drawn again, and only the
+// lines and letters in it.
+class RealWindow final : public Host {
+  public:
+    RealWindow(text::Engine &text, int width, int height, float scale)
+        : context_(text, nullptr), tree(context_, *this), width_(width), height_(height),
+          pixels_(static_cast<std::size_t>(width) * static_cast<std::size_t>(height)) {
+        tree.resize(width, height, scale);
+        tree.show();
+    }
+    Node *add(Type type, Node *parent = nullptr) {
+        return (parent != nullptr ? *parent : tree.root()).append(context_.create(type));
+    }
+    // Whether drawing the damage led to the same picture as drawing everything.
+    bool frame() {
+        const Damage &damage = tree.update(now_ += 16ms);
+        draw(pixels_, damage.areas());
+        std::vector<std::uint32_t> fresh(pixels_.size());
+        const paint::Area all{0, 0, width_, height_};
+        draw(fresh, {&all, 1});
+        return fresh == pixels_;
+    }
+    void request_frame() override {}
+    void wake_at(std::optional<Time> /*time*/) override {}
+    bool handle(Node & /*node*/, std::uint32_t /*callback*/, const Event & /*event*/) override {
+        return false;
+    }
+
+  private:
+    void draw(std::vector<std::uint32_t> &pixels, std::span<const paint::Area> damage) {
+        raster_.begin({pixels.data(), width_, height_, width_}, damage);
+        tree.paint(raster_, damage);
+        raster_.end();
+    }
+
+    Context context_;
+    Time now_ = Time() + 1000s;
+    paint::Raster raster_;
+
+  public:
+    Tree tree;
+
+  private:
+    int width_, height_;
+    std::vector<std::uint32_t> pixels_;
+};
+
+TEST(Paint, RealTextLooksTheSameWhenItScrolls) {
+    const auto text = text::Engine::create();
+    ASSERT_TRUE(text) << text.error().message;
+    const paint::Shadow shadow{.x = 2, .y = 3, .blur = 6, .spread = 1, .color = {0, 0, 0, 200}};
+    for (const float scale : {1.0F, 1.25F, 3.7F}) {
+        RealWindow window(**text, 420, 300, scale);
+        Node *area = window.add(Type::scroll);
+        area->set(Prop::height, px(70));
+        area->set(Prop::width, px(100));
+        std::vector<Node *> items;
+        for (int i = 0; i < 6; ++i) {
+            Node *card = window.add(Type::box, area);
+            card->set(Prop::background, Value::color({40, 60, 90, 255}));
+            card->set(Prop::shadow, Value::shadows({&shadow, 1}));
+            card->set(Prop::margin, px(3));
+            card->set(Prop::opacity, px(i % 3 == 1 ? 0.5F : 1));
+            items.push_back(window.add(Type::text, card));
+            items.back()->set(Prop::text,
+                              Value::text("fjord שלום 漢字 😀 z̀́̂̃ and enough words for a few lines"));
+            items.back()->set(Prop::wrap, Value::boolean(true));
+            items.back()->set(Prop::italic, Value::boolean(i % 2 == 0));
+            items.back()->set(Prop::underline, Value::boolean(i % 2 == 0));
+            items.back()->set(Prop::line_height, px(i == 3 ? 0.5F : 0));
+        }
+        ASSERT_TRUE(window.frame());
+        for (int i = 0; i < 40; ++i) {
+            area->scroll_to(i * 37 % 200 + 0.3);
+            if (i % 4 == 0) {
+                items[static_cast<std::size_t>(i / 4 % 6)]->set(
+                    Prop::color, Value::color({200, static_cast<std::uint8_t>(i), 80, 255}));
+            }
+            if (i % 7 == 0) {
+                items[static_cast<std::size_t>(i % 6)]->set(Prop::text,
+                                                            Value::text("\tÅj other text, باي"));
+            }
+            ASSERT_TRUE(window.frame()) << "scale " << scale << ", frame " << i;
+        }
     }
 }
 
