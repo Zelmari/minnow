@@ -60,7 +60,7 @@ ui.bar {
 - `upload`: number, bytes per second or `nil`. How much data goes out. `nil`: It has not been measured yet, which takes a quarter of a second.
 - `interfaces`: list of [network_interface](#network_interface). The traffic of each network device, also of virtual ones. Empty until it has been measured.
 - `disks`: list of [disk](#disk). All disks and partitions with files on them, except those on the network. New every minute.
-- `sensors`: list of [sensor](#sensor). All temperatures that the computer knows, except those of hard disks, which would never sleep. Asking takes a few milliseconds, so prefer `cpu_temperature`.
+- `sensors`: list of [sensor](#sensor). All temperatures that the computer knows. Hard disks are left out, because they would never sleep, and so is a graphics card while it sleeps. Asking takes a few milliseconds, so prefer `cpu_temperature`.
 
 `system.interval`:
 

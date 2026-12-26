@@ -3,11 +3,15 @@
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <charconv>
 #include <csignal>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <deque>
+#include <dirent.h>
 #include <fcntl.h>
+#include <memory>
 #include <optional>
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
@@ -56,6 +60,39 @@ int make_folders(const std::string &folder) {
         return error;
     }
     return mkdir(folder.c_str(), 0700) == 0 || errno == EEXIST ? 0 : errno;
+}
+
+// Of a file that is being written. The process and a number follow.
+constexpr std::string_view unfinished = ".minnow-";
+
+// Removes what programs left that were killed while they wrote a file here.
+// Processes on another computer or in a container have numbers that say
+// nothing here, so files that somebody may still be writing to stay.
+void remove_unfinished(const std::string &folder) noexcept {
+    constexpr std::time_t old_enough = 60;
+    const std::unique_ptr<DIR, decltype([](DIR *dir) { closedir(dir); })> entries(
+        opendir(folder.c_str()));
+    while (const auto *entry = entries ? readdir(entries.get()) : nullptr) {
+        std::string_view name(entry->d_name);
+        if (!name.starts_with(unfinished)) {
+            continue;
+        }
+        name.remove_prefix(unfinished.size());
+        pid_t pid = 0;
+        unsigned number = 0;
+        const char *const end = name.data() + name.size();
+        const auto first = std::from_chars(name.data(), end, pid);
+        if (first.ec != std::errc{} || pid <= 0 || first.ptr == end || *first.ptr != '-') {
+            continue;
+        }
+        const auto second = std::from_chars(first.ptr + 1, end, number);
+        struct stat info{};
+        if (second.ec == std::errc{} && second.ptr == end && kill(pid, 0) != 0 && errno == ESRCH &&
+            fstatat(dirfd(entries.get()), entry->d_name, &info, AT_SYMLINK_NOFOLLOW) == 0 &&
+            S_ISREG(info.st_mode) && std::time(nullptr) - info.st_mtime >= old_enough) {
+            unlinkat(dirfd(entries.get()), entry->d_name, 0);
+        }
+    }
 }
 
 } // namespace
@@ -138,7 +175,8 @@ Result<void> write_file(const std::string &path, std::string_view text) {
     std::string temporary;
     Fd file;
     for (unsigned attempt = 0; !file; ++attempt) {
-        temporary = folder + "/.minnow-" + std::to_string(getpid()) + '-' + std::to_string(attempt);
+        temporary = folder + '/' + std::string(unfinished) + std::to_string(getpid()) + '-' +
+                    std::to_string(attempt);
         file.reset(open(temporary.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0666));
         if (file) {
             break;
@@ -170,6 +208,7 @@ Result<void> write_file(const std::string &path, std::string_view text) {
     if (fsync(file.get()) != 0 || rename(temporary.c_str(), target.c_str()) != 0) {
         return give_up(errno);
     }
+    remove_unfinished(folder);
     return {};
 }
 

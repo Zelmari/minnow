@@ -9,6 +9,8 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <sys/types.h>
+#include <utility>
 #include <vector>
 
 namespace minnow {
@@ -58,6 +60,8 @@ class Brightness final : public Service {
         std::string kind; // "backlight" or "leds"
         std::string name;
         std::string monitor;
+        // Of its folder, to notice another light with the same name.
+        std::pair<dev_t, ino_t> number;
         std::uint32_t most = 0;
         std::uint32_t value = 0;
         int rank = 0;
