@@ -221,6 +221,19 @@ TEST_F(SystemTest, FindsTheProcessorSensor) {
     ASSERT_TRUE(until([&] { return value == 50; }));
 }
 
+TEST_F(SystemTest, FindsTheSensorsOfOlderProcessors) {
+    const auto temperature = [&] {
+        Reactor::stop_unused_services();
+        return system->temperature();
+    };
+    sensor("hwmon0", "acpitz", 27800);
+    put("sys/class/hwmon/hwmon1/name", "coretemp\n");
+    EXPECT_EQ(temperature(), 28) << "a chip without sensors does not count";
+    put("sys/class/hwmon/hwmon1/temp2_input", "45000\n");
+    put("sys/class/hwmon/hwmon1/temp3_input", "47000\n");
+    EXPECT_EQ(temperature(), 45);
+}
+
 TEST_F(SystemTest, ListsSensors) {
     sensor("hwmon0", "acpitz", 27800);
     sensor("hwmon1", "nvme", 40125, "Composite");

@@ -683,16 +683,20 @@ void System::find_thermometer() {
                                                     "cpu_thermal", "acpitz"};
     const auto folder = root_ + "/sys/class/hwmon/";
     std::size_t best = chips.size();
-    std::string path;
+    now_.thermometer.reset();
     for (const auto &name : names_in(folder)) {
         const auto chip = std::ranges::find(chips, read_word(folder + name + "/name"));
         const auto rank = static_cast<std::size_t>(chip - chips.begin());
-        if (rank < best) {
-            best = rank;
-            path = folder + name + "/temp1_input";
+        // The first sensor is for the whole processor. Older ones from Intel
+        // have only those of the cores, which start at 2.
+        for (int i = 1; rank < best && i <= 16; ++i) {
+            const auto path = folder + name + "/temp" + std::to_string(i) + "_input";
+            if (Fd file(open(path.c_str(), O_RDONLY | O_CLOEXEC)); file) {
+                best = rank;
+                now_.thermometer = std::move(file);
+            }
         }
     }
-    now_.thermometer.reset(path.empty() ? -1 : open(path.c_str(), O_RDONLY | O_CLOEXEC));
 }
 
 void System::measure_temperature(bool first) {
