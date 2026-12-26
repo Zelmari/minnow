@@ -143,6 +143,20 @@ wayland::LayerWindow::Options place(const api::PanelOptions &panel, Size room,
     return options;
 }
 
+wayland::Margins shadow_room(const std::optional<api::Edges> &given, const ui::Tree &tree) {
+    const auto pixels = [](const auto &edges) {
+        const auto side = [](double length) {
+            constexpr double most = 1000; // a larger window would only cost memory
+            return static_cast<int>(std::ceil(std::clamp(length, 0.0, most)));
+        };
+        return wayland::Margins{.top = side(edges.top),
+                                .right = side(edges.right),
+                                .bottom = side(edges.bottom),
+                                .left = side(edges.left)};
+    };
+    return given ? pixels(*given) : pixels(tree.shadow_reach());
+}
+
 Size window_size(const api::WindowOptions &window, Size room, const Measure &measure) {
     return measured(window.width, window.height, room, measure);
 }

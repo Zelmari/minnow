@@ -267,6 +267,160 @@ TEST_F(ShellTest, PanelsGoWhereTheyShould) {
     EXPECT_EQ(dock.layer.zone, 60);
 }
 
+// The shadow reaches 9 up, 13 to the sides and 17 down.
+constexpr std::string_view shadow = R"(shadow = { y = 4, blur = 8, color = "#000000" })";
+
+TEST_F(ShellTest, BarsHaveRoomForTheirShadow) {
+    start(R"(
+        local minnow = require("minnow")
+        local ui = require("minnow.ui")
+        local state = minnow.state { clicks = 0 }
+        ui.bar { id = "main", height = 30, margin = { 4, 5, 6, 7 }, background = "#ff0000", )" +
+          std::string(shadow) + R"(,
+          content = function()
+            return ui.button { width = 20, height = 30, background = "#00ff00",
+                               on_click = function() state.clicks = state.clicks + 1 end }
+          end }
+        minnow.command("clicks", function() return tostring(state.clicks) end)
+    )");
+    auto &bar = window("minnow-main");
+    // What is beyond the edges of the monitor is left out.
+    EXPECT_EQ(bar.pixels, (wayland::Size{1920, 4 + 30 + 17}));
+    EXPECT_EQ(bar.layer.size, (wayland::Size{0, 51}));
+    EXPECT_EQ(bar.layer.top, 0);
+    EXPECT_EQ(bar.layer.left, 0);
+    EXPECT_EQ(bar.layer.right, 0);
+    EXPECT_EQ(bar.layer.zone, 4 + 36) << "as much as without a shadow, together with the margin";
+    EXPECT_EQ(bar.input, (std::vector<wayland::Area>{{7, 4, 1908, 30}}));
+    EXPECT_EQ(bar.opaque, (std::vector<wayland::Area>{{7, 4, 1908, 30}}));
+    EXPECT_EQ(bar.painted, 1);
+    EXPECT_EQ(bar.pixel(7, 4), green);
+    EXPECT_EQ(bar.pixel(27, 4), red);
+    EXPECT_EQ(bar.pixel(1914, 33), red);
+    EXPECT_GT(bar.pixel(900, 35) >> 24U, 100U) << "the shadow";
+    EXPECT_EQ(bar.pixel(900, 50) >> 24U, 0U) << "which ends before the window does";
+    click(bar, 8, 32);
+    EXPECT_EQ(command("clicks"), "1");
+    click(bar, 28, 32);
+    EXPECT_EQ(command("clicks"), "1");
+
+    bar.set_scale(180);
+    settle();
+    EXPECT_EQ(bar.pixels, (wayland::Size{2880, 77}));
+    EXPECT_EQ(bar.pixel(11, 6), green);
+    EXPECT_NE(bar.pixel(10, 6), green);
+    EXPECT_NE(bar.pixel(11, 5), green);
+}
+
+TEST_F(ShellTest, PanelsHaveRoomForTheirShadow) {
+    start(R"(
+        local minnow = require("minnow")
+        local ui = require("minnow.ui")
+        local state = minnow.state { blur = 8 }
+        local function panel(id, position, room)
+          ui.panel { id = id, position = position, width = 100, height = 50, open = true,
+                     margin = 20, reserve = position == "left", background = "#ff0000", )" +
+          std::string(shadow) + R"(, shadow_room = room,
+                     content = function() return ui.row {} end }
+        end
+        panel("middle", "center")
+        panel("corner", "bottom_right")
+        panel("side", "left")
+        panel("less", "center", { x = 5, y = 3 })
+        panel("none", "center", 0)
+        ui.panel { id = "through", open = true, width = 50, height = 50, click_through = true,
+                   shadow = function() return { blur = state.blur, color = "#000000" } end,
+                   content = function() return ui.row {} end }
+        minnow.command("blur", function(blur) state.blur = tonumber(blur) end)
+    )");
+    // As much above as below, or the panel would not be in the middle.
+    EXPECT_EQ(window("minnow-middle").pixels, (wayland::Size{100 + 2 * 13, 50 + 2 * 17}));
+    EXPECT_EQ(window("minnow-middle").input, (std::vector<wayland::Area>{{13, 17, 100, 50}}));
+    EXPECT_EQ(window("minnow-middle").pixel(13, 17), red);
+    const auto &corner = window("minnow-corner");
+    EXPECT_EQ(corner.pixels, (wayland::Size{126, 9 + 50 + 17}));
+    EXPECT_EQ(corner.layer.right, 20 - 13);
+    EXPECT_EQ(corner.layer.bottom, 20 - 17);
+    EXPECT_EQ(corner.input, (std::vector<wayland::Area>{{13, 9, 100, 50}}));
+    const auto &side = window("minnow-side");
+    EXPECT_EQ(side.layer.left + side.layer.zone, 20 + 100);
+    EXPECT_EQ(window("minnow-less").pixels, (wayland::Size{110, 56}));
+    EXPECT_EQ(window("minnow-none").pixels, (wayland::Size{100, 50}));
+    EXPECT_EQ(window("minnow-none").input, std::nullopt);
+
+    auto &through = window("minnow-through");
+    EXPECT_EQ(through.input, std::vector<wayland::Area>{});
+    EXPECT_EQ(through.pixels, (wayland::Size{76, 76}));
+    command("blur", "20");
+    EXPECT_EQ(through.pixels, (wayland::Size{112, 112}));
+    command("blur", "0");
+    EXPECT_EQ(through.pixels, (wayland::Size{112, 112})) << "it could still be fading out";
+    EXPECT_EQ(through.input, std::vector<wayland::Area>{});
+}
+
+TEST_F(ShellTest, ALargerShadowMovesNothing) {
+    start(R"(
+        local ui = require("minnow.ui")
+        local state = require("minnow").state { active = false }
+        ui.bar { id = "main", height = 30, margin = { 40, 40, 0, 40 }, background = "#ff000080",
+                 radius = 4, blur = true, transition = 0.05,
+                 shadow = function() return state.active
+                   and { blur = 20, color = "#000000" } or { y = 4, blur = 8, color = "#000000" } end,
+                 content = function()
+                   return ui.box { grow = 1, on_enter = function() state.active = true end,
+                                   on_leave = function() state.active = false end }
+                 end }
+    )");
+    auto &bar = window("minnow-main");
+    int commits = 0;
+    const auto look = [&] {
+        ++commits;
+        const auto content = bar.input->at(0);
+        EXPECT_EQ(bar.size().height, bar.layer.size.height);
+        EXPECT_EQ(bar.pixels, bar.size()) << "and not stretched";
+        EXPECT_EQ((wayland::Area{content.x + bar.layer.left, content.y + bar.layer.top,
+                                 content.width, content.height}),
+                  (wayland::Area{40, 40, 1840, 30}));
+        EXPECT_EQ(bar.layer.zone + bar.layer.top, 70);
+        // The blurred area begins below the round corner.
+        EXPECT_EQ(std::ranges::min(bar.blur, {}, &wayland::Area::x).x, content.x);
+        EXPECT_EQ(std::ranges::min(bar.blur, {}, &wayland::Area::y).y, content.y);
+        const auto middle = static_cast<std::uint32_t>(0x80800000);
+        EXPECT_EQ(bar.pixel(content.x + 10, content.y + 15), middle);
+        EXPECT_EQ(bar.pixel(content.x, content.y + 15), middle);
+    };
+    look();
+    EXPECT_EQ(bar.pixels.height, 9 + 30 + 17);
+    bar.on_commit = look;
+    seat().enter(bar, 100, 20);
+    settle();
+    EXPECT_EQ(bar.pixels.height, 31 + 30 + 31);
+    seat().leave(bar);
+    settle();
+    EXPECT_EQ(bar.pixels.height, 31 + 30 + 31);
+    EXPECT_GE(commits, 3);
+    bar.on_commit = {};
+}
+
+TEST_F(ShellTest, ShadowsOfFullPanelsStayOnTheMonitor) {
+    start(R"(
+        local ui = require("minnow.ui")
+        ui.panel { id = "all", width = "fill", height = "fill", open = true, background = "#ff0000", )" +
+          std::string(shadow) + R"(, content = function() return ui.row {} end }
+        ui.panel { id = "most", width = "fill", height = "fill", margin = 10, open = true,
+                   background = "#ff0000", )" +
+          std::string(shadow) + R"(, content = function() return ui.row {} end }
+    )");
+    EXPECT_EQ(window("minnow-all").pixels, (wayland::Size{1920, 1080}));
+    EXPECT_EQ(window("minnow-all").pixel(0, 0), red);
+    const auto &most = window("minnow-most");
+    EXPECT_EQ(most.pixels, (wayland::Size{1920, 1079})) << "9 of the 10 above are enough";
+    EXPECT_EQ(most.layer.top, 1);
+    EXPECT_EQ(most.input, (std::vector<wayland::Area>{{10, 9, 1900, 1060}}));
+    EXPECT_EQ(most.pixel(10, 9), red);
+    EXPECT_NE(most.pixel(9, 9), red);
+}
+
 TEST_F(ShellTest, ShowsAWindowAgainThatTheCompositorHasClosed) {
     start(plain_bar);
     window("minnow-main").close();

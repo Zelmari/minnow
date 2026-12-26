@@ -327,6 +327,7 @@
 ---@field width? (number|fun(): any) The width of a bar on the left or right. Without it, as wide as its content.
 ---@field margin? (number|number[]|table|fun(): any) Space between the bar and the edges of the monitor.
 ---@field reserve? (boolean|fun(): any) Whether other windows leave room.
+---@field shadow_room? (number|number[]|table|fun(): any) Room around it in which its `shadow` can be seen. Without this, as much as the shadow needs. The room costs memory, but it takes no clicks and no place from other windows.
 ---@field layer? (minnow.layer|fun(): any) What it is in front of.
 ---@field keyboard? (minnow.keyboard_mode|fun(): any) When it gets the keyboard.
 
@@ -337,6 +338,7 @@
 ---@field height? (number|"fill"|fun(): any) Its height, or `"fill"`. Without it, as high as its content.
 ---@field margin? (number|number[]|table|fun(): any) Space between it and the edges it is at.
 ---@field reserve? (boolean|fun(): any) Whether other windows leave room.
+---@field shadow_room? (number|number[]|table|fun(): any) Room around it in which its `shadow` can be seen. Without this, as much as the shadow needs. The room costs memory, but it takes no clicks and no place from other windows.
 ---@field layer? (minnow.layer|fun(): any) What it is in front of. Use `"overlay"` for volume popups, and `"background"` for a wallpaper.
 ---@field keyboard? (minnow.keyboard_mode|fun(): any) When it gets the keyboard.
 ---@field click_through? (boolean|fun(): any) Clicks go to what is behind it.
@@ -347,6 +349,7 @@
 ---@field attach_to? (string|fun(): any) The `id` of the element it belongs to.
 ---@field side? (minnow.popup_side|fun(): any) On which side of the element it appears. `"auto"` is away from the edge the bar is at.
 ---@field distance? (number|fun(): any) Space between it and the element.
+---@field shadow_room? (number|number[]|table|fun(): any) Room around it in which its `shadow` can be seen. Without this, as much as the shadow needs. The room costs memory, but it takes no clicks and no place from other windows.
 ---@field width? (number|fun(): any) Its width. Without it, as wide as its content.
 ---@field height? (number|fun(): any) Its height. Without it, as high as its content.
 

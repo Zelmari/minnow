@@ -142,6 +142,7 @@ class View : public wayland::WindowOwner {
     void faded_out();
     void left() noexcept;
     void begin();
+    void fit();
     void hold();
     void describe_areas();
 
@@ -154,6 +155,7 @@ class View : public wayland::WindowOwner {
     // What the opaque and blurred areas were worked out from.
     struct Shape {
         wayland::Size size{};
+        wayland::Margins around{};
         paint::Corners corners{};
         bool opaque = false, blur = false;
         bool operator==(const Shape &) const = default;

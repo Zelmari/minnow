@@ -200,10 +200,20 @@ void View::set_scene(std::unique_ptr<Scene> scene) {
         if (screen_.pasting_ == this) {
             screen_.pasting_ = nullptr;
         }
-        const auto size = window_->pixel_size();
-        scene_->tree().resize(size.width, size.height, static_cast<float>(window_->scale()));
+        fit();
         begin();
     }
+}
+
+// The tree fills the window, apart from the room for its shadow.
+void View::fit() {
+    const auto [width, height] = window_->pixel_size();
+    const auto [top, right, bottom, left] = window_->around();
+    const auto pixels = [&](int length) {
+        return static_cast<float>(std::lround(length * window_->scale()));
+    };
+    scene_->tree().resize(width, height, static_cast<float>(window_->scale()),
+                          {pixels(top), pixels(right), pixels(bottom), pixels(left)});
 }
 
 void View::begin() {
@@ -305,9 +315,7 @@ void View::hold() {
 }
 
 void View::prepare(wayland::Changes &changes) {
-    auto &tree = scene_->tree();
-    const auto size = window_->pixel_size();
-    tree.resize(size.width, size.height, static_cast<float>(window_->scale()));
+    fit();
     const bool fresh = std::exchange(resized_, false);
     holding_ = holding_ && !fresh;
     if (holding_) {
@@ -317,6 +325,8 @@ void View::prepare(wayland::Changes &changes) {
         hold();
         return;
     }
+    fit();
+    auto &tree = scene_->tree();
     // Nothing appears anew after a reload, so nothing should fade in.
     auto &elements = screen_.toolkit_.elements;
     const bool jump = std::exchange(replaced_, false) && !elements.reduced_motion();
@@ -355,6 +365,7 @@ void View::describe_areas() {
     const auto &root = scene_->tree().root();
     const auto &background = root.get(ui::Prop::background);
     Shape shape{.size = window_->size(),
+                .around = window_->around(),
                 .corners = root.get(ui::Prop::radius).corners(),
                 .opaque = background.kind() == ui::Value::Kind::color &&
                           background.color().alpha == 255 &&
@@ -365,11 +376,19 @@ void View::describe_areas() {
     }
     shape_ = shape;
     const bool square = shape.corners == paint::Corners{};
-    const wayland::Area everything{0, 0, shape.size.width, shape.size.height};
-    window_->set_opaque_area(shape.opaque && square ? std::vector{everything}
-                                                    : std::vector<wayland::Area>{});
-    window_->set_blur_area(shape.blur && !shape.opaque ? rounded(shape.size, shape.corners)
-                                                       : std::vector<wayland::Area>{});
+    const auto &[top, right, bottom, left] = shape.around;
+    const wayland::Size size{std::max(shape.size.width - left - right, 0),
+                             std::max(shape.size.height - top - bottom, 0)};
+    window_->set_opaque_area(shape.opaque && square
+                                 ? std::vector{wayland::Area{left, top, size.width, size.height}}
+                                 : std::vector<wayland::Area>{});
+    auto blurred =
+        shape.blur && !shape.opaque ? rounded(size, shape.corners) : std::vector<wayland::Area>{};
+    for (auto &area : blurred) {
+        area.x += left;
+        area.y += top;
+    }
+    window_->set_blur_area(std::move(blurred));
 }
 
 void View::pointer(const wayland::PointerEvent &event) {

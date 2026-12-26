@@ -62,6 +62,7 @@ ui.bar {
 - `width`: number, 1 to 4096. The width of a bar on the left or right. Without it, as wide as its content.
 - `margin`: number, `{ 4, 8 }` or `{ x = 8 }`. Space between the bar and the edges of the monitor. Default: `0`.
 - `reserve`: true or false. Whether other windows leave room. Default: `true`.
+- `shadow_room`: number, `{ 4, 8 }` or `{ x = 8 }`. Room around it in which its `shadow` can be seen. Without this, as much as the shadow needs. The room costs memory, but it takes no clicks and no place from other windows.
 - `layer`: one of `"background"`, `"bottom"`, `"top"`, `"overlay"`. What it is in front of. Default: `"top"`.
 - `keyboard`: one of `"none"`, `"on_click"`, `"always"`. When it gets the keyboard. Default: `"none"`.
 
@@ -85,6 +86,7 @@ minnow.command("launcher", function() launcher:toggle() end)
 - `height`: number or `"fill"`. Its height, or `"fill"`. Without it, as high as its content.
 - `margin`: number, `{ 4, 8 }` or `{ x = 8 }`. Space between it and the edges it is at. Default: `0`.
 - `reserve`: true or false. Whether other windows leave room. Default: `false`.
+- `shadow_room`: number, `{ 4, 8 }` or `{ x = 8 }`. Room around it in which its `shadow` can be seen. Without this, as much as the shadow needs. The room costs memory, but it takes no clicks and no place from other windows.
 - `layer`: one of `"background"`, `"bottom"`, `"top"`, `"overlay"`. What it is in front of. Use `"overlay"` for volume popups, and `"background"` for a wallpaper. Default: `"top"`.
 - `keyboard`: one of `"none"`, `"on_click"`, `"always"`. When it gets the keyboard. Default: `"none"`.
 - `click_through`: true or false. Clicks go to what is behind it. Default: `false`.
@@ -113,6 +115,7 @@ ui.bar {
 - `attach_to`: string. The `id` of the element it belongs to.
 - `side`: one of `"auto"`, `"top"`, `"bottom"`, `"left"`, `"right"`. On which side of the element it appears. `"auto"` is away from the edge the bar is at. Default: `"auto"`.
 - `distance`: number, -1000 to 1000. Space between it and the element. Default: `4`.
+- `shadow_room`: number, `{ 4, 8 }` or `{ x = 8 }`. Room around it in which its `shadow` can be seen. Without this, as much as the shadow needs. The room costs memory, but it takes no clicks and no place from other windows.
 - `width`: number, 1 to 16384. Its width. Without it, as wide as its content.
 - `height`: number, 1 to 16384. Its height. Without it, as high as its content.
 

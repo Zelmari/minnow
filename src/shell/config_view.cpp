@@ -2,6 +2,7 @@
 
 #include "shell/placement.hpp"
 
+#include <algorithm>
 #include <optional>
 #include <utility>
 #include <variant>
@@ -44,6 +45,7 @@ class LayerView final : public ConfigView {
             auto result = place(options, room(), measure());
             result.name = "minnow-" + described()->id();
             result.monitor = monitor();
+            result.around = shadow_room(options.shadow_room, layer_->options().around);
             if constexpr (requires { options.click_through; }) {
                 layer_->set_input_area(options.click_through
                                            ? std::optional(std::vector<wayland::Area>{})
@@ -112,8 +114,10 @@ class PopupView final : public ConfigView {
                               ? std::get_if<api::BarOptions>(&parent->described()->options())
                               : nullptr;
         const auto before = popup_->options();
-        auto now = place(std::get<api::PopupOptions>(described()->options()), element_,
-                         bar ? inward(bar->position) : Side::bottom, room(), measure());
+        const auto &options = std::get<api::PopupOptions>(described()->options());
+        auto now =
+            place(options, element_, bar ? inward(bar->position) : Side::bottom, room(), measure());
+        now.around = shadow_room(options.shadow_room, before.around);
         now.grab = before.grab;
         if (now == before) {
             return false;
@@ -222,6 +226,19 @@ void ConfigView::check(const Result<void> &result) {
 
 Measure ConfigView::measure() {
     return [this](Size room) { return content_size(*scene(), room); };
+}
+
+wayland::Margins ConfigView::shadow_room(const std::optional<api::Edges> &given,
+                                         const wayland::Margins &before) const {
+    auto room = shell::shadow_room(given, scene()->tree());
+    if (!given && window().visible()) {
+        // A shadow that fades out needs its room until the end.
+        room = {.top = std::max(room.top, before.top),
+                .right = std::max(room.right, before.right),
+                .bottom = std::max(room.bottom, before.bottom),
+                .left = std::max(room.left, before.left)};
+    }
+    return room;
 }
 
 bool ConfigView::wants_blur() const {

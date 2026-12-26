@@ -125,6 +125,40 @@ TEST_F(PopupTest, MenusHaveMenus) {
     EXPECT_EQ(popups().size(), 0U);
 }
 
+TEST_F(PopupTest, ShadowsDoNotMoveThem) {
+    const std::string shadow = R"(shadow = { y = 4, blur = 8, color = "#000000" },)";
+    start(menu("top", shadow));
+    click(window("minnow-main"), 120, 10);
+    auto &popup = *popups().at(0);
+    // The same place as without a shadow.
+    EXPECT_EQ(popup.positioner.place(), (wayland::Area{20, 34, 200, 100}));
+    EXPECT_EQ(popup.geometry, (wayland::Area{13, 9, 200, 100}));
+    EXPECT_EQ(popup.pixels, (wayland::Size{200 + 2 * 13, 9 + 100 + 17}));
+    EXPECT_EQ(popup.input, (std::vector<wayland::Area>{{13, 9, 200, 100}}));
+    EXPECT_EQ(popup.pixel(13, 108), green);
+    EXPECT_NE(popup.pixel(12, 108), green);
+    // A popup of it is next to the content too.
+    click(popup, 13 + 50, 9 + 10);
+    ASSERT_EQ(popups().size(), 2U);
+    EXPECT_EQ(popups().at(1)->positioner.place().x, 204);
+    EXPECT_EQ(popups().at(1)->positioner.anchor_rect, (wayland::Area{0, 0, 200, 20}));
+    EXPECT_EQ(popups().at(1)->geometry, std::nullopt);
+}
+
+TEST_F(PopupTest, ShadowsFollowTheScale) {
+    start(menu("top", R"(shadow = { y = 4, blur = 8, color = "#000000" }, blur = true, )"));
+    click(window("minnow-main"), 120, 10);
+    auto &popup = *popups().at(0);
+    popup.set_scale(180);
+    settle();
+    EXPECT_EQ(popup.pixels, (wayland::Size{339, 189}));
+    EXPECT_EQ(popup.geometry, (wayland::Area{13, 9, 200, 100}));
+    EXPECT_EQ(popup.opaque, (std::vector<wayland::Area>{{13, 9, 200, 100}}));
+    EXPECT_EQ(popup.pixel(20, 160), green);
+    EXPECT_NE(popup.pixel(18, 160), green);
+    EXPECT_NE(popup.pixel(20, 165), green);
+}
+
 TEST_F(PopupTest, HearsTheKeyboard) {
     start(menu());
     click(window("minnow-main"), 120, 10);
