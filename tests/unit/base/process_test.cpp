@@ -363,9 +363,16 @@ TEST_F(ProcessTest, KeepsSignalsAndFilesToItself) {
     sigprocmask(SIG_SETMASK, &before, nullptr);
     close(leaked);
     EXPECT_EQ(ended, 2);
+    ASSERT_GE(lines.size(), 2U);
+    // The C library keeps signals 32 and 33 for itself and lets nobody change them.
+    // They stay ignored if whoever started this test ignores them.
+    constexpr std::string_view name = "SigIgn:\t";
+    ASSERT_TRUE(lines[1].starts_with(name)) << lines[1];
+    constexpr auto reserved = 3ULL << 31U;
+    EXPECT_EQ(std::stoull(lines[1].substr(name.size()), nullptr, 16) & ~reserved, 0U) << lines[1];
+    lines.erase(lines.begin() + 1);
     // The last one is the folder that ls itself has open.
-    EXPECT_EQ(lines, (std::vector<std::string>{"SigBlk:\t0000000000000000",
-                                               "SigIgn:\t0000000000000000", "0", "1", "2", "3"}));
+    EXPECT_EQ(lines, (std::vector<std::string>{"SigBlk:\t0000000000000000", "0", "1", "2", "3"}));
 }
 
 TEST_F(ProcessTest, LaunchedProgramsSurvive) {
