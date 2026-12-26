@@ -193,6 +193,22 @@ TEST_F(PopupTest, NeedsAnElementOnTheScreen) {
     expected = messages;
 }
 
+TEST_F(PopupTest, StaysClosedIfItsWindowIsGone) {
+    start(menu());
+    auto &bar = window("minnow-main");
+    bar.close();
+    // Minnow has heard of it, but its window is only gone after this turn.
+    until([this] { return shell->config()->windows().shown().empty(); });
+    static_cast<void>(shell->config()->engine().run_command("toggle", {}));
+    settle();
+    EXPECT_EQ(popups().size(), 0U);
+    until([this] { return windows("minnow-main").size() == 1; });
+    settle();
+    command("toggle");
+    EXPECT_EQ(popups().size(), 1U) << "it was not open, so this opens it";
+    expected = messages;
+}
+
 TEST_F(PopupTest, PanelsCloseLikeMenus) {
     start(R"(
         local minnow = require("minnow")

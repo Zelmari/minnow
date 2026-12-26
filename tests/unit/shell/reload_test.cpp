@@ -234,6 +234,53 @@ TEST_F(ReloadTest, FollowsAllFilesOfTheConfig) {
     EXPECT_EQ(window("minnow-main").pixel(5, 5), blue);
 }
 
+TEST_F(ReloadTest, NoticesChangesWhileItReads) {
+    // The config itself changes a file that it has just read.
+    write("return '#ff0000'", "colors.lua");
+    start(R"(
+        local ui = require("minnow.ui")
+        local color = require("colors")
+        if color == "#ff0000" then
+          local file = io.open(")" +
+          (folder / "colors.lua").string() + R"(", "w")
+          file:write("return '#00ff00'")
+          file:close()
+        end
+        ui.bar { id = "main", height = 30, background = color,
+                 content = function() return ui.row {} end }
+    )");
+    until([this] { return window("minnow-main").pixel(5, 5) == green; });
+}
+
+TEST_F(ReloadTest, NoticesChangesWhileItChecks) {
+    // A new file, and one in a folder that nothing has been loaded from so far.
+    // The first check ends with a mistake, but by then it is corrected.
+    std::filesystem::create_directory(folder / "parts");
+    write("nonsense", "parts/color.lua");
+    write("#!/bin/sh\n" MINNOW " \"$@\"\n"
+          "cd " +
+              folder.string() +
+              "\n"
+              "for file in color.lua parts/color.lua; do\n"
+              "  grep -qs 00ff00 $file || echo 'return \"#00ff00\"' > $file\n"
+              "done\n",
+          "check");
+    std::filesystem::permissions(folder / "check", std::filesystem::perms::owner_all);
+    program = (folder / "check").string();
+    start(bar("#ff0000"));
+    for (const std::string name : {"parts.color", "color"}) {
+        std::filesystem::remove(folder / "color.lua");
+        write(bar("#ff0000", "ui.bar { id = 'new', height = 30, background = require('" + name +
+                                 "'), content = function() return ui.row {} end }"));
+        until([this] { return windows("minnow-new").size() == 1; });
+        settle();
+        EXPECT_EQ(window("minnow-new").pixel(5, 5), green);
+        change(bar("#ff0000"));
+        until([this] { return windows("minnow-new").empty(); });
+    }
+    take_messages();
+}
+
 TEST_F(ReloadTest, MistakesWhileRunningAreShown) {
     start(bar("#ff0000", R"(
         minnow.command("fail", function() minnow.after(0.01, function() error("oh no") end) end)
@@ -245,6 +292,32 @@ TEST_F(ReloadTest, MistakesWhileRunningAreShown) {
     const auto lines = take_messages();
     ASSERT_EQ(lines.size(), 1U);
     EXPECT_TRUE(lines.front().contains("oh no")) << lines.front();
+}
+
+TEST_F(ReloadTest, TooltipsBelongToTheirElement) {
+    const std::string config = R"(
+        local ui = require("minnow.ui")
+        ui.bar { id = "main", height = 30, content = function()
+          return ui.row { ui.box { width = 50, height = 30, tooltip = "Explains it" } }
+        end }
+    )";
+    // The bar, and a tooltip if there is one.
+    const auto shown = [this] { return compositor->window_count(); };
+    start(config);
+    seat().enter(window("minnow-main"), 10, 10);
+    until([&] { return shown() == 2; });
+    // The new element is below the pointer too, but the pointer leaves it.
+    EXPECT_TRUE(reload());
+    until([&] { return shown() == 2; });
+    EXPECT_TRUE(reload());
+    seat().leave(window("minnow-main"));
+    until([&] { return shown() == 1; });
+
+    seat().enter(window("minnow-main"), 10, 10);
+    until([&] { return shown() == 2; });
+    write(bar("#ff0000"));
+    EXPECT_TRUE(reload());
+    EXPECT_EQ(shown(), 1U) << "the element is gone";
 }
 
 TEST_F(ReloadTest, TheConfigCanReload) {

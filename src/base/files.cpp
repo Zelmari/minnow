@@ -136,8 +136,10 @@ Result<std::string> read_file(const std::string &path, std::size_t limit) {
         }
         used = text.size();
         if (used > limit) {
+            constexpr std::size_t mebibyte = std::size_t{1} << 20;
             return failure("Could not read " + path + ": it is larger than " +
-                               std::to_string(limit) + " bytes",
+                               (limit % mebibyte == 0 ? std::to_string(limit / mebibyte) + " MiB"
+                                                      : std::to_string(limit) + " bytes"),
                            EFBIG);
         }
         if (used == room) {

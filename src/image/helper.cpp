@@ -96,7 +96,7 @@ Helper::Helper(Loop &loop, Options options, Done done)
       patience_(loop, [this] {
           if (process_) {
               process_->stop();
-              lost("The picture took too long to load");
+              lost("The picture took too long to load", Retry::together);
           }
       }) {}
 
@@ -168,13 +168,16 @@ void Helper::flush() {
     linger_.stop();
     std::size_t count = 0;
     while (count < queue_.size() && sent_.size() < sent_limit) {
-        const auto &item = queue_[count];
+        auto &item = queue_[count];
+        if (item.alone && !sent_.empty()) {
+            break;
+        }
         if (!send_message(process_->socket.get(), item.message, item.file.get())) {
             process_->full = errno == EAGAIN;
             // Any other error also ends the connection, which receive() handles.
             break;
         }
-        sent_.push_back(item.id);
+        sent_.push_back(std::move(item));
         ++count;
     }
     queue_.erase(queue_.begin(), queue_.begin() + static_cast<std::ptrdiff_t>(count));
@@ -213,17 +216,18 @@ void Helper::receive() {
         if (size < static_cast<ssize_t>(sizeof(wire::Reply)) ||
             (message.msg_flags & (MSG_TRUNC | MSG_CTRUNC)) != 0) {
             process_->stop();
-            lost("The image helper stopped unexpectedly");
+            lost("The image helper stopped unexpectedly", Retry::alone);
             return;
         }
         std::memcpy(&answer.reply, buffer.data(), sizeof(answer.reply));
         if (answer.reply.version != wire::version) {
             process_->stop();
-            lost("The image helper belongs to another version of Minnow. Restart Minnow");
+            lost("The image helper belongs to another version of Minnow. Restart Minnow",
+                 Retry::no);
             return;
         }
         const auto id = answer.reply.id;
-        if (std::erase(sent_, id) == 0) {
+        if (std::erase_if(sent_, [id](const Item &item) { return item.id == id; }) == 0) {
             continue;
         }
         answer.message.assign(buffer.data() + sizeof(wire::Reply),
@@ -238,15 +242,25 @@ void Helper::receive() {
     }
 }
 
-void Helper::lost(const char *reason) {
+void Helper::lost(const char *reason, Retry retry) {
     release();
-    auto ids = std::exchange(sent_, {});
-    if (ids.empty()) {
+    std::vector<std::uint32_t> ids;
+    if (sent_.empty()) {
         // It does not even start, so there is no point in trying the rest.
         for (const auto &item : std::exchange(queue_, {})) {
             ids.push_back(item.id);
         }
-    } else if (!queue_.empty()) {
+    }
+    for (auto &item : std::exchange(sent_, {})) {
+        if (item.again || retry == Retry::no) {
+            ids.push_back(item.id);
+            continue;
+        }
+        item.again = true;
+        item.alone = retry == Retry::alone;
+        queue_.push_back(std::move(item));
+    }
+    if (!queue_.empty()) {
         flush_.start({});
     }
     answer_all(ids, reason);

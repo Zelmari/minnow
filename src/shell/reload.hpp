@@ -42,9 +42,13 @@ class ConfigWatcher {
     ConfigWatcher(Loop &loop, std::function<void()> changed)
         : watcher_(loop), changed_(std::move(changed)) {}
 
-    // files: the names of those that the config has loaded. complete: it worked.
-    // If not, the missing file may be a new one, so its whole folder counts.
-    void watch(const std::string &folder, const std::vector<std::string> &files, bool complete);
+    // Both come before the config is read, so that no change is missed in between.
+    // The whole folder counts too, because a file that is missing may be a new one.
+    void add_folder(const std::string &folder);
+    // Returns whether the file has not been watched so far.
+    bool add(const std::string &folder, const std::string &name);
+    // The config works, so only the files it has loaded still count.
+    void complete(const std::vector<std::string> &files);
 
   private:
     struct File {
