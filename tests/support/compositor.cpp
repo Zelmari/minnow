@@ -1556,6 +1556,13 @@ void Compositor::surface_destroyed(Surface &surface) {
             seat->cursor = nullptr;
         }
     }
+    // A client that is gone loses its windows in any order.
+    for (auto *popup : surface.popups) {
+        popup->parent = nullptr;
+    }
+    if (surface.parent != nullptr) {
+        std::erase(surface.parent->popups, &surface);
+    }
     if (surface.buffer != nullptr) {
         release_buffer(surface.buffer);
     }
