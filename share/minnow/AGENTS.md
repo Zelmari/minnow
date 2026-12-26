@@ -26,7 +26,7 @@ ui.bar {
   position = "top", height = 32, background = "#181820e6", color = "#e0e0e8",
   content = function(monitor)
     return ui.row {
-      padding = { 0, 12 }, gap = 8, align = "center",
+      padding = { 0, 12 }, gap = 8,
       ui.button {
         function() return "Clicked " .. state.clicks .. " times" end,
         padding = { 2, 8 }, radius = 6, hover = { background = "#ffffff20" },

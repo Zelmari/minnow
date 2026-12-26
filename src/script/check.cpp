@@ -1,19 +1,49 @@
 #include "script/check.hpp"
 
+#include "base/fd.hpp"
 #include "script/element.hpp"
 #include "script/types.hpp"
+#include "script/watchdog.hpp"
 #include "script/window.hpp"
 #include "text/unicode.hpp"
 
 #include <algorithm>
+#include <array>
+#include <atomic>
+#include <cerrno>
+#include <csignal>
+#include <cstdio>
 #include <memory>
+#include <new>
+#include <poll.h>
+#include <sys/mman.h>
+#include <sys/pidfd.h>
+#include <sys/prctl.h>
+#include <sys/resource.h>
+#include <sys/wait.h>
 #include <tuple>
 #include <utility>
 
 namespace minnow::script {
 namespace {
 
-using Clock = std::chrono::steady_clock;
+// How long all of a check may take, in processor time. Before a reload, Minnow
+// waits for the result, but not for more than five seconds.
+constexpr std::chrono::seconds most_time(3);
+
+// What a process that checks a config leaves behind for the one that waits for it,
+// however it ends.
+struct Trail {
+    std::atomic<bool> done, out_of_memory;
+    std::atomic<int> line;
+    std::array<char, 256> file;
+
+    void note(std::string_view name, int number) noexcept {
+        file[name.copy(file.data(), file.size() - 1)] = '\0';
+        line = number;
+    }
+};
+Trail *trail = nullptr; // null if this process has none
 
 // Text without fonts: every line is as wide as its letters roughly are.
 class PlainLayout final : public text::Layout {
@@ -76,7 +106,8 @@ class Rehearsal final : public WindowHost {
     using Missing = Engine::Options::Missing;
 
     Rehearsal(Modules &modules, const std::string &folder, std::span<const SourceFile> files,
-              Missing missing) {
+              Missing missing, std::chrono::nanoseconds end)
+        : end_(end) {
         auto engine = Engine::create({
             .folder = folder,
             .modules = &modules,
@@ -108,23 +139,30 @@ class Rehearsal final : public WindowHost {
         if (!engine_ || !engine_->run_file(file)) {
             return;
         }
-        // Handlers may add windows, elements and more handlers. Before a reload,
-        // Minnow waits for the result, but not for more than five seconds.
-        const auto limit = Clock::now() + std::chrono::seconds(3);
+        // Handlers may add windows, elements and more handlers.
         constexpr int max_rounds = 4;
-        for (int round = 0; round < max_rounds; ++round) {
+        for (int round = 0; round < max_rounds && !too_long(); ++round) {
             fill_windows();
             const auto callbacks = engine_->take_rehearsals();
             for (const auto &callback : callbacks) {
+                if (too_long()) {
+                    break;
+                }
                 callback();
                 Reactor::run_effects();
-                if (Clock::now() > limit) {
-                    return;
-                }
             }
         }
         result.elements = static_cast<int>(context_.node_count());
-        check_popups();
+        if (too_long()) {
+            result.problems.push_back(
+                {.severity = Problem::Severity::warning,
+                 .file = file,
+                 .message = "this config needs so much time that the check stopped after " +
+                            std::to_string(most_time.count()) +
+                            " seconds, so there may be mistakes that it did not find"});
+        } else {
+            check_popups();
+        }
     }
 
     void added(Window &window) override { waiting_.push_back(&window); }
@@ -154,10 +192,15 @@ class Rehearsal final : public WindowHost {
         std::unique_ptr<Content> content;
     };
 
+    bool too_long() const noexcept { return watchdog::processor_time() > end_; }
     void fill_windows() {
         Reactor::run_effects();
-        while (!waiting_.empty()) {
+        while (!waiting_.empty() && !too_long()) {
             auto &window = *waiting_.front();
+            if (trail) {
+                const auto [file, line] = window.place();
+                trail->note(engine_->file_name(file), static_cast<int>(line));
+            }
             waiting_.erase(waiting_.begin());
             ++result.windows;
             filled_.push_back(std::make_unique<Filled>(context_, window));
@@ -182,6 +225,7 @@ class Rehearsal final : public WindowHost {
         }
     }
 
+    std::chrono::nanoseconds end_;
     PlainText text_;
     ui::Context context_{text_};
     std::unique_ptr<Engine> engine_;
@@ -192,8 +236,9 @@ class Rehearsal final : public WindowHost {
 Check check(Loop &loop, const std::string &folder, const std::string &file,
             std::span<const SourceFile> files, std::span<const Type *const> extra) {
     Modules modules(loop, extra);
+    const auto end = watchdog::processor_time() + most_time;
     const auto run = [&](Rehearsal::Missing missing) {
-        Rehearsal rehearsal(modules, folder, files, missing);
+        Rehearsal rehearsal(modules, folder, files, missing, end);
         rehearsal.run(file);
         return std::move(rehearsal.result);
     };
@@ -250,6 +295,84 @@ std::string counted(std::size_t count, std::string_view what) {
     return std::to_string(count) + " " + std::string(what) + (count == 1 ? "" : "s");
 }
 
+// Looks up which line of the config is running. Only a process that is about to
+// end calls this, so it may take risks: at worst, it ends without a place.
+void note_line() noexcept {
+    lua_Debug info;
+    auto *state = watchdog::running_code();
+    for (int level = 0; state && lua_getstack(state, level, &info) != 0; ++level) {
+        if (lua_getinfo(state, "Sl", &info) != 0 && info.currentline > 0) {
+            trail->note(info.short_src, info.currentline);
+            return;
+        }
+    }
+}
+
+[[noreturn]] void end_check(int signal) noexcept {
+    note_line();
+    // Nobody needs a file with all of its memory.
+    prctl(PR_SET_DUMPABLE, 0);
+    std::signal(signal, SIG_DFL);
+    sigset_t set;
+    sigemptyset(&set);
+    sigaddset(&set, signal);
+    sigprocmask(SIG_UNBLOCK, &set, nullptr);
+    ::raise(signal);
+    _exit(1);
+}
+
+void prepare_check(ApartLimits limits, pid_t parent) {
+    prctl(PR_SET_PDEATHSIG, SIGKILL);
+    if (getppid() != parent) {
+        _exit(1);
+    }
+    // The handler needs a stack of its own if the other one is full.
+    static std::array<std::byte, std::size_t{64} << 10> memory;
+    const stack_t stack{.ss_sp = memory.data(), .ss_flags = 0, .ss_size = memory.size()};
+    sigaltstack(&stack, nullptr);
+    struct sigaction action{};
+    action.sa_handler = end_check;
+    action.sa_flags = SA_ONSTACK;
+    for (const int signal : {SIGSEGV, SIGBUS, SIGFPE, SIGILL, SIGABRT, SIGXCPU, SIGTERM}) {
+        sigaction(signal, &action, nullptr);
+    }
+    std::set_new_handler([] {
+        trail->out_of_memory = true;
+        end_check(SIGABRT);
+    });
+    const auto seconds = static_cast<rlim_t>(limits.processor_time.count());
+    const rlimit time{.rlim_cur = seconds, .rlim_max = seconds + 2};
+    setrlimit(RLIMIT_CPU, &time);
+#ifndef __SANITIZE_ADDRESS__ // which needs far more than anybody has
+    const rlimit data{.rlim_cur = limits.memory, .rlim_max = limits.memory};
+    setrlimit(RLIMIT_DATA, &data);
+#endif
+}
+
+// Waits until a child process has ended, and returns its status.
+int wait_for_check(pid_t child, std::chrono::seconds limit) {
+    using Clock = std::chrono::steady_clock;
+    const Fd process(pidfd_open(child, 0));
+    const auto deadline = Clock::now() + limit;
+    pollfd item{.fd = process.get(), .events = POLLIN, .revents = 0};
+    bool in_time = true;
+    // Whoever reads the result may take as long as they want.
+    while (process && in_time && !trail->done && poll(&item, 1, 50) <= 0) {
+        in_time = Clock::now() < deadline;
+    }
+    int status = 0;
+    if (!in_time) {
+        // First a signal that it can answer with the place.
+        kill(child, SIGTERM);
+        if (poll(&item, 1, 500) == 0) {
+            kill(child, SIGKILL);
+        }
+    }
+    while (waitpid(child, &status, 0) < 0 && errno == EINTR) {
+    }
+    return status;
+}
+
 } // namespace
 
 bool Check::failed() const noexcept {
@@ -302,6 +425,61 @@ Check check_text(Loop &loop, const std::string &text, std::span<const SourceFile
     std::vector<SourceFile> all(files.begin(), files.end());
     all.push_back({"init.lua", text});
     return check(loop, "/dev/null", "init.lua", all, extra);
+}
+
+bool check_apart(const std::function<Check()> &check,
+                 const std::function<void(const Check &)> &print, ApartLimits limits) {
+    const auto finish = [&] {
+        const auto result = check();
+        if (trail) {
+            trail->done = true;
+        }
+        print(result);
+        return !result.failed();
+    };
+    void *shared =
+        mmap(nullptr, sizeof(Trail), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    if (shared == MAP_FAILED) {
+        return finish();
+    }
+    trail = new (shared) Trail{};
+    std::fflush(nullptr); // otherwise both processes would write it
+    const pid_t parent = getpid();
+    const pid_t child = fork();
+    if (child == 0) {
+        prepare_check(limits, parent);
+        const bool fine = finish();
+        std::fflush(nullptr);
+        _exit(fine ? 0 : 1);
+    }
+    std::optional<bool> fine;
+    if (child < 0) {
+        fine = finish();
+    } else {
+        const int status = wait_for_check(child, limits.time);
+        if (trail->done && WIFEXITED(status)) {
+            fine = WEXITSTATUS(status) == 0;
+        } else {
+            const int signal = WIFSIGNALED(status) ? WTERMSIG(status) : 0;
+            Check result;
+            result.problems.push_back({.file = trail->file.data(), .line = trail->line});
+            auto &message = result.problems.back().message;
+            if (trail->out_of_memory) {
+                message = "Minnow needed too much memory for this, so the check stopped. Look for "
+                          "something that keeps growing";
+            } else if (signal == SIGXCPU || signal == SIGTERM || signal == SIGKILL) {
+                message = "Minnow did not get to an end with this, so the check stopped. Look for "
+                          "work that is repeated very often";
+            } else {
+                message = "Minnow crashed here. That is a mistake in Minnow and not in this "
+                          "config, but it will not work before this is written in another way";
+            }
+            print(result);
+            fine = false;
+        }
+    }
+    munmap(std::exchange(trail, nullptr), sizeof(Trail));
+    return *fine;
 }
 
 } // namespace minnow::script

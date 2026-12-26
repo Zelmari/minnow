@@ -5,10 +5,12 @@
 #include "script/suggest.hpp"
 #include "script/types.hpp"
 #include "script/value.hpp"
+#include "script/watchdog.hpp"
 #include "script/window.hpp"
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <optional>
 #include <string>
@@ -21,6 +23,10 @@ using ui::Prop;
 using Element = ui::Type;
 
 constexpr std::size_t max_children = 10000;
+// Of elements inside of each other, of those that are made in one go, and of
+// those in all windows.
+constexpr int max_depth = 100;
+constexpr std::size_t max_at_once = 50000, max_elements = 100000;
 constexpr std::size_t max_rows = 10'000'000;
 
 // ------------------------------------------------------------- Descriptions
@@ -143,6 +149,24 @@ constexpr std::array state_names{
     StateName{Prop::focused, ui::State::focused}, StateName{Prop::disabled, ui::State::disabled},
     StateName{Prop::enter, ui::State::enter},     StateName{Prop::leave, ui::State::leave},
 };
+
+// Why an option cannot have another value in a state.
+std::string refusal(Prop prop, ui::State state) {
+    const std::string name(ui::info(prop).name);
+    if (prop != Prop::visible) {
+        return "'" + name + "' cannot be different in a state";
+    }
+    const auto found = std::ranges::find(state_names, state, &StateName::state);
+    const std::string during(found != state_names.end() ? ui::info(found->prop).name : "");
+    const std::string begin = "'" + during + "' cannot change 'visible'. ";
+    if (state == ui::State::leave) {
+        return begin + "An element stays on screen by itself until its leave animation has ended";
+    }
+    if (state == ui::State::enter) {
+        return begin + "It says where an animation begins, such as { opacity = 0 }";
+    }
+    return begin + "Hiding the element would also end '" + during + "' and show it again";
+}
 
 // Remembers the place of something in a config. Small, because there are many.
 struct Place {
@@ -309,6 +333,7 @@ bool Handler::run(const ui::Event &event) const {
     const int arguments = push_event(state, event);
     auto origin = place_.origin(ui::info(prop_).name);
     origin.repeats = false;
+    origin.event = true;
     if (!engine.call(arguments, 1, origin)) {
         return false;
     }
@@ -416,6 +441,143 @@ class Group;
 
 } // namespace
 
+// One step into what a config describes, from the outside in. A window is made
+// in one go, and so is what appears when a value changes. The outermost step
+// counts the elements and the time for all of that, because a function that
+// shows itself again could go on forever.
+class Step {
+  public:
+    enum class Kind : std::uint8_t {
+        element,
+        group, // ui.each or ui.when
+        table, // a plain table in the place of elements
+        part,  // something that belongs to an element or a group around it
+        doubt, // what is only tried to find mistakes
+    };
+    Step(Elements &elements, Kind kind, const Place &place, std::string_view name)
+        : elements_(elements), outer_(elements.step), place_(place), name_(name), kind_(kind),
+          depth_((outer_ ? outer_->depth_ : 0) + (counts() ? 1 : 0)) {
+        if (outer_) {
+            work_ = outer_->work_;
+        } else {
+            work_ = &own_.emplace(elements.engine());
+        }
+        elements.step = this;
+    }
+    ~Step() { elements_.step = outer_; }
+    Step(const Step &) = delete;
+    Step &operator=(const Step &) = delete;
+
+    // Whether this may be made. Asked once for each step that counts.
+    bool allowed() const {
+        if (over()) {
+            return false;
+        }
+        const bool deep = depth_ > max_depth;
+        const bool many = ++work_->count > max_at_once;
+        work_->too_many = work_->too_many || many;
+        if (deep || many) {
+            const auto [step, times] = most_repeated();
+            if (times >= 5) {
+                step->stop(std::string(step->name_) + " is inside of itself " +
+                           std::to_string(times) +
+                           " times, so Minnow stopped there. A function that shows itself again "
+                           "needs an end, such as an empty list");
+            } else if (deep) {
+                stop("elements are inside of each other too deeply");
+            } else {
+                stop("this makes more than " + std::to_string(max_at_once) +
+                     " elements at once. For long lists, use ui.list");
+            }
+        } else if (elements_.context().node_count() > max_elements) {
+            work_->too_many = true;
+            stop("there are more than " + std::to_string(max_elements) +
+                 " elements in all windows together. For long lists, use ui.list");
+        }
+        return !work_->stopped;
+    }
+    // Whether nothing else may be made, because there is too much already.
+    bool over() const {
+        if (!work_->stopped && work_->too_long()) {
+            stop("making this took too long, so Minnow stopped it. Look for work that is repeated "
+                 "for each element");
+        }
+        return work_->stopped;
+    }
+    // Then nothing of it is shown, because it would cost a lot and help nobody.
+    bool too_many() const noexcept { return work_->too_many; }
+    void stop(const std::string &message) const {
+        work_->stopped = true;
+        if (!message.empty()) {
+            elements_.engine().complain(
+                {.element = name_, .file = place_.file, .line = place_.line, .repeats = true},
+                {.message = message});
+        }
+    }
+    int depth() const noexcept { return depth_; }
+    // How many steps around this one only try what is at a place.
+    int doubts(const Place &place, std::string_view name) const noexcept {
+        int result = 0;
+        for (const auto *step = this; step; step = step->outer_) {
+            result += step->kind_ == Kind::doubt && step->is_at(place, name) ? 1 : 0;
+        }
+        return result;
+    }
+
+  private:
+    // Each call has a limit of its own, but there may be many.
+    class Work {
+      public:
+        explicit Work(const Engine &engine)
+            : limit_(engine.options().time_limit * 4), begin_(watchdog::processor_time()),
+              look_at_(Clock::now() + limit_) {}
+        bool too_long() {
+            const auto now = Clock::now();
+            if (now < look_at_) {
+                return false;
+            }
+            // Other programs may have kept the processor busy.
+            const auto left = limit_ - (watchdog::processor_time() - begin_);
+            look_at_ = now + left;
+            return left <= left.zero();
+        }
+        std::size_t count = 0;
+        bool stopped = false, too_many = false;
+
+      private:
+        using Clock = std::chrono::steady_clock;
+        Clock::duration limit_, begin_;
+        Clock::time_point look_at_;
+    };
+    bool counts() const noexcept { return kind_ < Kind::part; }
+    bool is_at(const Place &place, std::string_view name) const noexcept {
+        return place_.line == place.line && place_.file == place.file && name_ == name;
+    }
+    // The step that is around this one most often, and how often.
+    std::pair<const Step *, int> most_repeated() const noexcept {
+        std::pair<const Step *, int> most{this, 0};
+        for (const auto *step = this; step; step = step->outer_) {
+            int times = 0;
+            for (const auto *other = this; other && step->counts(); other = other->outer_) {
+                times += other->counts() && other->is_at(step->place_, step->name_) ? 1 : 0;
+            }
+            if (times >= most.second) {
+                most = {step, times};
+            }
+        }
+        return most;
+    }
+
+    Elements &elements_;
+    const Step *outer_;
+    const Place &place_;
+    std::string_view name_;
+    Kind kind_;
+    int depth_;
+    std::optional<Work> own_;
+    Work *work_ = nullptr;
+};
+
 // Where the elements of a Piece go: an entry of ui.each, for example.
 class Block {
   public:
@@ -509,6 +671,10 @@ class Piece final : public Effect {
         const int top = lua_gettop(state);
         lua_checkstack(state, 10);
         remove_elements();
+        const Step step(elements_, Step::Kind::part, block_.place(), {});
+        if (step.over()) {
+            return;
+        }
         const Engine::InScope scope(engine, content_);
         const int arguments = block_.push_content(state, *this);
         bool made = true;
@@ -521,6 +687,9 @@ class Piece final : public Effect {
         }
         if (made) {
             show(state, lua_gettop(state), arguments >= 0);
+        }
+        if (step.too_many()) {
+            remove_elements();
         }
         lua_settop(state, top);
     }
@@ -588,8 +757,12 @@ class Visibility final : public Effect {
         node->set(Prop::visible, ui::Value::boolean(visible));
         if (!visible) {
             content_.pause();
-            if (engine.simulated() && description_) {
-                // Looks for mistakes in what would be there.
+            // Looks for mistakes in what would be there, but only twice in what
+            // shows itself again.
+            constexpr std::string_view name = "visible";
+            if (engine.simulated() && description_ &&
+                (!elements_.step || elements_.step->doubts(place_, name) < 2)) {
+                const Step step(elements_, Step::Kind::doubt, place_, name);
                 const Engine::Doubt doubt(engine);
                 const auto count = engine.rehearsal_count();
                 build(*node, state);
@@ -612,10 +785,15 @@ class Visibility final : public Effect {
             content_.resume();
         }
         const Engine::InScope scope(elements_.engine(), content_);
+        const Step step(elements_, Step::Kind::part, place_, {});
         description_.push(state);
         lua_getiuservalue(state, -1, 1);
         Builder(elements_).fill(node, lua_gettop(state), place_);
         lua_pop(state, 2);
+        if (step.too_many()) {
+            content_.clear();
+            node.remove_children();
+        }
     }
     void pause() noexcept override {
         Effect::pause();
@@ -771,14 +949,14 @@ bool push_items(Engine &engine, const Reference &items, const Origin &origin) {
 }
 
 // Whether two plain tables say the same, so that nothing has to be made again
-// if a function returns new tables each time.
-bool same_content(lua_State *state, int first, int second, int depth = 0) {
+// if a function returns new tables each time. left: how much to compare at most.
+bool same_content(lua_State *state, int first, int second, int &left, int depth = 0) {
     first = lua_absindex(state, first);
     second = lua_absindex(state, second);
     if (lua_rawequal(state, first, second) != 0) {
         return true;
     }
-    if (depth > 8 || !lua_istable(state, first) || !lua_istable(state, second)) {
+    if (depth > 8 || !lua_istable(state, first) || !lua_istable(state, second) || --left < 0) {
         return false;
     }
     lua_checkstack(state, 6);
@@ -791,7 +969,7 @@ bool same_content(lua_State *state, int first, int second, int depth = 0) {
     for (lua_pushnil(state); lua_next(state, first) != 0; lua_pop(state, 1)) {
         lua_pushvalue(state, -2);
         lua_rawget(state, second);
-        const bool same = same_content(state, -2, -1, depth + 1);
+        const bool same = same_content(state, -2, -1, left, depth + 1);
         lua_pop(state, 1);
         if (!same) {
             lua_settop(state, top);
@@ -838,8 +1016,14 @@ class Each final : public Group {
         auto *state = engine.state();
         const int top = lua_gettop(state);
         lua_checkstack(state, 12);
-        if (push_items(engine, items_, origin())) {
-            update(state, lua_gettop(state));
+        const Step step(elements_, Step::Kind::group, Block::place(), "ui.each");
+        if (step.allowed() && push_items(engine, items_, origin())) {
+            update(state, lua_gettop(state), step);
+        }
+        if (step.too_many()) {
+            for (auto *piece : std::exchange(list_, {})) {
+                remove(piece);
+            }
         }
         lua_settop(state, top);
     }
@@ -884,7 +1068,7 @@ class Each final : public Group {
         }
     }
 
-    void update(lua_State *state, int items) {
+    void update(lua_State *state, int items, const Step &step) {
         auto &engine = elements_.engine();
         auto count = static_cast<std::size_t>(lua_rawlen(state, items));
         if (count > max_children) {
@@ -941,9 +1125,9 @@ class Each final : public Group {
         std::vector<Match> matches;
         matches.reserve(count);
         if (has_key_) {
-            find_equal_keys(state, items, count);
+            find_equal_keys(state, items, count, step);
         }
-        for (std::size_t i = 1; i <= count; ++i) {
+        for (std::size_t i = 1; i <= count && !step.over(); ++i) {
             lua_rawgeti(state, items, static_cast<lua_Integer>(i));
             if (!lua_toboolean(state, -1)) {
                 lua_pop(state, 1);
@@ -962,12 +1146,16 @@ class Each final : public Group {
             if (piece) {
                 list_.push_back(piece);
                 piece->item().push(state);
-                if (!same_content(state, -1, -2)) {
+                int most = 10000;
+                if (!same_content(state, -1, -2, most)) {
                     lua_pushvalue(state, -2);
                     piece->change_item();
                 }
                 lua_pop(state, 2);
                 move(*piece, start);
+            } else if (step.over()) {
+                lua_pop(state, 1);
+                continue;
             } else {
                 push_key(state, position);
                 const bool own_key = has_key_;
@@ -987,10 +1175,10 @@ class Each final : public Group {
     }
 
     // Entries with the same key still appear, but are made again without need.
-    void find_equal_keys(lua_State *state, int items, std::size_t count) {
+    void find_equal_keys(lua_State *state, int items, std::size_t count, const Step &step) {
         lua_newtable(state);
         const int seen = lua_gettop(state);
-        for (std::size_t i = 1; i <= count; ++i, lua_settop(state, seen)) {
+        for (std::size_t i = 1; i <= count && !step.over(); ++i, lua_settop(state, seen)) {
             lua_rawgeti(state, items, static_cast<lua_Integer>(i));
             if (!lua_toboolean(state, -1)) {
                 continue;
@@ -1056,6 +1244,11 @@ class When final : public Group {
         auto &engine = elements_.engine();
         auto *state = engine.state();
         lua_checkstack(state, 8);
+        constexpr std::string_view name = "ui.when";
+        const Step step(elements_, Step::Kind::group, Block::place(), name);
+        if (!step.allowed()) {
+            return;
+        }
         condition_.push(state);
         bool now = false;
         {
@@ -1065,7 +1258,10 @@ class When final : public Group {
                 lua_pop(state, 1);
             }
         }
-        if (engine.simulated() && !shown_) {
+        // Looks for mistakes in the other one, but only twice in what shows
+        // itself again.
+        if (engine.simulated() && !shown_ && step.doubts(Block::place(), name) < 2) {
+            const Step other(elements_, Step::Kind::doubt, Block::place(), name);
             const Engine::Doubt doubt(engine);
             const auto count = engine.rehearsal_count();
             show(!now);
@@ -1112,8 +1308,12 @@ class ListRows final : public Effect {
 
     void fill(std::size_t index, const ui::Node &node) {
         // The list has destroyed those that are far out of sight.
-        std::erase_if(rows_,
-                      [&](const auto &row) { return !elements_.context().find(row->parent()); });
+        if (rows_.size() >= enough_) {
+            std::erase_if(
+                rows_, [&](const auto &row) { return !elements_.context().find(row->parent()); });
+            // Not each time, because then many rows would take forever.
+            enough_ = rows_.size() * 2 + 16;
+        }
         rows_.push_back(std::make_unique<Row>(*this, node, index));
         rows_.back()->scope.add<Piece>(elements_, *rows_.back());
     }
@@ -1180,6 +1380,7 @@ class ListRows final : public Effect {
     Place place_;
     ui::NodePtr sample_; // a row to check, when there is no list on screen
     std::vector<std::unique_ptr<Row>> rows_;
+    std::size_t enough_ = 0; // from here on it looks for rows that are gone
 };
 
 void Elements::fill_row(ui::Node & /*list*/, std::uint32_t callback, std::size_t index,
@@ -1282,12 +1483,10 @@ ui::NodePtr Builder::element(int index) {
     const auto &description = *static_cast<Description *>(lua_touserdata(state_, index));
     const Place place{.line = description.line, .file = description.file, .type = description.type};
     auto node = elements_.context().create(description.type);
-    constexpr int deepest = 100;
-    if (elements_.depth >= deepest) {
-        complain(engine_, place, "elements are inside of each other too deeply");
+    const Step step(elements_, Step::Kind::element, place, place.name());
+    if (!step.allowed()) {
         return node;
     }
-    ++elements_.depth;
     lua_checkstack(state_, 20);
     const int top = lua_gettop(state_);
     lua_getiuservalue(state_, index, 1);
@@ -1300,7 +1499,6 @@ ui::NodePtr Builder::element(int index) {
         fill(*node, top + 1, place);
     }
     lua_settop(state_, top);
-    --elements_.depth;
     return node;
 }
 
@@ -1421,7 +1619,9 @@ void Builder::fill(ui::Node &node, int options, const Place &place, std::string_
         lua_rawget(state_, tables[static_cast<std::size_t>(chosen[prop])]);
         return lua_gettop(state_);
     };
-    for (std::size_t i = 0; i < ui::prop_count; ++i) {
+    // Functions fail from then on, and each would say so.
+    const auto over = [&] { return elements_.step && elements_.step->over(); };
+    for (std::size_t i = 0; i < ui::prop_count && !over(); ++i) {
         const auto prop = static_cast<Prop>(i);
         if (chosen[i] < 0 || (ui::info(prop).kinds & ui::PropInfo::is_style) != 0) {
             continue;
@@ -1458,7 +1658,7 @@ void Builder::fill(ui::Node &node, int options, const Place &place, std::string_
         for (std::size_t i = 0; i < tables.size(); ++i) {
             choose(tables[i], static_cast<int>(i), options, node, place, {}, chosen);
         }
-        for (std::size_t i = 0; i < ui::prop_count; ++i) {
+        for (std::size_t i = 0; i < ui::prop_count && !over(); ++i) {
             if (chosen[i] >= 0) {
                 const int value = push_chosen(i, tables);
                 apply(node, static_cast<Prop>(i), state, value, place);
@@ -1480,12 +1680,13 @@ void Builder::apply(ui::Node &node, Prop prop, ui::State state, int value, const
     }
     const auto &info = ui::info(prop);
     const std::string name(info.name);
+    if (!ui::allowed_in(prop, state)) {
+        return complain(engine_, place, refusal(prop, state), name);
+    }
     if (info.accepts(ui::Value::Kind::callback)) {
-        if (!lua_isfunction(state_, value) || state != ui::State::normal) {
+        if (!lua_isfunction(state_, value)) {
             return complain(engine_, place,
-                            state == ui::State::normal
-                                ? "'" + name + "' must be a function, got " + kind_of(state_, value)
-                                : "'" + name + "' cannot be different in a state",
+                            "'" + name + "' must be a function, got " + kind_of(state_, value),
                             name);
         }
         lua_pushvalue(state_, value);
@@ -1568,8 +1769,13 @@ void Builder::inside(ui::Node &node, int options, const Place &place) {
 // them counts as if its entries were written here.
 void Builder::children(ui::Node &node, int table, const std::vector<lua_Integer> &list,
                        const Place &place, const Group *&previous, std::uint32_t &before) {
+    const auto &step = *elements_.step;
+    auto count = node.child_count();
     for (const auto position : list) {
-        if (node.child_count() >= max_children) {
+        if (step.over()) {
+            return;
+        }
+        if (++count > max_children) {
             return complain(engine_, place, "there are too many elements in one place");
         }
         lua_checkstack(state_, 10);
@@ -1600,15 +1806,18 @@ void Builder::children(ui::Node &node, int table, const std::vector<lua_Integer>
                 named = named || lua_type(state_, -2) == LUA_TSTRING;
                 lua_pop(state_, 1);
             }
-            if (named || elements_.depth > 90) {
+            const bool endless = step.depth() >= max_depth;
+            if (named || endless) {
                 complain(engine_, place,
                          "entry " + std::to_string(position) + " of " + std::string(place.name()) +
                              " is a plain table, not an element. Is there a ui.row or something "
                              "like it missing before it?");
-            } else {
-                ++elements_.depth;
+                if (endless) {
+                    step.stop({});
+                }
+            } else if (const Step deeper(elements_, Step::Kind::table, place, "a table");
+                       deeper.allowed()) {
                 children(node, child, inner, place, previous, before);
-                --elements_.depth;
             }
         } else if (!lua_isboolean(state_, child)) {
             complain(engine_, place,
@@ -1842,7 +2051,14 @@ class FoundElement final : public api::Element {
         return std::string(node->type() == ui::Type::entry ? node->text()
                                                            : node->get(Prop::text).text());
     }
-    Result<void> focus() override { return with(&ui::Node::focus); }
+    Result<void> focus() override {
+        auto *node = elements_.context().find(handle_);
+        if (node && !node->focus()) {
+            return failure("elements take the focus from each other without an end. Look at "
+                           "on_focus and on_blur of both");
+        }
+        return node ? Result<void>() : gone();
+    }
     Result<void> clear() override { return with(&ui::Node::clear); }
     Result<void> select_all() override { return with(&ui::Node::select_all); }
     Result<void> scroll_into_view() override { return with(&ui::Node::scroll_into_view); }
@@ -1858,10 +2074,13 @@ class FoundElement final : public api::Element {
     Result<void> with(Function function, Arguments... arguments) {
         auto *node = elements_.context().find(handle_);
         if (!node) {
-            return failure("this element is no longer on screen. Call ui.find again");
+            return gone();
         }
         (node->*function)(arguments...);
         return {};
+    }
+    static Result<void> gone() {
+        return failure("this element is no longer on screen. Call ui.find again");
     }
     Elements &elements_;
     ui::Handle handle_;

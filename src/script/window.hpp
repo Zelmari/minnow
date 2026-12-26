@@ -26,6 +26,8 @@ class Window final : public api::WindowHandle, public Owned {
     ~Window() override;
 
     WindowKind kind() const noexcept { return static_cast<WindowKind>(options_.index()); }
+    // The file and the line that describe it.
+    std::pair<std::uint16_t, std::uint32_t> place() const noexcept { return {file_, line_}; }
     // What the options are right now, also those that are functions.
     const Options &options() const noexcept { return options_; }
 

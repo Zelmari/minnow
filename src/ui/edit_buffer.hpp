@@ -51,6 +51,7 @@ class EditBuffer {
     // spaces, broken UTF-8 is repaired, and what is too long is cut off. Typed
     // letters are undone together. Returns whether anything changed.
     bool insert(std::string_view text, bool typed = false);
+    // Erases whole characters, also if only a part of them is in the range.
     bool erase(std::size_t begin, std::size_t end);
     // Replaces everything and forgets the history.
     bool set(std::string_view text);

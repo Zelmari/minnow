@@ -1,3 +1,4 @@
+#include "base/limits.hpp"
 #include "ui/parts.hpp"
 #include "ui/tree.hpp"
 
@@ -70,7 +71,7 @@ void Tree::damage_thumb(const Node &node) {
 }
 
 // Where the handle of the scrollbar is, in real pixels. Empty if there is
-// nothing to scroll.
+// nothing to scroll or no room for it.
 paint::Rect Tree::scroll_thumb(const Node &node) const noexcept {
     const auto &scroll = node.part<ScrollPart>();
     if (scroll.limit() < 0.5F || !node.get(Prop::scrollbar).boolean()) {
@@ -81,6 +82,9 @@ paint::Rect Tree::scroll_thumb(const Node &node) const noexcept {
     const float width = std::round(thumb_width * scale_);
     const float inset = std::round(2 * scale_);
     const float track = (sideways ? box.width : box.height) - 2 * inset;
+    if (track < width || (sideways ? box.height : box.width) < width + 2 * inset) {
+        return {};
+    }
     const float length =
         std::fmin(std::fmax(track * static_cast<float>(scroll.viewport / scroll.content),
                             shortest_thumb * scale_),
@@ -132,6 +136,22 @@ bool Tree::scroll_by(Node &node, paint::Point delta, bool smooth) {
     }
     set_scroll(node, now + by, smooth);
     return true;
+}
+
+// Everything inside of a node that goes away jumps to where it was going.
+void Tree::end_scrolling(const Node &around) {
+    std::erase_if(scrolling_, [&](Handle handle) {
+        Node *node = context_.find(handle);
+        if (node == nullptr || !is_part_of(node, around)) {
+            return node == nullptr;
+        }
+        auto &scroll = node->part<ScrollPart>();
+        if (scroll.gliding) {
+            scroll.position = scroll.to;
+            scroll.gliding = false;
+        }
+        return true;
+    });
 }
 
 void Tree::advance_scrolling(Time now) {
@@ -201,16 +221,35 @@ NodePtr Tree::make_row(Node &list, std::size_t index) {
     return row;
 }
 
-// Makes the rows that can be seen, and frees the ones that are far away.
+double ListPart::pitch(const Node &node) const noexcept {
+    const bool varies = node.get(Prop::row_height_varies).boolean() && seen != 0;
+    const double height =
+        varies ? average : static_cast<double>(node.get(Prop::row_height).number());
+    return std::fmax(height + static_cast<double>(node.get(Prop::gap).number()), 1.0);
+}
+
+double ListPart::length(const Node &node) const noexcept {
+    const auto count = static_cast<std::size_t>(node.get(Prop::count).number());
+    if (rows.empty() || !node.get(Prop::row_height_varies).boolean()) {
+        const auto gap = static_cast<double>(node.get(Prop::gap).number());
+        return std::fmax(static_cast<double>(count) * pitch(node) - gap, 0.0);
+    }
+    const std::size_t known = first + rows.size();
+    return rows.back().top + rows.back().height +
+           static_cast<double>(count > known ? count - known : 0) * pitch(node);
+}
+
+// Makes the rows that can be seen, and frees the ones that are far away. The
+// list can be inside of other scroll areas, which cut off everything outside of
+// the clip. Top is where the first row is if nothing is scrolled in the list.
 //
 // If their heights differ, the ones above are not known. Their place is worked
 // out from the average, and corrected without moving what is on screen.
-void Tree::arrange_rows(Node &node) {
+void Tree::arrange_rows(Node &node, double top, const paint::Area &clip) {
     auto &list = node.part<ListPart>();
     const auto count = static_cast<std::size_t>(node.get(Prop::count).number());
     const bool varies = node.get(Prop::row_height_varies).boolean();
-    const float gap = node.get(Prop::gap).number();
-    const double fixed = static_cast<double>(node.get(Prop::row_height).number()) + gap;
+    const auto gap = static_cast<double>(node.get(Prop::gap).number());
     const float width = content_box(node).width;
     const double view = content_box(node).height / static_cast<double>(scale_);
     const double padding = (YGNodeLayoutGetPadding(node.yoga_, YGEdgeTop) +
@@ -219,7 +258,16 @@ void Tree::arrange_rows(Node &node) {
     auto &rows = list.rows;
     auto &nodes = node.children_;
 
-    const auto pitch = [&] { return varies && list.seen != 0 ? list.average : fixed; };
+    const auto pitch = [&] { return list.pitch(node); };
+    const auto total = [&] { return list.length(node); };
+    // It is as high as all of its rows, so it cannot scroll by itself.
+    const bool whole = view * static_cast<double>(scale_) + 1 >= static_cast<double>(list.natural);
+    // The part of the list that can be seen, counted from its top.
+    const auto within = [&](double edge) {
+        return std::clamp((edge - top) / static_cast<double>(scale_), 0.0, view);
+    };
+    const double hidden = within(clip.y);
+    const double seen = std::fmax(within(clip.y + static_cast<double>(clip.height)) - hidden, 0.0);
     const auto drop = [&](std::size_t begin, std::size_t end) {
         for (std::size_t i = begin; i < end; ++i) {
             damage_everything(*nodes[i]);
@@ -241,13 +289,13 @@ void Tree::arrange_rows(Node &node) {
             YGNodeCalculateLayout(row.yoga_, YGUndefined, YGUndefined, YGDirectionLTR);
         }
         const double height = YGNodeLayoutGetHeight(row.yoga_) / static_cast<double>(scale_);
-        return std::isfinite(height) ? std::fmax(height, 1.0) : fixed - gap;
+        return std::isfinite(height) ? std::fmax(height, 1.0) : 1.0;
     };
     const auto create = [&](std::size_t index) {
         NodePtr row = make_row(node, index);
         const double height = measure(*row);
         ++list.seen;
-        list.average += (height + gap - list.average) / static_cast<double>(list.seen);
+        list.average += (height - list.average) / static_cast<double>(list.seen);
         return std::pair(std::move(row), height);
     };
 
@@ -261,81 +309,92 @@ void Tree::arrange_rows(Node &node) {
     // Rows that changed, or that got another width.
     for (std::size_t i = 0; i < rows.size(); ++i) {
         rows[i].height = measure(*nodes[i]);
+        if (i != 0) {
+            rows[i].top = rows[i - 1].top + rows[i - 1].height + gap;
+        }
     }
 
-    double view_top = list.position;
+    double view_top = whole ? 0 : list.position;
+    // Moves all rows, and what is on screen along with them if it can scroll.
+    const auto shift = [&](double by) {
+        for (ListPart::Row &row : rows) {
+            row.top += by;
+        }
+        if (!whole) {
+            view_top += by;
+            if (list.gliding) {
+                list.from += by;
+                list.to += by;
+            }
+        }
+    };
+    if (!varies && !rows.empty()) {
+        shift(static_cast<double>(list.first) * pitch() - rows.front().top);
+    }
     if (list.wanted >= 0 && count != 0) {
         const auto wanted = std::min(static_cast<std::size_t>(list.wanted), count - 1);
         const bool known = wanted >= list.first && wanted < list.first + rows.size();
         // Counted from the rows that are known, because they are where they are.
-        const double top =
+        const double begin =
             known          ? rows[wanted - list.first].top
             : rows.empty() ? static_cast<double>(wanted) * pitch()
             : wanted < list.first
                 ? rows.front().top - static_cast<double>(list.first - wanted) * pitch()
                 : rows.back().top + rows.back().height + gap +
                       static_cast<double>(wanted - list.first - rows.size()) * pitch();
-        const double bottom = top + (known ? rows[wanted - list.first].height : pitch() - gap);
+        const double bottom = begin + (known ? rows[wanted - list.first].height : pitch() - gap);
         // The shortest way that shows all of it.
-        if (top < view_top || bottom - top > view) {
-            view_top = top;
+        if (begin < view_top || bottom - begin > view) {
+            view_top = begin;
         } else if (bottom > view_top + view) {
             view_top = bottom - view;
         }
     }
-    const auto total = [&] {
-        if (rows.empty()) {
-            return std::fmax(static_cast<double>(count) * pitch() - gap, 0.0);
-        }
-        const std::size_t after = count - list.first - rows.size();
-        return rows.back().top + rows.back().height + static_cast<double>(after) * pitch();
-    };
-    view_top = std::clamp(view_top, 0.0, std::fmax(total() - view, 0.0));
+    view_top = whole ? 0 : std::clamp(view_top, 0.0, std::fmax(total() - view, 0.0));
 
     // Too far away from what exists: start again there.
-    if (!rows.empty() &&
-        (rows.front().top > view_top + view || rows.back().top + rows.back().height < view_top)) {
+    if (!rows.empty() && (rows.front().top > view_top + hidden + seen ||
+                          rows.back().top + rows.back().height < view_top + hidden)) {
         drop(0, rows.size());
     }
     if (rows.empty() && count != 0 && view > 0) {
-        list.first = std::min(static_cast<std::size_t>(view_top / pitch()), count - 1);
-        const double top = static_cast<double>(list.first) * pitch();
+        // Where its end can be seen, the last row is there, whatever the guess.
+        const bool from_end = whole && hidden > 0 && hidden + seen >= view;
+        list.first =
+            from_end ? count - 1
+                     : std::min(static_cast<std::size_t>((view_top + hidden) / pitch()), count - 1);
+        const double begin = static_cast<double>(list.first) * pitch();
         auto [row, height] = create(list.first);
-        rows.push_back({top, height});
+        rows.push_back({from_end ? view - height : begin, height});
         nodes.push_back(std::move(row));
     }
     if (!rows.empty()) {
-        // Everything below the first row follows from it.
-        for (std::size_t i = 1; i < rows.size(); ++i) {
-            rows[i].top = rows[i - 1].top + rows[i - 1].height + gap;
+        const auto fill_above = [&] {
+            while (rows.front().top > view_top + hidden && list.first != 0 &&
+                   rows.size() < limits::list_rows) {
+                auto [row, height] = create(list.first - 1);
+                rows.insert(rows.begin(), {rows.front().top - height - gap, height});
+                nodes.insert(nodes.begin(), std::move(row));
+                --list.first;
+            }
+        };
+        fill_above();
+        if (whole && (list.first == 0 || rows.front().top <= 0)) {
+            shift(static_cast<double>(list.first) * pitch() - rows.front().top);
+            fill_above();
         }
-        while (rows.front().top > view_top && list.first != 0) {
-            auto [row, height] = create(list.first - 1);
-            rows.insert(rows.begin(), {rows.front().top - height - gap, height});
-            nodes.insert(nodes.begin(), std::move(row));
-            --list.first;
-        }
-        while (list.first + rows.size() < count &&
-               rows.back().top + rows.back().height + gap < view_top + view) {
+        while (list.first + rows.size() < count && rows.size() < limits::list_rows &&
+               rows.back().top + rows.back().height + gap < view_top + hidden + seen) {
             auto [row, height] = create(list.first + rows.size());
             rows.push_back({rows.back().top + rows.back().height + gap, height});
             nodes.push_back(std::move(row));
         }
-        // Now that these heights are known, correct the guess about the rest.
-        const double right = static_cast<double>(list.first) * pitch();
-        const double shift = right - rows.front().top;
-        if (shift != 0) {
-            for (ListPart::Row &row : rows) {
-                row.top += shift;
-            }
-            view_top += shift;
-            if (list.gliding) {
-                list.from += shift;
-                list.to += shift;
-            }
+        if (!whole) {
+            // Now that these heights are known, correct the guess about the rest.
+            shift(static_cast<double>(list.first) * pitch() - rows.front().top);
         }
         std::size_t above = 0;
-        while (above < rows.size() && rows[above].top + rows[above].height <= view_top) {
+        while (above < rows.size() && rows[above].top + rows[above].height <= view_top + hidden) {
             ++above;
         }
         if (above > spare_rows) {
@@ -343,7 +402,8 @@ void Tree::arrange_rows(Node &node) {
             list.first += above - spare_rows;
         }
         std::size_t below = 0;
-        while (below < rows.size() && rows[rows.size() - 1 - below].top >= view_top + view) {
+        while (below < rows.size() &&
+               rows[rows.size() - 1 - below].top >= view_top + hidden + seen) {
             ++below;
         }
         if (below > spare_rows) {
@@ -357,21 +417,29 @@ void Tree::arrange_rows(Node &node) {
         list.position = position;
         node.flags_ |= flag::moved;
     }
-    limit_scroll(node, total() + padding);
+    limit_scroll(node, (whole ? std::fmin(total(), view) : total()) + padding);
+    // The layout did not know how high the rows are.
+    const double length = total() * static_cast<double>(scale_);
+    const auto natural = static_cast<double>(list.natural);
+    if (varies && std::abs(length - natural) >= std::fmax(natural * 1e-6, 1.0) &&
+        (whole || length < view * static_cast<double>(scale_)) && std::isfinite(natural)) {
+        mark(node, flag::style, flag::inside);
+        request_frame();
+    }
     // The row that was asked for may have turned out to be larger than expected.
     if (list.wanted >= 0) {
         const auto wanted = static_cast<std::size_t>(list.wanted);
         list.wanted = -1;
         if (varies && wanted < count) {
             const bool known = wanted >= list.first && wanted < list.first + rows.size();
-            const bool seen = known && (rows[wanted - list.first].top >= list.position - 0.5F) &&
-                              (rows[wanted - list.first].top + rows[wanted - list.first].height <=
-                                   list.position + view + 0.5F ||
-                               rows[wanted - list.first].height > view);
-            if (!seen && list.tries < 4) {
+            const bool shown = known && (rows[wanted - list.first].top >= list.position - 0.5F) &&
+                               (rows[wanted - list.first].top + rows[wanted - list.first].height <=
+                                    list.position + view + 0.5F ||
+                                rows[wanted - list.first].height > view);
+            if (!shown && list.tries < 4) {
                 ++list.tries;
                 list.wanted = static_cast<std::ptrdiff_t>(wanted);
-                arrange_rows(node);
+                arrange_rows(node, top, clip);
                 return;
             }
         }

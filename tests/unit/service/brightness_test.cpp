@@ -178,8 +178,7 @@ TEST_F(BrightnessTest, AsksLogind) {
     EXPECT_EQ(brightness->monitor(), 0);
     ASSERT_TRUE(brightness->change_monitor(500));
     EXPECT_EQ(brightness->monitor(), 100);
-    settle();
-    EXPECT_EQ(get("backlight/intel_backlight/brightness"), "960");
+    until([&] { return get("backlight/intel_backlight/brightness") == "960"; });
     EXPECT_TRUE(problems.empty());
 }
 

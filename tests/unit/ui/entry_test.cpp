@@ -159,6 +159,27 @@ TEST(Entry, EnterSubmitsAndTheTextCanBeSet) {
     EXPECT_EQ(entry.node->text(), "");
 }
 
+TEST(Entry, UndoWorksIfTheConfigKeepsTheText) {
+    Window window;
+    Node *entry = window.add(Type::entry);
+    entry->set(Prop::on_change, window.on([](Node &node, const Event &event) {
+        node.set(Prop::text, Value::text(std::string(event.text)));
+        return true;
+    }));
+    window.frame();
+    entry->focus();
+    window.type("one two");
+    EXPECT_EQ(entry->text(), "one two");
+    window.key(Key::z, {.control = true});
+    EXPECT_EQ(entry->text(), "one");
+    window.key(Key::z, {.shift = true, .control = true});
+    EXPECT_EQ(entry->text(), "one two");
+    // Another text is a new beginning.
+    entry->set(Prop::text, Value::text("three"));
+    window.key(Key::z, {.control = true});
+    EXPECT_EQ(entry->text(), "three");
+}
+
 TEST(Entry, PlaceholderShowsWhileEmpty) {
     Entry entry;
     Window &window = entry.window;
@@ -200,6 +221,51 @@ TEST(Entry, InputMethodsComposeAndCommit) {
     EXPECT_EQ(entry.node->text(), "a");
     EXPECT_FALSE(window.text_input.active);
     window.check_picture();
+}
+
+TEST(Entry, InputMethodsCannotCutCharacters) {
+    Window window;
+    Node *entry = window.add(Type::entry);
+    std::string told;
+    entry->set(Prop::on_change, window.on([&](Node &, const Event &event) {
+        told = event.text;
+        return true;
+    }));
+    window.frame();
+    entry->focus();
+    window.frame();
+    // Each of these letters has three bytes.
+    window.tree.commit("ab\u4f60\u597d");
+    window.tree.delete_around(1, 0);
+    EXPECT_EQ(told, "ab\u4f60");
+    window.key(Key::left);
+    window.tree.delete_around(1, 2);
+    EXPECT_EQ(told, "a");
+
+    entry->clear();
+    std::string longer(3999, 'a');
+    window.tree.compose(longer + "\u4f60", 4001);
+    window.frame();
+    EXPECT_EQ(window.text.seen.back(), longer);
+}
+
+TEST(Entry, ComposingReplacesTheSelection) {
+    Window window;
+    Node *entry = window.add(Type::entry);
+    entry->set(Prop::on_change, window.note());
+    window.frame();
+    entry->focus();
+    window.tree.commit("hello");
+    entry->select_all();
+    window.take_log();
+    window.tree.compose("n", 1);
+    EXPECT_EQ(entry->text(), "");
+    EXPECT_EQ(window.take_log(), "on_change ");
+    window.tree.compose("ni", 2);
+    window.tree.compose("", 0);
+    EXPECT_EQ(window.take_log(), "");
+    window.key(Key::z, {.control = true});
+    EXPECT_EQ(entry->text(), "hello");
 }
 
 TEST(Entry, NothingIsWaitingWhileTheCaretIsShown) {

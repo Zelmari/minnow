@@ -17,7 +17,7 @@ ui.bar {
   position = "top", height = 32, background = "#181820e6", color = "#e0e0e8",
   content = function(monitor)
     return ui.row {
-      padding = { 0, 12 }, gap = 8, align = "center",
+      padding = { 0, 12 }, gap = 8,
       ui.button {
         function() return "Clicked " .. state.clicks .. " times" end,
         padding = { 2, 8 }, radius = 6, hover = { background = "#ffffff20" },
@@ -165,6 +165,8 @@ Runs a function once, later.
 
 Returns `timer`. The timer, to stop it before that.
 
+With 0 seconds it runs right after everything that happens now. Timers under 0.1 seconds that start each other again and again wait for 0.1 seconds after the tenth, so that they do not keep the processor busy. To do something regularly, use `minnow.every`.
+
 ```lua
 local message = minnow.state { visible = true }
 
@@ -308,7 +310,7 @@ ui.bar {
   background = "#181820e6",
   content = function(monitor)
     return ui.row {
-      padding = { 0, 12 }, gap = 8, align = "center",
+      padding = { 0, 12 }, gap = 8,
       ui.text { "Hello" },
       ui.spacer(),
       ui.text { function() return time.format("%H:%M") end },
@@ -429,7 +431,7 @@ Places elements side by side.
 Options that not all elements have: `gap`, `row_gap`, `column_gap`, `align`, `justify`, `overflow`.
 
 ```lua
-ui.row { gap = 8, align = "center", ui.icon { name = "audio-volume-high" }, ui.text { "Sound" } }
+ui.row { gap = 8, ui.icon { name = "audio-volume-high" }, ui.text { "Sound" } }
 ```
 
 ### ui.column
@@ -678,7 +680,7 @@ How the elements inside are placed. For `row`, `column`, `box`, `button`, `scrol
 - `gap`: number. Space between the elements inside.
 - `row_gap`: number. Only between elements below each other.
 - `column_gap`: number. Only between elements side by side.
-- `align`: `"stretch"`, `"start"`, `"center"`, `"end"`, `"baseline"`. Where elements are across the direction: up and down in a row, left and right in a column. Without it, `"stretch"`, and `"center"` in a button.
+- `align`: `"stretch"`, `"start"`, `"center"`, `"end"`, `"baseline"`. Where elements are across the direction: up and down in a row, left and right in a column. Without it, `"center"` in a row or button, and `"stretch"` in a column.
 - `justify`: `"start"`, `"center"`, `"end"`, `"space_between"`, `"space_around"`, `"space_evenly"`. Where elements are along the direction, if there is room left. Without it, `"start"`, and `"center"` in a button.
 - `overflow`: `"visible"`, `"hidden"`, default `"visible"`. `"hidden"` cuts off what is too large, also at round corners.
 
@@ -720,7 +722,7 @@ Except for `text`, `max_lines` and `shorten`, elements inside use these too, unl
 Icons are 16 high and wide, unless `size` is set on them or around them.
 
 - `name`: string. The name of an icon, such as `"firefox"`, or the path of a picture. For `icon`.
-- `source`: string. The path of a picture. `~` is your home folder. For `image`.
+- `source`: string. The path of a picture, or a picture from another program, such as `item.icon` of a tray icon. `~` is your home folder. For `image`.
 - `fit`: `"contain"`, `"cover"`, `"fill"`, `"none"`, default `"contain"`. `"contain"` shows all of it, `"cover"` fills the space and cuts off the rest, `"fill"` stretches it. For `image`.
 
 ### Values

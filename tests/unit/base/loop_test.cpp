@@ -1,6 +1,7 @@
 #include "base/loop.hpp"
 
 #include <csignal>
+#include <deque>
 #include <gtest/gtest.h>
 #include <memory>
 #include <optional>
@@ -89,6 +90,23 @@ TEST_F(LoopTest, ATimerCanDestroyItselfOrStartAgain) {
     });
     repeating->start(0ms);
     until([&] { return runs == 3; });
+}
+
+TEST_F(LoopTest, VeryManyTimersRunInOrder) {
+    // Looking at all of them for each one would take minutes.
+    constexpr int count = 200'000;
+    std::deque<Loop::Timer> timers;
+    int next = 0;
+    bool in_order = true;
+    for (int i = 0; i < count; ++i) {
+        timers.emplace_back(*loop, [&, i] { in_order = in_order && next++ == i; });
+        timers.back().start(1h);
+    }
+    for (auto &timer : timers) {
+        timer.start(0ms);
+    }
+    until([&] { return next == count; });
+    EXPECT_TRUE(in_order);
 }
 
 TEST_F(LoopTest, WatchesStopWhenDestroyedEvenDuringACall) {

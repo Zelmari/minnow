@@ -69,7 +69,7 @@ ui.bar {
   height = 32, background = theme.back, color = theme.text,
   content = function()
     return ui.row {
-      align = "center", gap = 8, padding = { x = 8 },
+      gap = 8, padding = { x = 8 },
       clock("%A %H:%M"),
       ui.spacer(),
       ui.button { "Power", style = theme.button, on_click = function() power_menu:toggle() end },

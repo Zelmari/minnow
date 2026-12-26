@@ -36,7 +36,7 @@ ui.bar {
   height = 32, background = "#1e1e2e", color = "#cdd6f4", font = "Inter, sans-serif", size = 13,
   content = function()
     return ui.row {
-      gap = 12, align = "center",
+      gap = 12,
       ui.text { "Everything has the color of the bar" },
       ui.text { "except this", color = "#f38ba8" },
     }

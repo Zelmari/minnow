@@ -2,11 +2,18 @@
 
 #include "base/loop.hpp"
 #include "script/binding.hpp"
+#include "support/runaway.hpp"
 
+#include <atomic>
+#include <csignal>
+#include <cstdio>
+#include <cstdlib>
+#include <functional>
 #include <gtest/gtest.h>
 #include <memory>
 #include <span>
 #include <string>
+#include <unistd.h>
 #include <vector>
 
 namespace minnow::script {
@@ -30,6 +37,28 @@ class CheckTest : public testing::Test {
         }
         return all;
     }
+    // Runs a check in another process and gets what that wants to print.
+    class Apart {
+      public:
+        Apart() : file_(std::tmpfile()) {}
+        ~Apart() { std::fclose(file_); }
+        Apart(const Apart &) = delete;
+        Apart &operator=(const Apart &) = delete;
+        bool run(const std::function<Check()> &check, ApartLimits limits = {}) {
+            return check_apart(
+                check, [&](const Check &result) { std::fputs(result.text().c_str(), file_); },
+                limits);
+        }
+        std::string result() const {
+            std::rewind(file_);
+            std::string text(100'000, '\0');
+            text.resize(std::fread(text.data(), 1, text.size(), file_));
+            return text;
+        }
+
+      private:
+        std::FILE *file_;
+    };
     std::unique_ptr<Loop> loop = Loop::create().value();
     std::unique_ptr<Reactor> reactor = std::make_unique<Reactor>(*loop);
 };
@@ -132,6 +161,73 @@ TEST_F(CheckTest, StopsConfigsThatNeverEnd) {
     ASSERT_EQ(result.problems.size(), 1U) << result.text();
     EXPECT_NE(result.problems[0].message.find("a loop that never ends"), std::string::npos)
         << result.text();
+}
+
+TEST_F(CheckTest, GivesUpOnConfigsThatNeedTooMuchTime) {
+    // Each of them is stopped, but there are many.
+    const auto result = check(std::string(start) + R"(
+for i = 1, 100 do minnow.command("c" .. i, function() while true do end end) end)");
+    ASSERT_FALSE(result.problems.empty());
+    EXPECT_LT(result.problems.size(), 10U) << result.text();
+    EXPECT_TRUE(result.text().contains("the check stopped after 3 seconds")) << result.text();
+}
+
+TEST_F(CheckTest, StopsWhatOnceNeverEnded) {
+    for (const auto &runaway : test::runaways) {
+        const auto text = test::runaway_config(runaway);
+        Apart apart;
+        EXPECT_EQ(apart.run([&] { return check(text); }), runaway.message.empty()) << text;
+        if (runaway.message.empty()) {
+            EXPECT_TRUE(apart.result().starts_with("No problems.")) << text << apart.result();
+        } else {
+            EXPECT_TRUE(apart.result().contains(runaway.message)) << text << apart.result();
+            EXPECT_TRUE(apart.result().contains("1 error, 0 warnings.")) << text << apart.result();
+        }
+    }
+}
+
+TEST_F(CheckTest, NamesThePlaceOfWhatEndsTheProcess) {
+    // print() gets here from the second line.
+    const auto check_with = [&](const std::function<void()> &work, ApartLimits limits = {}) {
+        Apart apart;
+        EXPECT_FALSE(apart.run(
+            [&] {
+                const auto engine = Engine::create({.log = [&](Engine::Level, std::string_view) {
+                                        work();
+                                    }}).value();
+                engine->run_text("local function show()\n  print('x')\nend\nshow()", "bar.lua");
+                return Check{};
+            },
+            limits));
+        return apart.result();
+    };
+    const auto starts_with = [](const std::string &text, const std::string &expected) {
+        return text.starts_with(expected) ? testing::AssertionSuccess()
+                                          : testing::AssertionFailure() << text;
+    };
+    std::atomic<bool> forever = true;
+    EXPECT_TRUE(
+        starts_with(check_with([] { std::abort(); }), "bar.lua:2: error: Minnow crashed here."));
+    EXPECT_TRUE(starts_with(check_with([] { ::raise(SIGSEGV); }),
+                            "bar.lua:2: error: Minnow crashed here."));
+    EXPECT_TRUE(starts_with(check_with(
+                                [&] {
+                                    while (forever) {
+                                    }
+                                },
+                                {.processor_time = std::chrono::seconds(1)}),
+                            "bar.lua:2: error: Minnow did not get to an end with this"));
+    EXPECT_TRUE(starts_with(check_with([] { pause(); }, {.time = std::chrono::seconds(1)}),
+                            "bar.lua:2: error: Minnow did not get to an end with this"));
+#ifndef __SANITIZE_ADDRESS__
+    EXPECT_TRUE(starts_with(check_with([] {
+                                std::vector<std::vector<char>> all;
+                                for (;;) {
+                                    all.emplace_back(std::size_t{1} << 24);
+                                }
+                            }),
+                            "bar.lua:2: error: Minnow needed too much memory for this"));
+#endif
 }
 
 TEST_F(CheckTest, FindsMistakesInOtherFiles) {

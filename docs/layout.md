@@ -35,7 +35,7 @@ ui.bar {
   height = 32,
   content = function()
     return ui.row {
-      align = "center", padding = { x = 12 },
+      padding = { x = 12 },
       ui.row { grow = 1, basis = 0, ui.text { "left" } },
       ui.text { function() return time.format("%H:%M") end },
       ui.row { grow = 1, basis = 0, justify = "end", ui.text { "a longer text on the right" } },
@@ -48,15 +48,15 @@ ui.bar {
 
 ## Align
 
-- `align` is across the direction: up and down in a row, left and right in a column. Without it, elements are stretched to the full height of the row, or width of the column.
+- `align` is across the direction: up and down in a row, left and right in a column. Without it, a row puts them in the middle, and a column stretches them to its full width.
 - `justify` is along the direction: `"start"`, `"center"`, `"end"`, or `"space_between"` for equal gaps.
 - `align_self` changes one element only.
 
-In a bar you nearly always want `align = "center"`, so that texts and icons are at the same height.
+For something that fills the full height of a bar, such as a background, write `align = "stretch"` in the row, or `align_self = "stretch"` in the element.
 
 ```lua
 ui.row {
-  height = 40, align = "center", justify = "space_between",
+  height = 40, justify = "space_between",
   ui.text { "Small" },
   ui.text { "Large", size = 24 },
   ui.text { "At the bottom", align_self = "end" },
@@ -147,7 +147,7 @@ Every window has a `content` function that returns one element, which fills the 
 ui.bar {
   height = 32,
   content = function(monitor)
-    return ui.row { align = "center", padding = { x = 12 }, ui.text { "This is " .. monitor.name } }
+    return ui.row { padding = { x = 12 }, ui.text { "This is " .. monitor.name } }
   end,
 }
 ```
