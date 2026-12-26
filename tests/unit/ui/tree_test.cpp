@@ -257,9 +257,12 @@ class Random : public testing::TestWithParam<std::uint32_t> {
                 if (quiet) {
                     return false;
                 }
-                switch (next(6)) {
+                switch (next(7)) {
                 case 0:
                     node.remove();
+                    return true;
+                case 2:
+                    toggle(Prop::visible, next(2) == 0 ? node : *pick(window));
                     return true;
                 case 1:
                     change(window);
@@ -328,9 +331,15 @@ class Random : public testing::TestWithParam<std::uint32_t> {
                     std::to_string(node.box().x) + "," + std::to_string(node.box().y) + "\n";
     }
 
+    void toggle(Prop prop, Node &node) {
+        if (node.parent() != nullptr || next(4) == 0) {
+            note(std::string("toggle ") + std::string(info(prop).name) + " of", node);
+            node.set(prop, Value::boolean(!node.get(prop).boolean()));
+        }
+    }
     void change(Window &window) {
         Node *node = pick(window);
-        switch (next(10)) {
+        switch (next(13)) {
         case 0:
             if (node->parent() != nullptr && next(2) == 0) {
                 note("remove", *node);
@@ -353,6 +362,18 @@ class Random : public testing::TestWithParam<std::uint32_t> {
         case 5:
             note("unset", *node);
             node->unset(static_cast<Prop>(next(prop_count)), static_cast<State>(next(state_count)));
+            break;
+        case 6:
+            toggle(Prop::visible, *node);
+            break;
+        case 7:
+            toggle(Prop::enabled, *node);
+            break;
+        case 8:
+            note("focus", *node);
+            node->scroll_into_view();
+            node->select_all();
+            node->focus(); // its handler can remove it
             break;
         default: {
             // Often another value for what was changed before: the old one must leave

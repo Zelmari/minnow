@@ -7,7 +7,17 @@ test_lamp = declare_dependency(
   link_with: static_library('test-lamp', 'lamp.cpp', test_api,
     include_directories: include_directories('.'), dependencies: script),
 )
-foreach name : ['engine', 'binding', 'state', 'services', 'shelf', 'time', 'ui', 'check', 'desktop']
+foreach name : [
+  'binding',
+  'check',
+  'desktop',
+  'engine',
+  'services',
+  'shelf',
+  'state',
+  'time',
+  'ui',
+]
   program = executable('test-script-' + name, name + '_test.cpp',
     dependencies: [test_lamp, systemd, gtest])
   test('script-' + name, program, suite: 'unit')

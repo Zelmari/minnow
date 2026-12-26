@@ -1,5 +1,7 @@
 #include "image/raw.hpp"
 
+#include <algorithm>
+
 namespace minnow::image {
 
 Result<Pixels> from_raw(const RawImage &raw, const Target &target) {
@@ -32,6 +34,21 @@ Result<Pixels> from_raw(const RawImage &raw, const Target &target) {
         }
     }
     return fit(std::move(*pixels), width, height, target);
+}
+
+Result<Pixels> from_memory(const minnow::Pixels &source, const Target &target) {
+    if (!size_allowed(source.width, source.height)) {
+        return failure("The picture is empty or too large");
+    }
+    auto pixels = Pixels::create(source.width, source.height);
+    if (!pixels) {
+        return pixels;
+    }
+    if (source.data.size() != pixels->size()) {
+        return failure("The picture has less data than its size needs");
+    }
+    std::ranges::copy(source.data, pixels->data());
+    return fit(std::move(*pixels), source.width, source.height, target);
 }
 
 } // namespace minnow::image

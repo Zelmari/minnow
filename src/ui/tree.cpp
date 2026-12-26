@@ -205,7 +205,7 @@ void Tree::hide() {
     refresh_tooltip();
     // Whatever was moving is where it was going now.
     stop_animations(*root_, true);
-    scrolling_.clear();
+    end_scrolling(*root_);
     root_->set_state(State::leave, false);
     forget_layout(*root_);
     shown_ = false;
@@ -227,6 +227,7 @@ void Tree::hide() {
     pending_.clear();
     damage_.clear();
     refresh_timer();
+    run_ended();
 }
 
 void Tree::close() {
@@ -239,6 +240,7 @@ void Tree::close() {
     refresh_tooltip();
     set_focus(nullptr, false);
     if (!start_leave(*root_)) {
+        closing_ = false;
         host_.closed();
     }
 }
@@ -256,9 +258,10 @@ const Damage &Tree::update(Time now) {
     // tree again. A few rounds are enough for everything that ever settles.
     const auto unfinished = [&] {
         return root_->has(flag::to_sync | flag::moved | flag::moved_inside) || hover_stale_ ||
-               autofocus_;
+               autofocus_ || !ended_.empty();
     };
     for (int round = 0; round < 4; ++round) {
+        run_ended();
         advance(now);
         advance_scrolling(now);
         arrange();
@@ -303,7 +306,7 @@ void Tree::invalidate(Node &node, Prop prop, const Value &before) {
         return;
     case Effect::input:
         if (prop == Prop::focusable && focused() == &node && !node.get(prop).boolean()) {
-            set_focus(nullptr, false);
+            drop_focus();
         }
         tooltip_stale_ |= prop == Prop::tooltip;
         hover_stale_ = true;
@@ -323,6 +326,8 @@ void Tree::invalidate(Node &node, Prop prop, const Value &before) {
             for (const NodePtr &child : node.children_) {
                 add_damage(intersection(extent(*child), clip_around(node)));
             }
+            // Lists inside make the rows that can be seen now.
+            mark(node, flag::moved, flag::moved_inside);
         }
         if (prop == Prop::placeholder) {
             node.part<EditPart>().stale = true;
@@ -356,6 +361,7 @@ void Tree::invalidate(Node &node, Prop prop, const Value &before) {
                 autofocus_ = true;
             } else if (node.has(flag::placed) && start_leave(node)) {
                 node.flags_ |= flag::hiding;
+                end_input(node);
                 break;
             } else {
                 hide_now(node);
@@ -393,20 +399,12 @@ void Tree::hide_now(Node &node) {
     std::erase(leaving_, &node);
     stop_animations(node, true);
     node.set_state(State::leave, false);
-    if (Node *focus = focused()) {
-        for (const Node *up = focus; up != nullptr; up = up->parent_) {
-            if (up == &node) {
-                set_focus(nullptr, false);
-                break;
-            }
-        }
-    }
+    end_input(node);
+    end_scrolling(node);
     forget_layout(node);
     if (node.parent_ != nullptr) {
         mark(*node.parent_, flag::children, flag::inside);
     }
-    hover_stale_ = true;
-    request_frame();
 }
 
 // Frees what is only needed on screen.
@@ -441,13 +439,11 @@ void Tree::destroy(Node &node) {
         return;
     }
     if (shown_ && node.has(flag::placed) && start_leave(node)) {
-        // It loses the focus too, and with it the caret or the ring.
-        damage(node);
+        end_input(node);
         context_.free_slot(node.slot_);
         node.slot_ = 0;
         node.flags_ |= flag::leaving;
         node.flags_ &= ~flag::hiding;
-        hover_stale_ = true;
         return;
     }
     damage_everything(node);

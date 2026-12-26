@@ -1,5 +1,7 @@
+#include "base/picture.hpp"
 #include "shell/shot.hpp"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
@@ -110,6 +112,65 @@ TEST_F(ShotTest, WaitsForPictures) {
     EXPECT_NE(at(shot, 8, 8), red) << "the bar is as high as the picture";
     ASSERT_EQ(shot.problems.size(), 1U);
     EXPECT_TRUE(shot.problems.front().message.contains("none.png"));
+}
+
+TEST_F(ShotTest, ShowsPicturesFromOtherPrograms) {
+    const auto pixels = [](std::uint32_t color) {
+        return std::make_shared<const Pixels>(
+            Pixels{.width = 8, .height = 8, .data = std::vector<std::uint32_t>(64, color)});
+    };
+    const auto file = to_png(8, 8, std::vector<std::uint32_t>(64, red));
+    const auto sent = Picture::create({.pixels = pixels(blue)});
+    const auto encoded = Picture::create({.file = {file.begin(), file.end()}});
+    const auto gone = Picture::create({.pixels = pixels(blue)})->name();
+    const auto shot = take(R"(
+        local ui = require("minnow.ui")
+        ui.bar { background = "#00ff00", content = function()
+          return ui.row {
+            ui.image { source = ")" +
+                               sent->name() + R"(" },
+            ui.image { source = ")" +
+                               encoded->name() + R"(" },
+            ui.icon { name = ")" +
+                               sent->name() + R"(", size = 8 },
+            ui.image { source = ")" +
+                               gone + R"(", width = 8, height = 8 },
+          }
+        end }
+    )",
+                           {.images = {.helper = MINNOW_IMAGE}});
+    EXPECT_EQ(at(shot, 4, 4), blue);
+    EXPECT_EQ(at(shot, 12, 4), red);
+    EXPECT_EQ(at(shot, 20, 4), blue);
+    EXPECT_EQ(at(shot, 28, 4), green);
+    EXPECT_TRUE(shot.problems.empty()) << "a program may leave at any time";
+}
+
+TEST_F(ShotTest, StarterConfigHasItsTextInTheMiddle) {
+    ShotOptions options{.monitor = {800, 600}};
+    options.config = {.folder = MINNOW_STARTER};
+    const auto shot = take_shot(*loop, options);
+    ASSERT_TRUE(shot) << shot.error().message;
+    EXPECT_TRUE(shot->problems.empty());
+    constexpr int height = 32;
+    const auto back = at(*shot, 1, 1);
+    EXPECT_EQ(at(*shot, 798, height - 1), back);
+    // The name on the left and the time on the right.
+    for (const auto &[from, to] : {std::pair(0, 400), std::pair(400, 800)}) {
+        int first = height;
+        int last = -1;
+        for (int y = 0; y < height; ++y) {
+            for (int x = from; x < to; ++x) {
+                if (at(*shot, x, y) != back) {
+                    first = std::min(first, y);
+                    last = y;
+                }
+            }
+        }
+        ASSERT_LT(first, last);
+        // Letters are not quite in the middle of their line.
+        EXPECT_NEAR((first + last + 1) / 2.0, height / 2.0, 3);
+    }
 }
 
 TEST_F(ShotTest, WritesPngFiles) {

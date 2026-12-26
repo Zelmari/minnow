@@ -182,7 +182,7 @@ const Value &initial_value(Type type, Prop prop) noexcept {
             return one;
         }
     case Prop::align:
-        return type == Type::button ? centered : stretched;
+        return type == Type::button || type == Type::row ? centered : stretched;
     case Prop::justify:
         return type == Type::button ? middle : begin;
     case Prop::size:
@@ -239,7 +239,14 @@ bool inherited(Prop prop) noexcept {
     return (prop >= Prop::color && prop <= Prop::text_align) || prop == Prop::cursor;
 }
 
-bool has_states(Prop prop) noexcept {
+bool allowed_in(Prop prop, State state) noexcept {
+    if (state == State::normal) {
+        return true;
+    }
+    if (prop == Prop::visible) {
+        // Hiding ends the others, which would show it again at once.
+        return state == State::disabled;
+    }
     switch (info(prop).effect) {
     case Effect::none:
         return prop == Prop::transition;
