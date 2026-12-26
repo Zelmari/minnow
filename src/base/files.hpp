@@ -21,8 +21,9 @@ Result<std::string> read_file(const std::string &path, std::size_t limit = limit
 
 // Replaces a file in one step: after a crash or on a full disk there is still
 // the old file or the new one, never half of it. Links to the file and its
-// permissions stay. Missing folders are created. This waits for the disk; in
-// the shell use FileWriter.
+// permissions stay. Missing folders are created. What programs left in the
+// folder that were killed in the middle of this is removed. This waits for the
+// disk; in the shell use FileWriter.
 Result<void> write_file(const std::string &path, std::string_view text);
 
 // Gets the text of a file, or why it cannot be read, and returns the new one.

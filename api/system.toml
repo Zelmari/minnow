@@ -209,7 +209,7 @@ synonyms = ["storage", "mounts"]
 [[field]]
 name = "sensors"
 type = "sensor[]"
-summary = "All temperatures that the computer knows, except those of hard disks, which would never sleep. Asking takes a few milliseconds, so prefer `cpu_temperature`."
+summary = "All temperatures that the computer knows. Hard disks are left out, because they would never sleep, and so is a graphics card while it sleeps. Asking takes a few milliseconds, so prefer `cpu_temperature`."
 synonyms = ["temperatures"]
 example = '''
 ui.each {

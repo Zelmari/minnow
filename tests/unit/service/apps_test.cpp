@@ -136,6 +136,19 @@ TEST_F(AppsTest, ListsAppsForMenus) {
     EXPECT_TRUE(problems.empty());
 }
 
+TEST_F(AppsTest, SurvivesLinksInACircle) {
+    add("system/editor.desktop", "Editor");
+    add("system/kde/player.desktop", "Player");
+    std::filesystem::create_directory_symlink(".", path("system/again"));
+    std::filesystem::create_directory_symlink("..", path("system/kde/up"));
+    std::filesystem::create_directory_symlink("system", path("user"));
+    std::vector<std::string> ids;
+    for (const auto &app : apps->all()) {
+        ids.push_back(app.id);
+    }
+    EXPECT_EQ(ids, (std::vector<std::string>{"editor.desktop", "kde-player.desktop"}));
+}
+
 TEST_F(AppsTest, SearchesNamesAndMore) {
     add("system/firefox.desktop", "Firefox", "GenericName=Web Browser\nExec=/usr/lib/firefox %u\n");
     add("system/files.desktop", "Files", "Keywords=folder;manager;\nExec=nautilus\n");

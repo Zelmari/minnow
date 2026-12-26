@@ -516,6 +516,35 @@ TEST_F(CacheTest, AHelperThatMisbehavesIsAnError) {
     EXPECT_EQ(waitpid(-1, nullptr, WNOHANG), -1);
 }
 
+TEST_F(CacheTest, APictureThatStopsTheHelperHarmsNoOther) {
+    // The first helper has all of them when it ends. The second gets the first
+    // picture alone and ends again.
+    script("case $(wc -l < \"" + files.path() +
+           "/starts\") in 1) count=3;; 2) count=1;; *) exec \"" MINNOW_IMAGE
+           "\";; esac\nfor i in $(seq $count); do dd bs=64k count=1 2> /dev/null > /dev/null; "
+           "done\nkill -9 $$");
+    const auto bad = request(files.write("bad.png", make_png(8, 8, 0xffff0000)));
+    const auto red = request(files.write("red.png", make_png(8, 8, 0xffff0000)));
+    const auto blue = request(files.write("blue.png", make_png(8, 8, 0xff0000ff)));
+    until_loaded(bad);
+    until_loaded(red);
+    until_loaded(blue);
+    EXPECT_EQ(bad.state(), State::failed);
+    EXPECT_EQ(middle(red), 0xffff0000);
+    EXPECT_EQ(middle(blue), 0xff0000ff);
+    EXPECT_EQ(starts(), 3);
+}
+
+TEST_F(CacheTest, AHelperThatHangsGetsASecondChance) {
+    options.patience = 200ms;
+    script("[ $(wc -l < \"" + files.path() +
+           "/starts\") = 1 ] && exec sleep 1000\nexec \"" MINNOW_IMAGE "\"");
+    // The second one may be too slow for this limit as well.
+    const auto red = request(files.write("red.png", make_png(8, 8, 0xffff0000)));
+    until([this] { return starts() == 2; });
+    until_loaded(red);
+}
+
 TEST_F(CacheTest, StoppingTheShellStopsTheHelper) {
     script("exec sleep 1000");
     const auto red = files.write("red.png", make_png(8, 8, 0xffff0000));

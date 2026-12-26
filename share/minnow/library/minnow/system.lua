@@ -42,7 +42,7 @@
 ---@field upload? number How much data goes out.
 ---@field interfaces minnow.network_interface[] The traffic of each network device, also of virtual ones. Empty until it has been measured.
 ---@field disks minnow.disk[] All disks and partitions with files on them, except those on the network. New every minute.
----@field sensors minnow.sensor[] All temperatures that the computer knows, except those of hard disks, which would never sleep. Asking takes a few milliseconds, so prefer `cpu_temperature`.
+---@field sensors minnow.sensor[] All temperatures that the computer knows. Hard disks are left out, because they would never sleep, and so is a graphics card while it sleeps. Asking takes a few milliseconds, so prefer `cpu_temperature`.
 local system = {}
 
 return system

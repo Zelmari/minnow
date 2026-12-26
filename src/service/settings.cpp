@@ -48,6 +48,13 @@ bool blank(std::string_view text) {
     return text.find_first_not_of(" \t\r\n") == std::string_view::npos;
 }
 
+// How the file is written. The comma after the last line is taken away.
+constexpr std::string_view start = "{";
+constexpr std::string_view end = "\n}\n";
+void add_line(std::string &text, std::string_view name, std::string_view json) {
+    text.append("\n  ").append(quoted(name)).append(": ").append(json).append(",");
+}
+
 // Of a file with a mistake.
 Result<void> keep_copy(const std::string &original, std::string_view text) {
     std::string path = original + ".broken";
@@ -120,11 +127,18 @@ Result<void> Settings::set(std::string_view name, std::string_view json) {
     }
     auto value = compact(yyjson_doc_get_root(document->get()));
     auto *entry = find(name);
-    std::size_t size = name.size() + value.size();
+    std::string line;
+    add_line(line, name, value);
+    std::size_t size = start.size() + line.size() + end.size(), values = 1;
     for (const auto &other : entries_) {
-        size += &other == entry ? 0 : other.name.size() + other.json.size();
+        if (&other != entry && !other.json.empty()) {
+            line.clear();
+            add_line(line, other.name, other.json);
+            size += line.size();
+            ++values;
+        }
     }
-    if (size > limits::settings || (!entry && entries_.size() >= max_values)) {
+    if (size > limits::settings || values > max_values) {
         return failure("Could not save \"" + std::string(name) + "\": there are too many settings",
                        EFBIG);
     }
@@ -290,15 +304,18 @@ Result<std::string> Settings::new_text(const std::string &path, const Entries &o
             return std::unexpected(kept.error());
         }
     }
-    std::string result = "{";
+    std::string result(start);
     std::size_t values = 0;
     for (const auto &entry : entries) {
         if (!entry.json.empty()) {
-            result += values++ > 0 ? ",\n  " : "\n  ";
-            result += quoted(entry.name) + ": " + entry.json;
+            add_line(result, entry.name, entry.json);
+            ++values;
         }
     }
-    result += "\n}\n";
+    if (values > 0) {
+        result.pop_back(); // the last comma
+    }
+    result += end;
     if (values > max_values || result.size() > limits::settings) {
         return failure("Could not write " + path + ": there are too many settings", EFBIG);
     }

@@ -7,8 +7,9 @@
 ---@field code? integer Its exit code. 0 means that it worked.
 ---@field signal? integer The number of the signal that ended it.
 ---@field timed_out boolean Whether it took longer than `time_limit`.
----@field output string Everything it printed, up to 4 MiB.
----@field errors string Its error messages.
+---@field too_much_output boolean Whether it printed more than 4 MiB. The rest is missing here, but the program went on.
+---@field output string What it printed, up to 4 MiB.
+---@field errors string Its error messages, up to 4 MiB.
 
 ---A program that was started with `run`.
 ---@class minnow.program
@@ -33,6 +34,7 @@ function program:stop() end
 ---@field on_exit? fun(result: minnow.exit) Runs when the program has ended.
 ---@field on_line? fun(line: string) Runs for every line it prints, as soon as it is there. Then `on_exit` gets no `output` and `errors`.
 ---@field on_error_line? fun(line: string) The same for error messages. Without it, they go where the messages of Minnow go.
+---@field keep_output? boolean Whether `on_exit` gets what it prints. Use `false` for programs that run for a long time: then it is thrown away and needs no memory.
 ---@field input? string Text that the program reads.
 ---@field keep_input? boolean Whether you want to `write` more later. Without it, the program knows that nothing more comes, which many wait for.
 ---@field folder? string The folder it runs in, instead of the home folder.

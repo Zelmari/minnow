@@ -112,6 +112,24 @@ TEST_F(SettingsTest, RefusesWhatItCannotSave) {
     EXPECT_FALSE(settings->set("one more", "1"));
 }
 
+TEST_F(SettingsTest, AcceptsOnlyWhatFitsIntoTheFile) {
+    const std::string name = "a \"name\"";
+    std::string text(limits::settings, 'x');
+    while (!text.empty() && !settings->set(name, '"' + text + '"')) {
+        text.pop_back();
+    }
+    EXPECT_GT(text.size(), limits::settings - 40);
+    EXPECT_FALSE(settings->set("b", "1")) << "there is no room left";
+    restart();
+    EXPECT_EQ(value(name).size(), text.size() + 2);
+    EXPECT_LE(fs::file_size(path("config/settings.json")), limits::settings);
+    ASSERT_TRUE(settings->set(name, "1"));
+    ASSERT_TRUE(settings->set("b", "2"));
+    restart();
+    EXPECT_EQ(value("b"), "2");
+    EXPECT_TRUE(problems.empty());
+}
+
 TEST_F(SettingsTest, KeepsACopyOfABrokenFile) {
     const std::string broken = "{\n  \"a\": 1,\n  \"b\" 2\n}\n";
     put("config/settings.json", broken);

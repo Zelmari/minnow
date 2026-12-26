@@ -68,6 +68,7 @@ Result<std::unique_ptr<Config>> Config::load(Screen &screen, script::Modules &mo
         .modules = &modules,
         .elements = &screen.toolkit().elements,
         .windows = &self.windows_,
+        .reading = self.events_.reading,
         .problem =
             [&self](const script::Problem &problem) {
                 if (self.shown_) {

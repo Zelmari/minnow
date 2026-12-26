@@ -186,6 +186,8 @@ wayland::Size View::room() const {
 void View::set_scene(std::unique_ptr<Scene> scene) {
     const auto old = std::exchange(scene_, std::move(scene));
     if (old) {
+        // Its tooltip has to go now, because it cannot say so any more.
+        screen_.show_tooltip(*this, nullptr, {});
         old->view_ = nullptr;
     }
     scene_->view_ = this;

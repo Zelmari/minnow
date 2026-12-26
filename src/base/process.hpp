@@ -35,15 +35,16 @@ struct Exit {
     int code = -1;  // -1 if a signal ended it
     int signal = 0; // 0 if it ended by itself
     bool timed_out = false;
-    bool too_much_output = false;
-    std::string output; // both only with Process::Options::collect
+    bool too_much_output = false; // only the start of it is here
+    std::string output;           // both only with Process::Options::collect
     std::string errors;
 
     bool ok() const noexcept { return code == 0; }
 };
 
 // A program that belongs to Minnow. Destroying this stops the program and
-// everything it started.
+// everything it started, also what it left in the background when it ended.
+// Before Linux 6.9, that part stays.
 class Process {
   public:
     using Line = std::function<void(std::string_view line)>;
@@ -56,8 +57,8 @@ class Process {
         Line on_error_line{};
         // Called once, after the last line.
         std::function<void(Exit exit)> on_exit{};
-        // Returns output and errors in Exit. A program that writes more than
-        // the limit is stopped.
+        // Returns output and errors in Exit. What a program writes after the
+        // limit is thrown away.
         bool collect = false;
         std::size_t output_limit = limits::command_output;
         // Allows write(). Without it the program reads an empty file.
@@ -73,6 +74,8 @@ class Process {
 
     explicit operator bool() const noexcept { return child_ != nullptr; }
     bool running() const noexcept;
+    // Whether it has ended, but something it started has not.
+    bool left_others() const noexcept;
     pid_t pid() const noexcept;
 
     // Queues text for the program. Fails if it ended, or reads too slowly.

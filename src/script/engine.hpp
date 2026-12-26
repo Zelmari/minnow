@@ -109,6 +109,9 @@ class Engine {
             modules, // there is no battery, no network and no window
             details, // there are windows, but they have no icon and so on
         } missing = Missing::nothing;
+        // The config is about to read this file from its folder. Whoever starts to
+        // watch the file now misses no change.
+        std::function<void(const std::string &name)> reading = {};
         // Everything the config does wrong ends up here, and nothing is thrown.
         std::function<void(const Problem &)> problem = {};
         // How long the same problem of a handler is not reported again.
@@ -279,6 +282,8 @@ class Engine {
     void finish(int status, const Origin &origin, std::string message);
     bool is_new(const Problem &problem);
     bool was_recent(const Problem &problem);
+    // A file of the config.
+    Result<std::string> read(const std::string &name) const;
     bool run(std::string_view text, const std::string &name);
     // Leaves the function or an error on the stack. An empty error has been
     // reported already.

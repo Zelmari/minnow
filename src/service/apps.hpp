@@ -9,9 +9,12 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
+#include <sys/types.h>
+#include <utility>
 #include <vector>
 
 namespace minnow {
@@ -91,6 +94,11 @@ class Apps final : public Service {
         std::int64_t time = 0;
         double now(std::int64_t time_now) const noexcept;
     };
+    struct Seen {
+        std::vector<std::string> ids; // in order
+        // Links can lead to the same folder again, even from inside of it.
+        std::set<std::pair<dev_t, ino_t>> folders;
+    };
     struct Item {
         std::size_t app = 0;
         double uses = 0;
@@ -101,8 +109,7 @@ class Apps final : public Service {
     void start() override;
     void stop() noexcept override;
     void scan();
-    void scan_folder(const std::string &folder, const std::string &prefix, int depth,
-                     std::vector<std::string> &seen);
+    void scan_folder(const std::string &folder, const std::string &prefix, int depth, Seen &seen);
     void add(const std::string &id, const DesktopEntry &entry);
     void sort();
     std::optional<Found> find_entry(std::string_view id) const;

@@ -29,12 +29,15 @@ class Clipboard {
 
     // The kinds of data on the clipboard, such as "image/png". Empty if the
     // clipboard is.
-    const std::vector<std::string> &types() const noexcept { return types_; }
+    const std::vector<std::string> &types() const noexcept;
     // The best kind of text there is, or empty.
     std::string_view text_type() const noexcept;
     bool has_text() const noexcept { return !text_type().empty(); }
     // False once the input device is gone, and the clipboard with it.
-    bool usable() const noexcept { return device_ != nullptr; }
+    bool usable() const noexcept;
+
+    // For the connection, which keeps them.
+    struct Device;
 
     // Runs from the loop. Fails if the other program takes too long or sends
     // more than the limit. A new read replaces one that is still
@@ -65,7 +68,8 @@ class Clipboard {
     struct Events;
     struct Reading;
     struct Sending;
-    Clipboard(Connection &connection, std::function<void()> changed);
+    Clipboard(Connection &connection, Device &device, std::function<void()> changed);
+    void tell();
     void receive();
     void finish(Result<std::string> data);
     void forget_content() noexcept;
@@ -73,10 +77,9 @@ class Clipboard {
 
     Connection &connection_;
     std::function<void()> changed_;
-    Owned<ext_data_control_device_v1> device_;
-    // An offer is introduced first, and then becomes the clipboard.
-    Owned<ext_data_control_offer_v1> introduced_, offer_;
-    std::vector<std::string> introduced_types_, types_;
+    Device &device_;
+    // Tells what a device already knew. The compositor does not repeat it.
+    Loop::Timer first_;
     Owned<ext_data_control_source_v1> source_;
     Content content_;
     std::unique_ptr<Reading> reading_;

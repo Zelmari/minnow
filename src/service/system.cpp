@@ -23,6 +23,7 @@ using namespace std::chrono_literals;
 constexpr auto early = 250ms;
 // Less time than this between two measurements says little about a rate.
 constexpr auto shortest = 100ms;
+constexpr const char *busy_file = "gpu_busy_percent";
 
 // Reads a file of the kernel, which stays open: that saves most of the work.
 std::string read_again(Fd &file, const std::string &path, std::size_t limit) {
@@ -83,6 +84,12 @@ std::string read_word(const std::string &path) {
     auto text = read_file(path, 256).value_or("");
     text.resize(std::min(text.find('\n'), text.size()));
     return text;
+}
+
+// Whether a device sleeps to save power. Asking does not wake it, but most
+// other questions do.
+bool sleeps(std::string_view status) {
+    return status.starts_with("suspend");
 }
 
 // The names in a folder of /sys, in order.
@@ -683,16 +690,20 @@ void System::find_thermometer() {
                                                     "cpu_thermal", "acpitz"};
     const auto folder = root_ + "/sys/class/hwmon/";
     std::size_t best = chips.size();
-    std::string path;
+    now_.thermometer.reset();
     for (const auto &name : names_in(folder)) {
         const auto chip = std::ranges::find(chips, read_word(folder + name + "/name"));
         const auto rank = static_cast<std::size_t>(chip - chips.begin());
-        if (rank < best) {
-            best = rank;
-            path = folder + name + "/temp1_input";
+        // The first sensor is for the whole processor. Older ones from Intel
+        // have only those of the cores, which start at 2.
+        for (int i = 1; rank < best && i <= 16; ++i) {
+            const auto path = folder + name + "/temp" + std::to_string(i) + "_input";
+            if (Fd file(open(path.c_str(), O_RDONLY | O_CLOEXEC)); file) {
+                best = rank;
+                now_.thermometer = std::move(file);
+            }
         }
     }
-    now_.thermometer.reset(path.empty() ? -1 : open(path.c_str(), O_RDONLY | O_CLOEXEC));
 }
 
 void System::measure_temperature(bool first) {
@@ -730,7 +741,17 @@ void System::find_sensors() {
 
 void System::measure_sensors() {
     std::vector<Sensor> sensors;
+    std::string_view chip;
+    bool asleep = false;
     for (const auto &[path, sensor] : now_.sensor_files) {
+        const auto folder = std::string_view(path).substr(0, path.rfind('/'));
+        if (folder != chip) {
+            chip = folder;
+            asleep = sleeps(read_word(std::string(folder) + "/device/power/runtime_status"));
+        }
+        if (asleep) {
+            continue;
+        }
         // Some are there but have nothing to say.
         if (const auto text = read_word(path); !text.empty()) {
             sensors.push_back(sensor);
@@ -746,10 +767,8 @@ void System::find_cards() {
         if (!name.starts_with("card") || name.contains('-')) {
             continue;
         }
-        const auto device = folder + name + "/device/";
-        Card card;
-        card.busy.reset(open((device + "gpu_busy_percent").c_str(), O_RDONLY | O_CLOEXEC));
-        card.power.reset(open((device + "power/runtime_status").c_str(), O_RDONLY | O_CLOEXEC));
+        Card card{.folder = folder + name + "/device/", .busy = {}, .power = {}};
+        card.busy.reset(open((card.folder + busy_file).c_str(), O_RDONLY | O_CLOEXEC));
         if (card.busy) {
             now_.cards.push_back(std::move(card));
         }
@@ -760,8 +779,9 @@ void System::measure_gpu() {
     std::optional<int> busiest;
     for (auto &card : now_.cards) {
         // Reading the load would switch the card on.
-        const bool off = card.power && read_again(card.power, {}, 32).starts_with("suspend");
-        const auto text = off || !card.busy ? std::string("0") : read_again(card.busy, {}, 32);
+        const bool off = sleeps(read_again(card.power, card.folder + "power/runtime_status", 32));
+        // This fails while a card starts again after a problem.
+        const auto text = off ? "0" : read_again(card.busy, card.folder + busy_file, 32);
         if (!text.empty()) {
             busiest = std::max(busiest.value_or(0), std::clamp(number<int>(text), 0, 100));
         }
