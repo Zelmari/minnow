@@ -1,3 +1,4 @@
+#include "base/files.hpp"
 #include "fixture.hpp"
 #include "script/types.hpp"
 #include "service/apps_module.hpp"
@@ -53,9 +54,9 @@ class ComputerTest : public ScriptTest {
         printed.clear();
     }
     static bool alive(int pid) {
-        std::ifstream stream("/proc/" + std::to_string(pid) + "/stat");
-        const std::string stat{std::istreambuf_iterator<char>(stream), {}};
-        return !stat.empty() && !stat.contains(") Z ");
+        // It can also end while this reads, which is an error then.
+        const auto stat = read_file("/proc/" + std::to_string(pid) + "/stat");
+        return stat && !stat->contains(") Z ");
     }
 
     std::string home;
