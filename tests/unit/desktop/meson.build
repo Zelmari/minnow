@@ -5,7 +5,7 @@ foreach name : ['channel', 'compositor', 'desktop', 'hyprland', 'matcher', 'niri
     suite: 'unit',
   )
 endforeach
-foreach name : ['backend', 'clipboard']
+foreach name : ['backend', 'capture', 'clipboard']
   test('desktop-' + name,
     executable('test-desktop-' + name, name + '_test.cpp',
       dependencies: [desktop, gtest, test_compositor],
