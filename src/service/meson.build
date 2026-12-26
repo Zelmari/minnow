@@ -31,11 +31,13 @@ service_library = static_library(
   'desktop_entry.cpp',
   'device_events.cpp',
   'files_module.cpp',
+  'markup.cpp',
   'media.cpp',
   'media_module.cpp',
   'menu.cpp',
   'network.cpp',
   'network_module.cpp',
+  'notifications.cpp',
   'power.cpp',
   'power_module.cpp',
   'process_module.cpp',
@@ -47,10 +49,11 @@ service_library = static_library(
   'tray.cpp',
   'wifi.cpp',
   include_directories: include,
-  dependencies: [base, api, systemd_headers, yyjson],
+  dependencies: [base, image, api, systemd_headers, yyjson],
+  cpp_args: '-DMINNOW_VERSION="@0@"'.format(meson.project_version()),
 )
 service = declare_dependency(
   include_directories: include,
-  dependencies: [base, api, systemd_headers, yyjson],
+  dependencies: [base, image, api, systemd_headers, yyjson],
   link_with: [service_library, audio_library],
 )

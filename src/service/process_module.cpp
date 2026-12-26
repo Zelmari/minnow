@@ -12,8 +12,9 @@ namespace {
 
 class ProcessModule;
 
-// Belongs to the module. It is destroyed once it has ended and no config has a
-// handle, or when the part of the config that started it goes away.
+// Belongs to the module. It is destroyed once it has ended with everything it
+// started and no config has a handle, or when the part of the config that
+// started it goes away.
 class RunningProgram final : public api::Program {
   public:
     explicit RunningProgram(ProcessModule &module) : module_(module) {}
@@ -29,11 +30,11 @@ class RunningProgram final : public api::Program {
         process_ = std::move(process);
         id_ = process_.pid();
     }
-    void ended() {
-        leave();
-        changed(running_field);
+    // What it left in the background still belongs to the part of the config.
+    void ended() noexcept;
+    bool unused() const noexcept {
+        return !wanted_ || (!held() && !process_.running() && !process_.left_others());
     }
-    bool unused() const noexcept { return !wanted_ || (!held() && !process_.running()); }
 
     void belong_to(Scope &scope) override {
         if (!tie_ && process_.running()) {
@@ -139,7 +140,8 @@ class ProcessModule final : public api::Process {
                         hear(convert(std::move(exit)));
                     }
                 },
-            .collect = options.on_exit && !options.on_line && !options.on_error_line,
+            .collect = options.on_exit && options.keep_output && !options.on_line &&
+                       !options.on_error_line,
             .input = options.input || options.keep_input,
             .time_limit = std::chrono::duration_cast<Loop::Duration>(
                 std::chrono::duration<double>(options.time_limit.value_or(0)))};
@@ -181,6 +183,7 @@ class ProcessModule final : public api::Process {
                          .code = exit.code,
                          .signal = exit.signal,
                          .timed_out = exit.timed_out,
+                         .too_much_output = exit.too_much_output,
                          .output = std::move(exit.output),
                          .errors = std::move(exit.errors)};
         (exit.signal == 0 ? result.signal : result.code).reset();
@@ -191,6 +194,15 @@ class ProcessModule final : public api::Process {
     std::vector<std::unique_ptr<RunningProgram>> programs_;
     Loop::Timer sweep_;
 };
+
+void RunningProgram::ended() noexcept {
+    if (!process_.left_others()) {
+        leave();
+    }
+    changed(running_field);
+    // Others may have left something that has ended since.
+    module_.clean_up();
+}
 
 void RunningProgram::abandon() noexcept {
     tie_ = nullptr;

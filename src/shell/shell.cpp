@@ -2,6 +2,7 @@
 
 #include "desktop/clipboard.hpp"
 #include "desktop/modules.hpp"
+#include "service/notifications.hpp"
 #include "service/tray.hpp"
 
 #include <algorithm>
@@ -84,6 +85,11 @@ Result<void> Shell::start() {
         static_cast<Tray &>(*tray).activation_token = activation_tokens();
         return tray;
     });
+    modules_->provide(script::Notifications_type, [this] {
+        auto notifications = api::Notifications::create(loop_);
+        static_cast<Notifications &>(*notifications).activation_token = activation_tokens();
+        return notifications;
+    });
     toolkit_ = std::make_unique<Toolkit>(
         loop_, *text_, options_.images,
         [this](const std::string &message) { log(Level::warning, message); });
@@ -131,6 +137,7 @@ void Shell::reload(std::function<void(bool)> done) {
         waiting_.push_back(std::move(done));
     }
     slow_.start(std::chrono::seconds(2));
+    watcher_.add_folder(options_.config.folder);
     checker_.check(options_.config, [this](const auto &problems) {
         slow_.stop();
         if (!problems) {
@@ -140,37 +147,42 @@ void Shell::reload(std::function<void(bool)> done) {
             load();
             return;
         }
+        // A mistake may be in a file that the config has not loaded so far. That one
+        // may have changed since it was checked.
+        bool added = false;
+        for (const auto &problem : *problems) {
+            added |= !problem.file.empty() && watcher_.add(options_.config.folder, problem.file);
+        }
+        if (added) {
+            reload();
+            return;
+        }
         problems_.clear();
         for (const auto &problem : *problems) {
             add_problem(problem);
         }
-        // The mistake may be in a file that the config has not loaded so far.
-        auto files = config_ ? config_->engine().files() : std::vector{options_.config.name};
-        for (const auto &problem : *problems) {
-            if (!problem.file.empty() && !std::ranges::contains(files, problem.file)) {
-                files.push_back(problem.file);
-            }
-        }
-        watcher_.watch(options_.config.folder, files, false);
         finish_reload(false);
     });
 }
 
 void Shell::load() {
-    auto loaded =
-        Config::load(*screen_, *modules_, options_.config,
-                     {
-                         .problem =
-                             [this](const script::Problem &problem) {
-                                 add_problem(problem);
-                                 show_problems();
-                             },
-                         .log = [this](Level level, std::string_view text) { log(level, text); },
-                         // They come from inside of the config, which must not end there.
-                         .reload = [this] { reload_.start({}); },
-                         .quit = [this] { loop_.quit(); },
-                     },
-                     config_.get());
+    watcher_.add_folder(options_.config.folder);
+    auto loaded = Config::load(
+        *screen_, *modules_, options_.config,
+        {
+            .reading =
+                [this](const std::string &name) { watcher_.add(options_.config.folder, name); },
+            .problem =
+                [this](const script::Problem &problem) {
+                    add_problem(problem);
+                    show_problems();
+                },
+            .log = [this](Level level, std::string_view text) { log(level, text); },
+            // They come from inside of the config, which must not end there.
+            .reload = [this] { reload_.start({}); },
+            .quit = [this] { loop_.quit(); },
+        },
+        config_.get());
     if (!loaded) {
         log(Level::error, loaded.error().message);
         finish_reload(false);
@@ -182,16 +194,15 @@ void Shell::load() {
         add_problem(problem);
     }
     const bool fine = !broken(next->problems());
-    auto files = next->engine().files();
+    const auto files = next->engine().files();
     // At the start, a config with a small mistake is better than none.
     if (config_ ? fine : next->usable()) {
         next->show(config_.get());
         config_ = std::move(next);
-    } else if (config_) {
-        std::ranges::copy_if(config_->engine().files(), std::back_inserter(files),
-                             [&](const auto &file) { return !std::ranges::contains(files, file); });
     }
-    watcher_.watch(options_.config.folder, files, fine);
+    if (fine) {
+        watcher_.complete(files);
+    }
     finish_reload(fine);
 }
 

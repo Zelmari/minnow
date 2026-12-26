@@ -150,6 +150,7 @@ class System final : public Service {
         std::uint64_t up = 0;
     };
     struct Card {
+        std::string folder;
         Fd busy;
         Fd power;
     };

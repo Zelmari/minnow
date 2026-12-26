@@ -84,23 +84,27 @@ void Checker::check(const ConfigFile &file, Done done) {
     process_ = std::move(*started);
 }
 
-void ConfigWatcher::watch(const std::string &folder, const std::vector<std::string> &files,
-                          bool complete) {
-    std::erase_if(files_,
-                  [&](const File &file) { return !std::ranges::contains(files, file.name); });
-    for (const auto &name : files) {
-        if (std::ranges::contains(files_, name, &File::name)) {
-            continue;
-        }
-        if (auto watch = watcher_.file(folder + "/" + name, changed_)) {
-            files_.push_back({name, std::move(*watch)});
-        }
-    }
-    if (complete) {
-        folder_ = {};
-    } else if (!folder_) {
+void ConfigWatcher::add_folder(const std::string &folder) {
+    if (!folder_) {
         folder_ = watcher_.folder(folder, changed_).value_or(FileWatcher::Watch{});
     }
+}
+
+bool ConfigWatcher::add(const std::string &folder, const std::string &name) {
+    if (std::ranges::contains(files_, name, &File::name)) {
+        return false;
+    }
+    auto watch = watcher_.file(folder + "/" + name, changed_);
+    if (watch) {
+        files_.push_back({name, std::move(*watch)});
+    }
+    return watch.has_value();
+}
+
+void ConfigWatcher::complete(const std::vector<std::string> &files) {
+    std::erase_if(files_,
+                  [&](const File &file) { return !std::ranges::contains(files, file.name); });
+    folder_ = {};
 }
 
 } // namespace minnow::shell

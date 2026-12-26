@@ -1,4 +1,6 @@
 #include "fixture.hpp"
+#include "script/types.hpp"
+#include "service/apps_module.hpp"
 
 #include <cstdlib>
 #include <filesystem>
@@ -83,6 +85,17 @@ TEST_F(ComputerTest, RunsPrograms) {
     expect("true\tnil\t15");
 }
 
+TEST_F(ComputerTest, LetsProgramsPrintALot) {
+    start("local process = require('minnow.process')\n"
+          "process.run { shell = 'head -c 5000000 /dev/zero; echo end >&2', on_exit = function(r)\n"
+          "  print(r.ok, #r.output, r.too_much_output, r.errors) end }\n");
+    expect("true\t4194304\ttrue\tend\n");
+    start("local process = require('minnow.process')\n"
+          "process.run { shell = 'head -c 5000000 /dev/zero', keep_output = false,\n"
+          "  on_exit = function(r) print(r.ok, r.output == '', r.too_much_output) end }\n");
+    expect("true\ttrue\tfalse");
+}
+
 TEST_F(ComputerTest, TalksToPrograms) {
     start("local process = require('minnow.process')\n"
           "local p p = process.run { command = 'cat', keep_input = true, on_line = print,\n"
@@ -124,6 +137,19 @@ TEST_F(ComputerTest, StopsProgramsWithTheirConfig) {
     wait_for([&] { return !alive(first) && !alive(second); });
     EXPECT_TRUE(alive(stays));
     kill(stays, SIGKILL);
+}
+
+TEST_F(ComputerTest, StopsWhatAShellLeftBehind) {
+    start("local process = require('minnow.process')\n"
+          "process.run { shell = 'sleep 1000 > /dev/null & echo $!', on_line = print,\n"
+          "  on_exit = function() print('ended') end }\n");
+    wait_for([&] { return printed.contains("ended"); });
+    const int left = std::stoi(printed);
+    engine->collect_garbage();
+    loop->turn(std::chrono::milliseconds(1));
+    EXPECT_TRUE(alive(left)) << "it stays as long as the config";
+    restart();
+    wait_for([&] { return !alive(left); });
 }
 
 TEST_F(ComputerTest, ForgetsProgramsThatEnded) {
@@ -287,6 +313,28 @@ TEST_F(ComputerTest, FindsAndStartsApps) {
     wait_for([&] { return get("started") == "new\n"; });
     EXPECT_EQ(message("require('minnow.apps').launch { id = 'dog' }"),
               "There is no app called dog");
+}
+
+TEST_F(ComputerTest, LetsAppsComeToTheFront) {
+    engine.reset();
+    modules->provide(Apps_type, [this] {
+        auto apps = api::Apps::create(*loop);
+        static_cast<AppsModule &>(*apps).activation_token = [count = 0]() mutable {
+            return ++count == 1 ? "token-1" : "";
+        };
+        return apps;
+    });
+    restart();
+    put("share/applications/fox.desktop",
+        "[Desktop Entry]\nType=Application\nName=Fox\nExec=sh -c \"echo "
+        "[\\$XDG_ACTIVATION_TOKEN] >> '" +
+            home + "/started'\"\n");
+    start("local apps = require('minnow.apps')\n"
+          "minnow.command('open', function() apps.launch { id = 'fox' } end)\n");
+    ASSERT_TRUE(engine->run_command("open", {})) << all_problems();
+    wait_for([&] { return get("started") == "[token-1]\n"; });
+    ASSERT_TRUE(engine->run_command("open", {})) << all_problems();
+    wait_for([&] { return get("started") == "[token-1]\n[]\n"; });
 }
 
 TEST_F(ComputerTest, MeasuresTheComputer) {

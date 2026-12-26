@@ -73,6 +73,7 @@ ui.bar {
 - `minnow.files`: Read, write and watch files.
 - `minnow.media`: What music and video players are playing, and buttons to control them.
 - `minnow.network`: The connection in use, Wi-Fi networks, VPNs and airplane mode.
+- `minnow.notifications`: Receives notifications from programs, for you to show.
 - `minnow.power`: Suspend, restart, turn off, and how the computer trades speed for power.
 - `minnow.process`: Run programs, read what they print, and start others that stay.
 - `minnow.settings`: Values that your config remembers after a restart.

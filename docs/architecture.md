@@ -17,7 +17,7 @@ Each folder in `src/` is a library with a narrow job. A part may use only the pa
 | `ui` | Element tree, layout with Yoga, styles, input, animation | `base`, `paint`, `text`, `image` |
 | `wayland` | Connection, monitors, windows, buffers, keyboard and pointer | `base` |
 | `desktop` | Open windows and workspaces, from protocols or a compositor's own socket. Also the history of the clipboard | `base`, `wayland`, `api` |
-| `service` | Battery, sound, network and so on, each started by its first user | `base` |
+| `service` | Battery, sound, network and so on, each started by its first user | `base`, `image` |
 | `api` | C++ interfaces of the modules, generated from `api/`. `service` and `desktop` implement them, see [Adding a module](adding-a-module.md) | `base` |
 | `script` | Lua and the bindings generated from `api/` | all of the above |
 | `shell` | `minnow` itself: puts the parts together, reloads, answers `minnowctl` | all of the above |
@@ -232,6 +232,7 @@ A description without an implementation, or an implementation without a descript
 - Events are options that start with `on_`.
 - Reading something that does not exist, such as the battery of a desktop computer, gives `nil` or `available = false`, not an error.
 - An object that is gone, such as a closed window, answers with a clear Lua error. It never crashes.
+- The same error of a handler is reported every five seconds at most, because `on_drag` can run a hundred times in a second. Code that runs by itself, such as `text = function() ... end`, reports the same error once.
 
 ### What a config looks like
 

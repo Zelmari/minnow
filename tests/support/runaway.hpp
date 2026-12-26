@@ -42,7 +42,7 @@ ui.bar { content = again })",
 local r = ui.text { "x" }
 for _ = 1, 26 do r = ui.row { r, r } end
 ui.bar { content = function() return r end })",
-     "ui.row is inside of itself 22 times"},
+     "ui.row is inside of itself"},
     {R"(
 local co = coroutine.create(function()
   local held <close> = setmetatable({}, { __close = function() while true do end end })

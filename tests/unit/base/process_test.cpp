@@ -133,11 +133,13 @@ TEST_F(ProcessTest, CutsLongLines) {
     EXPECT_EQ(sizes, (std::vector<std::size_t>{limits::command_line, 5}));
 }
 
-TEST_F(ProcessTest, StopsAProgramThatWritesTooMuch) {
-    const auto exit = run("yes", {.output_limit = 100000});
+TEST_F(ProcessTest, ThrowsAwayWhatIsTooMuch) {
+    const auto exit =
+        run("head -c 1000000 /dev/zero; echo end >&2; exit 3", {.output_limit = 100000});
     EXPECT_TRUE(exit.too_much_output);
     EXPECT_EQ(exit.output.size(), 100000U);
-    EXPECT_FALSE(exit.ok());
+    EXPECT_EQ(exit.errors, "end\n");
+    EXPECT_EQ(exit.code, 3) << "it was not stopped";
 
     const auto exact = run("head -c 1000 /dev/zero", {.output_limit = 1000});
     EXPECT_FALSE(exact.too_much_output);
@@ -246,15 +248,59 @@ TEST_F(ProcessTest, GivesTheRestTimeToCleanUp) {
     EXPECT_EQ(text_of(clean), "done\n");
 }
 
-TEST_F(ProcessTest, LeavesBackgroundProgramsAloneWhenItEndsByItself) {
+TEST_F(ProcessTest, LooksAfterBackgroundProgramsWhenItEndsByItself) {
+    // One ends when asked, one only by force, and one has left the group.
+    const auto polite = path("polite"), stubborn = path("stubborn"), far = path("far");
+    const auto background = [](const std::string &file, const std::string &before) {
+        return "sh -c '" + before + "echo $$ >" + file + "; while :; do sleep 0.05; done' & ";
+    };
+    std::optional<Exit> result;
+    auto process = commands.start(
+        Command::shell(
+            background(polite, "setsid sh -c \"echo \\$\\$ >" + far + "; exec sleep 1000\" & ") +
+            background(stubborn, "trap \"\" TERM; ") + "while [ ! -s " + polite + " ] || [ ! -s " +
+            stubborn + " ] || [ ! -s " + far + " ]; do sleep 0.01; done; echo ok"),
+        {.on_exit = [&](Exit exit) { result = std::move(exit); }, .collect = true});
+    ASSERT_TRUE(process);
+    ASSERT_TRUE(until([&] { return result.has_value(); }));
+    EXPECT_TRUE(result->ok());
+    EXPECT_EQ(result->output, "ok\n");
+    EXPECT_FALSE(process->running());
+    EXPECT_TRUE(process->left_others());
+    EXPECT_FALSE(has_children());
+    const std::array pids{pid_from(polite), pid_from(stubborn), pid_from(far)};
+    EXPECT_TRUE(std::ranges::all_of(pids, alive));
+    process->stop(300ms);
+    EXPECT_TRUE(until([&] { return !alive(pids[0]) && !alive(pids[2]); }));
+    EXPECT_TRUE(alive(pids[1]));
+    EXPECT_TRUE(until([&] { return !alive(pids[1]); }));
+    EXPECT_FALSE(process->left_others());
+}
+
+TEST_F(ProcessTest, StopsBackgroundProgramsWithTheHandle) {
     const auto file = path("pid");
-    const auto exit = run("sh -c 'echo $$ >" + file + "; exec sleep 1000' & while [ ! -s " + file +
-                          " ]; do sleep 0.01; done; echo ok");
-    EXPECT_TRUE(exit.ok());
-    EXPECT_EQ(exit.output, "ok\n");
-    const auto pid = pid_from(file);
-    EXPECT_TRUE(alive(pid));
-    kill(pid, SIGKILL);
+    const auto line = "sh -c 'echo $$ >" + file + "; exec sleep 1000' & while [ ! -s " + file +
+                      " ]; do sleep 0.01; done";
+    static_cast<void>(run(line));
+    const auto first = pid_from(file);
+    EXPECT_TRUE(until([&] { return !alive(first); }));
+
+    std::filesystem::remove(file);
+    Process process;
+    pid_t second = 0;
+    {
+        Commands own(*loop);
+        process = std::move(*own.start(Command::shell(line), {}));
+        second = pid_from(file);
+        ASSERT_TRUE(until([&] { return process.left_others(); }));
+        EXPECT_TRUE(alive(second));
+        // This one has nothing left when its Commands are gone.
+        auto short_one = std::move(*own.start(Command::shell("sleep 0.05 &"), {}));
+        ASSERT_TRUE(until([&] { return short_one.left_others(); }));
+        ASSERT_TRUE(until([&] { return !short_one.left_others(); }));
+    }
+    EXPECT_FALSE(alive(second));
+    EXPECT_FALSE(process.left_others());
 }
 
 TEST_F(ProcessTest, CallbacksMayDestroyTheProcess) {

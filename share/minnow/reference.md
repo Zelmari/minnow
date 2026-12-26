@@ -62,6 +62,7 @@ ui.bar {
 - `minnow.files`: Read, write and watch files.
 - `minnow.media`: What music and video players are playing, and buttons to control them.
 - `minnow.network`: The connection in use, Wi-Fi networks, VPNs and airplane mode.
+- `minnow.notifications`: Receives notifications from programs, for you to show.
 - `minnow.power`: Suspend, restart, turn off, and how the computer trades speed for power.
 - `minnow.process`: Run programs, read what they print, and start others that stay.
 - `minnow.settings`: Values that your config remembers after a restart.
@@ -1975,6 +1976,216 @@ Why connecting to a Wi-Fi network did not work.
 - `"cancelled"`: Another attempt or the user ended it.
 - `"failed"`: Anything else. See the message.
 
+# minnow.notifications
+
+Receives notifications from programs, for you to show.
+
+Minnow keeps the list and handles time limits, replies and broken programs. How a popup looks is up to you: it is made of ordinary elements. The [recipe](../recipes.md#notifications) has buttons, pictures and answers too.
+
+Notifications arrive as long as something reads this module, such as a `minnow.watch` that opens the panel with the popups. Only one program can receive them. If another one does, `available` is false and `blocked_by` says which. Minnow takes over as soon as that program ends.
+
+A popup goes away after some time, but the notification stays in `all` until the user or its program removes it. Nothing is written to the disk, because notifications are private.
+
+```lua
+local minnow = require("minnow")
+local ui = require("minnow.ui")
+local notifications = require("minnow.notifications")
+
+notifications.timeout = 6
+
+local popups = ui.panel {
+  id = "notifications", position = "top_right", layer = "overlay", margin = 12, width = 360,
+  content = function()
+    return ui.column {
+      gap = 8,
+      ui.each {
+        items = function() return notifications.popups end,
+        key = "id",
+        function(n)
+          return ui.button {
+            -- A click does what the program wants, usually to open its window.
+            on_click = function() n:activate() end,
+            padding = 12, radius = 12, background = "#181820f0", color = "#ffffff",
+            ui.column {
+              ui.text { function() return n.title end, weight = 700 },
+              ui.text { function() return n.body end, wrap = true, max_lines = 6 },
+            },
+          }
+        end,
+      },
+    }
+  end,
+}
+
+-- The panel exists only while there is something to show.
+minnow.watch(function()
+  if #notifications.popups > 0 then popups:open() else popups:close() end
+end)
+```
+
+## Values of minnow.notifications
+
+- `available`: true or false. Whether notifications arrive here. It is false for a moment at the start, and while another program receives them.
+- `blocked_by`: string or `nil`. The program that receives notifications instead, such as `mako`. Stop it, and Minnow takes over. Empty if it does not say its name. `nil`: No other program receives them.
+- `popups`: list of `notification`. What to show on the screen now, newest first. A changed notification keeps its place.
+- `all`: list of `notification`. Everything that was not removed yet, newest first. This includes `popups`.
+- `groups`: list of `notification_group`. The same notifications, but those of one app together. The app with the newest one comes first.
+- `do_not_disturb`: true or false. Set it to true to keep new notifications off the screen. They still arrive in `all`. Critical ones are shown anyway. **Can be set.**
+- `paused`: true or false. Set it to true to stop the time limits of all popups, for example while the user is away. To pause a single one, use its own `paused`. **Can be set.**
+- `timeout`: number, 0 to 86400, seconds. How long a popup stays if its program does not say. 0 means until the user removes it. Critical ones always stay, unless their program sets a time. To decide it for each one, set its `timeout` in `on_added`. **Can be set.**
+- `resume_timeout`: number, 0 to 86400, seconds. How long a popup stays at least after a pause, so that it does not vanish right when the pointer leaves it. **Can be set.**
+- `history_limit`: whole number, 0 to 500. How many notifications to keep after their popup has gone. The oldest unimportant ones go first. With 0, a notification ends together with its popup. **Can be set.**
+- `image_size`: whole number, 16 to 1024, pixels. Programs can send pictures of any size. They are kept with at most this many real pixels on the longer side, so think of the scale of your monitor. A picture of 128 x 128 takes 64 KiB. **Can be set.**
+- `shows_links`: true or false. Set it to true if your popups let the user open links. Programs are told, and some then send links. **Can be set.**
+- `takes_replies`: true or false. Set it to true if your popups have a place to type an answer. Programs are told, and chat programs then offer it. **Can be set.**
+- `plays_sounds`: true or false. Set it to true if your config plays the sound of a notification. Programs are told, and some then stop playing their own. **Can be set.**
+
+## `notifications.dismiss_all()`
+
+Removes all notifications, and tells their programs that the user has seen them.
+
+```lua
+minnow.command("clear-notifications", function() notifications.dismiss_all() end)
+```
+
+## `notifications.on_added(function(notification) ... end)`
+
+A notification has arrived. This is the place to play sounds, and to treat some programs differently.
+
+- `notification`: `notification`. The new one. It is in `all`, and in `popups` unless `do_not_disturb` is on.
+
+```lua
+notifications.plays_sounds = true
+notifications.on_added(function(n)
+  -- Only keep this one in the list.
+  if n.app_id == "spotify" or n.category == "device.added" then n.popup = false end
+  if n.popup and n.sound and not notifications.do_not_disturb then
+    process.launch { command = { "canberra-gtk-play", "-i", n.sound } }
+  end
+end)
+```
+
+## `notifications.on_changed(function(notification) ... end)`
+
+A program has replaced the content of its notification, for example with a new percentage. What you show updates by itself.
+
+- `notification`: `notification`. The notification with its new content.
+
+```lua
+notifications.on_changed(function(n) print(n.id, n.title, n.percent) end)
+```
+
+## `notifications.on_closed(function(notification, reason) ... end)`
+
+A notification is about to go. It can only be used until your function returns.
+
+- `notification`: `notification`. The one that goes.
+- `reason`: one of `"expired"`, `"dismissed"`, `"withdrawn"`. Why.
+
+```lua
+notifications.on_closed(function(n, reason)
+  if reason == "expired" and n.urgency ~= "low" then print("Missed: " .. n.title) end
+end)
+```
+
+## notification
+
+A message from a program. Its text and pictures can change at any time.
+
+- `id`: whole number. Different for every notification.
+- `app_name`: string. The name of the program, to show. It can be empty.
+- `app_id`: string. Which app it is, for `minnow.apps`. Empty if the program does not tell.
+- `icon`: string. The icon of the program. Use it like the name of any other icon. Empty if there is none.
+- `image`: string. A picture that belongs to this message, such as a face or an album cover. Use it like the name of an icon. Empty if there is none.
+- `title`: string. What it is about, on one line.
+- `body`: string. The message, without any markup. It can have several lines, and it can be empty.
+- `body_parts`: list of `notification_text`. The same message in pieces, each with its own style. Together they are exactly `body`.
+- `links`: list of string. The addresses of all links in the message. They are web pages or mail addresses, never files. Only open one when the user asks for it.
+- `urgency`: one of `"low"`, `"normal"`, `"critical"`. How important it is.
+- `category`: string. What kind of message it is, such as `im.received` or `device.added`. Often empty.
+- `percent`: number, 0 to 100 or `nil`. How far something is, or how loud. Show it as a progress bar. `nil`: It is not about progress or a level.
+- `time`: whole number, seconds. When it arrived or was last changed, as in Lua's `os.time()`.
+- `timeout`: number, 0 to 86400, seconds or `nil`. How long the popup is shown. A new value starts the time again, and 0 means until the user removes it. When a program changes its notification, the time is what the program or `notifications.timeout` says, so set it in `on_changed` too. `nil`: It stays until somebody removes it. **Can be set.**
+- `popup`: true or false. Whether it is in `popups`. Set it to false to take it off the screen and keep it in `all`, or to true to show it again. **Can be set.**
+- `paused`: true or false. Set it to true to stop its time limit, for example while the pointer is over it. After that it stays for at least one more second. **Can be set.**
+- `actions`: list of `notification_action`. What the user can choose, to show as buttons. The list becomes empty when the program ends, because nobody would answer.
+- `can_activate`: true or false. Whether a click on it does something in the program.
+- `can_reply`: true or false. Whether the user can type an answer. Call `reply` with it.
+- `reply_label`: string. What to write on the button that sends the answer. It can be empty.
+- `reply_placeholder`: string. What to show in the entry while it is empty. It can be empty.
+- `sound`: string or `nil`. A sound to play: a name from the sound theme such as `message-new-instant`, or the path of a file. `nil`: The program does not ask for a sound.
+- `silent`: true or false. Whether the program wants no sound at all, usually because it plays its own. Then `sound` is nil.
+- `transient`: true or false. Whether it is only worth a popup. It ends with the popup and does not stay in `all`.
+- `resident`: true or false. Whether it stays after the user chose something, as the controls of a music player do.
+- `hints`: any value. Everything else the program said, as a table with names. Pictures, and what has a field of its own, are not in it.
+
+### `notification:activate()`
+
+Does what a click on a notification should do. The program is told, which usually opens its window, and the notification goes unless it is `resident`.
+
+### `notification:invoke(id)`
+
+Chooses one of `actions`. The notification goes unless it is `resident`.
+
+- `id`: string. The `id` of the action.
+
+Fails if: There is no such action.
+
+### `notification:reply(text)`
+
+Sends an answer to the program. The notification goes unless it is `resident`.
+
+- `text`: string. What the user typed.
+
+Fails if: The program does not take an answer. Check `can_reply` first.
+
+### `notification:dismiss()`
+
+Removes it, and tells the program that the user has seen it.
+
+## notification_action
+
+Something the user can choose in a notification.
+
+- `id`: string. What to pass to `invoke`.
+- `label`: string. The text to show.
+- `icon`: string. The name of an icon to show instead of the text. Usually empty.
+
+## notification_text
+
+A piece of a message.
+
+- `text`: string. The text to show.
+- `bold`: true or false. Whether to show it in bold.
+- `italic`: true or false. Whether to show it in italics.
+- `underline`: true or false. Whether to underline it.
+- `link`: string. Where a click on it leads.
+
+## notification_group
+
+The notifications of one app.
+
+- `id`: string. Different for every app.
+- `name`: string. The name to show. It can be empty.
+- `icon`: string. The icon of the app, or empty.
+- `notifications`: list of `notification`. Its notifications, newest first.
+
+## urgency
+
+How important a notification is.
+
+- `"low"`: Nice to know, such as a new song.
+- `"normal"`: Most of them.
+- `"critical"`: The user has to know, such as an empty battery. It stays until it is removed.
+
+## notification_end
+
+Why a notification is gone.
+
+- `"expired"`: Its time was over, or there were too many.
+- `"dismissed"`: The user removed it or chose something.
+- `"withdrawn"`: Its program took it back.
+
 # minnow.power
 
 Suspend, restart, turn off, and how the computer trades speed for power.
@@ -2100,7 +2311,7 @@ power.on_wake(function() if not power.lid_closed then print("good morning") end 
 
 Run programs, read what they print, and start others that stay.
 
-A program that you `run` belongs to the part of the config that started it: it is stopped, together with everything it started, when that part goes away or the config is loaded again. Use `launch` for programs that should stay.
+A program that you `run` belongs to the part of the config that started it: it is stopped, together with everything it started, when that part goes away or the config is loaded again. That includes what a shell left in the background, as in `shell = "wayvnc &"`. Use `launch` for programs that should stay.
 
 A service of Minnow, such as `minnow.audio`, is always lighter than a program that you run again and again.
 
@@ -2136,6 +2347,7 @@ Starts a program and tells you what it prints and how it ends.
 - `on_exit`: `function(result)`. Runs when the program has ended.
 - `on_line`: `function(line)`. Runs for every line it prints, as soon as it is there. Then `on_exit` gets no `output` and `errors`.
 - `on_error_line`: `function(line)`. The same for error messages. Without it, they go where the messages of Minnow go.
+- `keep_output`: true or false. Whether `on_exit` gets what it prints. Use `false` for programs that run for a long time: then it is thrown away and needs no memory. Default: `true`.
 - `input`: string. Text that the program reads.
 - `keep_input`: true or false. Whether you want to `write` more later. Without it, the program knows that nothing more comes, which many wait for. Default: `false`.
 - `folder`: string. The folder it runs in, instead of the home folder.
@@ -2156,7 +2368,7 @@ process.run {
   time_limit = 10,
   on_exit = function(result)
     if result.ok then
-      print(result.output)
+      print(result.output, result.too_much_output and "and more" or "")
     else
       print("failed", result.code, result.signal, result.timed_out, result.errors)
     end
@@ -2165,6 +2377,11 @@ process.run {
 
 process.run { shell = "ls ~ | wc -l", on_line = print, on_error_line = print }
 process.run { command = "wl-copy", input = "Hello" }
+process.run {
+  command = "wayvnc",
+  keep_output = false,
+  on_exit = function() print("wayvnc has ended") end,
+}
 
 -- One that stays and answers.
 local calculator = process.run { command = { "bc" }, keep_input = true, on_line = print }
@@ -2226,8 +2443,9 @@ How a program ended.
 - `code`: whole number. Its exit code. 0 means that it worked.
 - `signal`: whole number. The number of the signal that ended it.
 - `timed_out`: true or false. Whether it took longer than `time_limit`.
-- `output`: string. Everything it printed, up to 4 MiB.
-- `errors`: string. Its error messages.
+- `too_much_output`: true or false. Whether it printed more than 4 MiB. The rest is missing here, but the program went on.
+- `output`: string. What it printed, up to 4 MiB.
+- `errors`: string. Its error messages, up to 4 MiB.
 
 # minnow.settings
 
@@ -2354,7 +2572,7 @@ ui.bar {
 - `upload`: number, bytes per second or `nil`. How much data goes out. `nil`: It has not been measured yet, which takes a quarter of a second.
 - `interfaces`: list of `network_interface`. The traffic of each network device, also of virtual ones. Empty until it has been measured.
 - `disks`: list of `disk`. All disks and partitions with files on them, except those on the network. New every minute.
-- `sensors`: list of `sensor`. All temperatures that the computer knows, except those of hard disks, which would never sleep. Asking takes a few milliseconds, so prefer `cpu_temperature`.
+- `sensors`: list of `sensor`. All temperatures that the computer knows. Hard disks are left out, because they would never sleep, and so is a graphics card while it sleeps. Asking takes a few milliseconds, so prefer `cpu_temperature`.
 
 ## network_interface
 

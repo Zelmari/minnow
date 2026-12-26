@@ -10,6 +10,7 @@
 #include <sys/file.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
 
@@ -112,6 +113,32 @@ TEST_F(ReadWriteTest, LeavesTheOldFileWhenWritingFails) {
     EXPECT_EQ(result.error().message, "Could not write " + file + ": File too large");
     EXPECT_EQ(text_of(file), "old");
     EXPECT_EQ(names(), std::vector<std::string>{"file"});
+}
+
+TEST_F(ReadWriteTest, RemovesWhatKilledProgramsLeft) {
+    const pid_t ended = fork();
+    if (ended == 0) {
+        _exit(0);
+    }
+    ASSERT_EQ(waitpid(ended, nullptr, 0), ended);
+    const std::string dead = ".minnow-" + std::to_string(ended), alive = ".minnow-1";
+    const auto old = fs::file_time_type::clock::now() - 2min;
+    // The first two are what such a program leaves.
+    for (const auto &name :
+         {dead + "-0", dead + "-12", alive + "-0", dead, dead + "-", dead + "-1x", dead + "-1.txt",
+          std::string(".minnow-x-1"), std::string(".minnow--5-1"), std::string("minnow-1-1")}) {
+        fs::last_write_time(put(name, "half"), old);
+    }
+    static_cast<void>(put(dead + "-1", "maybe from another computer, just now"));
+    fs::create_directory(path(dead + "-2"));
+    fs::last_write_time(path(dead + "-2"), old);
+    auto expected = names();
+    std::erase(expected, dead + "-0");
+    std::erase(expected, dead + "-12");
+    expected.emplace_back("file");
+    std::ranges::sort(expected);
+    ASSERT_TRUE(write_file(path("file"), "text"));
+    EXPECT_EQ(names(), expected);
 }
 
 TEST_F(ReadWriteTest, RefusesToReplaceSpecialFiles) {

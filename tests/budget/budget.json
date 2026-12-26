@@ -27,6 +27,13 @@
     "wakeups_per_minute": 0,
     "cpu_ms_per_minute": 0
   },
+  "notifications": {
+    "private_kib": 660,
+    "threads": 1,
+    "open_files": 7,
+    "wakeups_per_minute": 0,
+    "cpu_ms_per_minute": 0
+  },
   "text": {
     "private_kib": 756,
     "threads": 1,

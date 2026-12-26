@@ -10,6 +10,7 @@ api_modules = [
   'media',
   'minnow',
   'network',
+  'notifications',
   'power',
   'process',
   'settings',
