@@ -1,4 +1,5 @@
 #include "api/system.hpp"
+#include "service/set_field.hpp"
 #include "service/system.hpp"
 
 #include <algorithm>
@@ -12,12 +13,9 @@ class SystemModule final : public api::System {
   public:
     explicit SystemModule(Loop &loop) : system_(loop) {}
 
-    double interval() override { return seconds_.value_or(2); }
+    double interval() override { return seconds_; }
     Result<void> set_interval(double value) override {
-        if (seconds_ != value) {
-            seconds_ = value;
-            changed(interval_field);
-        }
+        set_field(*this, interval_field, seconds_, value);
         return {};
     }
 
@@ -93,16 +91,17 @@ class SystemModule final : public api::System {
     // What the config asked for, or else what suits the value.
     Loop::Duration every(Loop::Duration usual) {
         read(interval_field);
-        return seconds_ ? std::chrono::duration_cast<Loop::Duration>(
-                              std::chrono::duration<double>(*seconds_))
-                        : usual;
+        return seconds_ > 0 ? std::max<Loop::Duration>(std::chrono::duration_cast<Loop::Duration>(
+                                                           std::chrono::duration<double>(seconds_)),
+                                                       500ms)
+                            : usual;
     }
     static double size(std::uint64_t value) { return static_cast<double>(value); }
     static std::optional<double> number(std::optional<int> value) {
         return value ? std::optional<double>(*value) : std::nullopt;
     }
 
-    std::optional<double> seconds_;
+    double seconds_ = interval_default;
     minnow::System system_;
 };
 

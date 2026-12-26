@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <gtest/gtest.h>
 #include <limits>
+#include <random>
 #include <thread>
 
 namespace minnow {
@@ -131,23 +132,24 @@ TEST_F(NotificationsTest, SaysWhatItIsAndCanDo) {
 
 TEST_F(NotificationsTest, ReadsEverything) {
     const auto before = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
-    auto *item = send({.app = "Chat",
-                       .icon = "chat-icon",
-                       .title = "Anna\nhas <b>news</b>",
-                       .body = "Look: <b>new</b> <a href=\"https://x.org\">page</a>",
-                       .actions = {"default", "Open", "yes", "Accept", "no", "Decline"},
-                       .hints = {{"urgency", value("y", 0)},
-                                 {"category", value("s", "im.received")},
-                                 {"desktop-entry", value("s", "org.example.Chat")},
-                                 {"value", value("i", 40)},
-                                 {"sound-name", value("s", "message")},
-                                 {"resident", value("b", 1)},
-                                 {"image-path", value("s", "/tmp/face.png")},
-                                 {"sender-pid", value("x", 1234L)},
-                                 {"x-note", value("s", "hello")},
-                                 {"x-size", value("d", 0.5)},
-                                 {"x-on", value("b", 1)}},
-                       .timeout = 2500});
+    auto *item =
+        send({.app = "Chat",
+              .icon = "chat-icon",
+              .title = "Anna\nhas <b>news</b>",
+              .body = "Look: <b>new</b> <i>and</i> <u>good</u> <a href=\"https://x.org\">page</a>",
+              .actions = {"default", "Open", "yes", "Accept", "no", "Decline"},
+              .hints = {{"urgency", value("y", 0)},
+                        {"category", value("s", "im.received")},
+                        {"desktop-entry", value("s", "org.example.Chat")},
+                        {"value", value("i", 40)},
+                        {"sound-name", value("s", "message")},
+                        {"resident", value("b", 1)},
+                        {"image-path", value("s", "/tmp/face.png")},
+                        {"sender-pid", value("x", 1234L)},
+                        {"x-note", value("s", "hello")},
+                        {"x-size", value("d", 0.5)},
+                        {"x-on", value("b", 1)}},
+              .timeout = 2500});
     ASSERT_NE(item, nullptr);
     EXPECT_EQ(item->app_name(), "Chat");
     EXPECT_EQ(item->app_id(), "org.example.Chat");
@@ -155,14 +157,15 @@ TEST_F(NotificationsTest, ReadsEverything) {
     EXPECT_EQ(item->image(), "/tmp/face.png");
     // The title never has markup.
     EXPECT_EQ(item->title(), "Anna has <b>news</b>");
-    EXPECT_EQ(item->body(), "Look: new page");
+    EXPECT_EQ(item->body(), "Look: new and good page");
     EXPECT_EQ(item->links(), std::vector<std::string>{"https://x.org"});
     std::string parts;
     for (const auto &part : item->body_parts()) {
-        parts += "[" + part.text + (part.bold ? "|bold" : "") +
+        parts += "[" + part.text + (part.weight ? "|" + std::to_string(*part.weight) : "") +
+                 (part.italic ? "|italic" : "") + (part.underline ? "|underline" : "") +
                  (part.link ? "|" + *part.link : "") + "]";
     }
-    EXPECT_EQ(parts, "[Look: ][new|bold][ ][page|https://x.org]");
+    EXPECT_EQ(parts, "[Look: ][new|700][ ][and|italic][ ][good|underline][ ][page|https://x.org]");
     EXPECT_EQ(item->urgency(), Urgency::low);
     EXPECT_EQ(item->category(), "im.received");
     EXPECT_EQ(item->percent(), 40);
@@ -207,6 +210,8 @@ TEST_F(NotificationsTest, UnderstandsLooseTypes) {
     EXPECT_FALSE(item->silent());
     EXPECT_EQ(item->sound(), "/a.oga");
     EXPECT_EQ(item->actions()[0].icon, "media-play");
+    // Programs that play sounds want a path.
+    EXPECT_EQ(send({.hints = {{"sound-file", value("s", "file:///b.oga")}}})->sound(), "/b.oga");
 
     item = send({.actions = {"only-an-id"},
                  .hints = {{"urgency", value("s", "high")},
@@ -415,6 +420,100 @@ TEST_F(NotificationsTest, ConfigsDecideHowLong) {
     notifications.dismiss_all();
 }
 
+TEST_F(NotificationsTest, PopupsWaitForRoom) {
+    EXPECT_TRUE(notifications.set_popup_limit(2));
+    int runs = 0;
+    std::string seen;
+    effects.add<Watch>(runs, [&] {
+        notifications.read(Notifications::popups_field);
+        notifications.read(Notifications::waiting_field);
+        seen = popups() + std::to_string(notifications.waiting());
+    });
+    const auto start = Loop::Clock::now();
+    for (int i = 0; i < 5; ++i) {
+        send({.title = std::to_string(i), .timeout = 200});
+    }
+    auto *last = find(app->ids.back());
+    EXPECT_TRUE(last->popup());
+    Reactor::run_effects();
+    EXPECT_EQ(seen, "1 0 3");
+    // Each has all of its time on the screen, two at once.
+    until([&] { return popups().contains("4"); });
+    EXPECT_GE(Loop::Clock::now() - start, 400ms);
+    until([&] { return popups().empty(); });
+    EXPECT_GE(Loop::Clock::now() - start, 600ms);
+    Reactor::run_effects();
+    EXPECT_EQ(seen, "0");
+    EXPECT_EQ(all(), "4 3 2 1 0 ");
+    effects.clear();
+    notifications.dismiss_all();
+}
+
+TEST_F(NotificationsTest, SomePopupsNeedTheRoomMore) {
+    const Properties critical = {{"urgency", value("y", 2)}};
+    const auto state = [&] { return popups() + std::to_string(notifications.waiting()); };
+    EXPECT_TRUE(notifications.set_popup_limit(2));
+    auto *held = send({.title = "held", .timeout = 60'000});
+    auto *normal = send({.title = "normal", .timeout = 60'000});
+    EXPECT_TRUE(held->set_paused(true));
+    send({.title = "alarm", .hints = critical});
+    EXPECT_EQ(state(), "alarm held 1");
+    // Not even another one takes the place of what the pointer is on.
+    auto *second = send({.title = "alarm2", .hints = critical});
+    EXPECT_EQ(state(), "alarm held 2");
+    EXPECT_TRUE(held->set_paused(false));
+    EXPECT_EQ(state(), "alarm2 alarm 2");
+    // Those that were on the screen come back in the order of their arrival.
+    second->dismiss();
+    EXPECT_EQ(state(), "alarm held 1");
+    EXPECT_TRUE(notifications.set_popup_limit(3));
+    EXPECT_EQ(state(), "alarm normal held 0");
+    EXPECT_TRUE(notifications.set_popup_limit(1));
+    EXPECT_EQ(state(), "alarm 2");
+    // One that waits can be taken off, and one from the list has to wait.
+    EXPECT_TRUE(normal->set_popup(false));
+    EXPECT_EQ(state(), "alarm 1");
+    EXPECT_TRUE(normal->set_popup(true));
+    EXPECT_EQ(state(), "alarm 2");
+    EXPECT_TRUE(notifications.set_do_not_disturb(true));
+    EXPECT_EQ(state(), "alarm 0");
+    notifications.dismiss_all();
+}
+
+TEST_F(NotificationsTest, WaitingCostsNoTimeAndNoWakeups) {
+    EXPECT_TRUE(notifications.set_popup_limit(1));
+    EXPECT_TRUE(notifications.set_resume_timeout(0));
+    auto *normal = send({.title = "normal", .timeout = 500});
+    auto *alarm = send({.title = "alarm", .hints = {{"urgency", value("y", 2)}}});
+    EXPECT_EQ(popups(), "alarm ");
+    settle();
+    EXPECT_EQ(wakeups(700ms), 0);
+    // What was left is still left.
+    alarm->dismiss();
+    EXPECT_EQ(popups(), "normal ");
+    EXPECT_TRUE(normal->popup());
+    until([&] { return popups().empty(); });
+    notifications.dismiss_all();
+}
+
+TEST_F(NotificationsTest, AFloodDoesNotReplaceWhatIsOnTheScreen) {
+    EXPECT_TRUE(notifications.set_popup_limit(2));
+    send({.title = "first", .timeout = 0});
+    send({.title = "second", .timeout = 0});
+    for (std::size_t i = 0; i < Notifications::max_popups + 5; ++i) {
+        send({.title = std::to_string(i), .timeout = 0});
+    }
+    EXPECT_EQ(popups(), "second first ");
+    EXPECT_EQ(notifications.waiting(), static_cast<int>(Notifications::max_popups) - 2);
+    // With room for all, the newest is there and the oldest goes.
+    EXPECT_TRUE(notifications.set_popup_limit(100));
+    send({.title = "new", .timeout = 0});
+    EXPECT_EQ(notifications.waiting(), 0);
+    EXPECT_TRUE(popups().starts_with("new "));
+    EXPECT_FALSE(popups().contains("first"));
+    notifications.dismiss_all();
+}
+
 TEST_F(NotificationsTest, WithoutHistoryTheyEndWithTheirPopup) {
     std::string log;
     const auto closed = notifications.on_closed.listen([&](auto *item, NotificationEnd reason) {
@@ -596,6 +695,19 @@ TEST_F(NotificationsTest, GroupsByApp) {
     send({.app = "Third", .replaces = app->ids[1], .title = "2"});
     Reactor::run_effects();
     EXPECT_EQ(runs, 2);
+    // Groups show the name and the icon of the newest one, and those can change too.
+    send({.app = "New", .replaces = app->ids[2], .icon = "i", .title = "3", .hints = entry});
+    Reactor::run_effects();
+    EXPECT_EQ(runs, 3);
+    send({.app = "New", .replaces = app->ids[2], .icon = "j", .title = "3", .hints = entry});
+    Reactor::run_effects();
+    EXPECT_EQ(runs, 4);
+    EXPECT_EQ(notifications.groups()[0].name + notifications.groups()[0].icon, "Newj");
+    // Anything else is up to the notification itself.
+    send({.app = "New", .replaces = app->ids[2], .icon = "j", .title = "4", .hints = entry});
+    Reactor::run_effects();
+    EXPECT_EQ(runs, 4);
+    effects.clear();
     notifications.dismiss_all();
 }
 
@@ -771,6 +883,71 @@ TEST_F(NotificationsTest, HandlersMayDoAnything) {
     EXPECT_EQ(heard(), "id NotificationClosed(2) ");
 }
 
+TEST_F(NotificationsTest, KeepsItsLimitsWhateverHandlersDo) {
+    // NOLINTNEXTLINE(cert-msc32-c,cert-msc51-cpp): a failure must be repeatable
+    std::mt19937 random(1);
+    const auto below = [&](std::size_t limit) { return random() % limit; };
+    int depth = 0;
+    const auto interfere = [&](api::Notification *item) {
+        if (depth == 3) {
+            return;
+        }
+        ++depth;
+        const auto all = notifications.all();
+        auto *other = all.empty() ? item : all[below(all.size())];
+        switch (below(9)) {
+        case 0:
+            item->dismiss();
+            break;
+        case 1:
+            EXPECT_TRUE(other->set_popup(below(2) == 0));
+            break;
+        case 2:
+            EXPECT_TRUE(other->set_paused(below(2) == 0));
+            break;
+        case 3:
+            EXPECT_TRUE(notifications.set_popup_limit(static_cast<int>(below(4)) + 1));
+            break;
+        case 4:
+            EXPECT_TRUE(notifications.set_history_limit(static_cast<int>(below(5))));
+            break;
+        case 5:
+            EXPECT_TRUE(notifications.set_do_not_disturb(below(3) == 0));
+            break;
+        case 6:
+            EXPECT_TRUE(other->set_timeout(static_cast<double>(below(3)) / 1000));
+            break;
+        default:
+            break;
+        }
+        --depth;
+    };
+    const auto added = notifications.on_added.listen(interfere);
+    const auto changed = notifications.on_changed.listen(interfere);
+    const auto closed = notifications.on_closed.listen([&](auto *item, auto) { interfere(item); });
+    std::size_t sent = 0;
+    for (int i = 0; i < 300; ++i) {
+        for (int each = 0; each < 5; ++each, ++sent) {
+            app->send_note({.replaces = below(3) == 0 && !app->ids.empty() ? app->ids.back() : 0,
+                            .hints = {{"urgency", value("y", static_cast<int>(below(3)))},
+                                      {"transient", value("b", static_cast<int>(below(4) == 0))}},
+                            .timeout = static_cast<int>(below(4)) - 1});
+        }
+        until([&] { return app->ids.size() == sent; });
+        const auto shown = notifications.popups().size();
+        const auto room = static_cast<std::size_t>(notifications.popup_limit());
+        const auto wanted = static_cast<std::size_t>(
+            std::ranges::count_if(notifications.all(), [](auto *item) { return item->popup(); }));
+        ASSERT_EQ(shown, std::min(wanted, room)) << i;
+        ASSERT_EQ(static_cast<std::size_t>(notifications.waiting()), wanted - shown) << i;
+        ASSERT_LE(notifications.all().size() - wanted,
+                  static_cast<std::size_t>(notifications.history_limit()))
+            << i;
+    }
+    depth = 3;
+    notifications.dismiss_all();
+}
+
 // Runs a program from the system on the private bus, and collects what it prints.
 class Tool {
   public:
@@ -829,6 +1006,43 @@ TEST_F(NotificationsTest, WorksWithNotifySend) {
     second.output();
     EXPECT_EQ(all(), "two ");
     notifications.dismiss_all();
+}
+
+// Whether a script that waits goes on depends on who keeps the notification.
+TEST_F(NotificationsTest, NotifySendWaitsAsLongAsItIsInTheList) {
+    if (!Tool::exists("notify-send")) {
+        GTEST_SKIP() << "notify-send is not installed";
+    }
+    EXPECT_TRUE(notifications.set_timeout(0.1));
+    const auto wait_for_list = [&] {
+        until([&] { return !notifications.all().empty(); });
+        until([&] { return popups().empty(); });
+    };
+    Tool kept(daemon, "notify-send --wait -A yes=Accept kept");
+    wait_for_list();
+    settle();
+    EXPECT_FALSE(kept.done());
+    // A click in the list still reaches it.
+    ASSERT_EQ(all(), "kept ");
+    EXPECT_TRUE(notifications.all()[0]->invoke("yes"));
+    until([&] { return kept.done(); });
+    EXPECT_EQ(kept.output(), "yes\n");
+
+    // With a time of its own it does not wait for us, and the notification stays.
+    Tool timed(daemon, "notify-send --wait -t 300 timed");
+    until([&] { return timed.done(); });
+    timed.output();
+    EXPECT_EQ(all(), "timed ");
+    notifications.dismiss_all();
+
+    Tool transient(daemon, "notify-send --wait --transient short");
+    until([&] { return transient.done(); });
+    EXPECT_EQ(transient.output(), "");
+    EXPECT_TRUE(notifications.set_history_limit(0));
+    Tool unkept(daemon, "notify-send --wait short");
+    until([&] { return unkept.done(); });
+    EXPECT_EQ(unkept.output(), "");
+    EXPECT_EQ(all(), "");
 }
 
 TEST_F(NotificationsTest, WorksWithGdbus) {
