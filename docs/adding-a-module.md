@@ -97,7 +97,7 @@ Read [the style of the API](architecture.md#style-of-the-api) before you pick na
 | Table | What it describes | Must have | Can have |
 |---|---|---|---|
 | top level | The module | `name`, `summary`, `example` | `description`, `always_real`, `provided_by_shell` |
-| `[[field]]` | A value to read | `name`, `type`, `summary` | `unit`, `absent`, `writable`, `low`, `high`, `sample`, `synonyms` |
+| `[[field]]` | A value to read | `name`, `type`, `summary` | `unit`, `absent`, `writable`, `default`, `low`, `high`, `sample`, `synonyms` |
 | `[[function]]` | Something to call | `name`, `summary`, `example` | `description`, `parameters` or `options`, `returns`, `returns_summary`, `errors`, `sample`, `synonyms` |
 | `[[event]]` | Something to listen to. The name starts with `on_` | `name`, `summary`, `example` | `parameters`, `synonyms` |
 | `[[enum]]` | Words that a value can be | `name`, `summary`, `value` | |
@@ -110,6 +110,7 @@ Read [the style of the API](architecture.md#style-of-the-api) before you pick na
 - `parameters` are for one to three obvious values. For anything else use `options`, which are written as `run { command = "ls", on_exit = ... }`. An entry has `name`, `type`, `summary`, and can have `unit`, `default`, `required`, `low`, `high` and `synonyms`. Options may be left out unless they say `required = true`. Parameters may be left out if they have a `default` or their type ends with `?`.
 - `low` and `high` are checked for you. NaN and infinity never get through.
 - `synonyms` are words people may try first, such as `"brightness"`. They do not work, but the error suggests the right one.
+- A field with `writable = true` and a `default` is a setting: a wish of the config, not the state of something. When a reload brings a config that does not set it, Minnow calls your `set_...` with the default. The generated class has it as a constant, such as `limit_default`, to start with. A volume or a switch that the user operates has no default.
 - `sample` is what `minnow check` and `minnow shot` show instead of the real value. Pick something typical.
 
 ### Types

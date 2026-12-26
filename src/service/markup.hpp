@@ -33,7 +33,8 @@ struct MarkedText {
 // <br>, shows the alt text of <img>, and turns &lt; and the like into
 // characters. Everything else stays as it is, because many programs send text
 // that was never meant to be markup. Links lead to web pages and mail
-// addresses, nothing else. The result is valid UTF-8 of at most limit bytes,
+// addresses, nothing else, and what could make them look like another one is
+// written as %E2%80%AE. The result is valid UTF-8 of at most limit bytes,
 // which must be less than 65536.
 MarkedText read_markup(std::string_view markup, std::size_t limit);
 

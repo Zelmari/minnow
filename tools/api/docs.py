@@ -82,6 +82,8 @@ class Writer:
             text += f" `nil`: {sentence(table['absent'])}"
         if table.get("writable"):
             text += " **Can be set.**"
+        if "default" in table:
+            text += f" Default: `{literal(table['default'])}`."
         return text + "\n"
 
     def parameters(self, entries, module, option=False):

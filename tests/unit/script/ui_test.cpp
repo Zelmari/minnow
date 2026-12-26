@@ -252,6 +252,18 @@ TEST_F(Ui, StopsWhatContainsItself) {
     }
 }
 
+// Laying out what a slow computer has made until then would take much longer.
+TEST_F(Ui, ShowsNothingOfWhatContainsItselfWhenTimeRunsOut) {
+    restart_with_windows({.time_limit = std::chrono::milliseconds(50)});
+    show(R"(
+local row = ui.row {} for _ = 1, 26 do row = ui.row { row, row } end
+ui.panel { open = true, content = function() return row end })");
+    update();
+    ASSERT_EQ(problems.size(), 1U) << problem_lines();
+    EXPECT_TRUE(problems[0].message.contains("ui.row is inside of itself")) << problem_lines();
+    EXPECT_LT(context.node_count(), 100U);
+}
+
 TEST_F(Ui, FunctionsMayShowThemselvesAFewTimes) {
     show(R"(
 local function tree(depth)

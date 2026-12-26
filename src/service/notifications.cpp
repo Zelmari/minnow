@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <malloc.h>
 #include <ranges>
+#include <tuple>
 #include <utility>
 
 namespace minnow {
@@ -214,7 +215,8 @@ void Notifications::Content::read_hint(std::string_view name, Reader &value, Ima
     } else if (name == "sound-file" || (name == "sound-name" && !sound.starts_with('/'))) {
         value.read(text);
         if (auto found = resource(text); !found.empty()) {
-            sound = std::move(found);
+            // Programs that play sounds take a path, but no address.
+            sound = found.starts_with("file://") ? found.substr(7) : std::move(found);
         }
     } else if (name == "action-icons") {
         if (read_flag(value)) {
@@ -283,7 +285,6 @@ class Notifications::Item final : public api::Notification {
         }
         if (value) {
             server_.show(*this);
-            server_.trim();
         } else {
             server_.hide(*this);
         }
@@ -291,16 +292,14 @@ class Notifications::Item final : public api::Notification {
     }
     Result<void> set_timeout(double value) override {
         set_field(*this, timeout_field, limit_, to_duration(value));
-        left_ = limit_;
-        due_.reset();
+        restart_clock();
         update_clock();
         server_.rearm();
         return {};
     }
     Result<void> set_paused(bool value) override {
         set_field(*this, paused_field, paused_, value);
-        update_clock();
-        server_.rearm();
+        server_.share_room();
         return {};
     }
 
@@ -348,15 +347,28 @@ class Notifications::Item final : public api::Notification {
         set_field(*this, time_field, time_,
                   std::chrono::system_clock::to_time_t(std::chrono::system_clock::now()));
     }
+    // The room is shared after this.
     void set_shown(bool value) {
         set_field(*this, popup_field, shown, value);
+        if (!value) {
+            set_on_screen(false);
+        }
+        restart_clock();
+    }
+    void set_on_screen(bool value) {
+        if (on_screen != value) {
+            on_screen = value;
+            server_.changed(Notifications::popups_field);
+        }
+        update_clock();
+    }
+    void restart_clock() {
         left_ = limit_;
         due_.reset();
-        update_clock();
     }
     // Starts or stops the time limit, whichever is right now.
     void update_clock() {
-        const bool runs = shown && !paused_ && !server_.paused_ && limit_ != Loop::Duration();
+        const bool runs = on_screen && !paused_ && !server_.paused_ && limit_ != Loop::Duration();
         const auto now = Loop::Clock::now();
         if (runs && !due_) {
             due_ = now + left_;
@@ -385,8 +397,12 @@ class Notifications::Item final : public api::Notification {
     const std::uint32_t number;
     Content content;
     std::string sender;
+    // Whether it is a popup. It waits if it is not on the screen.
     bool shown = false;
+    bool on_screen = false;
     bool closed = false;
+    // The user is busy with it.
+    bool held() const noexcept { return on_screen && paused_; }
 
   private:
     void choose(const std::string &action) {
@@ -431,9 +447,11 @@ std::vector<api::NotificationText> Notifications::Item::body_parts() {
     };
     for (const auto &mark : marks) {
         add_plain(mark.begin);
-        const auto has = [&](MarkedText::Style style) { return (mark.style & style) != 0; };
+        const auto has = [&](MarkedText::Style style) {
+            return (mark.style & style) != 0 ? std::optional(true) : std::nullopt;
+        };
         parts.push_back({.text = text.substr(mark.begin, mark.end - std::size_t{mark.begin}),
-                         .bold = has(MarkedText::bold),
+                         .weight = has(MarkedText::bold) ? std::optional(700) : std::nullopt,
                          .italic = has(MarkedText::italic),
                          .underline = has(MarkedText::underline),
                          .link = mark.link == 0
@@ -449,7 +467,8 @@ void Notifications::Item::set(Content next) {
     const auto update = [&](Source::Field field, auto Content::*member) {
         set_field(*this, field, content.*member, std::move(next.*member));
     };
-    if (content.app() != next.app()) {
+    if (content.app() != next.app() || content.app_name != next.app_name ||
+        content.icon != next.icon) {
         server_.changed(groups_field);
     }
     update(app_name_field, &Content::app_name);
@@ -546,6 +565,7 @@ void Notifications::close_everything() noexcept {
     }
     items_.clear();
     closed_.clear();
+    waiting_ = 0;
 }
 
 void Notifications::owner_changed() {
@@ -680,8 +700,11 @@ void Notifications::notify(const Message &call) {
     if (popup) {
         show(*item);
     }
-    (added ? on_added : on_changed).emit(item);
-    // The config may have closed it, or shown it in spite of everything.
+    // Handlers of the config may have closed it, here and below.
+    if (!item->closed) {
+        (added ? on_added : on_changed).emit(item);
+    }
+    // Or shown it in spite of everything.
     if (!item->closed && !(popup || item->shown)) {
         hide(*item);
     }
@@ -756,18 +779,17 @@ Notifications::Item *Notifications::find_tag(const Content &content) const noexc
 }
 
 void Notifications::show(Item &item) {
-    if (!item.shown) {
-        changed(popups_field);
-    }
     item.set_shown(true);
-    rearm();
+    while (std::cmp_greater(std::ranges::count(items_, true, &Item::shown), max_popups)) {
+        hide(*least_important(true));
+    }
+    share_room();
 }
 
 void Notifications::hide(Item &item) {
     if (item.shown) {
         item.set_shown(false);
-        changed(popups_field);
-        rearm();
+        share_room();
     }
     if (item.content.transient) {
         close(item, api::NotificationEnd::expired, code_expired);
@@ -785,9 +807,7 @@ void Notifications::close(Item &item, api::NotificationEnd reason, std::uint32_t
     closed_.push_back(std::move(*place));
     items_.erase(place);
     clean_up_.start({});
-    if (item.shown) {
-        changed(popups_field);
-    }
+    item.set_on_screen(false);
     changed(all_field);
     changed(groups_field);
     if (auto signal = bus_.signal(server_path, server_name, "NotificationClosed")) {
@@ -795,8 +815,27 @@ void Notifications::close(Item &item, api::NotificationEnd reason, std::uint32_t
         bus_.send(signal.add("uu", item.number, code));
     }
     watch_senders();
-    rearm();
+    share_room();
     on_closed.emit(&item, reason);
+}
+
+void Notifications::share_room() {
+    std::vector<Item *> popups;
+    for (const auto &item : items_) {
+        if (item->shown) {
+            popups.push_back(item.get());
+        }
+    }
+    const auto room = std::min(popups.size(), static_cast<std::size_t>(popup_limit_));
+    // Of those that are equal, the oldest comes first.
+    std::ranges::stable_sort(popups, {}, [](const Item *item) {
+        return std::tuple(!item->held(), !item->content.critical(), !item->on_screen);
+    });
+    for (std::size_t i = 0; i < popups.size(); ++i) {
+        popups[i]->set_on_screen(i < room);
+    }
+    set_field(*this, waiting_field, waiting_, static_cast<std::int64_t>(popups.size() - room));
+    rearm();
 }
 
 Notifications::Item *Notifications::least_important(bool popups) const {
@@ -831,10 +870,16 @@ Notifications::Item *Notifications::least_important(bool popups) const {
     // something in common.
     const auto *sender = majority(by_sender);
     const auto *app = majority(by_app);
+    // Those that wait go before what the user is looking at. If there is room for
+    // all of them, only the newest is not on the screen yet.
+    const bool some_wait = std::cmp_less(popup_limit_, max_popups);
+    const auto rank = [&](const Item &item) {
+        return std::tuple(item.held(), item.content.urgency, some_wait && item.on_screen);
+    };
     Item *least = nullptr;
     each([&](Item &item) {
         if ((!sender || by_sender(item) == *sender) && (!app || by_app(item) == *app) &&
-            (!least || item.content.urgency < least->content.urgency)) {
+            (!least || rank(item) < rank(*least))) {
             least = &item;
         }
     });
@@ -842,13 +887,7 @@ Notifications::Item *Notifications::least_important(bool popups) const {
 }
 
 void Notifications::trim() {
-    const auto count = [this](bool popups) {
-        return static_cast<std::size_t>(std::ranges::count(items_, popups, &Item::shown));
-    };
-    while (count(true) > max_popups) {
-        hide(*least_important(true));
-    }
-    while (count(false) > static_cast<std::size_t>(history_limit_)) {
+    while (std::ranges::count(items_, false, &Item::shown) > history_limit_) {
         close(*least_important(false), api::NotificationEnd::expired, code_expired);
     }
 }
@@ -948,7 +987,7 @@ void Notifications::send(const Item &item, const char *signal, const char *types
 std::vector<api::Notification *> Notifications::popups() {
     std::vector<api::Notification *> result;
     for (const auto &item : std::views::reverse(items_)) {
-        if (item->shown) {
+        if (item->on_screen) {
             result.push_back(item.get());
         }
     }
@@ -992,10 +1031,13 @@ Result<void> Notifications::set_do_not_disturb(bool value) {
 
 Result<void> Notifications::set_paused(bool value) {
     set_field(*this, paused_field, paused_, value);
-    for (const auto &item : items_) {
-        item->update_clock();
-    }
-    rearm();
+    share_room();
+    return {};
+}
+
+Result<void> Notifications::set_popup_limit(std::int64_t value) {
+    set_field(*this, popup_limit_field, popup_limit_, value);
+    share_room();
     return {};
 }
 

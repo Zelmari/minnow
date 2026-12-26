@@ -433,7 +433,8 @@ Starts after Part 1. **A feature is finished only when** it has a description, a
 
 **Where it stands** (26 December 2026)
 - **In `main`:** steps 1 to 6 and most of 7 and 8. The shell runs a whole bar with workspaces, a taskbar, tray, clock, sound, network, media, clipboard history, a launcher and notifications, reloads on every save, and was tried on Seaside in a VM.
-- **From here on one part at a time,** in the order below. A part is finished when it is tested, reviewed by someone other than its author, merged and pushed. Then the next one starts. Building many parts at once was fast, but the last steps (review, fixes, merging) piled up.
+- **From here on one to three parts at a time,** roughly in the order below, chosen so that none waits for another. A part is finished when it is tested, reviewed by someone other than its author, and merged by a pull request. Building many parts at once was fast, but the last steps (review, fixes, merging) piled up.
+- **Every pull request is checked on GitHub** in about 10 minutes, on top of the full check on the developer's computer.
 - **Memory of their own:** the empty program needs about 0.2 MiB, a small Lua config without a window about 0.45 MiB, and two bars on Seaside with a taskbar and tray 1.8 MiB. Nothing wakes up while nothing changes.
 - [`docs/architecture.md`](docs/architecture.md) says what each part of the code does and what it may use. Read it before changing Minnow.
 
@@ -442,12 +443,12 @@ Starts after Part 1. **A feature is finished only when** it has a description, a
 | | Part | State |
 |---|---|---|
 | | **Until 0.1** | |
-| 1 | **Seaside fixes:** menus of a bar stay open; unplugging a monitor never ends Seaside; no old pixels beside cut-off windows | Written, final tests missing |
-| 2 | **Everything configurable:** `ui.defaults`, and options for all that was fixed | Mostly written, has to be brought together with `main` |
-| 3 | **Notifications:** what the review found, such as popups that are never seen when many come at once | Decided, not written |
-| 4 | **Popups for volume and brightness** | Not started |
-| 5 | **Nothing from outside may freeze or end the shell:** pictures on a dead network drive, a font that is overwritten, very many emoji | Found by review, not started |
-| 6 | **The shell:** come back after a lost connection, shadows of bars and panels, start tokens, tests on Seaside | Partly done |
+| 1 | **Seaside fixes:** menus of a bar stay open; unplugging a monitor never ends Seaside; no old pixels beside cut-off windows | **Done** |
+| 2 | **Everything configurable:** `ui.defaults`, and options for all that was fixed | Written, being brought together with `main` |
+| 3 | **Notifications:** what the review found, such as popups that are never seen when many come at once | **Done** |
+| 4 | **Popups for volume and brightness** | **Done**, not yet tried with real media keys |
+| 5 | **Nothing from outside may freeze or end the shell:** pictures on a dead network drive, a font that is overwritten, very many emoji | Pictures and text written, review points being fixed; apps, files and settings being written |
+| 6 | **The shell:** come back after a lost connection, shadows of bars and panels, start tokens, tests on Seaside | Mostly written |
 | 7 | **Docs trial:** AI agents write configs from the docs alone, and the docs are fixed until that works | First round done |
 | | **Until 1.0** | |
 | 8 | **Text with bold, colored and clickable parts** | Form decided, base written |
@@ -817,14 +818,14 @@ We have reported nothing. The strongest candidates are the two lock-screen reloa
 - Windows and workspaces, and all everyday services: sound, brightness, battery, tray, network, media, clipboard, apps, system stats
 - Menus, panels, a launcher, text entry, notifications
 
-## Minnow: what is left, one part at a time
+## Minnow: what is left, one to three parts at a time
 **Until 0.1**
-1. **Seaside fixes:** menus of a bar stay open, unplugging a monitor never ends Seaside (**only final tests left**)
-2. **Everything configurable,** also the defaults (**mostly written**)
-3. **Notifications:** fix what the review found
-4. **Popups for volume and brightness**
-5. **Nothing from outside may freeze or end the shell,** such as a picture on a dead network drive
-6. **The shell:** comes back by itself, shadows, more tests on Seaside
+1. **Seaside fixes:** menus of a bar stay open, unplugging a monitor never ends Seaside (**done**)
+2. **Everything configurable,** also the defaults (**written, being joined with `main`**)
+3. **Notifications:** fix what the review found (**done**)
+4. **Popups for volume and brightness** (**done**)
+5. **Nothing from outside may freeze or end the shell,** such as a picture on a dead network drive (**pictures and text written, files and apps in work**)
+6. **The shell:** comes back by itself, shadows, more tests on Seaside (**mostly written**)
 7. **Docs trial:** AI agents write configs from the docs alone
 
 **Until 1.0**
