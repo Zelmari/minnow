@@ -63,6 +63,8 @@ Result<void> Shell::start() {
         return std::unexpected(std::move(text.error()));
     }
     text_ = std::move(*text);
+    // A module that needs more than the loop, such as the connection, gets it here
+    // with modules_->provide().
     modules_ = std::make_unique<script::Modules>(loop_);
     toolkit_ = std::make_unique<Toolkit>(
         loop_, *text_, options_.images,
