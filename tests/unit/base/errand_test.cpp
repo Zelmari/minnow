@@ -22,11 +22,11 @@ class ErrandTest : public testing::LoopFixture {
 
     // Collects what arrives, and a dot for the end.
     Errand::Answer collect() {
-        return [this](const std::vector<std::string> &messages, bool ended) {
+        return [this](const std::vector<std::string> &messages) {
             for (const auto &message : messages) {
                 got += message;
             }
-            got += ended ? "." : "";
+            got += ".";
         };
     }
     std::string got;
@@ -80,28 +80,6 @@ TEST_F(ErrandTest, BringsAnswers) {
     EXPECT_EQ(waitpid(-1, nullptr, WNOHANG), -1) << "no process is left";
 }
 
-TEST_F(ErrandTest, BringsEarlyAnswers) {
-    std::array<int, 2> ends;
-    ASSERT_EQ(pipe(ends.data()), 0);
-    Fd stay(ends[0]), go(ends[1]);
-    Errand errand(*loop, {.path = folder,
-                          .work =
-                              [&](const auto &send) {
-                                  send("early");
-                                  char byte = 0;
-                                  static_cast<void>(!read(stay.get(), &byte, 1));
-                                  send(" late");
-                              },
-                          .answer = collect(),
-                          .early = true,
-                          .keep = stay.get()});
-    ASSERT_TRUE(until([&] { return got == "early"; }));
-    EXPECT_TRUE(errand.running());
-    go.reset();
-    ASSERT_TRUE(until([&] { return !errand.running(); }));
-    EXPECT_EQ(got, "early late.");
-}
-
 TEST_F(ErrandTest, SaysWhenAProcessDies) {
     for (const auto &work : std::initializer_list<Errand::Work>{
              [](const auto &) { std::raise(SIGKILL); }, [](const auto &) { throw 1; }}) {
@@ -129,19 +107,14 @@ TEST_F(ErrandTest, StopsWhenNobodyCares) {
 
 TEST_F(ErrandTest, TheAnswerMayDestroyIt) {
     std::optional<Errand> errand;
-    const auto destroy = [&](const auto &, bool) { errand.reset(); };
+    const auto destroy = [&](const auto &) { errand.reset(); };
     errand.emplace(*loop, Errand::Options{.path = folder,
                                           .work = [](const auto &send) { send("x"); },
                                           .answer = destroy});
     ASSERT_TRUE(until([&] { return !errand; }));
     errand.emplace(*loop, Errand::Options{.path = folder,
-                                          .work =
-                                              [](const auto &send) {
-                                                  send("x");
-                                                  pause();
-                                              },
-                                          .answer = destroy,
-                                          .early = true});
+                                          .work = [](const auto &send) { send("x"); },
+                                          .answer = destroy});
     errand->wait();
     EXPECT_FALSE(errand);
 }
@@ -204,6 +177,64 @@ TEST_F(ErrandTest, WaitsForADeadDriveOnlyOnce) {
         drives.connection.reset();
         ASSERT_TRUE(until([&] { return !errand.running(); }));
         ASSERT_TRUE(until([&] { return look(drives.dead + "/a") == "n"; }));
+    });
+}
+
+TEST_F(ErrandTest, LooksHereIfNothingIsAway) {
+    put("near", "1");
+    const auto here = getpid();
+    const auto work = [&]() -> Found {
+        if (!reachable("/proc/self/root" + folder)) {
+            return std::unexpected(Away{"/proc/self/root" + folder});
+        }
+        return getpid() == here ? "here" : "in an errand";
+    };
+    const auto simple = [&]() -> Found { return getpid() == here ? "here" : "in an errand"; };
+    EXPECT_EQ(Errand::find_out(path("near"), simple), "here");
+    EXPECT_EQ(Errand::find_out("/proc/self/root" + folder, simple), "in an errand");
+    EXPECT_EQ(Errand::find_out(path("near"), work), "in an errand") << "it saw that on the way";
+
+    const auto answer = [&](const std::string &found) { got += found + '.'; };
+    Inquiry near(*loop, path("near"), simple, answer);
+    EXPECT_TRUE(near.look());
+    EXPECT_EQ(got, "here.");
+    Inquiry far(*loop, path("near"), work, answer);
+    EXPECT_FALSE(far.look());
+    EXPECT_EQ(got, "here.in an errand.");
+}
+
+TEST_F(ErrandTest, LooksAgainAfterASlowAnswer) {
+    testing::with_drives(folder, [&](testing::Drives &drives) {
+        drive_patience = 0ms;
+        const auto file = drives.live + "/a";
+        std::ofstream(file) << "1";
+        std::unique_ptr<Inquiry> inquiry;
+        const auto text = [&] { return text_of(file); };
+        inquiry = std::make_unique<Inquiry>(*loop, file, text,
+                                            [&](const std::string &found) { got += found + '.'; });
+        inquiry->look();
+        // This one may have seen the old text.
+        std::ofstream(file) << "2";
+        inquiry->look();
+        inquiry->look();
+        ASSERT_TRUE(until([&] { return got.ends_with("2.") && !inquiry->waiting(); }));
+        EXPECT_LE(got.size(), 4U) << got;
+
+        // Nobody waits for a dead drive, and the answer may destroy it.
+        got.clear();
+        inquiry = std::make_unique<Inquiry>(
+            *loop, drives.dead + "/a", [&] { return text_of(drives.dead + "/a"); },
+            [&](const std::string &found) {
+                got = found + '.';
+                inquiry.reset();
+            });
+        EXPECT_FALSE(inquiry->look());
+        run_for(100ms);
+        EXPECT_TRUE(inquiry->waiting());
+        EXPECT_EQ(got, "");
+        drives.connection.reset();
+        ASSERT_TRUE(until([&] { return !inquiry; }));
+        EXPECT_EQ(got, ".");
     });
 }
 

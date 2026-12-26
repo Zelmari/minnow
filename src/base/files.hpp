@@ -21,6 +21,10 @@ Result<std::string> full_path(std::string_view path);
 // and everything that is not a plain file, because a pipe could wait forever.
 Result<std::string> read_file(const std::string &path, std::size_t limit = limits::file);
 
+// The same for the shell, which must not wait for a drive that may be gone. Then
+// it fails with ETIMEDOUT.
+Result<std::string> read_file_in_time(const std::string &path, std::size_t limit = limits::file);
+
 // Replaces a file in one step: after a crash or on a full disk there is still
 // the old file or the new one, never half of it. Links to the file and its
 // permissions stay. Missing folders are created. What programs left in the

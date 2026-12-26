@@ -4,6 +4,7 @@
 #include "base/loop.hpp"
 
 #include <cstdint>
+#include <expected>
 #include <functional>
 #include <memory>
 #include <string>
@@ -29,6 +30,17 @@ enum class Reach : std::uint8_t {
 // is about a link and not about what the link leads to.
 Reach reach(const std::string &path, bool follow = true);
 
+// Whether work that can run in both processes may use a path here. An errand may
+// use everything, because nobody minds if it waits.
+bool reachable(const std::string &path);
+
+// The first path that was not reachable.
+struct Away {
+    std::string path;
+};
+// What such work found. If it is Away, it runs again in an errand.
+using Found = std::expected<std::string, Away>;
+
 // How long the shell waits for a drive before it goes on without the answer.
 // Tests that count on the answer set more.
 inline Loop::Duration drive_patience = std::chrono::milliseconds(100);
@@ -42,9 +54,8 @@ class Errand {
     // Runs in the other process. What it changes in memory is lost.
     using Work = std::function<void(const Send &send)>;
     // Gets all messages once the work has ended, or none if something went wrong.
-    // With Options::early it is also called before that, with those since the
-    // last call. It may destroy the errand.
-    using Answer = std::function<void(std::vector<std::string> messages, bool ended)>;
+    // It may destroy the errand.
+    using Answer = std::function<void(std::vector<std::string> messages)>;
 
     struct Options {
         // The file or folder it is about. If its drive is known not to answer,
@@ -52,8 +63,6 @@ class Errand {
         std::string path{};
         Work work{};
         Answer answer{};
-        // Do not wait for the end before the answer.
-        bool early = false;
         // Keeps this descriptor open for the work.
         int keep = -1;
         // For writing: it also ends its work if Minnow is killed, and if there
@@ -79,10 +88,42 @@ class Errand {
     // fails with ETIMEDOUT if the drive does not answer in time.
     static Result<std::string> ask(const std::string &path,
                                    const std::function<std::string()> &work);
+    // The same, but it does the work here if nobody has to wait for that.
+    static Result<std::string> find_out(const std::string &path,
+                                        const std::function<Found()> &work);
 
   private:
     struct State;
     std::shared_ptr<State> state_;
+};
+
+// Finds something out about a file or folder, as often as somebody asks. For
+// values that people see: the shell goes on, and the answer comes when it comes.
+class Inquiry {
+  public:
+    using Work = std::function<Found()>;
+    // It may destroy this.
+    using Answer = std::function<void(std::string found)>;
+
+    Inquiry(Loop &loop, std::string path, Work work, Answer answer);
+    Inquiry(const Inquiry &) = delete;
+    Inquiry &operator=(const Inquiry &) = delete;
+
+    // The answer comes before this returns, unless a drive takes too long. If it
+    // was looking already, it looks once more after that. Returns whether the
+    // work could be done here.
+    bool look();
+    // Whether an answer is still to come.
+    bool waiting() const noexcept { return errand_.running(); }
+
+  private:
+    void ask(std::string path);
+    Loop &loop_;
+    std::string path_;
+    Work work_;
+    Answer answer_;
+    Errand errand_;
+    bool again_ = false;
 };
 
 } // namespace minnow

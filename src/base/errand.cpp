@@ -188,6 +188,9 @@ struct Child {
 
 std::vector<Child> children;
 
+// Whether this is the process of an errand.
+bool in_errand = false;
+
 void forget_ended() {
     std::erase_if(children, [](const Child &child) {
         return !child.owned && waitpid(child.pid, nullptr, WNOHANG) != 0;
@@ -213,6 +216,7 @@ bool write_all(int fd, std::string_view data) {
 }
 
 [[noreturn]] void run_child(int pipe, const Errand::Options &options, pid_t parent) noexcept {
+    in_errand = true;
     std::signal(SIGPIPE, SIG_IGN);
     std::signal(SIGALRM, SIG_DFL);
     for (const int signal : {SIGTERM, SIGINT, SIGHUP}) {
@@ -365,9 +369,13 @@ Reach reach(const std::string &path, bool follow) {
     return found.place.in_memory ? walk_in_memory(found, follow) : Reach::away;
 }
 
+bool reachable(const std::string &path) {
+    return in_errand || reach(path) != Reach::away;
+}
+
 struct Errand::State : std::enable_shared_from_this<State> {
     State(Loop &loop, Options &&options)
-        : loop(loop), options(std::move(options)), end_soon(loop, [this] { deliver(true); }) {}
+        : loop(loop), options(std::move(options)), end_soon(loop, [this] { deliver(); }) {}
 
     void begin() {
         auto started = start_child(options, obstacle);
@@ -393,31 +401,21 @@ struct Errand::State : std::enable_shared_from_this<State> {
 
     void ready() {
         if (read_some(pipe.get(), data)) {
-            deliver(false);
             return;
         }
         watch = {};
         pipe.reset();
         reap(std::exchange(pid, -1));
-        deliver(true);
+        deliver();
     }
 
-    void deliver(bool end) {
-        if (!end && !options.early) {
-            return;
-        }
-        auto messages = take_messages(data);
-        if (!end && messages.empty()) {
-            return;
-        }
+    void deliver() {
         const auto self = shared_from_this();
-        ended = end;
+        ended = true;
         if (const auto answer = options.answer) {
-            answer(std::move(messages), end);
+            answer(take_messages(data));
         }
-        if (end) {
-            begin_waiting();
-        }
+        begin_waiting();
     }
 
     void stop() noexcept {
@@ -494,7 +492,7 @@ void Errand::wait(Clock::time_point until) {
     }
     if (state->end_soon.running()) {
         state->end_soon.stop();
-        state->deliver(true);
+        state->deliver();
         return;
     }
     if (!state->options.must_finish && known_to_hang(state->obstacle)) {
@@ -542,6 +540,60 @@ Result<std::string> Errand::ask(const std::string &path, const std::function<std
         return no_answer();
     }
     return std::move(messages.front());
+}
+
+Result<std::string> Errand::find_out(const std::string &path, const std::function<Found()> &work) {
+    std::string away = path;
+    if (reachable(path)) {
+        auto found = work();
+        if (found) {
+            return std::move(*found);
+        }
+        away = std::move(found.error().path);
+    }
+    return ask(away, [&] { return work().value_or(""); });
+}
+
+Inquiry::Inquiry(Loop &loop, std::string path, Work work, Answer answer)
+    : loop_(loop), path_(std::move(path)), work_(std::move(work)), answer_(std::move(answer)) {}
+
+bool Inquiry::look() {
+    std::string away = path_;
+    if (reachable(path_)) {
+        auto found = work_();
+        if (found) {
+            errand_ = {};
+            again_ = false;
+            const auto answer = answer_;
+            answer(std::move(*found));
+            return true;
+        }
+        away = std::move(found.error().path);
+    }
+    if (errand_.running()) {
+        again_ = true;
+        return false;
+    }
+    ask(std::move(away));
+    // The answer may destroy this, but not the errand.
+    errand_.wait();
+    return false;
+}
+
+void Inquiry::ask(std::string path) {
+    errand_ =
+        Errand(loop_, {.path = std::move(path),
+                       .work = [this](const Errand::Send &send) { send(work_().value_or("")); },
+                       .answer =
+                           [this](std::vector<std::string> messages) {
+                               const auto answer = answer_;
+                               if (std::exchange(again_, false)) {
+                                   ask(path_);
+                               }
+                               if (!messages.empty()) {
+                                   answer(std::move(messages.front()));
+                               }
+                           }});
 }
 
 } // namespace minnow

@@ -150,6 +150,11 @@ Result<std::string> read_file(const std::string &path, std::size_t limit) {
     return text;
 }
 
+Result<std::string> read_file_in_time(const std::string &path, std::size_t limit) {
+    return Errand::find_out(path, [&] { return pack(read_file(path, limit)); })
+        .and_then([](const std::string &found) { return unpack_result(found); });
+}
+
 Result<void> write_file(const std::string &path, std::string_view text) {
     const auto failed = [&](int code) { return system_failure("Could not write " + path, code); };
     // Replacing a link would leave the file it leads to unchanged.
@@ -333,7 +338,7 @@ void FileWriter::start(Job &job) {
                  send(pack(job.work(job.path).transform([] { return std::string(); })));
              },
          .answer =
-             [this, &job](const std::vector<std::string> &messages, bool) {
+             [this, &job](const std::vector<std::string> &messages) {
                  finished(job,
                           messages.empty()
                               ? failure("Could not write " + job.path + ": it was stopped")
@@ -567,7 +572,7 @@ struct FileWatcher::Watch::Entry : std::enable_shared_from_this<Entry> {
                                  send(pack(way, Identity::of(path)));
                              },
                          .answer =
-                             [this, walk_too](const auto &messages, bool) {
+                             [this, walk_too](const auto &messages) {
                                  if (!messages.empty()) {
                                      answered(messages.front(), walk_too);
                                  }
