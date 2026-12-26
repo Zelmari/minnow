@@ -1,5 +1,6 @@
 #include "stage.hpp"
 
+#include <ctime>
 #include <gtest/gtest.h>
 
 namespace minnow::script {
@@ -201,6 +202,7 @@ TEST_F(Ui, EachWarnsAboutEqualKeysAndTooManyEntries) {
 }
 
 TEST_F(Ui, EachShowsAtMostTenThousandEntries) {
+    restart_with_windows({.time_limit = std::chrono::minutes(1)});
     show_content("shared = {} for i = 1, 10001 do shared[i] = 1 end", R"(ui.row { id = "long",
         ui.each { items = function() return shared end,
                   function() return ui.text { "" } end } })");
@@ -209,6 +211,96 @@ TEST_F(Ui, EachShowsAtMostTenThousandEntries) {
         problem_lines(),
         R"(4:0 this list has 10001 entries, and only the first 10000 are shown. For long lists, use ui.list
 )");
+}
+
+// Each of these would crash or never end without a limit.
+TEST_F(Ui, StopsWhatContainsItself) {
+    const std::vector<std::pair<std::string, std::string>> endless{
+        {"function made() return ui.when { condition = function() return true end, made } end",
+         "2:0 ui.when is inside of itself 101 times"},
+        {"function made() return ui.each { items = { 1 }, made } end\n"
+         "local each = made made = function() return ui.row { each() } end",
+         "3:0 ui.row is inside of itself 51 times"},
+        {"function made() return ui.column {\n"
+         "    ui.each { items = { 'a', 'b', 'c' }, made } } end",
+         "2:0 ui.column is inside of itself 51 times"},
+        {"function made() return ui.row { visible = function() return true end,\n"
+         "    ui.each { items = { 1, 2 }, made } } end",
+         "2:0 ui.row is inside of itself 51 times"},
+        {"local row = ui.row {} for _ = 1, 26 do row = ui.row { row, row } end\n"
+         "function made() return row end",
+         "2:0 ui.row is inside of itself 22 times"},
+        {"local list = {} for _ = 1, 40 do list = { list, list } end\n"
+         "function made() return ui.row { list } end",
+         "3:0 a table is inside of itself 38 times"},
+        {"local list = {} list[1] = list list[2] = list\n"
+         "function made() return ui.row { list } end",
+         "3:0 entry 1 of ui.row is a plain table"},
+        {"local all = {} for i = 1, 1000 do all[i] = ui.text { 'x' } end\n"
+         "local rows = {} for i = 1, 60 do rows[i] = ui.row(all) end\n"
+         "function made() return ui.column(rows) end",
+         "2:0 this makes more than 50000 elements at once. For long lists, use ui.list"},
+    };
+    for (const auto &[text, expected] : endless) {
+        restart_with_windows({.time_limit = std::chrono::minutes(1)});
+        show(text + "\nui.panel { open = true, content = made }");
+        update();
+        EXPECT_TRUE(problem_lines().starts_with(expected)) << text << "\n" << problem_lines();
+        EXPECT_EQ(problems.size(), 1U) << problem_lines();
+        // It shows a few levels, but nothing of what is too much.
+        EXPECT_LT(context.node_count(), 100U) << text;
+    }
+}
+
+TEST_F(Ui, FunctionsMayShowThemselvesAFewTimes) {
+    show(R"(
+local function tree(depth)
+    return ui.column { ui.text { depth }, ui.each {
+        items = function() return depth < 5 and { depth + 1, depth + 2 } or {} end, tree } }
+end
+ui.panel { open = true, content = function() return tree(1) end })");
+    update();
+    EXPECT_EQ(problem_lines(), "");
+    EXPECT_EQ(context.node_count(), 31U);
+}
+
+// Each element is quick, but there is always another one.
+TEST_F(Ui, StopsWorkThatIsRepeatedForEachElement) {
+    restart_with_windows({.time_limit = std::chrono::milliseconds(50)});
+    show(R"(
+local function slow() for i = 1, 20000 do end return "x" end
+shared = minnow.state { list = {} }
+ui.panel { open = true, content = function()
+    return ui.column { ui.each { items = function() return shared.list end,
+                                 function() return ui.text { slow } end } }
+end })");
+    update();
+    then("local list = {} for i = 1, 10000 do list[i] = i end shared.list = list");
+    const auto begin = std::clock();
+    update();
+    EXPECT_LT(std::clock() - begin, 5 * CLOCKS_PER_SEC);
+    ASSERT_EQ(problems.size(), 1U) << problem_lines();
+    EXPECT_TRUE(problems[0].message.contains("repeated for each element")) << problem_lines();
+    // It works again with less.
+    problems.clear();
+    then("shared.list = { 1, 2 }");
+    update();
+    EXPECT_EQ(problem_lines(), "");
+    EXPECT_EQ(content(), "column[text'x' text'x']");
+}
+
+TEST_F(Ui, FillsVeryLongLists) {
+    show_content("", R"(ui.list { id = "list", items = { 1, 2, 3 }, height = 20, row_height = 20,
+        function() end })");
+    update();
+    auto &list = node("list");
+    const auto number = list.get(ui::Prop::on_row).index();
+    std::vector<ui::NodePtr> rows;
+    for (std::size_t i = 0; i < 90000; ++i) {
+        rows.push_back(context.create(ui::Type::column));
+        engine->elements()->fill_row(list, number, i % 3, *rows.back());
+    }
+    EXPECT_EQ(problem_lines(), "");
 }
 
 TEST_F(Ui, WhenCreatesAndRemoves) {

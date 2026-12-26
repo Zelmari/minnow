@@ -1,0 +1,156 @@
+--- a/src/lbaselib.c
++++ b/src/lbaselib.c
+@@ -371,6 +371,7 @@
+ static const char *generic_reader (lua_State *L, void *ud, size_t *size) {
+   int *firstcall = cast(int *, ud);
+   luaL_checkstack(L, 2, "too many nested functions");
++  checktime(L);
+   if (*firstcall)
+     *firstcall = 0;
+   else
+--- a/src/liolib.c
++++ b/src/liolib.c
+@@ -665,6 +665,7 @@
+   size_t totalbytes = 0;  /* total number of bytes written */
+   errno = 0;
+   for (; nargs--; arg++) {  /* for each argument */
++    checktime(L);
+     char buff[LUA_N2SBUFFSZ];
+     const char *s;
+     size_t numbytes;  /* bytes written in one call to 'fwrite' */
+--- a/src/loslib.c
++++ b/src/loslib.c
+@@ -327,6 +327,7 @@
+     cc[0] = '%';
+     luaL_buffinit(L, &b);
+     while (s < se) {
++      checktime(L);
+       if (*s != '%')  /* not a conversion specifier? */
+         luaL_addchar(&b, *s++);
+       else {
+--- a/src/lparser.c
++++ b/src/lparser.c
+@@ -2050,6 +2050,7 @@
+ 
+ 
+ static void statement (LexState *ls) {
++  checktime(ls->L);
+   int line = ls->linenumber;  /* may be needed for error messages */
+   enterlevel(ls);
+   switch (ls->t.token) {
+--- a/src/lstate.c
++++ b/src/lstate.c
+@@ -314,6 +314,7 @@
+ 
+ TStatus luaE_resetthread (lua_State *L, TStatus status) {
+   resetCI(L);
++  L->allowhook = 1;  /* an error in a hook has left it off */
+   if (status == LUA_YIELD)
+     status = LUA_OK;
+   status = luaD_closeprotected(L, 1, status);
+--- a/src/lstrlib.c
++++ b/src/lstrlib.c
+@@ -508,8 +508,10 @@
+ static const char *max_expand (MatchState *ms, const char *s,
+                                  const char *p, const char *ep) {
+   ptrdiff_t i = 0;  /* counts maximum expand for item */
+-  while (singlematch(ms, s + i, p, ep))
++  while (singlematch(ms, s + i, p, ep)) {
+     i++;
++    checktime(ms->L);
++  }
+   /* keeps trying to match with the maximum repetitions */
+   while (i>=0) {
+     const char *res = match(ms, (s+i), ep+1);
+@@ -572,6 +574,8 @@
+ static const char *match (MatchState *ms, const char *s, const char *p) {
+   if (l_unlikely(ms->matchdepth-- == 0))
+     luaL_error(ms->L, "pattern too complex");
++  if (l_unlikely(lua_gethookmask(ms->L)))
++    luaL_error(ms->L, "pattern took too long");
+   init: /* using goto to optimize tail recursion */
+   if (p != ms->p_end) {  /* end of pattern? */
+     switch (*p) {
+@@ -672,7 +676,7 @@
+ 
+ 
+ 
+-static const char *lmemfind (const char *s1, size_t l1,
++static const char *lmemfind (lua_State *L, const char *s1, size_t l1,
+                                const char *s2, size_t l2) {
+   if (l2 == 0) return s1;  /* empty strings are everywhere */
+   else if (l2 > l1) return NULL;  /* avoids a negative 'l1' */
+@@ -681,6 +685,7 @@
+     l2--;  /* 1st char will be checked by 'memchr' */
+     l1 = l1-l2;  /* 's2' cannot be found after that */
+     while (l1 > 0 && (init = (const char *)memchr(s1, *s2, l1)) != NULL) {
++      checktime(L);
+       init++;   /* 1st char is already checked */
+       if (memcmp(init, s2+1, l2) == 0)
+         return init-1;
+@@ -791,7 +796,7 @@
+   /* explicit request or no special characters? */
+   if (find && (lua_toboolean(L, 4) || nospecials(p, lp))) {
+     /* do a plain search */
+-    const char *s2 = lmemfind(s + init, ls - init, p, lp);
++    const char *s2 = lmemfind(L, s + init, ls - init, p, lp);
+     if (s2) {
+       lua_pushinteger(L, ct_diff2S(s2 - s) + 1);
+       lua_pushinteger(L, cast_st2S(ct_diff2sz(s2 - s) + lp));
+@@ -1290,6 +1295,7 @@
+   luaL_Buffer b;
+   luaL_buffinit(L, &b);
+   while (strfrmt < strfrmt_end) {
++    checktime(L);
+     if (*strfrmt != L_ESC)
+       luaL_addchar(&b, *strfrmt++);
+     else if (*++strfrmt == L_ESC)
+--- a/src/ltablib.c
++++ b/src/ltablib.c
+@@ -87,6 +87,7 @@
+       luaL_argcheck(L, (lua_Unsigned)pos - 1u < (lua_Unsigned)e, 2,
+                        "position out of bounds");
+       for (i = e; i > pos; i--) {  /* move up elements */
++        checktime(L);
+         lua_geti(L, 1, i - 1);
+         lua_seti(L, 1, i);  /* t[i] = t[i - 1] */
+       }
+@@ -110,6 +111,7 @@
+                      "position out of bounds");
+   lua_geti(L, 1, pos);  /* result = t[pos] */
+   for ( ; pos < size; pos++) {
++    checktime(L);
+     lua_geti(L, 1, pos + 1);
+     lua_seti(L, 1, pos);  /* t[pos] = t[pos + 1] */
+   }
+@@ -141,12 +143,14 @@
+                   "destination wrap around");
+     if (t > e || t <= f || (tt != 1 && !lua_compare(L, 1, tt, LUA_OPEQ))) {
+       for (i = 0; i < n; i++) {
++        checktime(L);
+         lua_geti(L, 1, f + i);
+         lua_seti(L, tt, t + i);
+       }
+     }
+     else {
+       for (i = n - 1; i >= 0; i--) {
++        checktime(L);
+         lua_geti(L, 1, f + i);
+         lua_seti(L, tt, t + i);
+       }
+@@ -175,6 +179,7 @@
+   last = luaL_optinteger(L, 4, last);
+   luaL_buffinit(L, &b);
+   for (; i < last; i++) {
++    checktime(L);
+     addfield(L, &b, i);
+     luaL_addlstring(&b, sep, lsep);
+   }
+@@ -272,6 +277,7 @@
+ ** index 'b' (according to the order of the sort).
+ */
+ static int sort_comp (lua_State *L, int a, int b) {
++  checktime(L);
+   if (lua_isnil(L, 2))  /* no function? */
+     return lua_compare(L, a, b, LUA_OPLT);  /* a < b */
+   else {  /* function */

@@ -26,6 +26,13 @@
 // Declares the functions that programs use with C names, as they expect.
 #include "lua-minnow.hpp"
 
+// Our patch calls this in every loop that a script can make as long as it likes. A hook is only set
+// to stop a script that has run for too long, and raises an error.
+static void checktime(lua_State *L) {
+    if (__builtin_expect(lua_gethookmask(L) != 0, 0))
+        lua_gethook(L)(L, nullptr);
+}
+
 #include "src/lapi.c"
 #include "src/lcode.c"
 #include "src/lctype.c"

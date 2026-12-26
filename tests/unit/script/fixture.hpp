@@ -4,7 +4,9 @@
 #include "script/binding.hpp"
 #include "script/engine.hpp"
 
+#include <functional>
 #include <gtest/gtest.h>
+#include <lua.hpp>
 #include <memory>
 #include <string>
 #include <vector>
@@ -56,6 +58,51 @@ class ScriptTest : public testing::Test {
         return problems.empty() ? Problem{} : problems.front();
     }
     std::string message(std::string_view text) { return problem(text).message; }
+    // Does the same work with a new engine each time. In the first round the
+    // first request of the config for more memory fails, then the second, and
+    // so on, until a round gets all it wants. Returns the number of rounds.
+    int refuse_each_allocation(const std::function<void()> &start,
+                               const std::function<void()> &work) {
+        struct Memory {
+            static void *allocate(void *self, void *block, std::size_t old_size,
+                                  std::size_t new_size) {
+                auto &memory = *static_cast<Memory *>(self);
+                lua_Debug info;
+                if (memory.left > 0 && new_size > (block ? old_size : 0) &&
+                    lua_getstack(memory.state, 0, &info) != 0 && --memory.left < 2) {
+                    return nullptr; // twice, because Lua tries again
+                }
+                return memory.original(memory.engine, block, old_size, new_size);
+            }
+            lua_State *state;
+            int left;
+            void *engine = nullptr;
+            lua_Alloc original = lua_getallocf(state, &engine);
+        };
+        for (int round = 1;; ++round) {
+            start();
+            Memory memory{.state = engine->state(), .left = round + 1};
+            lua_setallocf(memory.state, Memory::allocate, &memory);
+            work();
+            EXPECT_FALSE(Reactor::current());
+            const bool refused = memory.left < 2;
+            memory.left = 0;
+            lua_gc(memory.state, LUA_GCCOLLECT);
+            // Nothing that is still there may refer to something that is gone.
+            Reactor::run_effects();
+            EXPECT_TRUE(engine->run_text("return 1", "later.lua")) << all_problems();
+            lua_setallocf(memory.state, memory.original, memory.engine);
+            engine.reset();
+            if (!refused) {
+                EXPECT_EQ(all_problems(), "");
+                return round;
+            }
+            if (testing::Test::HasFailure()) {
+                ADD_FAILURE() << "in round " << round << "\n" << all_problems();
+                return round;
+            }
+        }
+    }
     // "3:14 message", one line for each.
     std::string problem_lines() const {
         std::string all;

@@ -253,6 +253,11 @@ template <typename T> struct Convert<std::vector<T>> {
             wrong_type(state, index, expected, "a list");
         }
         const auto count = luaL_len(state, index);
+        constexpr lua_Integer most = 100'000;
+        if (count > most) {
+            wrong_type(state, index, expected,
+                       "a list with at most " + std::to_string(most) + " entries");
+        }
         for (lua_Integer i = 1; i <= count; ++i) {
             lua_geti(state, index, i);
             auto inner = expected;
