@@ -1,3 +1,4 @@
+#include "base/picture.hpp"
 #include "files.hpp"
 #include "image/cache.hpp"
 #include "image/protocol.hpp"
@@ -515,6 +516,35 @@ TEST_F(CacheTest, AHelperThatMisbehavesIsAnError) {
     EXPECT_EQ(waitpid(-1, nullptr, WNOHANG), -1);
 }
 
+TEST_F(CacheTest, APictureThatStopsTheHelperHarmsNoOther) {
+    // The first helper has all of them when it ends. The second gets the first
+    // picture alone and ends again.
+    script("case $(wc -l < \"" + files.path() +
+           "/starts\") in 1) count=3;; 2) count=1;; *) exec \"" MINNOW_IMAGE
+           "\";; esac\nfor i in $(seq $count); do dd bs=64k count=1 2> /dev/null > /dev/null; "
+           "done\nkill -9 $$");
+    const auto bad = request(files.write("bad.png", make_png(8, 8, 0xffff0000)));
+    const auto red = request(files.write("red.png", make_png(8, 8, 0xffff0000)));
+    const auto blue = request(files.write("blue.png", make_png(8, 8, 0xff0000ff)));
+    until_loaded(bad);
+    until_loaded(red);
+    until_loaded(blue);
+    EXPECT_EQ(bad.state(), State::failed);
+    EXPECT_EQ(middle(red), 0xffff0000);
+    EXPECT_EQ(middle(blue), 0xff0000ff);
+    EXPECT_EQ(starts(), 3);
+}
+
+TEST_F(CacheTest, AHelperThatHangsGetsASecondChance) {
+    options.patience = 200ms;
+    script("[ $(wc -l < \"" + files.path() +
+           "/starts\") = 1 ] && exec sleep 1000\nexec \"" MINNOW_IMAGE "\"");
+    // The second one may be too slow for this limit as well.
+    const auto red = request(files.write("red.png", make_png(8, 8, 0xffff0000)));
+    until([this] { return starts() == 2; });
+    until_loaded(red);
+}
+
 TEST_F(CacheTest, StoppingTheShellStopsTheHelper) {
     script("exec sleep 1000");
     const auto red = files.write("red.png", make_png(8, 8, 0xffff0000));
@@ -572,6 +602,150 @@ TEST_F(CacheTest, TakesPixelsFromOtherPrograms) {
     }
     EXPECT_EQ(cache().usage().pictures, 0U);
     EXPECT_EQ(cache().usage().bytes, 0U);
+    EXPECT_EQ(starts(), 0);
+}
+
+// --- Pictures from other programs ---
+
+std::shared_ptr<const minnow::Pixels> pixels_of(int width, int height, std::uint32_t color) {
+    const auto size = static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
+    return std::make_shared<minnow::Pixels>(
+        minnow::Pixels{.width = width, .height = height, .data = std::vector(size, color)});
+}
+
+std::vector<std::uint8_t> bytes_of(const std::string &file) {
+    return {file.begin(), file.end()};
+}
+
+TEST_F(CacheTest, PixelsInMemoryAreReadyAtOnce) {
+    auto picture = Picture::create({.pixels = pixels_of(64, 32, 0xff00ff00)});
+    const auto name = picture->name();
+    {
+        const auto icon = request(name);
+        ASSERT_EQ(icon.state(), State::ready) << icon.error();
+        EXPECT_EQ(middle(icon), 0xff00ff00U);
+        EXPECT_EQ(icon.picture()->width, 24);
+        EXPECT_EQ(icon.picture()->height, 24);
+        EXPECT_FALSE(icon.symbolic());
+        // At its own size, for an element that goes by it.
+        const auto whole = request({.source = name, .scale = 2, .fit = Fit::contain});
+        ASSERT_EQ(whole.state(), State::ready) << whole.error();
+        EXPECT_EQ(whole.natural_width(), 64);
+        EXPECT_EQ(whole.natural_height(), 32);
+        EXPECT_EQ(whole.picture()->width, 64);
+        // Shared, whatever the color of the text is.
+        const auto same = request({.source = name, .width = 24, .color = paint::Color{1, 2, 3}});
+        EXPECT_EQ(same.picture(), icon.picture());
+        // What is shown stays when the program is gone.
+        picture.reset();
+        EXPECT_EQ(middle(icon), 0xff00ff00U);
+        cache().refresh();
+        EXPECT_EQ(middle(icon), 0xff00ff00U);
+    }
+    // Nobody can ask for it again, so nothing is kept.
+    EXPECT_EQ(cache().usage().pictures, 0U);
+    EXPECT_EQ(cache().usage().bytes, 0U);
+    EXPECT_EQ(request(name).state(), State::missing);
+    EXPECT_EQ(changes, 0);
+    EXPECT_EQ(starts(), 0);
+}
+
+TEST_F(CacheTest, FilesInMemoryAreDecodedOutside) {
+    const auto png = Picture::create({.file = bytes_of(make_png(48, 48, 0xffff0000))});
+    const auto svg = Picture::create({.file = bytes_of(make_svg("blue"))});
+    const auto broken = Picture::create({.file = {1, 2, 3}});
+    const auto first = request(png->name());
+    const auto second = request(svg->name());
+    const auto third = request(broken->name());
+    EXPECT_EQ(first.state(), State::loading);
+    until([&] { return changes == 3; });
+    ASSERT_EQ(first.state(), State::ready) << first.error();
+    EXPECT_EQ(middle(first), 0xffff0000U);
+    EXPECT_EQ(first.natural_width(), 48);
+    ASSERT_EQ(second.state(), State::ready) << second.error();
+    EXPECT_EQ(middle(second), 0xff0000ffU);
+    EXPECT_EQ(third.state(), State::failed);
+    EXPECT_NE(third.error().find("a picture from another program"), std::string::npos)
+        << third.error();
+    until_helper_gone();
+    // What other programs send is not kept on the disk.
+    std::size_t kept = 0;
+    std::error_code none;
+    for (const auto &file : std::filesystem::recursive_directory_iterator(
+             files.path() + "/cache", std::filesystem::directory_options::none, none)) {
+        kept += file.is_regular_file() ? 1U : 0U;
+    }
+    EXPECT_EQ(kept, 0U);
+}
+
+TEST_F(CacheTest, PicturesInMemoryPreferTheIconTheme) {
+    theme("hicolor");
+    theme("Other", "hicolor");
+    files.write("usr/icons/hicolor/s/mail.png", make_png(24, 24, 0xffff0000));
+    const auto own = files.write("app/chat.png", make_png(24, 24, 0xff00ff00));
+    const auto pixels = pixels_of(24, 24, 0xff0000ff);
+
+    const auto in_theme = Picture::create({.icon = "mail", .pixels = pixels});
+    const auto in_folder =
+        Picture::create({.icon = "chat", .folder = files.path() + "/app", .pixels = pixels});
+    const auto nowhere = Picture::create({.icon = "nowhere", .pixels = pixels});
+    const auto as_file =
+        Picture::create({.icon = "nowhere", .file = bytes_of(make_png(24, 24, 0xffffffff))});
+    const auto by_path = Picture::create({.icon = own, .pixels = pixels});
+    const auto lost_path = Picture::create({.icon = files.path() + "/no.png", .pixels = pixels});
+    const auto nothing = Picture::create({.icon = "nowhere"});
+    const auto odd = Picture::create({.icon = "../mail", .pixels = pixels});
+    std::vector<Handle> shown;
+    for (const auto &picture :
+         {in_theme, in_folder, nowhere, as_file, by_path, lost_path, nothing, odd}) {
+        shown.push_back(request(picture->name()));
+    }
+    until([&] {
+        return std::ranges::none_of(
+            shown, [](const Handle &handle) { return handle.state() == State::loading; });
+    });
+    const std::vector<std::uint32_t> colors{0xffff0000, 0xff00ff00, 0xff0000ff, 0xffffffff,
+                                            0xff00ff00, 0xff0000ff, 0,          0xff0000ff};
+    for (std::size_t i = 0; i < shown.size(); ++i) {
+        EXPECT_EQ(middle(shown[i]), colors[i]) << i << " " << shown[i].error();
+    }
+    EXPECT_EQ(shown[6].state(), State::missing);
+    // Everything that had to be looked up has told its user once.
+    EXPECT_EQ(changes, 7);
+
+    // As a picture of any size, an icon needs one.
+    const auto large = request({.source = in_theme->name(), .fit = Fit::contain});
+    until_loaded(large);
+    EXPECT_EQ(large.picture()->width, 48);
+
+    // Another theme may have it, and then it is better than the pixels.
+    files.write("usr/icons/Other/s/nowhere.png", make_png(24, 24, 0xff123456));
+    until_helper_gone();
+    cache().set_icon_theme("Other");
+    until([&] { return middle(shown[2]) == 0xff123456U && middle(shown[3]) == 0xff123456U; });
+    until([&] { return shown[0].state() == State::ready; });
+    EXPECT_EQ(middle(shown[0]), 0xffff0000U);
+    EXPECT_EQ(middle(shown[5]), 0xff0000ffU);
+}
+
+TEST_F(CacheTest, OddPicturesInMemoryAreErrors) {
+    for (const auto *name : {"memory:", "memory:x", "memory:999999", "memory:/etc/passwd"}) {
+        EXPECT_EQ(request(name).state(), State::missing) << name;
+    }
+    const auto lies = std::make_shared<minnow::Pixels>(
+        minnow::Pixels{.width = 100, .height = 100, .data = {1, 2, 3}});
+    const auto negative =
+        std::make_shared<minnow::Pixels>(minnow::Pixels{.width = -5, .height = 100, .data = {}});
+    const auto huge = std::make_shared<minnow::Pixels>(
+        minnow::Pixels{.width = 1 << 30, .height = 1 << 30, .data = {}});
+    for (const auto &pixels : {lies, negative, huge}) {
+        const auto picture = Picture::create({.pixels = pixels});
+        const auto handle = request(picture->name());
+        EXPECT_EQ(handle.state(), State::failed);
+        EXPECT_FALSE(handle.error().empty());
+    }
+    const auto empty = Picture::create({});
+    EXPECT_EQ(request(empty->name()).state(), State::missing);
     EXPECT_EQ(starts(), 0);
 }
 

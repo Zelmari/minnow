@@ -42,15 +42,13 @@ bool is_control(std::string_view character) noexcept {
            (lead == 0xc2 && static_cast<unsigned char>(character[1]) < 0xa0);
 }
 
-} // namespace
-
-std::string clean_line(std::string_view text, std::size_t limit) {
+std::string clean(std::string_view text, std::size_t limit, bool keep_breaks) {
     std::string result;
     result.reserve(text.size() < limit ? text.size() : limit);
     while (!text.empty()) {
         const auto [size, valid] = first_character(text);
         auto character = valid ? text.substr(0, size) : std::string_view("\xef\xbf\xbd");
-        if (valid && is_control(character)) {
+        if (valid && is_control(character) && !(keep_breaks && character == "\n")) {
             character = " ";
         }
         if (character.size() > limit - result.size()) {
@@ -60,6 +58,16 @@ std::string clean_line(std::string_view text, std::size_t limit) {
         text.remove_prefix(size);
     }
     return result;
+}
+
+} // namespace
+
+std::string clean_line(std::string_view text, std::size_t limit) {
+    return clean(text, limit, false);
+}
+
+std::string clean_text(std::string_view text, std::size_t limit) {
+    return clean(text, limit, true);
 }
 
 } // namespace minnow

@@ -7,6 +7,7 @@ Each recipe is a whole config. Copy it into `~/.config/minnow/init.lua`, or into
 - [A taskbar](#a-taskbar)
 - [An app launcher](#an-app-launcher)
 - [A popup when the volume changes](#a-popup-when-the-volume-changes)
+- [Notifications](#notifications)
 - [A power menu](#a-power-menu)
 - [A window that asks for passwords](#a-window-that-asks-for-passwords)
 - [Music in the bar](#music-in-the-bar)
@@ -79,7 +80,6 @@ local calendar = ui.popup {
     return ui.column {
       gap = 8,
       ui.row {
-        align = "center",
         ui.button { "‹", style = arrow, on_click = function() shown.offset = shown.offset - 1 end },
         ui.text { function() return os.date("%B %Y", first_of_month()) end, grow = 1, text_align = "center", weight = 700 },
         ui.button { "›", style = arrow, on_click = function() shown.offset = shown.offset + 1 end },
@@ -94,7 +94,7 @@ ui.bar {
   height = 32, background = "#1e1e2e", color = "#cdd6f4",
   content = function()
     return ui.row {
-      align = "center", justify = "center",
+      justify = "center",
       ui.button { function() return time.format("%a %d %b  %H:%M") end, style = arrow, on_click = function() calendar:toggle() end },
     }
   end,
@@ -162,7 +162,6 @@ ui.bar {
   height = 36, background = "#1e1e2e", color = "#cdd6f4", padding = { x = 8 },
   content = function(monitor)
     return ui.row {
-      align = "center",
       ui.row { grow = 1, basis = 0, workspace_buttons(monitor) },
       ui.text { function() return time.format("%H:%M") end, weight = 700 },
       ui.row { grow = 1, basis = 0, gap = 8, justify = "end", volume(), battery_level() },
@@ -294,7 +293,7 @@ local popup = ui.panel {
   transition = 0.2, enter = { opacity = 0 }, leave = { opacity = 0 },
   content = function()
     return ui.row {
-      gap = 12, align = "center",
+      gap = 12,
       ui.icon { name = "audio-volume-high-symbolic", size = 20 },
       ui.progress {
         width = 200, thickness = 6, fill_color = "#89b4fa", track_color = "#ffffff20",
@@ -313,6 +312,153 @@ minnow.watch(
     hide:restart()
   end
 )
+```
+
+## Notifications
+
+Popups in a corner, with everything that programs send: pictures, progress, links, buttons and answers. They stay while the pointer is on them. `minnowctl quiet` turns "do not disturb" on and off.
+
+Where they are, how they look and how long they stay is in the table at the top.
+
+```lua
+local minnow = require("minnow")
+local ui = require("minnow.ui")
+local process = require("minnow.process")
+local notifications = require("minnow.notifications")
+
+local look = {
+  position = "top_right", margin = 12, width = 380, gap = 8,
+  most = 5, -- popups at once, the others wait
+  background = "#1e1e2ef0", color = "#cdd6f4", link = "#89b4fa",
+  border = { low = "#45475a", normal = "#89b4fa", critical = "#f38ba8" },
+  padding = 12, radius = 12, icon_size = 40,
+  title_size = 14, text_size = 13, small_size = 11, body_lines = 6,
+  time = "%H:%M", close = "×",
+}
+
+-- Seconds, if a program does not ask for a time of its own.
+notifications.timeout = 6
+notifications.resume_timeout = 1 -- at least this long after the pointer has left
+-- Programs ask what they can use, so only say this if your popups have it.
+notifications.shows_links = true
+notifications.takes_replies = true
+
+local small_button = {
+  grow = 1, padding = { x = 10, y = 6 }, radius = 6, justify = "center",
+  background = "#ffffff18", hover = { background = "#ffffff30" },
+}
+
+local function header(n)
+  return ui.row {
+    gap = 10, align = "start",
+    ui.icon {
+      visible = function() return n.image ~= "" or n.icon ~= "" end,
+      name = function() return n.image ~= "" and n.image or n.icon end,
+      size = look.icon_size, shrink = 0,
+    },
+    ui.column {
+      gap = 2, grow = 1, shrink = 1, size = look.text_size,
+      ui.text {
+        function() return n.app_name .. "  " .. os.date(look.time, n.time) end,
+        size = look.small_size, opacity = 0.6,
+      },
+      ui.text { function() return n.title end, size = look.title_size, weight = 700, wrap = true, max_lines = 2 },
+      ui.text {
+        visible = function() return n.body ~= "" end,
+        function() return n.body end,
+        wrap = true, max_lines = look.body_lines,
+      },
+    },
+    ui.button { look.close, shrink = 0, padding = { x = 6 }, on_click = function() n:dismiss() end },
+  }
+end
+
+local function links(n)
+  return ui.each {
+    -- The address itself, because the text of a link may promise something else.
+    items = function() return n.links end,
+    function(link)
+      return ui.button {
+        link, color = look.link,
+        on_click = function() process.launch { command = { "xdg-open", link } } end,
+      }
+    end,
+  }
+end
+
+local function buttons(n)
+  return ui.row {
+    visible = function() return #n.actions > 0 end,
+    gap = look.gap,
+    ui.each {
+      items = function() return { table.unpack(n.actions, 1, 3) } end,
+      key = "id",
+      function(action)
+        return ui.button {
+          style = small_button,
+          on_click = function() n:invoke(action.id) end,
+          action.icon ~= "" and ui.icon { name = action.icon } or ui.text { action.label },
+        }
+      end,
+    },
+  }
+end
+
+local function card(n)
+  local typing = false
+  return ui.button {
+    -- A click does what the program wants, usually to open its window.
+    on_click = function() n:activate() end,
+    on_middle_click = function() n:dismiss() end,
+    on_enter = function() n.paused = true end,
+    on_leave = function() n.paused = typing end,
+    padding = look.padding, radius = look.radius, background = look.background,
+    border_width = 1, border_color = function() return look.border[n.urgency] end,
+    ui.column {
+      gap = look.gap, grow = 1,
+      header(n),
+      ui.progress {
+        visible = function() return n.percent ~= nil end,
+        value = function() return n.percent or 0 end,
+      },
+      links(n),
+      buttons(n),
+      ui.entry {
+        visible = function() return n.can_reply end,
+        placeholder = function() return n.reply_placeholder end,
+        padding = 8, radius = 6, background = "#ffffff18",
+        -- It also stays while you type.
+        on_focus = function() typing = true; n.paused = true end,
+        on_blur = function() typing = false; n.paused = false end,
+        on_submit = function(text) n:reply(text) end,
+      },
+    },
+  }
+end
+
+local popups = ui.panel {
+  id = "notifications", layer = "overlay", keyboard = "on_click",
+  position = look.position, margin = look.margin, width = look.width, color = look.color,
+  content = function()
+    return ui.column {
+      gap = look.gap,
+      ui.each {
+        items = function() return { table.unpack(notifications.popups, 1, look.most) } end,
+        key = "id",
+        card,
+      },
+    }
+  end,
+}
+
+-- The panel exists only while there is something to show.
+minnow.watch(function()
+  if #notifications.popups > 0 then popups:open() else popups:close() end
+end)
+
+minnow.command("quiet", function()
+  notifications.do_not_disturb = not notifications.do_not_disturb
+end)
 ```
 
 ## A power menu
@@ -353,7 +499,7 @@ ui.bar {
   height = 32, background = "#1e1e2e", color = "#cdd6f4", padding = { x = 8 },
   content = function()
     return ui.row {
-      align = "center", justify = "end",
+      justify = "end",
       ui.button { ui.icon { name = "system-shutdown-symbolic" }, label = "Power menu", on_click = function() menu:toggle() end },
     }
   end,
@@ -447,12 +593,12 @@ ui.bar {
   height = 36, background = "#1e1e2e", color = "#cdd6f4", padding = { x = 8 },
   content = function()
     return ui.row {
-      align = "center", gap = 4,
+      gap = 4,
       ui.when {
         condition = function() return media.active ~= nil end,
         function()
           return ui.row {
-            align = "center", gap = 4,
+            gap = 4,
             control("media-skip-backward-symbolic", "Previous", function(player) player:previous() end),
             control("media-playback-start-symbolic", "Play or pause", function(player) player:toggle() end),
             control("media-skip-forward-symbolic", "Next", function(player) player:next() end),
@@ -492,7 +638,7 @@ ui.bar {
       history.cpu = points
     end)
     return ui.row {
-      align = "center", gap = 12,
+      gap = 12,
       ui.graph {
         width = 120, height = 24, min = 0, max = 100, thickness = 1.5,
         color = "#89b4fa", fill_color = "#89b4fa40",
@@ -596,7 +742,7 @@ process.run {
 ui.bar {
   height = 32, padding = { x = 12 },
   content = function()
-    return ui.row { align = "center", ui.text { function() return state.layout end } }
+    return ui.row { ui.text { function() return state.layout end } }
   end,
 }
 ```

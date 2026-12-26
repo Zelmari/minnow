@@ -288,7 +288,11 @@ void Windows::open(Entry &entry, Place &place) {
         problem_("The window '" + entry.window->id() +
                  "' cannot be shown: " + shown.error().message);
         screen_.retire(std::move(place.view));
-        entry.retries = most_retries + 1;
+        if (entry.window->kind() == script::WindowKind::popup) {
+            entry.window->dismiss(); // usually the window it belongs to has just closed
+        } else {
+            entry.retries = most_retries + 1;
+        }
     }
 }
 

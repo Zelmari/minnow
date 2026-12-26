@@ -1,8 +1,11 @@
 #include "service/settings.hpp"
 
 #include "../support/loop_fixture.hpp"
+#include "base/fd.hpp"
 
+#include <fcntl.h>
 #include <filesystem>
+#include <sys/file.h>
 #include <sys/stat.h>
 
 namespace minnow {
@@ -109,6 +112,24 @@ TEST_F(SettingsTest, RefusesWhatItCannotSave) {
     EXPECT_FALSE(settings->set("one more", "1"));
 }
 
+TEST_F(SettingsTest, AcceptsOnlyWhatFitsIntoTheFile) {
+    const std::string name = "a \"name\"";
+    std::string text(limits::settings, 'x');
+    while (!text.empty() && !settings->set(name, '"' + text + '"')) {
+        text.pop_back();
+    }
+    EXPECT_GT(text.size(), limits::settings - 40);
+    EXPECT_FALSE(settings->set("b", "1")) << "there is no room left";
+    restart();
+    EXPECT_EQ(value(name).size(), text.size() + 2);
+    EXPECT_LE(fs::file_size(path("config/settings.json")), limits::settings);
+    ASSERT_TRUE(settings->set(name, "1"));
+    ASSERT_TRUE(settings->set("b", "2"));
+    restart();
+    EXPECT_EQ(value("b"), "2");
+    EXPECT_TRUE(problems.empty());
+}
+
 TEST_F(SettingsTest, KeepsACopyOfABrokenFile) {
     const std::string broken = "{\n  \"a\": 1,\n  \"b\" 2\n}\n";
     put("config/settings.json", broken);
@@ -130,6 +151,91 @@ TEST_F(SettingsTest, KeepsACopyOfABrokenFile) {
     EXPECT_EQ(value("c"), "4");
     EXPECT_EQ(text_of(path("config/settings.json.broken")), broken);
     EXPECT_EQ(text_of(path("config/settings.json.broken-2")), "[]");
+}
+
+// Editors that empty a file before they write, and full disks, leave this behind.
+TEST_F(SettingsTest, KeepsItsValuesWhenTheFileIsEmpty) {
+    put("config/settings.json", R"({"a": 1, "b": 2})");
+    EXPECT_EQ(value("a"), "1");
+    put("config/settings.json", "");
+    ASSERT_TRUE(until([&] { return !problems.empty(); }));
+    EXPECT_TRUE(problems[0].contains("settings.json is empty. ")) << problems[0];
+    EXPECT_EQ(value("a"), "1");
+    ASSERT_TRUE(settings->set("c", "3"));
+    restart();
+    EXPECT_EQ(file(), "{\n  \"a\": 1,\n  \"b\": 2,\n  \"c\": 3\n}\n");
+
+    EXPECT_EQ(value("a"), "1");
+    fs::remove(path("config/settings.json"));
+    EXPECT_TRUE(until([&] { return value("a") == "nothing"; })) << "this is how to start again";
+}
+
+// What another program does while it saves.
+class LockedSettingsTest : public SettingsTest {
+  protected:
+    void lock() {
+        put("config/settings.json", R"({"a": 1})");
+        held.reset(::open(path("config/settings.json.lock").c_str(), O_RDWR | O_CREAT, 0600));
+        ASSERT_EQ(flock(held.get(), LOCK_EX | LOCK_NB), 0);
+    }
+    Fd held;
+};
+
+TEST_F(LockedSettingsTest, WaitsForOtherPrograms) {
+    lock();
+    ASSERT_TRUE(settings->set("b", "2"));
+    settings.reset();
+    run_for(200ms);
+    EXPECT_EQ(file(), R"({"a": 1})");
+    put("config/settings.json", R"({"a": 5, "c": 5})");
+    held.reset();
+    writer.reset();
+    EXPECT_EQ(file(), "{\n  \"a\": 5,\n  \"c\": 5,\n  \"b\": 2\n}\n");
+}
+
+TEST_F(LockedSettingsTest, WaitsForTextInAnEmptyFile) {
+    lock();
+    ASSERT_TRUE(settings->set("b", "2"));
+    settings.reset();
+    put("config/settings.json", "");
+    const auto start = Loop::Clock::now();
+    held.reset();
+    run_for(100ms);
+    put("config/settings.json", R"({"a": 5})");
+    const bool in_time = Loop::Clock::now() - start < 500ms;
+    writer.reset();
+    if (in_time) {
+        EXPECT_EQ(file(), "{\n  \"a\": 5,\n  \"b\": 2\n}\n");
+    }
+}
+
+TEST_F(SettingsTest, LosesNothingWhenTwoProgramsSave) {
+    for (int i = 0; i < 25; ++i) {
+        auto other_writer = std::make_unique<FileWriter>(*loop);
+        auto other =
+            std::make_unique<Settings>(*loop, *other_writer, watcher, path("config/settings.json"));
+        const auto name = std::to_string(i);
+        ASSERT_TRUE(settings->set("mine" + name, name));
+        ASSERT_TRUE(other->set("other" + name, name));
+        // Both save in a thread of their own.
+        settings.reset();
+        other.reset();
+        other_writer.reset();
+        restart();
+        ASSERT_EQ(value("mine" + name), name);
+        ASSERT_EQ(value("other" + name), name);
+    }
+    EXPECT_EQ(settings->names().size(), 50U);
+    EXPECT_TRUE(problems.empty());
+}
+
+TEST_F(SettingsTest, NeverWritesMoreThanItCanRead) {
+    ASSERT_TRUE(settings->set("mine", '"' + std::string(limits::settings / 2, 'x') + '"'));
+    const auto others = "{\"others\": \"" + std::string(limits::settings / 2, 'y') + "\"}";
+    put("config/settings.json", others);
+    ASSERT_TRUE(until([&] { return !problems.empty(); }));
+    EXPECT_TRUE(problems[0].contains("too many settings")) << problems[0];
+    EXPECT_EQ(file(), others);
 }
 
 TEST_F(SettingsTest, NeverReplacesAFileItCannotRead) {

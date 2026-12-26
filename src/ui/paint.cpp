@@ -486,7 +486,8 @@ void Tree::paint_picture(paint::Canvas &canvas, Node &node, float opacity) {
     to.x = std::round(box.x + (box.width - to.width) / 2);
     to.y = std::round(box.y + (box.height - to.height) / 2);
     const paint::Color tint = node.get(Prop::color).color();
-    const bool outside = to.width > box.width + 1.5F || to.height > box.height + 1.5F;
+    const bool outside = to.x < box.x || to.y < box.y || to.x + to.width > box.x + box.width ||
+                         to.y + to.height > box.y + box.height;
     const paint::Corners round = corners(node);
     if (outside) {
         canvas.push_clip(box, round);

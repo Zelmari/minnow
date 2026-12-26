@@ -100,6 +100,28 @@ TEST_F(EngineTest, LoadsNoCompiledCode) {
               std::string::npos);
 }
 
+TEST_F(EngineTest, KeepsFinalizersOutOfReach) {
+    EXPECT_TRUE(run("print(getmetatable(io.open('/etc/passwd')))\n"
+                    "print(getmetatable(require('minnow.time')))\n"
+                    "print(getmetatable('').__index == string, getmetatable({}))\n"
+                    "local own = {} print(getmetatable(setmetatable({}, own)) == own)"));
+    EXPECT_EQ(printed, "false\nfalse\ntrue\tnil\ntrue\n");
+    EXPECT_EQ(message("getmetatable()"), "bad argument #1 to 'getmetatable' (value expected)");
+}
+
+TEST_F(EngineTest, CallsHandlersOfXpcall) {
+    EXPECT_TRUE(run("print(xpcall(function(...) return 1, ... end, print, 2, nil))\n"
+                    "print(xpcall(error, function(m) return 'got ' .. m end, 'x'))\n"
+                    "local c = coroutine.wrap(function()\n"
+                    "    return xpcall(function() coroutine.yield(1) error('y') end,\n"
+                    "                  function() return 'handled' end)\n"
+                    "end)\n"
+                    "print(c()) print(c())"));
+    EXPECT_EQ(printed, "true\t1\t2\tnil\nfalse\tgot x\n1\nfalse\thandled\n");
+    EXPECT_EQ(message("xpcall(print)"),
+              "bad argument #2 to 'xpcall' (function expected, got no value)");
+}
+
 TEST_F(EngineTest, StopsEndlessLoops) {
     const auto begin = std::clock();
     const auto found = problem("local x = 0\nwhile true do x = x + 1 end");
@@ -115,6 +137,8 @@ TEST_F(EngineTest, StopsEndlessLoops) {
 }
 
 TEST_F(EngineTest, StopsLoopsThatHide) {
+    const std::string hang =
+        "local hang = setmetatable({}, { __close = function() while true do end end })\n";
     const std::vector<std::string> hiding{
         "while true do pcall(function() while true do end end) end",
         "coroutine.wrap(function() while true do end end)()",
@@ -126,6 +150,19 @@ TEST_F(EngineTest, StopsLoopsThatHide) {
         "table.sort({ 3, 2, 1, 5, 4 }, function() while true do end end)",
         "local t = setmetatable({}, { __index = function() while true do end end })\n"
         "return t.x",
+        // Lua calls these without hooks.
+        "xpcall(function() while true do end end, function() while true do end end)",
+        "xpcall(table.move, function() while true do end end, {}, 1, math.maxinteger - 1, 2)",
+        // Functions of coroutines that run when these are closed.
+        hang +
+            "local c = coroutine.create(function() local x <close> = hang coroutine.yield() end)\n"
+            "coroutine.resume(c) coroutine.close(c)",
+        hang + "coroutine.wrap(function() local x <close> = hang error('stop') end)()",
+        hang + "coroutine.wrap(function() local x <close> = hang while true do end end)()",
+        hang +
+            "local c = coroutine.create(function() local x <close> = hang while true do end end)\n"
+            "coroutine.resume(c) coroutine.close(c)",
+        hang + "coroutine.wrap(function() local x <close> = hang coroutine.close() end)()",
     };
     for (const auto &text : hiding) {
         restart({.time_limit = std::chrono::milliseconds(50)});
@@ -134,6 +171,47 @@ TEST_F(EngineTest, StopsLoopsThatHide) {
                     found.find("took too long") != std::string::npos)
             << text << "\n"
             << found;
+    }
+}
+
+// Loops of the standard library that run as often as their arguments say.
+TEST_F(EngineTest, StopsEndlessLibraryCalls) {
+    const std::string endless =
+        "local endless = setmetatable({}, { __len = function() return math.maxinteger - 1 end })\n";
+    const std::string words = "local words = setmetatable({}, { __index = type,\n"
+                              "    __len = function() return 2147483000 end })\n";
+    const std::string long_text = "local long = string.rep('a', 10000000)\n";
+    const std::vector<std::string> calls{
+        "table.move({}, 1, math.maxinteger - 1, 2)",
+        "table.move({}, 1, math.maxinteger - 1, 1, {})",
+        endless + "table.insert(endless, 1, 'x')",
+        endless + "table.remove(endless, 1)",
+        words + "table.sort(words)",
+        words + "table.sort(words, rawequal)",
+        "table.concat(setmetatable({}, { __index = function() return '' end }), '', 1, 1 << 60)",
+        long_text + "long:find(long:sub(1, 5000000) .. 'b', 1, true)",
+        long_text + "long:find('[' .. string.rep('b', 10000000) .. 'a]*')",
+        long_text + "long:gsub('.-b', '')",
+        long_text + "local list = table.move({ long }, 1, 1, 1)\n"
+                    "for i = 1, 100000 do list[i] = long end\n"
+                    "string.format(string.rep('%.1s', 100000), table.unpack(list))",
+        "load(math.random)",
+        "load(function() return ' ' end)",
+        "local parts = {}\n"
+        "for i = 1, 30000 do parts[i] = '::a' .. i .. '::x=1 ' end\n"
+        "local labels = 'do ' .. table.concat(parts) .. ' end '\n"
+        "load(labels:rep(40))",
+        "os.date(string.rep('%c', 2000000), 0)",
+    };
+    for (const auto &text : calls) {
+        restart({.time_limit = std::chrono::milliseconds(50)});
+        const auto begin = std::clock();
+        const auto found = message(text);
+        EXPECT_TRUE(found.find("so Minnow stopped it") != std::string::npos ||
+                    found.find("took too long") != std::string::npos)
+            << text << "\n"
+            << found;
+        EXPECT_LT(std::clock() - begin, 2 * CLOCKS_PER_SEC) << text;
     }
 }
 
@@ -222,6 +300,20 @@ TEST_F(FolderTest, ExplainsWhatIsMissing) {
         EXPECT_NE(message("require('" + std::string(name) + "')").find("is not a name"),
                   std::string::npos);
     }
+}
+
+TEST_F(FolderTest, OnlyReadsPlainFiles) {
+    // Reading a pipe would wait for someone to write into it.
+    ASSERT_EQ(mkfifo((folder + "/pipe.lua").c_str(), 0600), 0);
+    EXPECT_FALSE(engine->run_file("pipe.lua"));
+    std::filesystem::create_directory(folder + "/folder.lua");
+    EXPECT_FALSE(engine->run_file("folder.lua"));
+    write("large.lua", std::string((std::size_t{4} << 20) + 1, ' '));
+    EXPECT_FALSE(engine->run_file("large.lua"));
+    ASSERT_EQ(problems.size(), 3U) << all_problems();
+    EXPECT_EQ(problems[0].message, "Could not read pipe.lua: it is not a file");
+    EXPECT_EQ(problems[1].message, "Could not read folder.lua: it is not a file");
+    EXPECT_EQ(problems[2].message, "Could not read large.lua: it is larger than 4 MiB");
 }
 
 TEST_F(FolderTest, ReportsMistakesInOtherFiles) {

@@ -17,7 +17,7 @@ Each folder in `src/` is a library with a narrow job. A part may use only the pa
 | `ui` | Element tree, layout with Yoga, styles, input, animation | `base`, `paint`, `text`, `image` |
 | `wayland` | Connection, monitors, windows, buffers, keyboard and pointer | `base` |
 | `desktop` | Open windows and workspaces, from protocols or a compositor's own socket. Also the history of the clipboard | `base`, `wayland`, `api` |
-| `service` | Battery, sound, network and so on, each started by its first user | `base` |
+| `service` | Battery, sound, network and so on, each started by its first user | `base`, `image` |
 | `api` | C++ interfaces of the modules, generated from `api/`. `service` and `desktop` implement them, see [Adding a module](adding-a-module.md) | `base` |
 | `script` | Lua and the bindings generated from `api/` | all of the above |
 | `shell` | `minnow` itself: puts the parts together, reloads, answers `minnowctl` | all of the above |
@@ -28,7 +28,7 @@ Each folder in `src/` is a library with a narrow job. A part may use only the pa
 
 ## Rules for every part
 
-- **One thread.** A library that insists on its own thread, such as PipeWire, hands results over through the event loop.
+- **One thread.** A library that insists on its own thread hands results over through the event loop. PipeWire does not: its loop is a file descriptor in ours. The only thread of our own is in `FileWriter`, which waits for the disk and ends when everything is saved.
 - **Nothing starts by itself.** A service starts when a config first reads it and stops after its last reader is gone. No timers run for something nobody shows.
 - **No polling.** Use the event that exists: D-Bus signals, `inotify`, `poll` on `/proc/pressure`, udev or netlink. If there is truly none, such as processor load, sample only while it is visible, and only as often as the config asks.
 - **Errors are values.** Functions that can fail return `std::expected<T, Error>`. An `Error` has a message a user can act on. No exceptions leave a part, and none cross a C callback.
@@ -147,6 +147,7 @@ The shell never decodes a file. `image::Cache` sends requests to `minnow-image`,
 - **librsvg gets no address** for the drawing, so it refuses references to other files.
 - **Drawn icons are kept** in `~/.cache/minnow/images`, at most 16 MiB. Then even librsvg is not needed.
 - **Raw pixels** from tray icons and notifications need no decoder. `image::from_raw` checks them inside the shell.
+- **Pictures from other programs** have names such as `memory:5`, see `src/base/picture.hpp`. A config uses them like any other icon or picture, and never sees the pixels. If one comes as a file, it goes to `minnow-image` in a memory file and is not kept on disk.
 
 Installing or changing icons goes unnoticed until somebody calls `refresh()`, because watching every icon folder would cost more than it is worth.
 
@@ -156,7 +157,7 @@ Installing or changing icons goes unnoticed until somebody calls `refresh()`, be
 
 **Properties** are all in one table, `src/ui/props.def`: name, kinds of value, range, first value, which elements have it, and what a change affects. The script part reads the same table for its checks. Setting a property only marks what has to be done. Nothing is measured, arranged or painted until the window is about to draw a frame, and a hidden tree does nothing at all.
 
-**States** such as `hover` and `pressed` are partial sets of properties. If several apply, the last in this list wins: normal, `hover`, `focused`, `pressed`, `disabled`, `enter`, `leave`. Handlers and properties that change how an element reacts, such as `focusable`, have no states. Otherwise an element could switch itself on and off forever.
+**States** such as `hover` and `pressed` are partial sets of properties. If several apply, the last in this list wins: normal, `hover`, `focused`, `pressed`, `disabled`, `enter`, `leave`. Handlers and properties that change how an element reacts, such as `focusable`, have no states, and only `disabled` can change `visible`. Otherwise an element could switch itself on and off forever.
 
 | File | Job |
 |---|---|
@@ -171,8 +172,9 @@ Installing or changing icons goes unnoticed until somebody calls `refresh()`, be
 Good to know before changing something:
 
 - **Edges are rounded, not sizes.** Neighbours share an edge, so there is never a gap between them, at any scale. Borders and separators are whole pixels and at least one.
+- **Elements can go away while they are in use.** Hiding, removing or disabling one ends its presses and drags at once, and the first two also take the focus away. The handlers for that run with the next frame, because they can change anything and must not do so in the middle of another change.
 - **What is drawn depends only on whole pixels.** An element that keeps its box does not have to be drawn again. `tests/unit/ui/tree_test.cpp` changes elements at random and compares every partial redraw with a full one.
-- **A list only has the rows that can be seen,** and a few more. It guesses the height of the others.
+- **A list only has the rows that can be seen,** and a few more. It guesses the height of the others. That also counts for a list inside of scroll areas, which is as high as all of its rows. `limits::list_rows` is the most that exist at once.
 - **A password** exists once, in memory that is never swapped out and is wiped after use. `text()` is empty and events do not contain it.
 - **Elements can be nested 256 deep.**
 - **Yoga differs from browsers in one case:** with `aspect_ratio` and `min_width`, it computes the height before `min_width` applies.
@@ -194,6 +196,16 @@ In C++, everything that can be read this way is a `Source` with numbered fields,
 - A `Service` is a source that starts when its first reader comes and stops five seconds after the last one has gone.
 - A `Computed` is worked out when someone asks for it. Its readers run only if the result is different.
 - A `Scope` owns effects, timers and other scopes. When a popup or a list row goes away, its scope ends everything in it. A paused scope reads nothing, which is what happens inside elements that are not visible.
+
+## Services
+
+A service in `src/service/` knows nothing about Lua. `NAME_module.cpp` connects it to the description in `api/NAME.toml`.
+
+- **Load and temperatures** have no event to wait for. `System` measures each value only while someone reads it, and as slowly as its readers allow. It opens only the files it needs, and keeps them open.
+- **Sound**: `libpipewire` is loaded when a config first reads the volume, and unloaded afterwards. Programs that play are followed only while something reads the list of them.
+- **Apps** are read when a launcher opens and forgotten when it closes. This is faster than it sounds: 300 apps take 4 ms.
+- **Brightness** writes to `/sys` if it may, and otherwise asks logind.
+- **Programs** that a config starts end with the scope they were started in, together with everything they started. An `Object` learns its scope through `belong_to()`. Apps from `apps.launch` are on their own.
 
 ## Descriptions in `api/`
 
@@ -220,6 +232,7 @@ A description without an implementation, or an implementation without a descript
 - Events are options that start with `on_`.
 - Reading something that does not exist, such as the battery of a desktop computer, gives `nil` or `available = false`, not an error.
 - An object that is gone, such as a closed window, answers with a clear Lua error. It never crashes.
+- The same error of a handler is reported every five seconds at most, because `on_drag` can run a hundred times in a second. Code that runs by itself, such as `text = function() ... end`, reports the same error once.
 
 ### What a config looks like
 
@@ -236,7 +249,7 @@ ui.bar {
   background = "#181820e6",
   content = function(monitor)
     return ui.row {
-      padding = { 0, 12 }, gap = 8, align = "center",
+      padding = { 0, 12 }, gap = 8,
       ui.each {
         items = function() return workspaces.on(monitor.name) end,
         key = "id",
@@ -272,13 +285,27 @@ ui.bar {
 
 ## Running a config
 
-`script::Engine` runs the files of a config and reports everything that is wrong as a `Problem`, with file, line, column and a suggestion. It never throws, and a mistake in one function stops nothing else. Code that runs for more than half a second of processor time is stopped.
+`script::Engine` runs the files of a config and reports everything that is wrong as a `Problem`, with file, line, column and a suggestion. It never throws, and a mistake in one function stops nothing else.
+
+No config can hang Minnow or take all memory, whether by mistake or on purpose. What goes over a limit is stopped and reported:
+
+| Limit | For |
+| --- | --- |
+| Half a second of processor time | One call of a function |
+| Two seconds of processor time | Everything that is made in one go, such as the content of a window |
+| 50000 elements, 100 levels | The same. The message names the element that is inside of itself |
+| 100000 elements | All windows together |
+| 64 MiB | All values in Lua |
+| 16 MiB | Data that a module keeps, such as `minnow.settings` |
+| 0.1 seconds | The pause between timers that start each other again and again |
+
+A C++ function that loops as often as a config says must have a limit too, because only Lua code can be interrupted. `tests/support/runaway.hpp` has the configs that once got past the limits.
 
 - `Modules` holds what `require("minnow...")` finds. It outlives the engine, so that a reload keeps services running.
 - `Elements` turns the tables of the config into elements. Give it to `ui::Host`: `handle()` and `fill_row()` run the right function of the config.
 - `WindowHost` is implemented by the shell. It hears about every window that the config describes, and about changes once per loop turn. `Window::fill()` puts the content into a tree and keeps it up to date until the returned `Content` is destroyed.
 
-`script::check_file()` is `minnow check`. It runs the config with the sample values from `api/`, fills every window, and tries both sides of each condition and every handler. Nothing outside of Minnow changes. Then it does the same as if there was no battery, no network and so on, and warns about what fails then. `script::find_doc()` and `script::init_config()` are `minnow doc` and `minnow init`.
+`script::check_file()` is `minnow check`. It runs the config with the sample values from `api/`, fills every window, and tries both sides of each condition and every handler. Nothing outside of Minnow changes. Then it does the same as if there was no battery, no network and so on, and warns about what fails then. All of this takes three seconds of processor time at most. The program runs it with `script::check_apart()`, in a process of its own: if a config still crashes that process or keeps it busy, the answer is an error with the line that was running. `script::find_doc()` and `script::init_config()` are `minnow doc` and `minnow init`.
 
 ## Tests
 

@@ -76,9 +76,9 @@ int find_choice(Choices choices, std::string_view name) noexcept;
 const Value &initial_value(Type type, Prop prop) noexcept;
 // Whether elements inside use the value too, unless they have their own.
 bool inherited(Prop prop) noexcept;
-// Whether it can have another value while the element is in a state such as
-// hover. Handlers cannot, nor what decides about the state itself.
-bool has_states(Prop prop) noexcept;
+// Whether it can have another value in this state, such as hover. Handlers
+// cannot, nor what decides about the state itself.
+bool allowed_in(Prop prop, State state) noexcept;
 // Whether a transition can go through values in between.
 bool animatable(Prop prop) noexcept;
 

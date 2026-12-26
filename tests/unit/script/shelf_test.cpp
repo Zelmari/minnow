@@ -213,6 +213,27 @@ TEST_F(ShelfTest, CallbacksGetRecordsAndLists) {
     EXPECT_EQ(printed, "");
 }
 
+TEST_F(ShelfTest, SurvivesWithoutMemory) {
+    const auto rounds = refuse_each_allocation(
+        [this] {
+            restart();
+            if (wood) {
+                wood->all.clear();
+            }
+        },
+        [this] {
+            run(begin + "local a = shelf.add { title = 'A', authors = { 'Ann', 'Bo' } }\n"
+                        "local b = shelf.add { title = 'B', after = a }\n"
+                        "shelf.on_fall(function(book, places) print(book, #places) end)\n"
+                        "a:lend { to = 'Bo', on_return = function(late) print(late) end }\n"
+                        "shelf.weigh({ a, b }, function(w) print(w.grams, w.heaviest) end)\n"
+                        "shelf.note = { 1, 2.5, 'x', { deep = true } }\n"
+                        "print(shelf.labels[1], shelf.note[4].deep, #shelf.books)");
+        });
+    EXPECT_GT(rounds, 50);
+    EXPECT_TRUE(printed.contains("A to F\ttrue\t2\n")) << printed;
+}
+
 TEST_F(ShelfTest, PlainDataGoesBothWays) {
     ASSERT_TRUE(run(begin + "shelf.note = { 1, 2.5, 'x', { deep = true } }\n"
                             "local note = shelf.note\n"
@@ -227,6 +248,22 @@ TEST_F(ShelfTest, PlainDataGoesBothWays) {
     EXPECT_NE(
         message(begin + "local t = {} t.t = t shelf.note = t").find("does not contain itself"),
         std::string::npos);
+}
+
+// The first two need little memory in Lua, but would need gigabytes here.
+TEST_F(ShelfTest, RefusesTooMuchData) {
+    for (const std::string text : {
+             "local t = {} for _ = 1, 30 do t = { t, t } end shelf.note = t",
+             "local t, x = {}, ('x'):rep(1000000) for i = 1, 1000 do t[i] = x end shelf.note = t",
+             "shelf.note = setmetatable({}, { __len = function() return math.maxinteger end })",
+         }) {
+        EXPECT_TRUE(message(begin + text).contains("must be at most 16 MiB of data")) << text;
+    }
+    EXPECT_TRUE(message(begin + "local all = { __len = function() return math.maxinteger end }\n"
+                                "shelf.add { title = 'x', authors = setmetatable({}, all) }")
+                    .contains("must be a list with at most 100000 entries"));
+    EXPECT_TRUE(run(begin + "local t = {} for i = 1, 100000 do t[i] = i end shelf.note = t"))
+        << all_problems();
 }
 
 TEST_F(ShelfTest, Simulates) {

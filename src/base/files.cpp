@@ -3,13 +3,19 @@
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <charconv>
 #include <csignal>
+#include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <deque>
+#include <dirent.h>
 #include <fcntl.h>
+#include <memory>
 #include <optional>
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
+#include <sys/file.h>
 #include <sys/inotify.h>
 #include <sys/stat.h>
 #include <system_error>
@@ -56,7 +62,51 @@ int make_folders(const std::string &folder) {
     return mkdir(folder.c_str(), 0700) == 0 || errno == EEXIST ? 0 : errno;
 }
 
+// Of a file that is being written. The process and a number follow.
+constexpr std::string_view unfinished = ".minnow-";
+
+// Removes what programs left that were killed while they wrote a file here.
+// Processes on another computer or in a container have numbers that say
+// nothing here, so files that somebody may still be writing to stay.
+void remove_unfinished(const std::string &folder) noexcept {
+    constexpr std::time_t old_enough = 60;
+    const std::unique_ptr<DIR, decltype([](DIR *dir) { closedir(dir); })> entries(
+        opendir(folder.c_str()));
+    while (const auto *entry = entries ? readdir(entries.get()) : nullptr) {
+        std::string_view name(entry->d_name);
+        if (!name.starts_with(unfinished)) {
+            continue;
+        }
+        name.remove_prefix(unfinished.size());
+        pid_t pid = 0;
+        unsigned number = 0;
+        const char *const end = name.data() + name.size();
+        const auto first = std::from_chars(name.data(), end, pid);
+        if (first.ec != std::errc{} || pid <= 0 || first.ptr == end || *first.ptr != '-') {
+            continue;
+        }
+        const auto second = std::from_chars(first.ptr + 1, end, number);
+        struct stat info{};
+        if (second.ec == std::errc{} && second.ptr == end && kill(pid, 0) != 0 && errno == ESRCH &&
+            fstatat(dirfd(entries.get()), entry->d_name, &info, AT_SYMLINK_NOFOLLOW) == 0 &&
+            S_ISREG(info.st_mode) && std::time(nullptr) - info.st_mtime >= old_enough) {
+            unlinkat(dirfd(entries.get()), entry->d_name, 0);
+        }
+    }
+}
+
 } // namespace
+
+Result<std::string> full_path(std::string_view path) {
+    if (path.starts_with('/')) {
+        return std::string(path);
+    }
+    const char *home = std::getenv("HOME");
+    if (home && (path == "~" || path.starts_with("~/"))) {
+        return home + std::string(path.substr(1));
+    }
+    return failure("A path has to begin with / or ~/, not '" + std::string(path) + "'", EINVAL);
+}
 
 Result<std::string> read_file(const std::string &path, std::size_t limit) {
     const Fd file(open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOCTTY));
@@ -86,8 +136,10 @@ Result<std::string> read_file(const std::string &path, std::size_t limit) {
         }
         used = text.size();
         if (used > limit) {
+            constexpr std::size_t mebibyte = std::size_t{1} << 20;
             return failure("Could not read " + path + ": it is larger than " +
-                               std::to_string(limit) + " bytes",
+                               (limit % mebibyte == 0 ? std::to_string(limit / mebibyte) + " MiB"
+                                                      : std::to_string(limit) + " bytes"),
                            EFBIG);
         }
         if (used == room) {
@@ -125,7 +177,8 @@ Result<void> write_file(const std::string &path, std::string_view text) {
     std::string temporary;
     Fd file;
     for (unsigned attempt = 0; !file; ++attempt) {
-        temporary = folder + "/.minnow-" + std::to_string(getpid()) + '-' + std::to_string(attempt);
+        temporary = folder + '/' + std::string(unfinished) + std::to_string(getpid()) + '-' +
+                    std::to_string(attempt);
         file.reset(open(temporary.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0666));
         if (file) {
             break;
@@ -157,12 +210,39 @@ Result<void> write_file(const std::string &path, std::string_view text) {
     if (fsync(file.get()) != 0 || rename(temporary.c_str(), target.c_str()) != 0) {
         return give_up(errno);
     }
+    remove_unfinished(folder);
     return {};
+}
+
+Result<void> update_file(const std::string &path, const FileChange &change, std::size_t limit,
+                         Loop::Duration patience) {
+    const std::string name = path + ".lock";
+    const auto open_lock = [&] {
+        return open(name.c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+    };
+    Fd lock(open_lock());
+    if (!lock && errno == ENOENT && make_folders(std::string(folder_of(path))) == 0) {
+        lock.reset(open_lock());
+    }
+    // Where locks are impossible, saving without one is better than not saving.
+    const auto start = Loop::Clock::now();
+    while (lock && flock(lock.get(), LOCK_EX | LOCK_NB) != 0) {
+        if (errno != EWOULDBLOCK && errno != EINTR) {
+            break;
+        }
+        if (Loop::Clock::now() - start >= patience) {
+            return failure("Could not write " + path + ": another program keeps it locked",
+                           EWOULDBLOCK);
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    const auto text = change(read_file(path, limit));
+    return text ? write_file(path, *text) : std::unexpected(text.error());
 }
 
 struct FileWriter::Job {
     std::string path;
-    std::string text;
+    std::function<Result<void>(const std::string &path)> work;
     std::vector<Done> done;
 };
 
@@ -187,12 +267,29 @@ FileWriter::~FileWriter() {
             state_->thread.join();
         }
         for (const auto &job : state_->waiting) {
-            static_cast<void>(write_file(job.path, job.text));
+            static_cast<void>(job.work(job.path));
         }
     }
 }
 
 void FileWriter::write(std::string path, std::string text, Done done) {
+    add(
+        std::move(path),
+        [text = std::move(text)](const std::string &where) { return write_file(where, text); },
+        std::move(done));
+}
+
+void FileWriter::update(std::string path, FileChange change, std::size_t limit, Done done) {
+    add(
+        std::move(path),
+        [change = std::move(change), limit](const std::string &where) {
+            return update_file(where, change, limit);
+        },
+        std::move(done));
+}
+
+void FileWriter::add(std::string path, std::function<Result<void>(const std::string &path)> work,
+                     Done done) {
     if (!state_) {
         state_ = std::make_unique<State>(*this);
     }
@@ -201,7 +298,7 @@ void FileWriter::write(std::string path, std::string text, Done done) {
         state_->waiting.push_back({std::move(path), {}, {}});
         job = std::prev(state_->waiting.end());
     }
-    job->text = std::move(text);
+    job->work = std::move(work);
     if (done) {
         job->done.push_back(std::move(done));
     }
@@ -214,9 +311,7 @@ void FileWriter::start_next() {
     auto &state = *state_;
     state.current = std::move(state.waiting.front());
     state.waiting.pop_front();
-    const auto work = [&state] {
-        state.result = write_file(state.current->path, state.current->text);
-    };
+    const auto work = [&state] { state.result = state.current->work(state.current->path); };
     state.finished.reset(eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK));
     if (state.finished) {
         if (auto watch = loop_.watch(state.finished.get(), EPOLLIN, [this](auto) { finished(); })) {

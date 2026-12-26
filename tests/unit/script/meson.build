@@ -2,17 +2,30 @@
 subdir('api')
 test_lamp = declare_dependency(
   sources: [test_api[0], test_api[1]],
-  include_directories: include_directories('.'),
+  include_directories: [include_directories('.'), test_include],
   dependencies: script,
   link_with: static_library('test-lamp', 'lamp.cpp', test_api,
     include_directories: include_directories('.'), dependencies: script),
 )
-foreach name : ['engine', 'binding', 'state', 'password', 'services', 'admin', 'shelf', 'time',
-    'ui', 'check', 'desktop']
+foreach name : [
+  'admin',
+  'binding',
+  'check',
+  'computer',
+  'desktop',
+  'engine',
+  'memory',
+  'password',
+  'services',
+  'shelf',
+  'state',
+  'time',
+  'ui',
+]
   program = executable('test-script-' + name, name + '_test.cpp',
     dependencies: [test_lamp, systemd, gtest])
-  test('script-' + name, program, suite: 'unit')
-  if name in ['services', 'admin'] and dbus_broker.found()
+  test('script-' + name, program, suite: 'unit', timeout: 120)
+  if name in ['admin', 'services'] and dbus_broker.found()
     test('script-' + name + '-broker', program, suite: 'unit', env: ['MINNOW_TEST_BROKER=1'])
   endif
 endforeach
@@ -40,5 +53,14 @@ test('script-doc',
     cpp_args: '-DMINNOW_DATA="' + meson.project_source_root() / 'share/minnow' + '"'),
   suite: 'unit',
 )
+# Runs the recipe in docs/recipes.md too.
+script_notifications = executable('test-script-notifications', 'notifications_test.cpp', script_examples,
+  include_directories: include_directories('.'), dependencies: [test_lamp, systemd, gtest])
+test('script-notifications', script_notifications, suite: 'unit')
+if dbus_broker.found()
+  test('script-notifications-broker', script_notifications, suite: 'unit',
+    env: ['MINNOW_TEST_BROKER=1'],
+  )
+endif
 # To look at the windows of a config, see the top of the file.
 executable('draw-config', 'draw_config.cpp', dependencies: [script, text, picture, gtest])

@@ -43,6 +43,7 @@
     use(sd_bus_message_sensitive) \
     use(sd_bus_message_set_allow_interactive_authorization) \
     use(sd_bus_message_set_auto_start) \
+    use(sd_bus_message_set_destination) \
     use(sd_bus_message_skip) \
     use(sd_bus_message_unref) \
     use(sd_bus_message_verify_type) \

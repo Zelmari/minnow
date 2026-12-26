@@ -17,7 +17,7 @@ ui.bar {
   position = "top", height = 32, background = "#181820e6", color = "#e0e0e8",
   content = function(monitor)
     return ui.row {
-      padding = { 0, 12 }, gap = 8, align = "center",
+      padding = { 0, 12 }, gap = 8,
       ui.button {
         function() return "Clicked " .. state.clicks .. " times" end,
         padding = { 2, 8 }, radius = 6, hover = { background = "#ffffff20" },
@@ -54,12 +54,20 @@ ui.bar {
 - `minnow`: Values that update what is shown, timers, and control over Minnow itself.
 - `minnow.ui`: Windows, and the elements inside them.
 - `minnow.admin`: Asks for a password when a program needs one, for example to install updates.
+- `minnow.apps`: Installed apps: search them and start them.
+- `minnow.audio`: The volume of speakers, microphones and programs.
 - `minnow.battery`: The battery of this computer, and those of mice, headsets and other devices.
 - `minnow.bluetooth`: The Bluetooth radio and the devices that are paired with it.
+- `minnow.brightness`: The brightness of built-in monitors and of keyboards.
 - `minnow.clipboard`: What was copied: text and pictures, with a history.
+- `minnow.files`: Read, write and watch files.
 - `minnow.media`: What music and video players are playing, and buttons to control them.
 - `minnow.network`: The connection in use, Wi-Fi networks, VPNs and airplane mode.
+- `minnow.notifications`: Receives notifications from programs, for you to show.
 - `minnow.power`: Suspend, restart, turn off, and how the computer trades speed for power.
+- `minnow.process`: Run programs, read what they print, and start others that stay.
+- `minnow.settings`: Values that your config remembers after a restart.
+- `minnow.system`: How busy the computer is: processor, memory, disks, network and temperatures.
 - `minnow.time`: The time and date, updated by one clock for the whole shell.
 - `minnow.tray`: Icons that running programs put into the bar, and their menus.
 - `minnow.windows`: The open windows of all apps, the same on every compositor.
@@ -158,6 +166,8 @@ Runs a function once, later.
 - `run`: `function()`. What to do then.
 
 Returns `timer`. The timer, to stop it before that.
+
+With 0 seconds it runs right after everything that happens now. Timers under 0.1 seconds that start each other again and again wait for 0.1 seconds after the tenth, so that they do not keep the processor busy. To do something regularly, use `minnow.every`.
 
 ```lua
 local message = minnow.state { visible = true }
@@ -302,7 +312,7 @@ ui.bar {
   background = "#181820e6",
   content = function(monitor)
     return ui.row {
-      padding = { 0, 12 }, gap = 8, align = "center",
+      padding = { 0, 12 }, gap = 8,
       ui.text { "Hello" },
       ui.spacer(),
       ui.text { function() return time.format("%H:%M") end },
@@ -423,7 +433,7 @@ Places elements side by side.
 Options that not all elements have: `gap`, `row_gap`, `column_gap`, `align`, `justify`, `overflow`.
 
 ```lua
-ui.row { gap = 8, align = "center", ui.icon { name = "audio-volume-high" }, ui.text { "Sound" } }
+ui.row { gap = 8, ui.icon { name = "audio-volume-high" }, ui.text { "Sound" } }
 ```
 
 ### ui.column
@@ -672,7 +682,7 @@ How the elements inside are placed. For `row`, `column`, `box`, `button`, `scrol
 - `gap`: number. Space between the elements inside.
 - `row_gap`: number. Only between elements below each other.
 - `column_gap`: number. Only between elements side by side.
-- `align`: `"stretch"`, `"start"`, `"center"`, `"end"`, `"baseline"`. Where elements are across the direction: up and down in a row, left and right in a column. Without it, `"stretch"`, and `"center"` in a button.
+- `align`: `"stretch"`, `"start"`, `"center"`, `"end"`, `"baseline"`. Where elements are across the direction: up and down in a row, left and right in a column. Without it, `"center"` in a row or button, and `"stretch"` in a column.
 - `justify`: `"start"`, `"center"`, `"end"`, `"space_between"`, `"space_around"`, `"space_evenly"`. Where elements are along the direction, if there is room left. Without it, `"start"`, and `"center"` in a button.
 - `overflow`: `"visible"`, `"hidden"`, default `"visible"`. `"hidden"` cuts off what is too large, also at round corners.
 
@@ -714,7 +724,7 @@ Except for `text`, `max_lines` and `shorten`, elements inside use these too, unl
 Icons are 16 high and wide, unless `size` is set on them or around them.
 
 - `name`: string. The name of an icon, such as `"firefox"`, or the path of a picture. For `icon`.
-- `source`: string. The path of a picture. `~` is your home folder. For `image`.
+- `source`: string. The path of a picture, or a picture from another program, such as `item.icon` of a tray icon. `~` is your home folder. For `image`.
 - `fit`: `"contain"`, `"cover"`, `"fill"`, `"none"`, default `"contain"`. `"contain"` shows all of it, `"cover"` fills the space and cuts off the rest, `"fill"` stretches it. For `image`.
 
 ### Values
@@ -1178,6 +1188,191 @@ Why a password did not help.
 - `"rejected"`: It was wrong, or this user may not do it.
 - `"failed"`: It could not be checked. `info` may say why.
 
+# minnow.apps
+
+Installed apps: search them and start them.
+
+Apps that you start often and lately come first. New apps show up at once. The list exists only while something shows it.
+
+```lua
+local minnow = require("minnow")
+local ui = require("minnow.ui")
+local apps = require("minnow.apps")
+
+local state = minnow.state { typed = "" }
+
+ui.panel {
+  id = "launcher",
+  content = function()
+    return ui.column {
+      ui.entry { on_change = function(text) state.typed = text end },
+      ui.each {
+        items = function() return apps.search(state.typed, 8) end,
+        key = "id",
+        function(app)
+          return ui.button {
+            ui.icon { name = app.icon },
+            ui.text { app.name },
+            tooltip = app.description,
+            on_click = function() apps.launch { id = app.id } end,
+          }
+        end,
+      },
+    }
+  end,
+}
+```
+
+## Values of minnow.apps
+
+- `all`: list of `app`. All apps that belong in a menu, the most used first and then by name.
+
+## `apps.search(text, [most])`
+
+Finds apps by name, keywords or program, the best match first.
+
+- `text`: string. What someone typed.
+- `most`: whole number, 1 to 5000. How many to return. Default: `50`.
+
+Returns list of `app`. The apps that fit.
+
+It ignores accents and capital letters, and understands parts of words, first letters such as `vsc`, and missing letters. Without text it gives the first apps of `all`.
+
+```lua
+for _, app in ipairs(apps.search("web")) do print(app.name) end
+```
+
+## `apps.find(id)`
+
+Looks up one app, for example to show the icon of a window.
+
+- `id`: string. The `id` of an app, or the `app_id` of a window.
+
+Returns `app` or `nil`. The app, or nil if none has this name.
+
+```lua
+local app = apps.find("firefox")
+if app then print(app.name, app.icon) end
+```
+
+## `apps.launch { ... }`
+
+Starts an app. It keeps running when Minnow ends.
+
+- `id`: string. The `id` of the app. **Must be there.**
+- `action`: string. The `id` of one of its `actions`, such as a new private window.
+- `open`: list of string. Files or URLs to open.
+
+Fails if: There is no such app, or it does not start.
+
+```lua
+minnow.command("browser", function()
+  apps.launch { id = "firefox", action = "new-private-window", open = { "https://example.org" } }
+end)
+```
+
+## app_action
+
+Something an app can do from a menu.
+
+- `id`: string. For the option `action` of `launch`.
+- `name`: string. The name to show.
+- `icon`: string. The name of an icon, or empty.
+
+## app
+
+An installed app.
+
+- `id`: string. The name of its file, such as `org.gimp.GIMP.desktop`.
+- `name`: string. The name to show, in the user's language.
+- `description`: string. What it is, such as `Web Browser`. It can be empty.
+- `icon`: string. The name of its icon, or the path of a picture.
+- `actions`: list of `app_action`. What else it can do from a menu.
+
+# minnow.audio
+
+The volume of speakers, microphones and programs.
+
+`audio.output` and `audio.input` are always the devices in use, so what you show and change follows when someone plugs in a headset. Volumes are the same numbers that `wpctl` and other mixers show.
+
+Minnow talks to PipeWire, and only while something reads these values.
+
+```lua
+local ui = require("minnow.ui")
+local audio = require("minnow.audio")
+
+local function volume()
+  if audio.output.muted then return "muted" end
+  return (audio.output.percent or 0) .. "%"
+end
+
+ui.bar {
+  id = "sound",
+  content = function()
+    return ui.row {
+      ui.button {
+        visible = function() return audio.available end,
+        ui.icon { name = function() return audio.output.icon end },
+        ui.text { volume },
+        tooltip = function() return audio.output.name .. " " .. audio.output.detail end,
+        on_click = function() audio.output.muted = not audio.output.muted end,
+        on_scroll = function(event) audio.output:change(-5 * event.steps_y) end,
+      },
+      ui.text {
+        visible = function() return #audio.recording > 0 and not audio.input.muted end,
+        "Someone is listening",
+      },
+      ui.each {
+        items = function() return audio.playing end,
+        key = "id",
+        function(program)
+          return ui.text { function() return program.name .. ": " .. program.detail end }
+        end,
+      },
+    }
+  end,
+}
+```
+
+## Values of minnow.audio
+
+- `available`: true or false. Whether PipeWire answers. Without it, there are no devices.
+- `output`: `sound`. The speakers or headphones in use. It is always there. Without a device, its `percent` is nil.
+- `input`: `sound`. The microphone in use, in the same way.
+- `outputs`: list of `sound`. All speakers and headphones.
+- `inputs`: list of `sound`. All microphones.
+- `playing`: list of `sound`. Programs that play sound, each with its own volume. The list is empty for a moment when it is first read.
+- `recording`: list of `sound`. Programs that listen to a microphone, or record what others play.
+
+## sound
+
+Something with a volume: a device, or a program that uses one.
+
+- `id`: whole number. Different for each. A device that comes back has a new one.
+- `name`: string. The name to show. Empty if there is no device.
+- `detail`: string. What is plugged in, such as `Headphones`, or what a program plays. It can be empty.
+- `icon`: string. The name of an icon. A program may have none, which is empty.
+- `app_id`: string. Which app a program is, for `minnow.apps`. Empty for devices and for programs that do not tell.
+- `bluetooth`: true or false. Whether it is a Bluetooth device.
+- `active`: true or false. Whether this is the device in use.
+- `percent`: number, 0 to 150 or `nil`. The volume. 100 is as loud as the device should be, and up to 150 is possible. Set it to change it. `nil`: There is no device. **Can be set.**
+- `muted`: true or false. Whether it is silent. Set it to change it. **Can be set.**
+
+### `sound:change(percent, [most])`
+
+Makes it louder, or quieter with a negative number.
+
+- `percent`: number, -150 to 150. How much to add.
+- `most`: number, 0 to 150. Where to stop. Default: `100`.
+
+Fails if: There is no device, or it is gone.
+
+### `sound:activate()`
+
+Uses this device from now on, also after a restart.
+
+Fails if: It is a program, or it is gone.
+
 # minnow.battery
 
 The battery of this computer, and those of mice, headsets and other devices.
@@ -1354,6 +1549,69 @@ Ends the pairing.
 
 - `on_done`: `function(problem)`. Runs when it is over. Can be left out.
 
+# minnow.brightness
+
+The brightness of built-in monitors and of keyboards.
+
+External monitors do not have one that Minnow could read, so a desktop computer usually has `available = false`.
+
+```lua
+local ui = require("minnow.ui")
+local brightness = require("minnow.brightness")
+
+ui.bar {
+  id = "light",
+  content = function()
+    return ui.row {
+      ui.button {
+        visible = function() return brightness.available end,
+        function() return "☀ " .. (brightness.percent or 0) .. "%" end,
+        on_click = function() brightness.percent = 50 end,
+        on_scroll = function(event) brightness.change(-5 * event.steps_y) end,
+      },
+      ui.button {
+        visible = function() return brightness.keyboard_percent ~= nil end,
+        function() return "⌨ " .. brightness.keyboard_percent .. "%" end,
+        on_click = function()
+          brightness.keyboard_percent = brightness.keyboard_percent > 0 and 0 or 100
+        end,
+      },
+    }
+  end,
+}
+```
+
+## Values of minnow.brightness
+
+- `available`: true or false. Whether there is a built-in monitor whose brightness can be changed.
+- `percent`: number, 0 to 100 or `nil`. The brightness of the built-in monitor. 0 is the lowest one, not dark. Set it to change it. `nil`: There is no such monitor. **Can be set.**
+- `keyboard_percent`: number, 0 to 100 or `nil`. The brightness of the light under the keys. 0 is off. Set it to change it. `nil`: The keyboard has no light, or nothing can change it. **Can be set.**
+
+## `brightness.change(percent)`
+
+Makes the built-in monitor brighter, or darker with a negative number.
+
+- `percent`: number, -100 to 100. How much to add.
+
+Fails if: There is no such monitor.
+
+```lua
+-- For keys: minnowctl brighter
+minnow.command("brighter", function() brightness.change(5) end)
+```
+
+## `brightness.change_keyboard(percent)`
+
+The same for the light under the keys. It always moves by at least one step, because many keyboards have only a few.
+
+- `percent`: number, -100 to 100. How much to add.
+
+Fails if: The keyboard has no light, or nothing can change it.
+
+```lua
+minnow.command("keys-brighter", function() brightness.change_keyboard(10) end)
+```
+
 # minnow.clipboard
 
 What was copied: text and pictures, with a history.
@@ -1442,6 +1700,79 @@ Fails if: This compositor has no clipboard for Minnow.
 ### `clipboard_entry:remove()`
 
 Forgets it. If it is what would be pasted now, the clipboard is empty after that.
+
+# minnow.files
+
+Read, write and watch files.
+
+Paths start with `/` or with `~/` for your home folder. What you show updates when the file changes, also if it did not exist before.
+
+```lua
+local ui = require("minnow.ui")
+local files = require("minnow.files")
+
+ui.bar {
+  id = "note",
+  content = function()
+    return ui.text {
+      visible = function() return files.read("~/note.txt") ~= nil end,
+      function() return files.read("~/note.txt") or "" end,
+    }
+  end,
+}
+```
+
+## `files.read(path)`
+
+The text of a file. What reads it updates when the file changes.
+
+- `path`: string. Which file.
+
+Returns string or `nil`. The text, or nil if the file does not exist, is too large or may not be read.
+
+Fails if: The path starts with something else.
+
+Handlers and timers get what is in the file at that moment.
+
+It is meant for small files, up to 1 MiB. Files in `/proc` and `/sys` do not tell when they change.
+
+```lua
+print(files.read("/etc/hostname"))
+```
+
+## `files.list(path)`
+
+The names in a folder, in alphabetical order. What reads it updates when something is added or removed.
+
+- `path`: string. Which folder.
+
+Returns list of string. The names, without those that start with a dot. Empty if there is no such folder.
+
+Fails if: The path starts with something else.
+
+```lua
+for _, name in ipairs(files.list("~/Pictures")) do print(name) end
+```
+
+## `files.write { ... }`
+
+Replaces a file, or creates it and the folders it is in.
+
+- `path`: string. Which file. **Must be there.**
+- `text`: string. What to write. **Must be there.**
+- `on_done`: `function(problem)`. Runs when it is written. `problem` says why it did not work, or is nil.
+
+Fails if: The path starts with something else.
+
+Other programs see the old text or the new one, never half of it. The file is written shortly after the call.
+
+```lua
+files.write {
+  path = "~/note.txt",
+  text = "Buy bread\n",
+  on_done = function(problem) if problem then print(problem) end end,
+}
+```
 
 # minnow.media
 
@@ -1769,6 +2100,216 @@ Why connecting to a Wi-Fi network did not work.
 - `"cancelled"`: Another attempt or the user ended it.
 - `"failed"`: Anything else. See the message.
 
+# minnow.notifications
+
+Receives notifications from programs, for you to show.
+
+Minnow keeps the list and handles time limits, replies and broken programs. How a popup looks is up to you: it is made of ordinary elements. The [recipe](../recipes.md#notifications) has buttons, pictures and answers too.
+
+Notifications arrive as long as something reads this module, such as a `minnow.watch` that opens the panel with the popups. Only one program can receive them. If another one does, `available` is false and `blocked_by` says which. Minnow takes over as soon as that program ends.
+
+A popup goes away after some time, but the notification stays in `all` until the user or its program removes it. Nothing is written to the disk, because notifications are private.
+
+```lua
+local minnow = require("minnow")
+local ui = require("minnow.ui")
+local notifications = require("minnow.notifications")
+
+notifications.timeout = 6
+
+local popups = ui.panel {
+  id = "notifications", position = "top_right", layer = "overlay", margin = 12, width = 360,
+  content = function()
+    return ui.column {
+      gap = 8,
+      ui.each {
+        items = function() return notifications.popups end,
+        key = "id",
+        function(n)
+          return ui.button {
+            -- A click does what the program wants, usually to open its window.
+            on_click = function() n:activate() end,
+            padding = 12, radius = 12, background = "#181820f0", color = "#ffffff",
+            ui.column {
+              ui.text { function() return n.title end, weight = 700 },
+              ui.text { function() return n.body end, wrap = true, max_lines = 6 },
+            },
+          }
+        end,
+      },
+    }
+  end,
+}
+
+-- The panel exists only while there is something to show.
+minnow.watch(function()
+  if #notifications.popups > 0 then popups:open() else popups:close() end
+end)
+```
+
+## Values of minnow.notifications
+
+- `available`: true or false. Whether notifications arrive here. It is false for a moment at the start, and while another program receives them.
+- `blocked_by`: string or `nil`. The program that receives notifications instead, such as `mako`. Stop it, and Minnow takes over. Empty if it does not say its name. `nil`: No other program receives them.
+- `popups`: list of `notification`. What to show on the screen now, newest first. A changed notification keeps its place.
+- `all`: list of `notification`. Everything that was not removed yet, newest first. This includes `popups`.
+- `groups`: list of `notification_group`. The same notifications, but those of one app together. The app with the newest one comes first.
+- `do_not_disturb`: true or false. Set it to true to keep new notifications off the screen. They still arrive in `all`. Critical ones are shown anyway. **Can be set.**
+- `paused`: true or false. Set it to true to stop the time limits of all popups, for example while the user is away. To pause a single one, use its own `paused`. **Can be set.**
+- `timeout`: number, 0 to 86400, seconds. How long a popup stays if its program does not say. 0 means until the user removes it. Critical ones always stay, unless their program sets a time. To decide it for each one, set its `timeout` in `on_added`. **Can be set.**
+- `resume_timeout`: number, 0 to 86400, seconds. How long a popup stays at least after a pause, so that it does not vanish right when the pointer leaves it. **Can be set.**
+- `history_limit`: whole number, 0 to 500. How many notifications to keep after their popup has gone. The oldest unimportant ones go first. With 0, a notification ends together with its popup. **Can be set.**
+- `image_size`: whole number, 16 to 1024, pixels. Programs can send pictures of any size. They are kept with at most this many real pixels on the longer side, so think of the scale of your monitor. A picture of 128 x 128 takes 64 KiB. **Can be set.**
+- `shows_links`: true or false. Set it to true if your popups let the user open links. Programs are told, and some then send links. **Can be set.**
+- `takes_replies`: true or false. Set it to true if your popups have a place to type an answer. Programs are told, and chat programs then offer it. **Can be set.**
+- `plays_sounds`: true or false. Set it to true if your config plays the sound of a notification. Programs are told, and some then stop playing their own. **Can be set.**
+
+## `notifications.dismiss_all()`
+
+Removes all notifications, and tells their programs that the user has seen them.
+
+```lua
+minnow.command("clear-notifications", function() notifications.dismiss_all() end)
+```
+
+## `notifications.on_added(function(notification) ... end)`
+
+A notification has arrived. This is the place to play sounds, and to treat some programs differently.
+
+- `notification`: `notification`. The new one. It is in `all`, and in `popups` unless `do_not_disturb` is on.
+
+```lua
+notifications.plays_sounds = true
+notifications.on_added(function(n)
+  -- Only keep this one in the list.
+  if n.app_id == "spotify" or n.category == "device.added" then n.popup = false end
+  if n.popup and n.sound and not notifications.do_not_disturb then
+    process.launch { command = { "canberra-gtk-play", "-i", n.sound } }
+  end
+end)
+```
+
+## `notifications.on_changed(function(notification) ... end)`
+
+A program has replaced the content of its notification, for example with a new percentage. What you show updates by itself.
+
+- `notification`: `notification`. The notification with its new content.
+
+```lua
+notifications.on_changed(function(n) print(n.id, n.title, n.percent) end)
+```
+
+## `notifications.on_closed(function(notification, reason) ... end)`
+
+A notification is about to go. It can only be used until your function returns.
+
+- `notification`: `notification`. The one that goes.
+- `reason`: one of `"expired"`, `"dismissed"`, `"withdrawn"`. Why.
+
+```lua
+notifications.on_closed(function(n, reason)
+  if reason == "expired" and n.urgency ~= "low" then print("Missed: " .. n.title) end
+end)
+```
+
+## notification
+
+A message from a program. Its text and pictures can change at any time.
+
+- `id`: whole number. Different for every notification.
+- `app_name`: string. The name of the program, to show. It can be empty.
+- `app_id`: string. Which app it is, for `minnow.apps`. Empty if the program does not tell.
+- `icon`: string. The icon of the program. Use it like the name of any other icon. Empty if there is none.
+- `image`: string. A picture that belongs to this message, such as a face or an album cover. Use it like the name of an icon. Empty if there is none.
+- `title`: string. What it is about, on one line.
+- `body`: string. The message, without any markup. It can have several lines, and it can be empty.
+- `body_parts`: list of `notification_text`. The same message in pieces, each with its own style. Together they are exactly `body`.
+- `links`: list of string. The addresses of all links in the message. They are web pages or mail addresses, never files. Only open one when the user asks for it.
+- `urgency`: one of `"low"`, `"normal"`, `"critical"`. How important it is.
+- `category`: string. What kind of message it is, such as `im.received` or `device.added`. Often empty.
+- `percent`: number, 0 to 100 or `nil`. How far something is, or how loud. Show it as a progress bar. `nil`: It is not about progress or a level.
+- `time`: whole number, seconds. When it arrived or was last changed, as in Lua's `os.time()`.
+- `timeout`: number, 0 to 86400, seconds or `nil`. How long the popup is shown. A new value starts the time again, and 0 means until the user removes it. When a program changes its notification, the time is what the program or `notifications.timeout` says, so set it in `on_changed` too. `nil`: It stays until somebody removes it. **Can be set.**
+- `popup`: true or false. Whether it is in `popups`. Set it to false to take it off the screen and keep it in `all`, or to true to show it again. **Can be set.**
+- `paused`: true or false. Set it to true to stop its time limit, for example while the pointer is over it. After that it stays for at least one more second. **Can be set.**
+- `actions`: list of `notification_action`. What the user can choose, to show as buttons. The list becomes empty when the program ends, because nobody would answer.
+- `can_activate`: true or false. Whether a click on it does something in the program.
+- `can_reply`: true or false. Whether the user can type an answer. Call `reply` with it.
+- `reply_label`: string. What to write on the button that sends the answer. It can be empty.
+- `reply_placeholder`: string. What to show in the entry while it is empty. It can be empty.
+- `sound`: string or `nil`. A sound to play: a name from the sound theme such as `message-new-instant`, or the path of a file. `nil`: The program does not ask for a sound.
+- `silent`: true or false. Whether the program wants no sound at all, usually because it plays its own. Then `sound` is nil.
+- `transient`: true or false. Whether it is only worth a popup. It ends with the popup and does not stay in `all`.
+- `resident`: true or false. Whether it stays after the user chose something, as the controls of a music player do.
+- `hints`: any value. Everything else the program said, as a table with names. Pictures, and what has a field of its own, are not in it.
+
+### `notification:activate()`
+
+Does what a click on a notification should do. The program is told, which usually opens its window, and the notification goes unless it is `resident`.
+
+### `notification:invoke(id)`
+
+Chooses one of `actions`. The notification goes unless it is `resident`.
+
+- `id`: string. The `id` of the action.
+
+Fails if: There is no such action.
+
+### `notification:reply(text)`
+
+Sends an answer to the program. The notification goes unless it is `resident`.
+
+- `text`: string. What the user typed.
+
+Fails if: The program does not take an answer. Check `can_reply` first.
+
+### `notification:dismiss()`
+
+Removes it, and tells the program that the user has seen it.
+
+## notification_action
+
+Something the user can choose in a notification.
+
+- `id`: string. What to pass to `invoke`.
+- `label`: string. The text to show.
+- `icon`: string. The name of an icon to show instead of the text. Usually empty.
+
+## notification_text
+
+A piece of a message.
+
+- `text`: string. The text to show.
+- `bold`: true or false. Whether to show it in bold.
+- `italic`: true or false. Whether to show it in italics.
+- `underline`: true or false. Whether to underline it.
+- `link`: string. Where a click on it leads.
+
+## notification_group
+
+The notifications of one app.
+
+- `id`: string. Different for every app.
+- `name`: string. The name to show. It can be empty.
+- `icon`: string. The icon of the app, or empty.
+- `notifications`: list of `notification`. Its notifications, newest first.
+
+## urgency
+
+How important a notification is.
+
+- `"low"`: Nice to know, such as a new song.
+- `"normal"`: Most of them.
+- `"critical"`: The user has to know, such as an empty battery. It stays until it is removed.
+
+## notification_end
+
+Why a notification is gone.
+
+- `"expired"`: Its time was over, or there were too many.
+- `"dismissed"`: The user removed it or chose something.
+- `"withdrawn"`: Its program took it back.
+
 # minnow.power
 
 Suspend, restart, turn off, and how the computer trades speed for power.
@@ -1889,6 +2430,301 @@ The computer is awake again.
 ```lua
 power.on_wake(function() if not power.lid_closed then print("good morning") end end)
 ```
+
+# minnow.process
+
+Run programs, read what they print, and start others that stay.
+
+A program that you `run` belongs to the part of the config that started it: it is stopped, together with everything it started, when that part goes away or the config is loaded again. That includes what a shell left in the background, as in `shell = "wayvnc &"`. Use `launch` for programs that should stay.
+
+A service of Minnow, such as `minnow.audio`, is always lighter than a program that you run again and again.
+
+```lua
+local minnow = require("minnow")
+local ui = require("minnow.ui")
+local process = require("minnow.process")
+
+local state = minnow.state { song = "" }
+
+process.run {
+  command = { "playerctl", "--follow", "metadata", "title" },
+  on_line = function(line) state.song = line end,
+}
+
+ui.bar {
+  id = "song",
+  content = function()
+    return ui.button {
+      function() return state.song end,
+      on_click = function() process.launch { command = { "xdg-open", "https://example.org" } } end,
+    }
+  end,
+}
+```
+
+## `process.run { ... }`
+
+Starts a program and tells you what it prints and how it ends.
+
+- `command`: list of string. The program and its arguments, such as `{ "ls", "-l" }`. They reach the program exactly as you write them.
+- `shell`: string. A line for the shell instead, such as `"ls | wc -l"`. Do not put text from others into it.
+- `on_exit`: `function(result)`. Runs when the program has ended.
+- `on_line`: `function(line)`. Runs for every line it prints, as soon as it is there. Then `on_exit` gets no `output` and `errors`.
+- `on_error_line`: `function(line)`. The same for error messages. Without it, they go where the messages of Minnow go.
+- `keep_output`: true or false. Whether `on_exit` gets what it prints. Use `false` for programs that run for a long time: then it is thrown away and needs no memory. Default: `true`.
+- `input`: string. Text that the program reads.
+- `keep_input`: true or false. Whether you want to `write` more later. Without it, the program knows that nothing more comes, which many wait for. Default: `false`.
+- `folder`: string. The folder it runs in, instead of the home folder.
+- `environment`: any value. Changes to its environment, such as `{ LANG = "C" }`. `false` removes a variable.
+- `time_limit`: number, 0.01 to 86400, seconds. Stops the program after this time.
+
+Returns `program`. The running program.
+
+Fails if: The program does not exist or cannot be started.
+
+Give either `command` or `shell`.
+
+```lua
+process.run {
+  command = { "git", "status", "--short" },
+  folder = "~/Projects/minnow",
+  environment = { LANG = "C", PAGER = false },
+  time_limit = 10,
+  on_exit = function(result)
+    if result.ok then
+      print(result.output, result.too_much_output and "and more" or "")
+    else
+      print("failed", result.code, result.signal, result.timed_out, result.errors)
+    end
+  end,
+}
+
+process.run { shell = "ls ~ | wc -l", on_line = print, on_error_line = print }
+process.run { command = "wl-copy", input = "Hello" }
+process.run {
+  command = "wayvnc",
+  keep_output = false,
+  on_exit = function() print("wayvnc has ended") end,
+}
+
+-- One that stays and answers.
+local calculator = process.run { command = { "bc" }, keep_input = true, on_line = print }
+calculator:write("6 * 7\n")
+calculator:close_input()
+minnow.after(5, function()
+  if calculator.running then
+    print("still running", calculator.id)
+    calculator:stop()
+  end
+end)
+```
+
+## `process.launch { ... }`
+
+Starts a program that keeps running when Minnow ends, such as an app.
+
+- `command`: list of string. The program and its arguments.
+- `shell`: string. A line for the shell instead.
+- `folder`: string. The folder it runs in, instead of the home folder.
+- `environment`: any value. Changes to its environment.
+
+Fails if: The program does not exist or cannot be started.
+
+What it prints is thrown away. For installed apps, `minnow.apps` has a better `launch`.
+
+```lua
+process.launch { command = { "kitty", "--hold", "htop" } }
+```
+
+## program
+
+A program that was started with `run`.
+
+- `id`: whole number. The number that Linux gave it.
+- `running`: true or false. Whether it has not ended yet.
+
+### `program:write(text)`
+
+Gives the program text to read.
+
+- `text`: string. The text. Most programs wait for a line break at the end.
+
+Fails if: It has ended, or was started without `keep_input`.
+
+### `program:close_input()`
+
+Tells the program that nothing more will come. Many programs wait for this.
+
+### `program:stop()`
+
+Asks the program and everything it started to end, and forces them to after 2 seconds.
+
+## exit
+
+How a program ended.
+
+- `ok`: true or false. Whether it ended by itself with code 0.
+- `code`: whole number. Its exit code. 0 means that it worked.
+- `signal`: whole number. The number of the signal that ended it.
+- `timed_out`: true or false. Whether it took longer than `time_limit`.
+- `too_much_output`: true or false. Whether it printed more than 4 MiB. The rest is missing here, but the program went on.
+- `output`: string. What it printed, up to 4 MiB.
+- `errors`: string. Its error messages, up to 4 MiB.
+
+# minnow.settings
+
+Values that your config remembers after a restart.
+
+They are saved in `~/.local/state/minnow/settings.json`, which you can edit while Minnow is running. If the file has a mistake, Minnow keeps a copy of it and starts without saved values.
+
+```lua
+local ui = require("minnow.ui")
+local settings = require("minnow.settings")
+
+local function dark() return settings.get("dark", true) end
+
+ui.bar {
+  id = "theme",
+  background = function() return dark() and "#181820" or "#f0f0f0" end,
+  content = function()
+    return ui.button {
+      function() return dark() and "Dark" or "Light" end,
+      on_click = function() settings.set("dark", not dark()) end,
+    }
+  end,
+}
+```
+
+## Values of minnow.settings
+
+- `names`: list of string. The names of all saved values, in alphabetical order.
+
+## `settings.get(name, [fallback])`
+
+Reads a value. What reads it updates when it changes.
+
+- `name`: string. The name you gave it.
+- `fallback`: any value. What to return if nothing is saved. Can be left out.
+
+Returns any value or `nil`. The saved value, or the second argument.
+
+```lua
+print(settings.get("theme", "dark"))
+```
+
+## `settings.set(name, value)`
+
+Saves a value: text, a number, true or false, or a table of these.
+
+- `name`: string. A name of your choice.
+- `value`: any value. The value.
+
+Fails if: All values together are larger than 1 MiB.
+
+```lua
+settings.set("theme", "light")
+settings.set("favorites", { "firefox", "kitty" })
+```
+
+## `settings.remove(name)`
+
+Forgets a value.
+
+- `name`: string. Its name.
+
+```lua
+settings.remove("theme")
+```
+
+# minnow.system
+
+How busy the computer is: processor, memory, disks, network and temperatures.
+
+Nothing tells when these values change, so Minnow measures them, but only those that are on screen. Load, temperatures and traffic are new every 2 seconds, memory every 5, and disks every minute. Set `interval` for another pace.
+
+```lua
+local ui = require("minnow.ui")
+local system = require("minnow.system")
+
+local function megabytes(bytes)
+  return string.format("%.1f MB/s", (bytes or 0) / 1e6)
+end
+
+ui.bar {
+  id = "load",
+  content = function()
+    return ui.row {
+      gap = 12,
+      ui.text {
+        function() return "CPU " .. (system.cpu_percent or 0) .. "%" end,
+        tooltip = function() return (system.cpu_temperature or "?") .. " °C" end,
+      },
+      ui.text {
+        function() return "RAM " .. system.memory_percent .. "%" end,
+        tooltip = function()
+          return string.format("%.1f of %.1f GB", system.memory_used / 1e9, system.memory_total / 1e9)
+        end,
+      },
+      ui.text { function() return "↓ " .. megabytes(system.download) end },
+      ui.text { function() return "↑ " .. megabytes(system.upload) end },
+      ui.each {
+        items = function() return system.disks end,
+        key = "folder",
+        function(disk) return ui.text { disk.folder .. " " .. disk.percent .. "%" } end,
+      },
+    }
+  end,
+}
+```
+
+## Values of minnow.system
+
+- `interval`: number, 0.5 to 300, seconds. How often to measure, for everybody who reads. Disks and sensors stay slower than this if it is short. **Can be set.**
+- `cpu_percent`: number, 0 to 100 or `nil`. How busy all cores of the processor are together. `nil`: It has not been measured yet, which takes a quarter of a second.
+- `cpu_cores`: list of number, 0 to 100. How busy each core is. Empty until it has been measured.
+- `cpu_temperature`: number, °C or `nil`. The temperature of the processor. `nil`: There is no sensor that Minnow knows.
+- `gpu_percent`: number, 0 to 100 or `nil`. How busy the graphics card is. `nil`: The driver does not say. Only the one for AMD cards does.
+- `load`: list of number. How many programs want to run, averaged over the last minute, 5 minutes and 15 minutes.
+- `memory_percent`: number, 0 to 100. How much memory is in use. Memory that programs can get back at any time counts as free.
+- `memory_used`: number, bytes. The same in bytes.
+- `memory_total`: number, bytes. How much memory there is.
+- `swap_percent`: number, 0 to 100. How much of the swap space is in use. 0 without swap.
+- `swap_used`: number, bytes. The same in bytes.
+- `swap_total`: number, bytes. How much swap space there is.
+- `uptime`: number, seconds. How long the computer has been running, including sleep. New every minute.
+- `download`: number, bytes per second or `nil`. How much data comes in from the network. Traffic inside this computer does not count. `nil`: It has not been measured yet, which takes a quarter of a second.
+- `upload`: number, bytes per second or `nil`. How much data goes out. `nil`: It has not been measured yet, which takes a quarter of a second.
+- `interfaces`: list of `network_interface`. The traffic of each network device, also of virtual ones. Empty until it has been measured.
+- `disks`: list of `disk`. All disks and partitions with files on them, except those on the network. New every minute.
+- `sensors`: list of `sensor`. All temperatures that the computer knows. Hard disks are left out, because they would never sleep, and so is a graphics card while it sleeps. Asking takes a few milliseconds, so prefer `cpu_temperature`.
+
+## network_interface
+
+The traffic of one network device.
+
+- `name`: string. The name that Linux gave it, such as `wlan0`.
+- `download`: number, bytes per second. What comes in.
+- `upload`: number, bytes per second. What goes out.
+
+## disk
+
+A disk or partition.
+
+- `folder`: string. Where its files are, such as `/`.
+- `device`: string. The name that Linux gave it.
+- `file_system`: string. How files are stored, such as `ext4`.
+- `total`: number, bytes. How large it is.
+- `used`: number, bytes. How much is in use.
+- `available`: number, bytes. How much you can still store.
+- `percent`: number, 0 to 100. How full it is, as `df` shows it.
+
+## sensor
+
+One temperature.
+
+- `chip`: string. What the kernel calls the sensor, such as `k10temp`.
+- `label`: string. What it measures, such as `Tctl`. Often empty.
+- `temperature`: number, °C. How warm it is.
 
 # minnow.time
 

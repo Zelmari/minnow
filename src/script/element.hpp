@@ -30,6 +30,7 @@ class Block;
 class Content;
 class Handler;
 class ListRows;
+class Step;
 class Window;
 enum class WindowKind : std::uint8_t;
 
@@ -69,8 +70,8 @@ class Elements {
     // Gives a handler the number that elements know it by.
     std::uint32_t add(Handler &handler);
     void remove(std::uint32_t number) noexcept;
-    // How many elements are inside of each other where one is being made.
-    int depth = 0;
+    // What is being made right now, or null.
+    const Step *step = nullptr;
     // While checking a config: every id that an element ever had.
     std::vector<std::string> seen_ids;
 

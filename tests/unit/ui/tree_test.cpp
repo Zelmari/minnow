@@ -257,16 +257,51 @@ class Random : public testing::TestWithParam<std::uint32_t> {
                 if (quiet) {
                     return false;
                 }
-                switch (next(6)) {
-                case 0:
-                    node.remove();
-                    return true;
-                case 1:
-                    change(window);
-                    return false;
-                default:
-                    return next(2) == 0;
+                Node *around = &node;
+                for (std::uint32_t i = next(3); i != 0 && around->parent() != nullptr; --i) {
+                    around = around->parent();
                 }
+                note("handler of", node);
+                const bool done = next(2) == 0;
+                switch (next(12)) {
+                case 0:
+                    if (around->parent() != nullptr) {
+                        around->remove();
+                    }
+                    break;
+                case 1:
+                    around->remove_children();
+                    break;
+                case 2:
+                    toggle(Prop::visible, next(2) == 0 ? *around : *pick(window));
+                    break;
+                case 3:
+                    toggle(Prop::enabled, *around);
+                    break;
+                case 4:
+                    pick(window)->focus();
+                    break;
+                case 5:
+                    window.tree.clear_focus();
+                    break;
+                case 6:
+                    around->move_to(0);
+                    break;
+                case 7:
+                    if (Node *child = around->append(
+                            window.context.create(static_cast<Type>(next(type_count))));
+                        child != nullptr) {
+                        child->set(Prop::autofocus, Value::boolean(true));
+                    }
+                    break;
+                case 8:
+                    change(window);
+                    change(window);
+                    break;
+                default:
+                    break;
+                }
+                return done;
             });
         }
         switch (next(12)) {
@@ -295,7 +330,14 @@ class Random : public testing::TestWithParam<std::uint32_t> {
         }
         case 7: {
             Transition all;
-            all.duration = static_cast<float>(next(3)) / 20;
+            all.duration = static_cast<float>(next(5)) / 20;
+            all.delay = static_cast<float>(next(3)) / 50;
+            // Curves that go too far, also by more than any number can hold.
+            const std::array<Easing, 4> curves{{all.easing,
+                                                {0.34F, 1.56F, 0.64F, 1},
+                                                {0.3F, -30, 0.7F, 30},
+                                                {0.3F, -1e38F, 0.7F, 1e38F}}};
+            all.easing = curves[next(4)];
             return Value::transitions({&all, 1});
         }
         case 8:
@@ -328,9 +370,15 @@ class Random : public testing::TestWithParam<std::uint32_t> {
                     std::to_string(node.box().x) + "," + std::to_string(node.box().y) + "\n";
     }
 
+    void toggle(Prop prop, Node &node) {
+        if (node.parent() != nullptr || next(4) == 0) {
+            note(std::string("toggle ") + std::string(info(prop).name) + " of", node);
+            node.set(prop, Value::boolean(!node.get(prop).boolean()));
+        }
+    }
     void change(Window &window) {
         Node *node = pick(window);
-        switch (next(10)) {
+        switch (next(13)) {
         case 0:
             if (node->parent() != nullptr && next(2) == 0) {
                 note("remove", *node);
@@ -353,6 +401,18 @@ class Random : public testing::TestWithParam<std::uint32_t> {
         case 5:
             note("unset", *node);
             node->unset(static_cast<Prop>(next(prop_count)), static_cast<State>(next(state_count)));
+            break;
+        case 6:
+            toggle(Prop::visible, *node);
+            break;
+        case 7:
+            toggle(Prop::enabled, *node);
+            break;
+        case 8:
+            note("focus", *node);
+            node->scroll_into_view();
+            node->select_all();
+            node->focus(); // its handler can remove it
             break;
         default: {
             // Often another value for what was changed before: the old one must leave
@@ -449,7 +509,12 @@ TEST_P(Random, DamageIsAlwaysEnough) {
         for (std::uint32_t i = next(6); i != 0; --i) {
             change(window);
         }
-        input(window);
+        for (std::uint32_t i = 1 + next(3); i != 0; --i) {
+            input(window);
+            if (next(3) == 0) {
+                change(window);
+            }
+        }
         for (const paint::Area &area : window.frame(std::chrono::milliseconds(next(40))).areas()) {
             happened += "drew " + std::to_string(area.x) + "," + std::to_string(area.y) + " " +
                         std::to_string(area.width) + "x" + std::to_string(area.height) + "\n";

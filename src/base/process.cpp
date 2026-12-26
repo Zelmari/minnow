@@ -48,23 +48,38 @@ void wait_until(const Fd &pidfd, Clock::time_point deadline) noexcept {
     poll(&item, 1, static_cast<int>(std::max<std::int64_t>(left.count(), 0)));
 }
 
-pid_t parent_of(pid_t pid) noexcept {
+struct Relatives {
+    pid_t parent = -1;
+    pid_t session = -1;
+};
+
+Relatives relatives_of(pid_t pid) noexcept {
     std::array<char, 32> path;
     std::snprintf(path.data(), path.size(), "/proc/%d/stat", pid);
     const Fd file(open(path.data(), O_RDONLY | O_CLOEXEC));
     std::array<char, 512> text;
     const auto size = file ? read(file.get(), text.data(), text.size()) : -1;
     if (size <= 0) {
-        return -1;
+        return {};
     }
     // The name in the second field can hold anything, so look for its end.
     const std::string_view stat(text.data(), static_cast<std::size_t>(size));
     const auto name_end = stat.rfind(") ");
-    pid_t parent = -1;
-    if (name_end != std::string_view::npos && stat.size() > name_end + 4) {
-        std::from_chars(stat.data() + name_end + 4, stat.data() + stat.size(), parent);
+    Relatives result;
+    pid_t group = -1;
+    if (name_end == std::string_view::npos || stat.size() <= name_end + 4) {
+        return result;
     }
-    return parent;
+    const char *at = stat.data() + name_end + 4;
+    const char *const end = stat.data() + stat.size();
+    for (pid_t *value : {&result.parent, &group, &result.session}) {
+        const auto parsed = std::from_chars(at, end, *value);
+        if (parsed.ec != std::errc{} || parsed.ptr == end) {
+            return {};
+        }
+        at = parsed.ptr + 1;
+    }
+    return result;
 }
 
 // Adds the children of a process, and theirs, unless they are listed already.
@@ -104,9 +119,29 @@ void add_children(pid_t parent, std::vector<Member> &members) {
         }
         // Checking the parent after opening proves that the ID was not reused in between.
         Fd pidfd(pidfd_open(child, 0));
-        if (pidfd && parent_of(child) == parent) {
+        if (pidfd && relatives_of(child).parent == parent) {
             members.push_back({child, std::move(pidfd)});
             add_children(child, members);
+        }
+    }
+}
+
+// Adds what is left of a session, and everything it started.
+void add_session(pid_t session, std::vector<Member> &members) {
+    const std::unique_ptr<DIR, decltype([](DIR *dir) { closedir(dir); })> processes(
+        opendir("/proc"));
+    while (const auto *entry = processes ? readdir(processes.get()) : nullptr) {
+        const std::string_view name(entry->d_name);
+        pid_t pid = 0;
+        if (std::from_chars(name.data(), name.data() + name.size(), pid).ec != std::errc{} ||
+            relatives_of(pid).session != session || members.size() >= max_descendants ||
+            std::ranges::contains(members, pid, &Member::pid)) {
+            continue;
+        }
+        Fd pidfd(pidfd_open(pid, 0));
+        if (pidfd && relatives_of(pid).session == session) {
+            members.push_back({pid, std::move(pidfd)});
+            add_children(pid, members);
         }
     }
 }
@@ -303,10 +338,7 @@ struct Process::Child : std::enable_shared_from_this<Child> {
             auto &text = exit.*stream.collected;
             const auto room = output_limit - text.size();
             text += data.substr(0, room);
-            if (data.size() > room && !exit.too_much_output) {
-                exit.too_much_output = true;
-                stop(default_patience);
-            }
+            exit.too_much_output |= data.size() > room;
         }
         while (stream.on_line && !released) {
             const auto end = data.find('\n');
@@ -407,8 +439,17 @@ struct Process::Child : std::enable_shared_from_this<Child> {
         pending.clear();
     }
 
+    // Fails if nobody is left in the group that the program led.
+    bool signal_group(int signal) const noexcept {
+        if (!reaped) {
+            return kill(-pid, signal) == 0;
+        }
+        // The number may belong to somebody else by now, but not the descriptor.
+        return pidfd_send_signal(pidfd.get(), signal, nullptr, PIDFD_SIGNAL_PROCESS_GROUP) == 0;
+    }
+
     void signal_tree(int signal) noexcept {
-        kill(-pid, signal);
+        signal_group(signal);
         for (const auto &member : tree) {
             if (getpgid(member.pid) != pid) {
                 pidfd_send_signal(member.pidfd.get(), signal, nullptr, 0);
@@ -416,12 +457,23 @@ struct Process::Child : std::enable_shared_from_this<Child> {
         }
     }
 
+    // Whoever calls this keeps it alive.
     void stop(Loop::Duration patience) {
-        if (ended || stopping) {
+        if (stopping || (ended && !left_others)) {
             return;
         }
         stopping = true;
-        add_children(pid, tree);
+        if (!ended) {
+            add_children(pid, tree);
+        } else {
+            add_session(pid, tree);
+            // Somebody in the group means that the number was not used again.
+            if (!signal_group(0)) {
+                tree.clear();
+                finish();
+                return;
+            }
+        }
         signal_tree(SIGTERM);
         signal_tree(SIGCONT);
         timer.start(patience);
@@ -492,10 +544,17 @@ struct Process::Child : std::enable_shared_from_this<Child> {
 
     void finish() {
         if (stopping) {
-            kill(-pid, SIGKILL);
+            signal_group(SIGKILL);
         }
-        siginfo_t info{};
-        waitid(P_PIDFD, static_cast<id_t>(pidfd.get()), &info, WEXITED | WNOHANG);
+        if (!reaped) {
+            siginfo_t info{};
+            waitid(P_PIDFD, static_cast<id_t>(pidfd.get()), &info, WEXITED | WNOHANG);
+            reaped = true;
+        }
+        left_others = !stopping && signal_group(0);
+        if (left_others) {
+            return; // they stay until the handle is gone
+        }
         pidfd.reset();
         tree.clear();
         if (commands != nullptr) {
@@ -524,6 +583,8 @@ struct Process::Child : std::enable_shared_from_this<Child> {
     bool stopping = false;
     bool forced = false;
     bool ended = false;
+    bool reaped = false;
+    bool left_others = false; // it has ended, but not what it started
     bool released = false;
 };
 
@@ -542,6 +603,10 @@ Process::~Process() {
 
 bool Process::running() const noexcept {
     return child_ && !child_->ended;
+}
+
+bool Process::left_others() const noexcept {
+    return child_ && child_->left_others && child_->signal_group(0);
 }
 
 pid_t Process::pid() const noexcept {
@@ -599,7 +664,7 @@ Commands::Commands(Loop &loop) : loop_(loop) {
 }
 
 Commands::~Commands() {
-    const auto children = std::exchange(children_, {});
+    auto children = std::exchange(children_, {});
     for (const auto &child : children) {
         child->release();
         child->commands = nullptr;
@@ -608,6 +673,7 @@ Commands::~Commands() {
         child->errors.watch = {};
         child->close_input();
     }
+    std::erase_if(children, [](const auto &child) { return !child->pidfd; });
     const auto deadline = Clock::now() + patience_at_exit;
     for (const auto &child : children) {
         wait_until(child->pidfd, deadline);

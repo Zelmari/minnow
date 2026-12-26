@@ -117,17 +117,16 @@ Loop::Timer::~Timer() {
 }
 
 void Loop::Timer::start(Duration delay, Duration slack) {
-    due_ = Clock::now() + std::max(delay, Duration::zero());
-    latest_ = due_ + std::max(slack, Duration::zero());
-    if (!running_) {
-        loop_.timers_.push_back(this);
-        running_ = true;
-    }
+    stop();
+    const auto due = Clock::now() + std::max(delay, Duration::zero());
+    latest_ = due + std::max(slack, Duration::zero());
+    place_ = loop_.timers_.emplace(due, this);
+    running_ = true;
 }
 
 void Loop::Timer::stop() noexcept {
     if (running_) {
-        std::erase(loop_.timers_, this);
+        loop_.timers_.erase(place_);
         running_ = false;
     }
 }
@@ -145,18 +144,8 @@ void Loop::run_timers() {
     }
     // Timers started from here on are due later, so each runs once at most.
     const auto now = Clock::now();
-    for (;;) {
-        auto next = timers_.end();
-        for (auto timer = timers_.begin(); timer != timers_.end(); ++timer) {
-            if ((*timer)->due_ <= now &&
-                (next == timers_.end() || (*timer)->due_ < (*next)->due_)) {
-                next = timer;
-            }
-        }
-        if (next == timers_.end()) {
-            return;
-        }
-        auto *timer = *next;
+    while (!timers_.empty() && timers_.begin()->first <= now) {
+        auto *timer = timers_.begin()->second;
         timer->stop();
         // The callback may destroy its own timer.
         const auto callback = timer->callback_;
@@ -171,8 +160,14 @@ std::optional<Loop::Duration> Loop::sleep_time() const noexcept {
     if (timers_.empty()) {
         return std::nullopt;
     }
-    const auto *first = *std::ranges::min_element(timers_, {}, &Timer::latest_);
-    return std::max<Duration>(first->latest_ - Clock::now(), Duration::zero());
+    auto latest = Clock::time_point::max();
+    for (const auto &[due, timer] : timers_) {
+        if (due >= latest) {
+            break;
+        }
+        latest = std::min(latest, timer->latest_);
+    }
+    return std::max<Duration>(latest - Clock::now(), Duration::zero());
 }
 
 void Loop::turn(Duration limit) {
