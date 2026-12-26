@@ -942,7 +942,10 @@ TEST_F(CacheTest, OddFilesAreErrors) {
         EXPECT_EQ(handle.error().ends_with("It is not a file"), !S_ISREG(mode(file)))
             << handle.error();
     }
-    EXPECT_EQ(request("/does/not/exist.png").state(), State::missing);
+    // The kernel may not know that yet, and the answer comes later then.
+    const auto nothing = request("/does/not/exist.png");
+    until_loaded(nothing);
+    EXPECT_EQ(nothing.state(), State::missing);
 }
 
 TEST_F(CacheTest, WorksWithoutAHelper) {
