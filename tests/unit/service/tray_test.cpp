@@ -534,6 +534,39 @@ TEST_F(TrayTest, LoadsAMenuWhileItIsShown) {
     EXPECT_EQ(app->layouts, 2);
 }
 
+TEST_F(TrayTest, KeepsASubmenuThatIsShownAlone) {
+    settle();
+    const auto app = show("one");
+    auto *item = find("one");
+    std::string outer;
+    std::string inner;
+    int runs = 0;
+    auto &popup = effects.add<Scope>();
+    popup.add<Watch>(runs, [&] { outer = labels(item->menu()); });
+    until([&] { return outer == "Open --- Mute More "; });
+    const Object::Handle more(item->menu()[3]);
+    const auto opened = [&] { return static_cast<api::MenuEntry *>(more.get()); };
+    auto &submenu = effects.add<Scope>();
+    submenu.add<Watch>(runs, [&] { inner = opened() ? labels(opened()->menu()) : "gone"; });
+    until([&] { return inner == "Inner "; });
+
+    // The popup now shows the submenu instead.
+    effects.remove(popup);
+    Reactor::stop_unused_services();
+    settle();
+    ASSERT_TRUE(opened());
+    app->menu[4] = {{6, {{"label", value("s", "Other")}}}};
+    app->send(app->signal("/menu", menu_interface, "LayoutUpdated").add("ui", 2U, 4));
+    until([&] { return inner == "Other "; });
+
+    app->log.clear();
+    effects.remove(submenu);
+    Reactor::stop_unused_services();
+    settle();
+    EXPECT_EQ(app->log, "closed(4) closed(0) ");
+    EXPECT_FALSE(opened());
+}
+
 TEST_F(TrayTest, ChangesMenusInPlace) {
     settle();
     const auto app = show("one");
