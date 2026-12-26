@@ -317,5 +317,20 @@ TEST_F(MediaTest, TheClockTicksOnlyWhilePlaying) {
     EXPECT_EQ(clock.position(), 13);
 }
 
+TEST_F(MediaTest, TheClockSurvivesAStrangeRate) {
+    int runs = 0;
+    for (const double rate : {1e-300, 1e-12, 1e300}) {
+        const auto peer = start_player("one", "Playing", "First");
+        peer->objects[path][player_interface]["Rate"] = value("d", rate);
+        auto &scope = effects.add<Scope>();
+        scope.add<Watch>(runs, [&] { clock.position(); });
+        until([&] { return clock.position() == 10; });
+        wakeups(300ms);
+        EXPECT_LT(wakeups(1s), 10) << rate;
+        effects.remove(scope);
+        Reactor::stop_unused_services();
+    }
+}
+
 } // namespace
 } // namespace minnow

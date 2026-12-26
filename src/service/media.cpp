@@ -24,6 +24,9 @@ constexpr auto settle_time = 150ms;
 constexpr auto collect_time = 40ms;
 // No track is longer than a year.
 constexpr double max_length = 366.0 * 24 * 3600;
+// What players can do. Other rates are mistakes and count as 1.
+constexpr double min_rate = 0.01;
+constexpr double max_rate = 100;
 
 using Clock = Loop::Clock;
 
@@ -255,7 +258,7 @@ struct Media::Player {
         shown.album = raw.metadata.album;
         shown.art_url = raw.metadata.art_url;
         shown.length = raw.metadata.length;
-        shown.rate = raw.rate > 0 && raw.rate < 100 ? raw.rate : 1;
+        shown.rate = raw.rate >= min_rate && raw.rate <= max_rate ? raw.rate : 1;
         shown.volume = raw.volume ? std::optional(static_cast<int>(
                                         std::lround(std::clamp(*raw.volume, 0.0, 10.0) * 100)))
                                   : std::nullopt;
