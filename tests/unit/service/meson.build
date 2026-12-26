@@ -6,3 +6,9 @@ foreach name : ['airplane', 'battery', 'bluetooth', 'bus', 'media', 'network', '
     test(name + '-broker', program, suite: 'unit', timeout: 120, env: ['MINNOW_TEST_BROKER=1'])
   endif
 endforeach
+
+# Needs no bus.
+test('polkit-helper',
+  executable('test-polkit-helper', 'polkit_helper_test.cpp', dependencies: [service, systemd, gtest]),
+  suite: 'unit',
+)

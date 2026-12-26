@@ -16,6 +16,7 @@ service_library = static_library(
   'menu.cpp',
   'network.cpp',
   'network_module.cpp',
+  'polkit_helper.cpp',
   'power.cpp',
   'power_module.cpp',
   'settings.cpp',
