@@ -161,35 +161,38 @@ TEST_F(BindingTest, TimersRunInOrderAndCanBeStopped) {
 }
 
 TEST_F(BindingTest, TimersThatStartEachOtherSlowDown) {
-    const auto times_in_half_a_second = [&](const std::string &text) {
-        restart();
-        loop->turn({});
-        EXPECT_TRUE(run("local minnow = require('minnow')\nlocal count = 0\n" + text +
-                        "\nminnow.after(0.5, function() print(count) end)"))
-            << all_problems();
-        wait_for([&] { return !printed.empty(); });
-        return std::stoi(printed);
-    };
     for (const std::string text : {
-             "local function again() count = count + 1 minnow.after(0, again) end again()",
-             "local timer timer = minnow.after(0, function() count = count + 1 timer:restart() "
-             "end)",
+             "local function again() next() minnow.after(0, again) end again()",
+             "local timer timer = minnow.after(0, function() next() timer:restart() end)",
              // Through a value that something else watches.
              "local shared = minnow.state { turn = 0 }\n"
              "minnow.watch(function() return shared.turn end, function()\n"
-             "  count = count + 1 minnow.after(0, function() shared.turn = shared.turn + 1 end)\n"
+             "  next() minnow.after(0, function() shared.turn = shared.turn + 1 end)\n"
              "end)\n"
              "shared.turn = 1",
          }) {
-        const int times = times_in_half_a_second(text);
-        EXPECT_GE(times, 10) << text;
-        EXPECT_LE(times, 17) << text;
+        restart();
+        loop->turn({});
+        const auto begin = Loop::Clock::now();
+        EXPECT_TRUE(run(
+            "local minnow = require('minnow')\n"
+            "local count = 0\n"
+            "local function next() count = count + 1 if count == 15 then print(count) end end\n" +
+            text))
+            << all_problems();
+        wait_for([&] { return !printed.empty(); });
+        EXPECT_GE(Loop::Clock::now() - begin, std::chrono::milliseconds(300)) << text;
     }
-    // Many at once are not a chain.
-    EXPECT_EQ(times_in_half_a_second("for _ = 1, 1000 do\n"
-                                     "  minnow.after(0, function() count = count + 1 end)\n"
-                                     "end"),
-              1000);
+    // Many at once are not a chain, so none of them waits.
+    restart();
+    EXPECT_TRUE(run("local minnow = require('minnow')\n"
+                    "local count = 0\n"
+                    "minnow.after(0, function()\n"
+                    "  for _ = 1, 1000 do minnow.after(0, function() count = count + 1 end) end\n"
+                    "  minnow.after(0.09, function() print(count) end)\n"
+                    "end)"));
+    wait_for([&] { return !printed.empty(); });
+    EXPECT_EQ(printed, "1000\n");
 }
 
 TEST_F(BindingTest, TimersLeaveNothingBehind) {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <ostream>
 #include <string>
 #include <string_view>
 
@@ -11,6 +12,9 @@ struct Runaway {
     std::string_view text;
     std::string_view message; // part of the only problem, or empty if it is fine
 };
+inline void PrintTo(const Runaway &runaway, std::ostream *stream) {
+    *stream << runaway.text;
+}
 
 constexpr std::string_view runaway_start =
     R"(local minnow, ui = require("minnow"), require("minnow.ui") )";
