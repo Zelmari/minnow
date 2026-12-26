@@ -53,6 +53,11 @@ std::string setting(const std::string &path, std::string_view section, std::stri
 
 class Pictures::Shown final : public ui::Picture {
   public:
+    explicit Shown(std::vector<const Shown *> &all) : all_(all) { all_.push_back(this); }
+    ~Shown() override { std::erase(all_, this); }
+    Shown(const Shown &) = delete;
+    Shown &operator=(const Shown &) = delete;
+
     const paint::Image *image() const noexcept override { return handle.picture(); }
     paint::Point natural_size() const noexcept override {
         return {static_cast<float>(handle.natural_width()),
@@ -61,7 +66,15 @@ class Pictures::Shown final : public ui::Picture {
     bool single_color() const noexcept override { return handle.symbolic(); }
 
     image::Handle handle;
+
+  private:
+    std::vector<const Shown *> &all_;
 };
+
+bool Pictures::loading() const noexcept {
+    return std::ranges::any_of(
+        shown_, [](const auto *shown) { return shown->handle.state() == image::State::loading; });
+}
 
 Pictures::Pictures(Loop &loop, image::CacheOptions options,
                    std::function<void(const std::string &)> problem)
@@ -75,7 +88,7 @@ std::unique_ptr<ui::Picture> Pictures::request(const Request &request, ui::Handl
         source.insert(0, folder_ + "/");
     }
     const bool own_size = !request.icon && request.fit == ui::Fit::none;
-    auto shown = std::make_unique<Shown>();
+    auto shown = std::make_unique<Shown>(shown_);
     // The handle goes with the picture, and its callback goes with the handle.
     shown->handle = cache_.request(
         {

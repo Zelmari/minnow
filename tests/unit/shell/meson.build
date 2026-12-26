@@ -10,3 +10,7 @@ foreach name : ['windows', 'popups', 'reload', 'control']
     timeout: 120,
   )
 endforeach
+test('shell-shot',
+  executable('test-shell-shot', 'shot_test.cpp', dependencies: [shell, libpng, gtest]),
+  suite: 'unit',
+)

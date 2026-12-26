@@ -1,0 +1,113 @@
+#include "shell/shot.hpp"
+
+#include <filesystem>
+#include <fstream>
+#include <gtest/gtest.h>
+#include <png.h>
+
+namespace minnow::shell {
+namespace {
+
+constexpr std::uint32_t red = 0xffff0000, green = 0xff00ff00, blue = 0xff0000ff;
+
+class ShotTest : public testing::Test {
+  protected:
+    ShotTest() {
+        std::string name = (std::filesystem::temp_directory_path() / "minnow-shot-XXXXXX").string();
+        folder = mkdtemp(name.data());
+    }
+    ~ShotTest() override { std::filesystem::remove_all(folder); }
+
+    Shot take(std::string_view config, ShotOptions options = {}) {
+        std::ofstream(folder / "init.lua") << config;
+        options.config = {.folder = folder.string()};
+        auto shot = take_shot(*loop, options);
+        EXPECT_TRUE(shot) << shot.error().message;
+        return shot ? std::move(*shot) : Shot{};
+    }
+    static std::uint32_t at(const Shot &shot, int x, int y) {
+        return shot.pixels.at(static_cast<std::size_t>(y * shot.width + x));
+    }
+
+    std::filesystem::path folder;
+    std::unique_ptr<Loop> loop = std::move(*Loop::create());
+};
+
+constexpr const char *desktop = R"(
+    local ui = require("minnow.ui")
+    ui.bar { id = "top", height = 30, background = "#ff0000", content = function()
+      return ui.row { ui.box { id = "place", width = 40, height = 30, margin_left = 200 } }
+    end }
+    ui.bar { id = "side", position = "left", width = 50, background = "#0000ff",
+             content = function() return ui.row {} end }
+    ui.panel { id = "wallpaper", layer = "background", width = "fill", height = "fill", open = true,
+               background = "#00ff00", content = function() return ui.row {} end }
+    ui.panel { id = "corner", position = "bottom_right", margin = 10, open = true,
+               background = "#ff0000", content = function() return ui.box { width = 20, height = 20 } end }
+    ui.popup { id = "menu", attach_to = "place", open = true, background = "#0000ff",
+               content = function() return ui.box { width = 100, height = 60 } end }
+    ui.panel { id = "launcher", width = 60, height = 40, background = "#0000ff",
+               content = function() return ui.row {} end }
+)";
+
+TEST_F(ShotTest, PutsWindowsWhereACompositorWould) {
+    const auto shot = take(desktop, {.monitor = {800, 600}});
+    EXPECT_EQ(shot.width, 800);
+    EXPECT_EQ(shot.height, 600);
+    EXPECT_TRUE(shot.problems.empty());
+    EXPECT_EQ(at(shot, 0, 0), red);
+    EXPECT_EQ(at(shot, 799, 29), red);
+    EXPECT_EQ(at(shot, 0, 30), blue) << "below the first bar";
+    EXPECT_EQ(at(shot, 49, 599), blue);
+    EXPECT_EQ(at(shot, 50, 30), green);
+    EXPECT_EQ(at(shot, 789, 589), red);
+    EXPECT_EQ(at(shot, 790, 589), green);
+    EXPECT_EQ(at(shot, 769, 580), green);
+    // Centered below its element: 220 - 50, and 4 away.
+    EXPECT_EQ(at(shot, 170, 34), blue);
+    EXPECT_EQ(at(shot, 269, 93), blue);
+    EXPECT_EQ(at(shot, 169, 34), green);
+    EXPECT_EQ(at(shot, 170, 33), green);
+    EXPECT_EQ(shot.closed, (std::vector<std::string>{"launcher"}));
+}
+
+TEST_F(ShotTest, DrawsOneWindow) {
+    const auto shot = take(desktop, {.window = "launcher", .scale = 2});
+    EXPECT_EQ(shot.width, 120);
+    EXPECT_EQ(shot.height, 80);
+    EXPECT_EQ(at(shot, 119, 79), blue);
+    ShotOptions options{.window = "nothing"};
+    options.config = {.folder = folder.string()};
+    const auto missing = take_shot(*loop, options);
+    ASSERT_FALSE(missing);
+    EXPECT_TRUE(missing.error().message.contains("launcher")) << missing.error().message;
+}
+
+TEST_F(ShotTest, TellsWhatIsWrong) {
+    const auto broken = take("nonsense");
+    EXPECT_FALSE(broken.problems.empty());
+    EXPECT_TRUE(broken.pixels.empty());
+    const auto partly = take(R"(
+        local ui = require("minnow.ui")
+        ui.bar { height = 30, background = "#ff0000", content = function() return ui.nonsense() end }
+    )");
+    EXPECT_EQ(partly.problems.size(), 1U);
+    EXPECT_EQ(at(partly, 5, 5), red) << "the rest is drawn";
+}
+
+TEST_F(ShotTest, WritesPngFiles) {
+    const std::vector<std::uint32_t> pixels{red, green, blue, 0xff123456, 0xffffffff, 0xff000000};
+    const auto file = to_png(3, 2, pixels);
+    png_image image{};
+    image.version = PNG_IMAGE_VERSION;
+    ASSERT_NE(png_image_begin_read_from_memory(&image, file.data(), file.size()), 0);
+    EXPECT_EQ(image.width, 3U);
+    EXPECT_EQ(image.height, 2U);
+    image.format = PNG_FORMAT_BGRA;
+    std::vector<std::uint32_t> read(6);
+    ASSERT_NE(png_image_finish_read(&image, nullptr, read.data(), 0, nullptr), 0);
+    EXPECT_EQ(read, pixels);
+}
+
+} // namespace
+} // namespace minnow::shell

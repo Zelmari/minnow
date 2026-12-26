@@ -25,6 +25,8 @@ class Pictures final : public ui::Pictures {
     // Where to look for pictures whose path does not begin with a slash or "~/".
     void set_folder(std::string folder) { folder_ = std::move(folder); }
     image::Cache &cache() noexcept { return cache_; }
+    // Whether some of them are still on their way.
+    bool loading() const noexcept;
 
   private:
     class Shown;
@@ -33,6 +35,7 @@ class Pictures final : public ui::Pictures {
     image::Cache cache_;
     std::function<void(const std::string &)> problem_;
     ui::Context *elements_ = nullptr;
+    std::vector<const Shown *> shown_;
     std::string folder_;
     std::vector<std::size_t> reported_; // hashes of sources
 };
