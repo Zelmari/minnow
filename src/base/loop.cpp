@@ -77,8 +77,8 @@ void Loop::Watch::stop() noexcept {
 }
 
 Loop::Hook Loop::on_prepare(Callback callback) {
-    hooks_.push_back(std::make_unique<Hook::Entry>(std::move(callback)));
-    return {*this, hooks_.back().get()};
+    hooks_.push_front(std::make_unique<Hook::Entry>(std::move(callback)));
+    return {*this, hooks_.front().get()};
 }
 
 Loop::Hook::Hook(Hook &&other) noexcept
