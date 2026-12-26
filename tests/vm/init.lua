@@ -7,9 +7,11 @@ local windows = require("minnow.windows")
 local workspaces = require("minnow.workspaces")
 local tray = require("minnow.tray")
 local clipboard = require("minnow.clipboard")
+local audio = require("minnow.audio")
+local apps = require("minnow.apps")
 
 local colors = { back = "#1e1e2e99", text = "#e0e4f4", faint = "#ffffff18", accent = "#89b4fa" }
-local state = minnow.state { item = nil, typed = "", entered = "" }
+local state = minnow.state { item = nil, typed = "", entered = "", app = "" }
 
 -- Keeps the history while the panel is closed.
 minnow.watch(function() return clipboard.entries end)
@@ -85,6 +87,39 @@ local history = ui.panel {
   end,
 }
 
+local launcher
+launcher = ui.panel {
+  id = "launcher", width = 360, keyboard = "always", close_on_click_outside = true,
+  background = "#2b2b3d", radius = 12, padding = 12, color = colors.text,
+  shadow = { y = 4, blur = 16, color = "#00000080" },
+  on_open = function() state.app = "" end,
+  content = function()
+    local function found() return apps.search(state.app, 5) end
+    local function start(app)
+      apps.launch { id = app.id }
+      launcher:close()
+    end
+    return ui.column {
+      gap = 4,
+      ui.entry { autofocus = true, placeholder = "Start an app",
+        on_change = function(text) state.app = text end,
+        on_submit = function() if found()[1] then start(found()[1]) end end },
+      ui.each {
+        items = found, key = "id",
+        function(app)
+          return button { id = "app", justify = "start", ui.icon { name = app.icon }, ui.text { app.name },
+            on_click = function() start(app) end }
+        end,
+      },
+    }
+  end,
+}
+
+local function volume()
+  local output = audio.output
+  return output.muted and "Muted" or output.percent and math.floor(output.percent + 0.5) .. "%" or "No sound"
+end
+
 ui.bar {
   id = "bar", height = 36, background = colors.back, blur = true, color = colors.text,
   padding = { x = 8 },
@@ -120,6 +155,11 @@ ui.bar {
         end,
       },
       ui.spacer {},
+      button { id = "volume", volume,
+        on_click = function() audio.output.muted = not audio.output.muted end,
+        on_scroll = function(event) audio.output:change(-5 * event.steps_y) end },
+      button { id = "launcher-button", ui.icon { name = "view-app-grid-symbolic" },
+        on_click = function() launcher:toggle() end },
       button { id = "search-button", ui.icon { name = "edit-find-symbolic" },
         on_click = function() search:toggle() end },
       button { id = "history-button", ui.icon { name = "edit-paste-symbolic" },
@@ -133,6 +173,7 @@ ui.bar {
             tooltip = function() return item.tooltip or item.name end,
             on_click = function() item:click() end,
             on_right_click = function() item:click("right") end,
+            on_middle_click = function() item:click("middle") end,
           }
         end,
       },

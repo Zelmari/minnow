@@ -21,6 +21,8 @@ SEASIDE_CONFIG = Path.home() / ".config/seaside/config.toml"
 FIRST, SECOND = "Virtual-1", "Virtual-2"
 SCALE = 1.5  # of the second monitor
 A, B, C, ENTER, ESCAPE = 30, 48, 46, 28, 1
+QUOKKA = 16, 22, 24, 37, 37, 30
+APP = Path.home() / ".local/share/applications/minnow-test.desktop"
 
 results = []
 children = []
@@ -300,6 +302,16 @@ def tray_menu_on_the_scaled_monitor():
     wait("the end of the menu after a click elsewhere", lambda: not is_open("menu"))
 
 
+def wrong_token_changes_nothing():
+    click_bar(FIRST, button(FIRST, "window", "one"))
+    wait("the focus on one", lambda: focused() == "one")
+    click_bar(FIRST, on_bar(FIRST, "tray")[0], "middle")
+    # It says so after Seaside has answered.
+    wait("the click", lambda: "used a wrong token" in tray_output.read_text())
+    assert focused() == "one", f"the focus is on {focused()}"
+    assert not windows()["Tray app"]["attention"], "the window wants attention"
+
+
 def tray_click_brings_the_window_forward():
     click_bar(FIRST, button(FIRST, "window", "one"))
     wait("the focus on one", lambda: focused() == "one")
@@ -330,6 +342,50 @@ def clipboard_panel_slides_in_and_copies():
     run("minnowctl", "call", "history")
     wait("the end of the panel", lambda: not is_open("history"))
     return f"left edge while it opened: {places}"
+
+
+def volume_follows_and_changes():
+    run("pw-cli", "create-node", "adapter", "{ factory.name = support.null-audio-sink "
+        "node.name = minnow-test node.description = Test media.class = Audio/Sink "
+        "object.linger = true priority.session = 5000 audio.position = [ FL FR ] }")
+    volume = lambda: run("wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@", check=False).strip()
+    shown = lambda: {texts(on_bar(monitor, "volume")[0])[0] for monitor in (FIRST, SECOND)}
+    wait("the sound output",
+         lambda: "node.name = \"minnow-test\"" in run("wpctl", "inspect", "@DEFAULT_AUDIO_SINK@",
+                                                      check=False))
+    run("wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "0.4")
+    wait("the volume in both bars", lambda: shown() == {"40%"})
+    node = on_bar(SECOND, "volume")[0]
+    click_bar(SECOND, node)
+    wait("silence", lambda: volume() == "Volume: 0.40 [MUTED]")
+    wait("silence in the bars", lambda: shown() == {"Muted"})
+    click_bar(SECOND, on_bar(SECOND, "volume")[0])
+    wait("sound", lambda: volume() == "Volume: 0.40")
+    uinput("wheel", 2)
+    wait("more volume", lambda: volume() == "Volume: 0.50")
+    wait("more volume in the bars", lambda: shown() == {"50%"})
+
+
+def launcher_starts_an_app():
+    script = HERE / "quokka"
+    script.write_text(f"#!/bin/sh\nprintf %s \"$XDG_ACTIVATION_TOKEN\" >{HERE}/token\n"
+                      "exec foot -T launched\n")
+    script.chmod(0o755)
+    APP.parent.mkdir(parents=True, exist_ok=True)
+    APP.write_text(f"[Desktop Entry]\nType=Application\nName=Quokka viewer\n"
+                   f"Icon=utilities-terminal\nExec={script}\n")
+    click_bar(FIRST, on_bar(FIRST, "launcher-button")[0])
+    wait("the launcher", lambda: is_open("launcher"))
+    time.sleep(0.4)
+    uinput("key", *QUOKKA)
+    wait("only this app", lambda: [texts(app) for app in elements(
+        tree("launcher")[0]["elements"], "app")] == [["Quokka viewer"]])
+    time.sleep(0.3)
+    save("5-launcher", FIRST)
+    uinput("key", ENTER)
+    wait("its window", lambda: focused() == "launched")
+    wait("the end of the launcher", lambda: not is_open("launcher"))
+    assert (HERE / "token").read_text(), "the program got no token"
 
 
 def popup_takes_the_keyboard():
@@ -438,10 +494,12 @@ def nothing_wakes_up_while_idle():
 
 
 def minnow_ends_cleanly():
+    before = set(windows())
     run("systemctl", "--user", "stop", "minnow")
     result = run("systemctl", "--user", "show", "minnow", "-p", "Result", "-p", "NRestarts")
     assert result.split() == ["Result=success", "NRestarts=0"] or \
         sorted(result.split()) == ["NRestarts=0", "Result=success"], result
+    assert set(windows()) == before, f"windows closed too: {before - set(windows())}"
 
 
 def minnow_pid():
@@ -457,8 +515,9 @@ def host(*words):
 # In this order. The first one opens the windows for the others.
 CHECKS = (
     bars_fit_both_monitors, workspace_buttons_switch, taskbar_follows_titles_and_focuses,
-    tray_menu_on_the_scaled_monitor, tray_click_brings_the_window_forward,
-    clipboard_panel_slides_in_and_copies, popup_takes_the_keyboard, tooltip_appears,
+    tray_menu_on_the_scaled_monitor, wrong_token_changes_nothing,
+    tray_click_brings_the_window_forward, clipboard_panel_slides_in_and_copies,
+    volume_follows_and_changes, launcher_starts_an_app, popup_takes_the_keyboard, tooltip_appears,
     fullscreen_windows_cover_everything, blur_follows_the_setting, bars_follow_monitors,
     nothing_wakes_up_while_idle, minnow_ends_cleanly,
 )
@@ -482,6 +541,9 @@ def main():
         pointer.stdin.close()
         for child in children:
             child.terminate()
+        run("pkill", "-xf", "foot -T launched", check=False)
+        run("pw-cli", "destroy", "minnow-test", check=False)
+        APP.unlink(missing_ok=True)
         print(run("journalctl", "--user", "-u", "minnow", "-b", "-o", "cat", "--since",
                   time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(began)), check=False),
               flush=True)
