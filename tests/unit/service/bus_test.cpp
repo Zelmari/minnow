@@ -239,6 +239,7 @@ TEST_F(BusCallTest, ReceivesTheSignalsItAskedFor) {
     const auto path = bus.match({.sender = peer.name(), .path = "/a/b"}, note("path"));
     const auto below =
         bus.match({.sender = peer.name(), .path = "/a/b", .below = true}, note("below"));
+    const auto root = bus.match({.sender = peer.name(), .path = "/", .below = true}, note("root"));
     const auto argument = bus.match({.interface = thing, .argument = "x"}, note("argument"));
     auto dropped = bus.match({.sender = peer.name()}, note("dropped"));
     dropped.reset();
@@ -254,7 +255,8 @@ TEST_F(BusCallTest, ReceivesTheSignalsItAskedFor) {
     emit(other, "/a/b", "4");
     emit(peer, "/", "x");
     until([&] { return seen.contains("argument:x"); });
-    EXPECT_EQ(seen, "all:1 path:1 below:1 all:2 below:2 all:3 all:x argument:x ");
+    EXPECT_EQ(seen, "all:1 path:1 below:1 root:1 all:2 below:2 root:2 all:3 root:3 "
+                    "all:x root:x argument:x ");
 }
 
 TEST_F(BusCallTest, StaysFairDuringAFlood) {

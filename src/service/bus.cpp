@@ -414,7 +414,10 @@ struct Bus::Match final : Entry {
             }
         };
         add("sender", rule.sender);
-        add(rule.below ? "path_namespace" : "path", rule.path);
+        // Everything is below "/", but dbus-broker takes it for that path alone.
+        if (!rule.below || rule.path != "/") {
+            add(rule.below ? "path_namespace" : "path", rule.path);
+        }
         add("interface", rule.interface);
         add("member", rule.member);
         add(rule.names_below ? "arg0namespace" : "arg0", rule.argument);
