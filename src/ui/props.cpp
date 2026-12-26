@@ -239,15 +239,21 @@ bool inherited(Prop prop) noexcept {
     return (prop >= Prop::color && prop <= Prop::text_align) || prop == Prop::cursor;
 }
 
-bool has_states(Prop prop) noexcept {
+bool allowed_in(Prop prop, State state) noexcept {
+    if (state == State::normal) {
+        return true;
+    }
+    if (prop == Prop::visible) {
+        // Hiding ends the others, which would show it again at once.
+        return state == State::disabled;
+    }
     switch (info(prop).effect) {
     case Effect::none:
         return prop == Prop::transition;
     case Effect::input:
         return prop == Prop::cursor || prop == Prop::tooltip;
     default:
-        // Hiding ends states such as hover, and would show it again at once.
-        return prop != Prop::password && prop != Prop::count && prop != Prop::visible;
+        return prop != Prop::password && prop != Prop::count;
     }
 }
 

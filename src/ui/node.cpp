@@ -205,7 +205,7 @@ bool Node::set(Prop prop, Value value, State state) {
         return false;
     }
     if (state != State::normal &&
-        (!has_states(prop) || (type_ == Type::entry && prop == Prop::text))) {
+        (!allowed_in(prop, state) || (type_ == Type::entry && prop == Prop::text))) {
         return false;
     }
     if (type_ == Type::entry && prop == Prop::text) {
