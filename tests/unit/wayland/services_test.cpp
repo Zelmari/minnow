@@ -1,0 +1,449 @@
+#include "ext-data-control-v1-server.h"
+#include "ext-idle-notify-v1-server.h"
+#include "ext-session-lock-v1-server.h"
+#include "fixture.hpp"
+#include "wayland/activation.hpp"
+#include "wayland/clipboard.hpp"
+#include "wayland/idle.hpp"
+#include "wayland/session_lock.hpp"
+
+#include "base/limits.hpp"
+
+#include <algorithm>
+#include <array>
+#include <fcntl.h>
+#include <ranges>
+#include <unistd.h>
+
+namespace minnow::wayland {
+namespace {
+
+// The lock screen
+
+class SessionLockTest : public WaylandTest {
+  protected:
+    std::unique_ptr<SessionLock> request() {
+        auto lock = SessionLock::request(*connection,
+                                         {.locked = [this] { log.emplace_back("locked"); },
+                                          .finished = [this] { log.emplace_back("finished"); }});
+        EXPECT_TRUE(lock) << lock.error().message;
+        return std::move(*lock);
+    }
+    void confirm() {
+        settle();
+        compositor->lock.locked = true;
+        ext_session_lock_v1_send_locked(compositor->lock.resource);
+        settle();
+    }
+    std::vector<std::string> log;
+};
+
+TEST_F(SessionLockTest, CoversEachMonitorAndUnlocks) {
+    auto &second = compositor->add_output(
+        {.compositor = *compositor, .name = "TEST-2", .mode = {800, 600}, .scale = 240});
+    settle();
+    auto lock = request();
+    Owner first_owner, second_owner;
+    LockWindow first(*lock, "TEST-1", first_owner);
+    auto other = std::make_unique<LockWindow>(*lock, "TEST-2", second_owner);
+    first_owner.window = &first;
+    second_owner.window = other.get();
+    EXPECT_TRUE(first.show());
+    EXPECT_TRUE(other->show());
+    settle();
+    ASSERT_EQ(compositor->window_count(), 2U);
+    EXPECT_EQ(compositor->window(0)->size(), (Size{1920, 1080}));
+    EXPECT_EQ(compositor->window(1)->size(), (Size{400, 300}));
+    EXPECT_EQ(compositor->window(1)->pixels, (Size{800, 600}));
+    EXPECT_FALSE(lock->locked());
+    confirm();
+    EXPECT_TRUE(lock->locked());
+    EXPECT_EQ(log, (std::vector<std::string>{"locked"}));
+    // A monitor goes and comes back while it is locked.
+    compositor->remove_output(second);
+    settle();
+    EXPECT_EQ(second_owner.closes, 1);
+    EXPECT_FALSE(other->show());
+    compositor->add_output({.compositor = *compositor, .name = "TEST-2", .mode = {640, 480}});
+    settle();
+    EXPECT_TRUE(other->show());
+    settle();
+    EXPECT_EQ(compositor->window(1)->size(), (Size{640, 480}));
+    // A different size while it is on the screen.
+    compositor->window(1)->configure({320, 240});
+    settle();
+    expect_picture(*compositor->window(1), second_owner);
+
+    bool done = false;
+    lock->unlock([&] { done = true; });
+    EXPECT_FALSE(done) << "the compositor cannot have heard of it yet";
+    until([&] { return done; });
+    EXPECT_TRUE(compositor->lock.unlocked);
+    EXPECT_FALSE(first.visible());
+    settle();
+    EXPECT_EQ(compositor->surfaces.size(), 0U);
+    EXPECT_FALSE(first.show());
+}
+
+// The compositor would end the connection, and the session would stay locked.
+TEST_F(SessionLockTest, LockWindowsRefusePopups) {
+    auto lock = request();
+    Owner owner, menu_owner;
+    LockWindow window(*lock, "TEST-1", owner);
+    owner.window = &window;
+    EXPECT_TRUE(window.show());
+    settle();
+    Popup menu(window, menu_owner, {.size = {100, 80}, .anchor = {0, 0, 10, 10}});
+    menu_owner.window = &menu;
+    const auto shown = menu.show();
+    ASSERT_FALSE(shown);
+    EXPECT_EQ(shown.error().message, "A window of the lock screen cannot have popups");
+    settle();
+    EXPECT_FALSE(lost);
+    EXPECT_TRUE(window.visible());
+}
+
+TEST_F(SessionLockTest, IsRefused) {
+    compositor->allow_lock = false;
+    auto lock = request();
+    Owner owner;
+    LockWindow window(*lock, "TEST-1", owner);
+    owner.window = &window;
+    EXPECT_TRUE(window.show());
+    settle();
+    EXPECT_EQ(log, (std::vector<std::string>{"finished"}));
+    EXPECT_FALSE(window.visible());
+    EXPECT_FALSE(lock->locked());
+    EXPECT_FALSE(window.show());
+    settle();
+    EXPECT_EQ(compositor->surfaces.size(), 0U);
+}
+
+TEST_F(SessionLockTest, UnlocksEvenIfTheLockIsNotConfirmedYet) {
+    // The compositor confirms at the same moment.
+    auto lock = request();
+    settle();
+    bool done = false;
+    lock->unlock([&] { done = true; });
+    settle();
+    EXPECT_FALSE(done);
+    confirm();
+    until([&] { return done; });
+    EXPECT_TRUE(compositor->lock.unlocked);
+    // Or it refuses.
+    compositor->allow_lock = false;
+    done = false;
+    lock = request();
+    lock->unlock([&] { done = true; });
+    until([&] { return done; });
+    EXPECT_TRUE(compositor->lock.taken_back);
+    EXPECT_EQ(log, std::vector<std::string>());
+    // Or nobody waits for the answer.
+    compositor->allow_lock = true;
+    lock = request();
+    lock.reset();
+    settle();
+    EXPECT_EQ(compositor->lock.resource, nullptr);
+    EXPECT_FALSE(lost);
+}
+
+TEST_F(SessionLockTest, StaysLockedWithoutUnlock) {
+    auto lock = request();
+    confirm();
+    lock.reset();
+    settle();
+    EXPECT_TRUE(compositor->lock.locked);
+    EXPECT_NE(compositor->lock.resource, nullptr);
+    EXPECT_FALSE(lost);
+}
+
+TEST_F(SessionLockTest, IsFinishedByTheCompositorLater) {
+    auto lock = request();
+    confirm();
+    ext_session_lock_v1_send_finished(compositor->lock.resource);
+    settle();
+    EXPECT_EQ(log, (std::vector<std::string>{"locked", "finished"}));
+    EXPECT_TRUE(compositor->lock.unlocked);
+}
+
+TEST_F(SessionLockTest, NeedsTheProtocol) {
+    start({.without = {"ext_session_lock_manager_v1"}});
+    const auto lock = SessionLock::request(*connection, {});
+    ASSERT_FALSE(lock);
+    EXPECT_NE(lock.error().message.find("ext_session_lock_manager_v1"), std::string::npos);
+}
+
+// Idle
+
+class IdleTest : public WaylandTest {};
+
+TEST_F(IdleTest, TellsWhenNobodyIsThere) {
+    std::vector<bool> changes;
+    auto watch = IdleWatch::create(*connection, {.after = 5min},
+                                   [&](bool idle) { changes.push_back(idle); });
+    ASSERT_TRUE(watch);
+    auto second =
+        IdleWatch::create(*connection, {.after = 90s, .ignore_inhibitors = true}, [](bool) {});
+    settle();
+    ASSERT_EQ(compositor->idles.size(), 2U);
+    EXPECT_EQ(compositor->idles[0]->timeout, 300000U);
+    EXPECT_FALSE(compositor->idles[0]->input_only);
+    EXPECT_TRUE(compositor->idles[1]->input_only);
+    ext_idle_notification_v1_send_idled(compositor->idles[0]->resource);
+    settle();
+    EXPECT_TRUE((*watch)->idle());
+    ext_idle_notification_v1_send_resumed(compositor->idles[0]->resource);
+    settle();
+    EXPECT_EQ(changes, (std::vector<bool>{true, false}));
+    second->reset();
+    settle();
+    EXPECT_EQ(compositor->idles.size(), 1U);
+}
+
+TEST_F(IdleTest, MayBeDestroyedInItsCallback) {
+    std::unique_ptr<IdleWatch> watch;
+    watch =
+        std::move(*IdleWatch::create(*connection, {.after = 1min}, [&](bool) { watch.reset(); }));
+    settle();
+    ext_idle_notification_v1_send_idled(compositor->idles.at(0)->resource);
+    settle();
+    EXPECT_EQ(watch, nullptr);
+    EXPECT_TRUE(compositor->idles.empty());
+}
+
+TEST_F(IdleTest, NeedsTheProtocolAndASeat) {
+    start({.without = {"ext_idle_notifier_v1"}});
+    EXPECT_FALSE(IdleWatch::create(*connection, {.after = 1min}, [](bool) {}));
+    start({.seat = false});
+    EXPECT_FALSE(IdleWatch::create(*connection, {.after = 1min}, [](bool) {}));
+}
+
+// Focus tokens
+
+class ActivationTest : public WaylandTest {};
+
+TEST_F(ActivationTest, AsksForATokenAndUsesIt) {
+    Owner owner;
+    const auto window = show(owner, bar());
+    std::string token;
+    const auto seat =
+        std::ranges::find(connection->globals(), "wl_seat", &Connection::Global::interface);
+    ActivationToken request(*connection, window.get(), {.seat = seat->name, .serial = 77},
+                            "firefox", [&](std::string text) { token = std::move(text); });
+    EXPECT_EQ(token, "");
+    until([&] { return !token.empty(); });
+    EXPECT_EQ(token, compositor->token);
+    EXPECT_EQ(compositor->token_requests,
+              (std::vector<std::string>{"serial 77 app firefox surface "}));
+    activate(*window, "from-another-program");
+    settle();
+    EXPECT_EQ(compositor->activations, (std::vector<std::string>{"from-another-program"}));
+}
+
+TEST_F(ActivationTest, AnswersWithoutTheProtocol) {
+    start({.without = {"xdg_activation_v1"}});
+    int calls = 0;
+    std::unique_ptr<ActivationToken> request;
+    request = std::make_unique<ActivationToken>(*connection, nullptr, UserAction{}, "",
+                                                [&](const std::string &token) {
+                                                    ++calls;
+                                                    EXPECT_EQ(token, "");
+                                                    request.reset();
+                                                });
+    EXPECT_EQ(calls, 0);
+    until([&] { return calls > 0; });
+    EXPECT_EQ(request, nullptr);
+    Owner owner;
+    const auto window = show(owner, bar());
+    activate(*window, "token");
+    settle();
+    EXPECT_FALSE(lost);
+}
+
+TEST_F(ActivationTest, MayBeForgotten) {
+    {
+        const ActivationToken request(*connection, nullptr, {}, "", [](const std::string &) {
+            FAIL() << "nobody listens anymore";
+        });
+    }
+    settle();
+}
+
+// Clipboard
+
+class ClipboardTest : public WaylandTest {
+  protected:
+    void open() {
+        auto created = Clipboard::create(*connection, [this] { ++changes; });
+        ASSERT_TRUE(created) << created.error().message;
+        clipboard = std::move(*created);
+        settle();
+    }
+    void TearDown() override {
+        clipboard.reset();
+        WaylandTest::TearDown();
+    }
+    Result<std::string> read(const std::string &type) {
+        std::optional<Result<std::string>> answer;
+        clipboard->read(type, [&](Result<std::string> data) { answer = std::move(data); });
+        until([&] { return answer.has_value(); });
+        return std::move(*answer);
+    }
+    std::unique_ptr<Clipboard> clipboard;
+    int changes = 0;
+};
+
+TEST_F(ClipboardTest, ReadsWhatOthersCopy) {
+    open();
+    EXPECT_EQ(changes, 1);
+    EXPECT_TRUE(clipboard->types().empty());
+    EXPECT_FALSE(clipboard->has_text());
+    compositor->offer({{"text/plain;charset=utf-8", "Hello"}, {"image/png", "not really"}});
+    settle();
+    EXPECT_EQ(changes, 2);
+    EXPECT_EQ(clipboard->types().size(), 2U);
+    EXPECT_TRUE(clipboard->has_text());
+    std::optional<Result<std::string>> text;
+    clipboard->read_text([&](Result<std::string> data) { text = std::move(data); });
+    EXPECT_FALSE(text) << "answers come from the loop";
+    until([&] { return text.has_value(); });
+    EXPECT_EQ(**text, "Hello");
+    EXPECT_EQ(*read("image/png"), "not really");
+    EXPECT_FALSE(read("image/gif"));
+    compositor->offer({});
+    settle();
+    EXPECT_TRUE(clipboard->types().empty());
+    EXPECT_FALSE(read("text/plain;charset=utf-8"));
+}
+
+TEST_F(ClipboardTest, OffersText) {
+    open();
+    clipboard->write_text("from Minnow");
+    settle();
+    ASSERT_NE(compositor->data_source, nullptr);
+    const auto pipe = compositor->paste("text/plain;charset=utf-8");
+    std::string pasted;
+    until([&] {
+        std::array<char, 64> buffer;
+        const auto length = ::read(pipe.get(), buffer.data(), buffer.size());
+        if (length > 0) {
+            pasted.append(buffer.data(), static_cast<std::size_t>(length));
+        }
+        return length == 0;
+    });
+    EXPECT_EQ(pasted, "from Minnow");
+    // Someone else copies something.
+    compositor->offer({{"text/plain", "other"}});
+    settle();
+    EXPECT_EQ(compositor->data_source, nullptr);
+    clipboard->clear();
+    settle();
+    EXPECT_TRUE(compositor->clipboard.empty());
+}
+
+TEST_F(ClipboardTest, LargeTextIsSentAsFastAsItIsRead) {
+    open();
+    const std::string text(300000, 'x');
+    clipboard->write_text(text);
+    settle();
+    auto slow = compositor->paste("text/plain;charset=utf-8");
+    auto gone = compositor->paste("text/plain;charset=utf-8");
+    settle();
+    // One reader leaves in the middle. That must not end the program.
+    gone.reset();
+    // The text changes while the other one still reads the old one.
+    clipboard->write_text("new");
+    settle();
+    std::string pasted;
+    until([&] {
+        std::array<char, 20000> buffer;
+        const auto length = ::read(slow.get(), buffer.data(), buffer.size());
+        if (length > 0) {
+            pasted.append(buffer.data(), static_cast<std::size_t>(length));
+        }
+        return length == 0;
+    });
+    EXPECT_TRUE(pasted == text) << pasted.size();
+}
+
+TEST_F(ClipboardTest, PastesThatNobodyReadsAreLimited) {
+    open();
+    clipboard->write_text(std::string(300000, 'x'));
+    settle();
+    const auto open_files = [] {
+        return std::ranges::count_if(std::views::iota(0, 1024),
+                                     [](int fd) { return fcntl(fd, F_GETFD) >= 0; });
+    };
+    const auto before = open_files();
+    constexpr int count = 100;
+    std::vector<Fd> pipes;
+    for (int i = 0; i < count; ++i) {
+        pipes.push_back(compositor->paste("text/plain;charset=utf-8"));
+        settle();
+    }
+    // The ends of the readers are in this process as well.
+    EXPECT_LE(open_files() - before, count + 16);
+    // Once they are gone, pasting works again.
+    pipes.clear();
+    settle();
+    const auto pipe = compositor->paste("text/plain;charset=utf-8");
+    std::array<char, 16> buffer;
+    until([&] { return ::read(pipe.get(), buffer.data(), buffer.size()) > 0; });
+    EXPECT_EQ(buffer[0], 'x');
+}
+
+TEST_F(ClipboardTest, DoesNotWaitForeverForOthers) {
+    open();
+    compositor->stall_clipboard = true;
+    compositor->offer({{"text/plain", "never sent"}});
+    settle();
+    const auto before = Loop::Clock::now();
+    const auto answer = read("text/plain");
+    EXPECT_FALSE(answer);
+    EXPECT_GE(Loop::Clock::now() - before, 1s);
+    // A new read replaces one that is stuck, and the object may go at any time.
+    clipboard->read("text/plain", [](const Result<std::string> &) { FAIL(); });
+    clipboard->read("text/plain", [](const Result<std::string> &) { FAIL(); });
+    settle();
+    clipboard.reset();
+    settle();
+}
+
+TEST_F(ClipboardTest, TakesWhatFitsAndRefusesMore) {
+    open();
+    compositor->stall_clipboard = true;
+    compositor->offer({{"text/plain", ""}});
+    settle();
+    for (const std::size_t size : {limits::clipboard, limits::clipboard + 1}) {
+        std::optional<Result<std::string>> answer;
+        clipboard->read("text/plain", [&](Result<std::string> data) { answer = std::move(data); });
+        settle();
+        ASSERT_EQ(compositor->stalled.size(), 1U);
+        const auto fd = std::exchange(compositor->stalled, {}).at(0).release();
+        fcntl(fd, F_SETFL, O_NONBLOCK);
+        std::string data(size, 'x');
+        data[size / 2] = '\0'; // any byte may be in there
+        std::size_t sent = 0;
+        until([&] {
+            const auto length = write(fd, data.data() + sent, data.size() - sent);
+            sent += length > 0 ? static_cast<std::size_t>(length) : 0;
+            return sent == data.size() || answer;
+        });
+        close(fd);
+        until([&] { return answer.has_value(); });
+        if (size == limits::clipboard) {
+            ASSERT_TRUE(*answer) << answer->error().message;
+            EXPECT_TRUE(**answer == data);
+        } else {
+            EXPECT_FALSE(*answer);
+        }
+    }
+}
+
+TEST_F(ClipboardTest, NeedsTheProtocol) {
+    start({.without = {"ext_data_control_manager_v1"}});
+    EXPECT_FALSE(Clipboard::create(*connection, [] {}));
+}
+
+} // namespace
+} // namespace minnow::wayland

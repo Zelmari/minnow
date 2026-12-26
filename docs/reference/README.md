@@ -5,3 +5,5 @@
 - [minnow](minnow.md): Values that update what is shown, timers, and control over Minnow itself.
 - [minnow.ui](ui.md): Windows, and the elements inside them.
 - [minnow.time](time.md): The time and date, updated by one clock for the whole shell.
+- [minnow.windows](windows.md): The open windows of all apps, the same on every compositor.
+- [minnow.workspaces](workspaces.md): The workspaces of the compositor, the same on every compositor.

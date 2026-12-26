@@ -5,6 +5,7 @@ project('yoga', 'cpp', version: '3.2.2', license: 'MIT', license_files: 'LICENSE
 )
 
 yoga_include = include_directories('.')
+small = get_option('optimization') == '3' ? ['-Os'] : []
 yoga_dep = declare_dependency(
   include_directories: yoga_include,
   link_with: static_library('yoga',
@@ -26,7 +27,7 @@ yoga_dep = declare_dependency(
     'yoga/event/event.cpp',
     'yoga/node/LayoutResults.cpp',
     'yoga/node/Node.cpp',
-    cpp_args: ['-ffunction-sections', '-fdata-sections'],
+    cpp_args: ['-ffunction-sections', '-fdata-sections'] + small,
     gnu_symbol_visibility: 'hidden',
     include_directories: yoga_include,
   ),

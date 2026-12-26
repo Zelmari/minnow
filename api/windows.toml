@@ -1,0 +1,295 @@
+name = "minnow.windows"
+summary = "The open windows of all apps, the same on every compositor."
+description = """
+They come from standard protocols, so a taskbar works on Seaside, Sway, labwc, niri and Hyprland. Some things only certain compositors can do. Ask `windows.supports` before you show a button for them, and never the name of the compositor.
+
+| | Seaside | Sway | labwc | niri | Hyprland |
+|---|---|---|---|---|---|
+| `minimize` | | | yes | | |
+| `maximize` | yes | | yes | yes | yes |
+| `workspace`, `attention`, `move` | yes | yes | | yes | yes |
+| `sandbox` | yes | yes | | | |
+
+Titles and app names are chosen by the apps. An app can claim any name, so do not trust them. Minnow updates titles at most ten times a second.
+"""
+provided_by_shell = true
+example = '''
+local ui = require("minnow.ui")
+local windows = require("minnow.windows")
+
+ui.bar {
+  id = "taskbar",
+  position = "bottom",
+  content = function()
+    return ui.row {
+      ui.each {
+        items = function() return windows.all end,
+        key = "id",
+        function(window)
+          return ui.button {
+            function() return window.title end,
+            background = function() return window.active and "#5080d0" or "#00000000" end,
+            on_click = function() window:focus() end,
+          }
+        end,
+      },
+    }
+  end,
+}
+'''
+
+[[field]]
+name = "available"
+type = "boolean"
+summary = "Whether this compositor tells about its windows."
+sample = true
+example = '''
+local minnow = require("minnow")
+local windows = require("minnow.windows")
+
+minnow.watch(function()
+  if not windows.available then print("This compositor does not show its windows") end
+end)
+'''
+
+[[field]]
+name = "all"
+type = "window[]"
+summary = "All open windows, in the order in which they opened."
+synonyms = ["list", "items", "windows"]
+example = '''
+local minnow = require("minnow")
+local windows = require("minnow.windows")
+
+minnow.watch(function()
+  for _, window in ipairs(windows.all) do
+    if not window.parent then -- leaves dialogs out
+      print(window.id, window.app_id, window.title, table.concat(window.monitors, ", "))
+    end
+  end
+end)
+'''
+
+[[field]]
+name = "active"
+type = "window?"
+absent = "No window has the keyboard, for example while a menu is open."
+summary = "The window that has the keyboard."
+synonyms = ["focused", "current"]
+example = '''
+local minnow = require("minnow")
+local windows = require("minnow.windows")
+
+minnow.watch(function()
+  local window = windows.active
+  print(window and window.title or "Desktop")
+end)
+'''
+
+[[function]]
+name = "on"
+summary = "The windows on one workspace, in the order in which they opened."
+description = "Always empty if the compositor does not support `workspace`."
+parameters = [{ name = "workspace", type = "workspace", summary = "The workspace." }]
+returns = "window[]"
+returns_summary = "Its windows."
+synonyms = ["on_workspace", "of"]
+example = '''
+local minnow = require("minnow")
+local windows = require("minnow.windows")
+local workspaces = require("minnow.workspaces")
+
+minnow.watch(function()
+  for _, workspace in ipairs(workspaces.all) do
+    print(workspace.name, #windows.on(workspace))
+  end
+end)
+'''
+
+[[function]]
+name = "supports"
+summary = "Whether this compositor can do something. The answer updates what is shown."
+parameters = [{ name = "feature", type = "window_feature", summary = "What it should be able to do." }]
+returns = "boolean"
+returns_summary = "Whether it can."
+synonyms = ["can", "has"]
+example = '''
+local minnow = require("minnow")
+local windows = require("minnow.windows")
+
+minnow.command("minimize", function()
+  local window = windows.active
+  if window and windows.supports("minimize") then window.minimized = true end
+end)
+minnow.command("maximize", function()
+  local window = windows.active
+  if window then window.maximized = not window.maximized end
+end)
+minnow.command("fullscreen", function()
+  local window = windows.active
+  if window then window.fullscreen = not window.fullscreen end
+end)
+minnow.command("close", function()
+  local window = windows.active
+  if window then window:close() end
+end)
+'''
+
+[[enum]]
+name = "window_feature"
+summary = "What a compositor may be able to do with windows."
+value = [
+  { name = "focus", summary = "`window:focus()`" },
+  { name = "close", summary = "`window:close()`" },
+  { name = "minimize", summary = "Setting `window.minimized`" },
+  { name = "maximize", summary = "Setting `window.maximized`" },
+  { name = "fullscreen", summary = "Setting `window.fullscreen`" },
+  { name = "move", summary = "`window:move_to()`" },
+  { name = "workspace", summary = "`window.workspace` and `windows.on()`" },
+  { name = "attention", summary = "`window.attention`" },
+  { name = "sandbox", summary = "`window.sandbox`" },
+]
+
+[[object]]
+name = "window"
+summary = "One window."
+samples = 3
+
+[[object.field]]
+name = "id"
+type = "integer"
+summary = "A number that stays the same and is never used again."
+samples = [1, 2, 3]
+
+[[object.field]]
+name = "title"
+type = "string"
+summary = "Its title. It can be empty."
+samples = ["Inbox", "~/Projects", "Song of the day"]
+synonyms = ["name", "text"]
+
+[[object.field]]
+name = "app_id"
+type = "string"
+summary = "The name its app gives itself, such as `org.mozilla.firefox`. It can be empty."
+samples = ["org.mozilla.Thunderbird", "foot", "org.mozilla.firefox"]
+synonyms = ["class", "app", "app_name"]
+
+[[object.field]]
+name = "workspace"
+type = "workspace?"
+summary = "The workspace it is on."
+absent = "It is on none, such as in a scratchpad, or the compositor does not support `workspace`. For a moment also when windows look exactly the same, because Minnow does not guess."
+example = '''
+local minnow = require("minnow")
+local windows = require("minnow.windows")
+
+minnow.watch(function()
+  for _, window in ipairs(windows.all) do
+    print(window.title, window.workspace and window.workspace.name or "unknown")
+  end
+end)
+'''
+
+[[object.field]]
+name = "monitors"
+type = "string[]"
+summary = "The names of the monitors on which it can be seen. Some compositors, such as Sway, name none for a window on a hidden workspace."
+synonyms = ["monitor", "output", "outputs", "screen"]
+
+[[object.field]]
+name = "parent"
+type = "window?"
+summary = "The window it is a dialog of."
+absent = "It is not a dialog."
+
+[[object.field]]
+name = "active"
+type = "boolean"
+summary = "Whether it has the keyboard."
+samples = [true, false, false]
+synonyms = ["focused", "current"]
+
+[[object.field]]
+name = "minimized"
+type = "boolean"
+writable = true
+summary = "Whether it is minimized. Set it to minimize the window or bring it back."
+samples = [false, false, false]
+
+[[object.field]]
+name = "maximized"
+type = "boolean"
+writable = true
+summary = "Whether it is maximized. Set it to change that."
+samples = [false, false, false]
+
+[[object.field]]
+name = "fullscreen"
+type = "boolean"
+writable = true
+summary = "Whether it covers the whole monitor. Set it to change that."
+samples = [false, false, false]
+
+[[object.field]]
+name = "attention"
+type = "boolean"
+summary = "Whether its app wants you to look at it."
+samples = [false, false, true]
+synonyms = ["urgent"]
+example = '''
+local minnow = require("minnow")
+local windows = require("minnow.windows")
+
+minnow.watch(function()
+  for _, window in ipairs(windows.all) do
+    if window.attention then print(window.title .. " wants attention") end
+  end
+end)
+'''
+
+[[object.field]]
+name = "sandbox"
+type = "string?"
+summary = "The name by which a sandbox such as Flatpak knows the app. Unlike `app_id`, the app cannot fake it."
+absent = "No sandbox is known. That does not prove that there is none."
+example = '''
+local minnow = require("minnow")
+local windows = require("minnow.windows")
+
+minnow.watch(function()
+  local window = windows.active
+  if window then print(window.sandbox or "not sandboxed, or unknown") end
+end)
+'''
+
+[[object.function]]
+name = "focus"
+summary = "Gives it the keyboard, and shows its workspace."
+errors = "The compositor cannot do it."
+synonyms = ["activate", "raise", "show"]
+
+[[object.function]]
+name = "close"
+summary = "Asks it to close. The app may ask first whether to save something."
+errors = "The compositor cannot do it."
+synonyms = ["kill", "quit"]
+
+[[object.function]]
+name = "move_to"
+summary = "Moves it to another workspace, without following it if the compositor can do that."
+description = "On Seaside, the other workspace is shown unless both workspaces are hidden."
+parameters = [{ name = "workspace", type = "workspace", summary = "Where to." }]
+errors = "The compositor cannot do it, or the workspace is gone."
+synonyms = ["move", "send_to"]
+example = '''
+local minnow = require("minnow")
+local windows = require("minnow.windows")
+local workspaces = require("minnow.workspaces")
+
+minnow.command("send-away", function()
+  local window = windows.active
+  local last = workspaces.all[#workspaces.all]
+  if window and last and windows.supports("move") then window:move_to(last) end
+end)
+'''

@@ -65,4 +65,6 @@ ui.bar {
 - `minnow`: Values that update what is shown, timers, and control over Minnow itself.
 - `minnow.ui`: Windows, and the elements inside them.
 - `minnow.time`: The time and date, updated by one clock for the whole shell.
+- `minnow.windows`: The open windows of all apps, the same on every compositor.
+- `minnow.workspaces`: The workspaces of the compositor, the same on every compositor.
 <!-- /modules -->
