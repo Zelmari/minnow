@@ -59,7 +59,9 @@ class Daemon {
             << "</listen><policy context=\"default\">"
                "<allow send_destination=\"*\" eavesdrop=\"true\"/>"
                "<allow eavesdrop=\"true\"/><allow own=\"*\"/>"
-               "</policy><limit name=\"service_start_timeout\">200</limit><servicedir>"
+               "</policy><limit name=\"service_start_timeout\">200</limit>"
+               // As on a real session bus.
+               "<limit name=\"max_match_rules_per_connection\">50000</limit><servicedir>"
             << folder_ << "</servicedir></busconfig>";
         if (broker_) {
             start_broker(config);
