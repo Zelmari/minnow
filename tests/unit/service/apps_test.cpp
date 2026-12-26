@@ -2,6 +2,7 @@
 
 #include "../support/loop_fixture.hpp"
 #include "service/app_search.hpp"
+#include "support/drives.hpp"
 
 #include <algorithm>
 #include <ctime>
@@ -56,6 +57,15 @@ TEST(AppSearchTest, RanksMatches) {
     // Letters that are far apart are chance.
     EXPECT_EQ(score("abc", "a long name with b and then c"), -1);
 }
+
+class Reader : public Effect {
+  public:
+    explicit Reader(std::function<void()> read) : read_(std::move(read)) {}
+
+  private:
+    void run() override { read_(); }
+    std::function<void()> read_;
+};
 
 class AppsTest : public testing::LoopFixture {
   protected:
@@ -281,17 +291,9 @@ TEST_F(AppsTest, FindsTheAppOfAWindow) {
 TEST_F(AppsTest, NoticesChanges) {
     add("system/a.desktop", "A");
     int runs = 0;
-    class Watch : public Effect {
-      public:
-        explicit Watch(std::function<void()> read) : read_(std::move(read)) {}
-
-      private:
-        void run() override { read_(); }
-        std::function<void()> read_;
-    };
     Lines seen;
     Scope readers;
-    auto &watch = readers.add<Watch>([&] {
+    auto &watch = readers.add<Reader>([&] {
         ++runs;
         seen = ids();
     });
@@ -320,6 +322,86 @@ TEST_F(AppsTest, NoticesChanges) {
     EXPECT_EQ(turns, 1);
     EXPECT_EQ(runs, 0);
     EXPECT_EQ(ids().size(), 3U);
+}
+
+TEST_F(AppsTest, NoDriveHoldsUpTheList) {
+    testing::with_drives(folder, [&](testing::Drives &drives) {
+        add("system/a.desktop", "Alpha", "TryExec=sh\n");
+        add("system/hidden.desktop", "Hidden");
+        add("live/b.desktop", "Beta", "Comment=Text\nActions=x;\n[Desktop Action x]\nName=X\n");
+        add("live/kde/c.desktop", "Gamma", "TryExec=/does/not/exist\n");
+        add("live/kde/d.desktop", "Delta");
+        add("live/hidden.desktop", "Hidden", "Hidden=true\n");
+        // What is only on the dead drive is not there.
+        add("system/e.desktop", "Epsilon", "TryExec=no-such-program\n");
+        const std::string before = std::getenv("PATH");
+        setenv("PATH", (drives.dead + "/bin:" + before).c_str(), 1);
+        options.folders = {drives.dead + "/apps", drives.live, path("system")};
+        const Lines expected = {"a.desktop", "b.desktop", "kde-d.desktop"};
+        for (const auto patience : {20000ms, 0ms}) {
+            create();
+            // The dead one may take all the time there is, but only once.
+            drive_patience = 50ms;
+            EXPECT_FALSE(Errand::ask(drives.dead, [&] {
+                static_cast<void>(access(drives.dead.c_str(), F_OK));
+                return "";
+            }));
+            drive_patience = patience;
+            Lines seen;
+            Scope readers;
+            readers.add<Reader>([&] { seen = ids(); });
+            if (patience > 0ms) {
+                EXPECT_EQ(seen, expected);
+            }
+            ASSERT_TRUE(until([&] { return seen == expected; }));
+            EXPECT_EQ(apps->search("beta")[0]->description, "Text");
+            EXPECT_EQ(apps->search("beta")[0]->actions[0].name, "X");
+
+            // Changes there show up, also in a folder inside.
+            add("live/kde/f.desktop", "Zeta");
+            ASSERT_TRUE(until([&] { return seen.size() == 4; }));
+            std::filesystem::remove(path("live/kde/f.desktop"));
+            ASSERT_TRUE(until([&] { return seen == expected; }));
+            // It comes to rest, although one drive never answers.
+            run_for(500ms);
+            int turns = 0;
+            for (const auto end = Loop::Clock::now() + 300ms; Loop::Clock::now() < end; ++turns) {
+                loop->turn(end - Loop::Clock::now());
+            }
+            EXPECT_EQ(turns, 1);
+        }
+        EXPECT_EQ(problems, Lines{});
+    });
+}
+
+TEST_F(AppsTest, StartsAppsAlthoughADriveIsGone) {
+    testing::with_drives(folder, [&](testing::Drives &drives) {
+        const auto exec = "Exec=" + program() + "\n";
+        add("system/near.desktop", "Near", exec + "StartupWMClass=other-name\n");
+        add("live/kde/far.desktop", "Far", exec);
+        options.folders = {drives.dead + "/apps", drives.live, path("system")};
+        create();
+        drive_patience = 100ms;
+        EXPECT_EQ(apps->launch("none").error().message,
+                  "There is no app called none. The drive with " + drives.dead +
+                      "/apps does not answer");
+        drive_patience = 20s;
+        for (const std::string name : {"near", "kde-far"}) {
+            const auto started = apps->launch(name);
+            ASSERT_TRUE(started) << started.error().message;
+            output();
+        }
+        EXPECT_EQ(apps->find("other-name")->name, "Near");
+        EXPECT_FALSE(apps->find("unknown"));
+        ASSERT_TRUE(until([&] { return text_of(options.history).contains("kde-far.desktop"); }));
+
+        // What cannot be read is not written over.
+        options.history = drives.dead + "/apps.json";
+        create();
+        ASSERT_TRUE(apps->launch("near"));
+        EXPECT_EQ(problems, Lines{"The drive with " + options.history + " does not answer"});
+        EXPECT_EQ(ids(), (Lines{"kde-far.desktop", "near.desktop"}));
+    });
 }
 
 // Whatever is installed here.
