@@ -1,5 +1,6 @@
 #include "test_canvas.hpp"
 
+#include "base/loop.hpp"
 #include "text/finder.hpp"
 #include "text/font.hpp"
 #include "text/glyphs.hpp"
@@ -1342,6 +1343,62 @@ TEST_F(Finder, TextsDoNotWaitForAChildThatHangs) {
             std::this_thread::sleep_for(1ms);
     engine.shrink();
     EXPECT_TRUE(children().empty());
+}
+
+TEST_F(Finder, TellsWhenALateAnswerIsThere) {
+    const auto loop = std::move(*Loop::create());
+    auto engine = std::move(*Engine::create());
+    const std::string text = "ab \u0e01 \u0915 \u4e2d";
+    const Style bold{.family = "monospace", .weight = 700};
+    const float expected = (*Engine::create())->layout(text, bold, {})->width();
+    int called = 0;
+    engine->on_outdated(*loop, [&] { ++called; });
+    // The answer is noticed by the loop, or by a text with another question.
+    for (const bool by_loop : {true, false}) {
+        called = 0;
+        engine->fonts_changed();
+        engine->layout("ab", {}, {});
+        const auto child = children().at(0);
+        kill(child, SIGSTOP);
+        ASSERT_NE(engine->layout(text, bold, {})->width(), expected);
+        engine->layout(text, {}, {});
+        loop->turn(20ms);
+        EXPECT_EQ(called, 0) << "nothing has changed yet";
+        kill(child, SIGCONT);
+        while (called == 0) {
+            if (!by_loop)
+                engine->layout(text, {}, {});
+            loop->turn(by_loop ? 100ms : 0s);
+        }
+        EXPECT_EQ(engine->layout(text, bold, {})->width(), expected);
+        engine->layout(text, {}, {});
+        loop->turn(0s);
+        loop->turn(0s);
+        EXPECT_EQ(called, 1) << "once is enough";
+        EXPECT_EQ(children(), std::vector{child}) << "its work was not lost";
+    }
+
+    // A question without an answer must not keep the loop busy.
+    engine->fonts_changed();
+    engine->layout("ab", {}, {});
+    const auto child = children().at(0);
+    kill(child, SIGSTOP);
+    engine->layout(text, bold, {});
+    called = 0;
+    kill(child, SIGKILL);
+    while (!children().empty())
+        loop->turn(20s);
+    loop->turn(0s);
+    EXPECT_EQ(called, 0);
+
+    engine->layout(text, bold, {});
+    kill(children().at(0), SIGSTOP);
+    engine->layout("\u0645", bold, {});
+    const auto layout = engine->layout("x", {}, {});
+    engine.reset();
+    kill(children().at(0), SIGKILL);
+    loop->turn(0s);
+    EXPECT_EQ(called, 0) << "the engine is gone";
 }
 
 TEST_F(Finder, ForgetsStylesThatAreNotUsed) {

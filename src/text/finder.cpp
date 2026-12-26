@@ -16,6 +16,7 @@
 #include <hb.h>
 #include <poll.h>
 #include <signal.h>
+#include <sys/epoll.h>
 #include <sys/pidfd.h>
 #include <sys/prctl.h>
 #include <sys/socket.h>
@@ -495,7 +496,7 @@ bool FontFinder::start() {
     ::close(sockets[1]);
     socket_ = sockets[0];
     if (child_ < 0)
-        close();
+        end();
     return child_ > 0;
 }
 
@@ -508,7 +509,7 @@ std::optional<std::string> FontFinder::receive(int timeout_ms) {
         busy_ = true;
         return std::nullopt;
     }
-    close();
+    end();
     return std::nullopt;
 }
 
@@ -525,11 +526,14 @@ std::string FontFinder::ask(std::string_view request) {
                 return {};
             if (!answer)
                 continue;
-            if (std::exchange(late_, {}) == request)
-                return std::move(*answer);
+            keep_late_answer(std::move(*answer));
+        }
+        if (!answered_.empty() && answered_ == request) {
+            answered_.clear();
+            return std::exchange(answer_, {});
         }
         if (!send_message(socket_, request)) {
-            close();
+            end();
             continue;
         }
         asked_ = Clock::now();
@@ -538,10 +542,42 @@ std::string FontFinder::ask(std::string_view request) {
         if (busy_) {
             late_ = request;
             give_up_ = Clock::now() + longest_work;
+            if (loop_ != nullptr)
+                if (auto watch = loop_->watch(socket_, EPOLLIN,
+                                              [this](std::uint32_t) { late_answer_ready(); }))
+                    watch_ = std::move(*watch);
             return {};
         }
     }
     return {};
+}
+
+void FontFinder::keep_late_answer(std::string answer) {
+    watch_ = {};
+    answered_ = std::exchange(late_, {});
+    answer_ = std::move(answer);
+    if (loop_ != nullptr)
+        found_();
+}
+
+void FontFinder::late_answer_ready() {
+    busy_ = false;
+    auto answer = receive(0);
+    // If the child is gone instead, asking again could go wrong in the same way each
+    // time, so that waits until a text needs it.
+    if (answer)
+        keep_late_answer(std::move(*answer));
+}
+
+void FontFinder::watch(Loop &loop, std::function<void()> found) {
+    stop_watching();
+    loop_ = &loop;
+    found_ = std::move(found);
+}
+
+void FontFinder::stop_watching() noexcept {
+    watch_ = {};
+    loop_ = nullptr;
 }
 
 std::vector<FontSource> FontFinder::match(const FontQuery &query) {
@@ -556,6 +592,13 @@ FontAnswer FontFinder::cover(const FontQuery &query, char32_t character) {
 }
 
 void FontFinder::close() noexcept {
+    end();
+    answered_.clear();
+    answer_ = {};
+}
+
+void FontFinder::end() noexcept {
+    watch_ = {}; // before the socket is closed and its number used again
     if (socket_ >= 0)
         ::close(socket_);
     socket_ = -1;
@@ -580,7 +623,7 @@ bool FontFinder::stuck() noexcept {
 void FontFinder::rest() noexcept {
     stuck();
     if (child_ > 0 && (late_.empty() || Clock::now() >= give_up_))
-        close();
+        end();
 }
 
 void FontFinder::pause() noexcept {

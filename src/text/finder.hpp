@@ -1,7 +1,10 @@
 #pragma once
 
+#include "base/loop.hpp"
+
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -76,6 +79,11 @@ class FontFinder {
     // that a text needs one question and not one for each character. The ranges
     // have no gaps and always include the character. While busy there are none.
     FontAnswer cover(const FontQuery &query, char32_t character);
+    // Calls found when an answer has come late, from the loop or while another question
+    // is asked. The finder keeps the answer until the same question comes again.
+    void watch(Loop &loop, std::function<void()> found);
+    void stop_watching() noexcept;
+
     // Ends the child process. The next question starts it again, unless the kernel
     // does not let go of the old one, because a drive with fonts is gone. A new one
     // would get stuck as well, so until then the finder is busy.
@@ -93,10 +101,18 @@ class FontFinder {
     bool stuck() noexcept;
     std::string ask(std::string_view request);
     std::optional<std::string> receive(int timeout_ms);
+    void keep_late_answer(std::string answer);
+    void late_answer_ready();
+    void end() noexcept;
 
     int timeout_ms_;
     bool busy_ = false;
     std::string late_; // the question that the child still works on
+    // The last question that was answered late.
+    std::string answered_, answer_;
+    Loop *loop_ = nullptr;
+    std::function<void()> found_;
+    Loop::Watch watch_; // only while an answer is late
     Clock::time_point give_up_;
     Clock::time_point asked_;
     bool often_ = false; // it was started again soon after the last question

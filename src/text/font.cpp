@@ -284,6 +284,12 @@ void FontBook::watch(Loop &loop, std::function<void()> outdated) {
     loop_ = &loop;
     outdated_ = std::make_shared<std::function<void()>>(std::move(outdated));
     telling_ = false;
+    finder_.watch(loop, [this] { tell(); });
+}
+
+void FontBook::stop_watching() noexcept {
+    finder_.stop_watching();
+    outdated_.reset();
 }
 
 void FontBook::tell() {

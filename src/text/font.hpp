@@ -141,9 +141,9 @@ class FontBook {
     // fonts are used, after waiting for Fontconfig. Then the text has to start again.
     std::uint32_t changes() const noexcept { return changes_; }
     // Calls outdated from the loop when texts have to be made again, because a font
-    // has changed, or can be used again.
+    // has changed or can be used again, or because Fontconfig has answered late.
     void watch(Loop &loop, std::function<void()> outdated);
-    void stop_watching() noexcept { outdated_.reset(); }
+    void stop_watching() noexcept;
     // Closes fonts nobody uses, and frees most of those that no new text used
     // since the last call.
     void shrink() noexcept;

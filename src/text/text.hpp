@@ -127,9 +127,10 @@ class Engine {
     // Tells it to look for fonts again, after some were installed or removed. As in
     // create(), the next text may have to wait for Fontconfig.
     virtual void fonts_changed() = 0;
-    // Calls changed from the loop when layouts should be made again, because the file
-    // of a font was written to and they miss letters. Only drawing or making a layout
-    // notices that. Nothing is called after the engine is gone.
+    // Calls changed from the loop when layouts should be made again: because the file
+    // of a font was written to and they miss letters, which only drawing or making a
+    // layout notices, or because Fontconfig answered so late that they have another
+    // font. Nothing is called after the engine is gone.
     virtual void on_outdated(Loop & /*loop*/, std::function<void()> /*changed*/) {}
 };
 
