@@ -144,6 +144,7 @@ class Scope : public Owned {
 
   private:
     void adopt(std::unique_ptr<Owned> owned) noexcept;
+    static void end(Owned &owned) noexcept;
     Owned *first_ = nullptr;
     bool paused_ = false;
 };

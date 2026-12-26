@@ -432,6 +432,10 @@ void Scope::remove(Owned &owned) noexcept {
     if (owned.next_) {
         owned.next_->place_ = owned.place_;
     }
+    end(owned);
+}
+
+void Scope::end(Owned &owned) noexcept {
     owned.place_ = nullptr;
     if (graph.depth == 0) {
         delete &owned;
@@ -442,8 +446,12 @@ void Scope::remove(Owned &owned) noexcept {
 }
 
 void Scope::clear() noexcept {
-    while (first_) {
-        remove(*first_);
+    while (auto *owned = first_) {
+        first_ = owned->next_;
+        if (first_) {
+            first_->place_ = &first_;
+        }
+        end(*owned);
     }
 }
 
