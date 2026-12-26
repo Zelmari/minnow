@@ -1750,9 +1750,9 @@ Content::~Content() {
 
 void Elements::rehearse(std::uint32_t number) {
     if (const auto *found = handler(number)) {
-        const bool previous = std::exchange(rehearsing_, true);
+        const bool previous = set_rehearsing(true);
         found->rehearse();
-        rehearsing_ = previous;
+        set_rehearsing(previous);
     }
 }
 
