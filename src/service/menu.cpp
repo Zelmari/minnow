@@ -67,18 +67,21 @@ std::string without_mnemonic(const std::string &label) {
 } // namespace
 
 struct Menu::Level final : Service {
-    Level(Menu &owner, std::int32_t number);
+    Level(Menu &owner, std::int32_t number, Level *above);
     ~Level() override;
 
     void start() override;
-    void stop() noexcept override { close(); }
-    void close() noexcept;
+    void stop() noexcept override;
     void load();
     void receive(const Bus::Reply &reply);
     void show();
 
     Menu &menu;
     std::int32_t id;
+    // The level with the entry that opens this one, or null. It stays while this
+    // one is open, because the entry would vanish with it.
+    Level *parent;
+    Hold parent_open = {};
     bool loading = false;
     bool again = false;
     std::vector<std::unique_ptr<Entry>> all;
@@ -88,7 +91,8 @@ struct Menu::Level final : Service {
 
 class Menu::Entry final : public api::MenuEntry {
   public:
-    Entry(Menu &menu, std::int32_t number) : number(number), level_(menu, number) {}
+    Entry(Level &parent, std::int32_t number)
+        : number(number), level_(parent.menu, number, &parent) {}
 
     std::string id() override { return std::to_string(number); }
     bool separator() override { return separator_; }
@@ -115,7 +119,6 @@ class Menu::Entry final : public api::MenuEntry {
     }
 
     // Shows what is in raw.
-    void close() noexcept { level_.close(); }
     void update() {
         set_field(*this, separator_field, separator_, raw.type == "separator");
         set_field(*this, label_field, label_, without_mnemonic(raw.label));
@@ -152,13 +155,17 @@ class Menu::Entry final : public api::MenuEntry {
     Level level_;
 };
 
-Menu::Level::Level(Menu &owner, std::int32_t number) : menu(owner), id(number) {}
+Menu::Level::Level(Menu &owner, std::int32_t number, Level *above)
+    : menu(owner), id(number), parent(above) {}
 
 Menu::Level::~Level() {
     std::erase(menu.open_, this);
 }
 
 void Menu::Level::start() {
+    if (parent) {
+        parent_open = Hold(*parent);
+    }
     if (menu.open_.empty()) {
         menu.signals_ = menu.bus_.match(
             {.sender = menu.owner_, .path = menu.path_, .interface = menu_interface},
@@ -171,22 +178,18 @@ void Menu::Level::start() {
                              [this](const Bus::Reply &) { load(); });
 }
 
-void Menu::Level::close() noexcept {
-    if (std::erase(menu.open_, this) == 0) {
-        return;
-    }
+void Menu::Level::stop() noexcept {
+    std::erase(menu.open_, this);
     request.reset();
     loading = again = false;
     shown.clear();
-    for (const auto &entry : all) {
-        entry->close();
-    }
     all.clear();
     menu.tell(id, "closed");
     if (menu.open_.empty()) {
         menu.signals_.reset();
         menu.reload_.stop();
     }
+    parent_open = {};
 }
 
 void Menu::Level::load() {
@@ -222,7 +225,8 @@ void Menu::Level::receive(const Bus::Reply &reply) {
         }
         const auto found = std::ranges::find_if(
             old, [&](const auto &entry) { return entry && entry->number == number; });
-        auto entry = found == old.end() ? std::make_unique<Entry>(menu, number) : std::move(*found);
+        auto entry =
+            found == old.end() ? std::make_unique<Entry>(*this, number) : std::move(*found);
         read_properties(reader, properties, &entry->raw, true);
         entry->update();
         all.push_back(std::move(entry));
@@ -263,7 +267,7 @@ Menu::Menu(Bus &bus, std::string owner, std::string path, std::function<void()> 
                       level->load();
                   }
               }),
-      root_(std::make_unique<Level>(*this, 0)) {}
+      root_(std::make_unique<Level>(*this, 0, nullptr)) {}
 
 Menu::~Menu() = default;
 

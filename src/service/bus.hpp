@@ -168,6 +168,9 @@ class Message {
     Message &close();
     // Lets the service ask the user for a password first, if it needs one.
     Message &may_ask() noexcept;
+    // Lets the bus start the service if it is not running. Only for what a user
+    // asked for: a service may be off for a reason, or stop another one.
+    Message &may_start() noexcept;
     // Overwrites the memory of the message when it is freed.
     Message &secret() noexcept;
     void check(int result) noexcept;
@@ -230,7 +233,8 @@ class Bus {
         std::uint64_t id_ = 0;
     };
 
-    // Send the message at once. It is empty if there is no connection.
+    // Send the message at once. It is empty if there is no connection. A call
+    // fails if the service is not running, see Message::may_start().
     Message method(const std::string &service, const std::string &path, const char *interface,
                    const char *member);
     Message signal(const char *path, const char *interface, const char *member);
@@ -281,8 +285,10 @@ class Bus {
     std::function<void(const Error &)> on_problem;
 
     // More calls than this wait until others are answered, and too many of those
-    // fail. dbus-daemon allows 128 at a time.
+    // fail. dbus-daemon allows 128 at a time. One service gets a small part, so
+    // that nobody has to wait for a program that never answers.
     static constexpr std::size_t max_calls = 120;
+    static constexpr std::size_t max_calls_to_one = 16;
     static constexpr std::size_t max_waiting = 4096;
     // How long to wait for data, and for the effect of a click.
     static constexpr Duration patient = std::chrono::seconds(25);

@@ -313,6 +313,42 @@ TEST_F(TrayTest, SharesTheTrayWithAnotherWatcher) {
     until([&] { return find("late") != nullptr; });
 }
 
+TEST_F(TrayTest, KeepsIconsOfProgramsThatRestartQuickly) {
+    settle();
+    const std::string name = "org.kde.StatusNotifierItem-1-1";
+    const auto app = start_app("one", {}, {name});
+    app->show(name);
+    until([&] { return find("one") != nullptr; });
+    // All of this arrives at once.
+    const auto daemon_method = [&](const char *member) {
+        return app->method("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                           member);
+    };
+    app->registered.clear();
+    app->send(daemon_method("ReleaseName").add("s", name.c_str()));
+    app->send(daemon_method("RequestName").add("su", name.c_str(), 0U));
+    app->show(name);
+    until([&] { return app->registered == "yes "; });
+    wakeups(200ms);
+    EXPECT_TRUE(find("one"));
+    EXPECT_EQ(registered(*app), name + item_path + " ");
+
+    // The same with a watcher that is not ours.
+    hold.reset();
+    Reactor::stop_unused_services();
+    settle();
+    Peer foreign(*loop, daemon.address(), {watcher});
+    foreign.objects[watcher_path][watcher] = {
+        {"RegisteredStatusNotifierItems", value("as", 1, name.c_str())}};
+    hold.emplace(tray);
+    until([&] { return find("one") != nullptr; });
+    for (const char *signal : {"StatusNotifierItemUnregistered", "StatusNotifierItemRegistered"}) {
+        foreign.send(foreign.signal(watcher_path, watcher, signal).add("s", name.c_str()));
+    }
+    wakeups(200ms);
+    EXPECT_TRUE(find("one"));
+}
+
 TEST_F(TrayTest, ShowsWhatProgramsSay) {
     settle();
     const auto app = show("one", {{"ToolTip", tooltip("Title", "<b>3</b> new &amp; <br/>unread")},
@@ -534,6 +570,39 @@ TEST_F(TrayTest, LoadsAMenuWhileItIsShown) {
     EXPECT_EQ(app->layouts, 2);
 }
 
+TEST_F(TrayTest, KeepsASubmenuThatIsShownAlone) {
+    settle();
+    const auto app = show("one");
+    auto *item = find("one");
+    std::string outer;
+    std::string inner;
+    int runs = 0;
+    auto &popup = effects.add<Scope>();
+    popup.add<Watch>(runs, [&] { outer = labels(item->menu()); });
+    until([&] { return outer == "Open --- Mute More "; });
+    const Object::Handle more(item->menu()[3]);
+    const auto opened = [&] { return static_cast<api::MenuEntry *>(more.get()); };
+    auto &submenu = effects.add<Scope>();
+    submenu.add<Watch>(runs, [&] { inner = opened() ? labels(opened()->menu()) : "gone"; });
+    until([&] { return inner == "Inner "; });
+
+    // The popup now shows the submenu instead.
+    effects.remove(popup);
+    Reactor::stop_unused_services();
+    settle();
+    ASSERT_TRUE(opened());
+    app->menu[4] = {{6, {{"label", value("s", "Other")}}}};
+    app->send(app->signal("/menu", menu_interface, "LayoutUpdated").add("ui", 2U, 4));
+    until([&] { return inner == "Other "; });
+
+    app->log.clear();
+    effects.remove(submenu);
+    Reactor::stop_unused_services();
+    settle();
+    EXPECT_EQ(app->log, "closed(4) closed(0) ");
+    EXPECT_FALSE(opened());
+}
+
 TEST_F(TrayTest, ChangesMenusInPlace) {
     settle();
     const auto app = show("one");
@@ -580,6 +649,25 @@ TEST_F(TrayTest, ChangesMenusInPlace) {
     const auto picture = Picture::find(item->menu()[2]->icon());
     ASSERT_TRUE(picture);
     EXPECT_EQ(picture->content().file, (std::vector<std::uint8_t>{1, 2, 3}));
+}
+
+TEST_F(TrayTest, ShowsTheMenuOfTheProgramThatHasTheNameNow) {
+    settle();
+    const std::string name = "org.example.Shared";
+    const auto first = start_app("one");
+    ASSERT_GT(sd_bus_request_name(first->bus(), name.c_str(), SD_BUS_NAME_ALLOW_REPLACEMENT), 0);
+    first->show(name);
+    until([&] { return find("one") != nullptr; });
+    const auto second = start_app("two");
+    second->menu[0] = {{1, {{"label", value("s", "Second")}}}};
+    ASSERT_GT(sd_bus_request_name(second->bus(), name.c_str(), SD_BUS_NAME_REPLACE_EXISTING), 0);
+    until([&] { return find("two") != nullptr; });
+    std::string seen;
+    int runs = 0;
+    effects.add<Watch>(runs, [&] { seen = labels(find("two")->menu()); });
+    until([&] { return !seen.empty(); });
+    EXPECT_EQ(seen, "Second ");
+    EXPECT_EQ(first->log, "");
 }
 
 TEST_F(TrayTest, ShowsAMenuThatIsNotPrepared) {

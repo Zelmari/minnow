@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
+#include <map>
 #include <poll.h>
 #include <sys/epoll.h>
 #include <utility>
@@ -356,6 +357,13 @@ Message &Message::may_ask() noexcept {
     return *this;
 }
 
+Message &Message::may_start() noexcept {
+    if (message_) {
+        sd_bus_message_set_auto_start(message_, 1);
+    }
+    return *this;
+}
+
 Message &Message::secret() noexcept {
     if (message_) {
         sd_bus_message_sensitive(message_);
@@ -388,10 +396,19 @@ struct Bus::Call final : Entry {
     int problem = 0;
     // Set until it is sent.
     Message message;
-    // The bus answers its own calls at once, so they do not count.
-    bool counts = true;
+    // The name that was called.
+    std::string service;
     Loop::Clock::time_point deadline;
     std::function<void(Reply)> callback;
+
+    // The bus answers its own calls at once, so they do not count.
+    bool counts() const { return service != daemon_name; }
+    // Whether an answer is real. dbus-daemon lets every program send one. The
+    // bus itself answers if the service cannot. Who owns a name that is not
+    // unique is not known here.
+    bool accepts(std::string_view sender) const {
+        return sender == service || sender == daemon_name || !service.starts_with(':');
+    }
 };
 
 struct Bus::Match final : Entry {
@@ -414,7 +431,10 @@ struct Bus::Match final : Entry {
             }
         };
         add("sender", rule.sender);
-        add(rule.below ? "path_namespace" : "path", rule.path);
+        // Everything is below "/", but dbus-broker takes it for that path alone.
+        if (!rule.below || rule.path != "/") {
+            add(rule.below ? "path_namespace" : "path", rule.path);
+        }
         add("interface", rule.interface);
         add("member", rule.member);
         add(rule.names_below ? "arg0namespace" : "arg0", rule.argument);
@@ -704,8 +724,11 @@ void Bus::dispatch(const Message &message) {
     } else if (std::uint64_t cookie = 0;
                sd_bus_message_get_reply_cookie(message.get(), &cookie) >= 0 && cookie != 0) {
         const auto found = std::ranges::find_if(entries_, [&](const auto &entry) {
-            return entry->type == Call::kind && !entry->stopped &&
-                   static_cast<const Call &>(*entry).cookie == cookie;
+            if (entry->type != Call::kind || entry->stopped) {
+                return false;
+            }
+            const auto &call = static_cast<const Call &>(*entry);
+            return call.cookie == cookie && call.accepts(message.sender());
         });
         if (found != entries_.end()) {
             auto &call = static_cast<Call &>(**found);
@@ -781,8 +804,10 @@ Message Bus::method(const std::string &service, const std::string &path, const c
     sd_bus_message *message = nullptr;
     if (connect()) {
         // Fails if a name or path is not valid.
-        sd_bus_message_new_method_call(bus_, &message, service.c_str(), path.c_str(), interface,
-                                       member);
+        if (sd_bus_message_new_method_call(bus_, &message, service.c_str(), path.c_str(), interface,
+                                           member) >= 0) {
+            sd_bus_message_set_auto_start(message, 0);
+        }
     }
     return Message::adopt(message);
 }
@@ -804,8 +829,9 @@ Bus::Handle Bus::call(Message message, Duration limit, std::function<void(Reply)
     } else if (!message) {
         call->problem = EINVAL;
     } else {
-        const char *service = sd_bus_message_get_destination(message.get());
-        call->counts = !service || std::string_view(service) != daemon_name;
+        if (const char *service = sd_bus_message_get_destination(message.get())) {
+            call->service = service;
+        }
         call->message = std::move(message);
     }
     auto handle = keep(std::move(call));
@@ -826,19 +852,24 @@ void Bus::send_waiting() {
         return;
     }
     std::size_t open = 0;
-    for_each<Call>([&](const Call &call) { open += call.counts && call.cookie != 0 ? 1 : 0; });
-    for_each<Call>([&](Call &call) {
-        if (!call.message) {
-            return;
+    std::map<std::string_view, std::size_t> open_to;
+    const auto count = [&](const Call &call) {
+        if (call.counts() && call.cookie != 0) {
+            ++open;
+            ++open_to[call.service];
         }
-        if (call.counts && open >= max_calls) {
+    };
+    for_each<Call>(count);
+    for_each<Call>([&](Call &call) {
+        if (!call.message ||
+            (call.counts() && (open >= max_calls || open_to[call.service] >= max_calls_to_one))) {
             return;
         }
         const auto message = std::exchange(call.message, {});
         if (sd_bus_send(bus_, message.get(), &call.cookie) < 0) {
             call.problem = EINVAL;
         }
-        open += call.counts ? 1 : 0;
+        count(call);
     });
 }
 

@@ -62,7 +62,7 @@ class WifiNetworks final : public Service {
     // The id of the network that connect() is working on, or empty.
     const std::string &connecting();
 
-    // Runs exactly once, never during connect().
+    // Runs exactly once, never during connect() or cancel().
     using Done = std::function<void(std::expected<void, WifiError>)>;
     // Give a password if the network needs one that is not saved yet, or a new
     // one. A password that does not work is not saved. Only one network can be
@@ -92,6 +92,7 @@ class WifiNetworks final : public Service {
     static const Property device_properties[];
     static const Property wireless_properties[];
 
+    void answer(Done done, std::expected<void, WifiError> result);
     void start() override;
     void stop() noexcept override;
     void clear() noexcept;

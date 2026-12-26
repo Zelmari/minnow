@@ -1058,6 +1058,8 @@ When a window gets the keyboard.
 
 The battery of this computer, and those of mice, headsets and other devices.
 
+The numbers come from the program UPower. If the computer or a device connected to it has a battery, Minnow starts UPower when a config reads one of them. Without a battery it only uses UPower if that runs already. If UPower is not installed, there is no battery.
+
 ```lua
 local minnow = require("minnow")
 local ui = require("minnow.ui")
@@ -1649,6 +1651,8 @@ Suspend, restart, turn off, and how the computer trades speed for power.
 
 The system may ask the user for a password first. That needs a polkit agent.
 
+Profiles come from `power-profiles-daemon`. Reading them never starts it, because that would stop other programs that save power, such as TLP. Setting `profile` does start it.
+
 ```lua
 local ui = require("minnow.ui")
 local power = require("minnow.power")
@@ -1692,7 +1696,7 @@ ui.popup {
 - `can_restart`: true or false. Whether `restart` can work.
 - `can_shut_down`: true or false. Whether `shut_down` can work.
 - `lid_closed`: true or false. Whether the lid of the laptop is closed.
-- `profiles`: list of string. What `profile` can be. Empty if the computer has no profiles.
+- `profiles`: list of string. What `profile` can be. Empty if the computer has no profiles, or `power-profiles-daemon` is not running.
 - `profile`: string or `nil`. The profile in use, usually `"power-saver"`, `"balanced"` or `"performance"`. Set it to choose another. `nil`: The computer has no profiles, or `power-profiles-daemon` is not running. **Can be set.**
 - `slowed`: string or `nil`. Why the computer is slower than the profile allows, such as `"high-operating-temperature"`. `nil`: It is as fast as it can be.
 
