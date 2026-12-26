@@ -193,6 +193,15 @@
 ---@field horizontal? (boolean|fun(): any) Scrolls to the side.
 ---@field scrollbar? (boolean|fun(): any) Whether to show where you are.
 ---@field scrollbar_color? (string|fun(): any) Its color.
+---@field scrollbar_width? (number|fun(): any) How thick it is.
+---@field scrollbar_min_length? (number|fun(): any) It never gets shorter than this, however much there is to scroll.
+---@field scrollbar_margin? (number|fun(): any) Space between it and the edges.
+---@field scrollbar_radius? (number|string|fun(): any) How round it is. `"auto"` makes its ends round.
+---@field scroll_speed? (number|fun(): any) 2 scrolls twice as far with the same movement.
+---@field scroll_transition? (number|table|fun(): any) How it moves after a notch of the wheel or a key. Written like `transition`, and 0 jumps.
+---@field flick_distance? (number|fun(): any) How far it goes on after a finger let go: for as many seconds as this at the speed of the finger. 0 stops at once.
+---@field flick_transition? (number|table|fun(): any) How long that takes. Written like `transition`.
+---@field page_step? (number|string|fun(): any) How far the Page Up and Page Down keys go. In percent, it is a part of what can be seen, or of the range of a slider.
 
 ---@class minnow.list_options: minnow.style
 ---@field gap? (number|fun(): any) Space between the elements inside.
@@ -203,6 +212,15 @@
 ---@field overflow? ("visible"|"hidden"|fun(): any) `"hidden"` cuts off what is too large, also at round corners.
 ---@field scrollbar? (boolean|fun(): any) Whether to show where you are.
 ---@field scrollbar_color? (string|fun(): any) Its color.
+---@field scrollbar_width? (number|fun(): any) How thick it is.
+---@field scrollbar_min_length? (number|fun(): any) It never gets shorter than this, however much there is to scroll.
+---@field scrollbar_margin? (number|fun(): any) Space between it and the edges.
+---@field scrollbar_radius? (number|string|fun(): any) How round it is. `"auto"` makes its ends round.
+---@field scroll_speed? (number|fun(): any) 2 scrolls twice as far with the same movement.
+---@field scroll_transition? (number|table|fun(): any) How it moves after a notch of the wheel or a key. Written like `transition`, and 0 jumps.
+---@field flick_distance? (number|fun(): any) How far it goes on after a finger let go: for as many seconds as this at the speed of the finger. 0 stops at once.
+---@field flick_transition? (number|table|fun(): any) How long that takes. Written like `transition`.
+---@field page_step? (number|string|fun(): any) How far the Page Up and Page Down keys go. In percent, it is a part of what can be seen, or of the range of a slider.
 ---@field row_height? (number|fun(): any) The height of each row of a list.
 ---@field row_height_varies? (boolean|fun(): any) Rows are as high as their content, and `row_height` is only a guess for rows that were never seen.
 ---@field items table|fun(): any Returns the list of items. It runs again when something it read has changed.
@@ -262,6 +280,7 @@
 ---@field fill_color? (string|table|fun(): any) The part that is filled. Without it, the color of the text.
 ---@field knob_color? (string|fun(): any) The part that moves.
 ---@field knob_size? (number|fun(): any) How large the part that moves is. 0 hides it.
+---@field page_step? (number|string|fun(): any) How far the Page Up and Page Down keys go. In percent, it is a part of what can be seen, or of the range of a slider.
 ---@field on_change? (fun(value: any)) The user changed it. The value is a number for `ui.slider`, `true` or `false` for `ui.switch`, and a text for `ui.entry`.
 
 ---@class minnow.switch_options: minnow.style

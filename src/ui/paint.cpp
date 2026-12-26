@@ -34,6 +34,14 @@ paint::Corners round(const paint::Rect &rect) noexcept {
     return {radius, radius, radius, radius};
 }
 
+// The corners of a knob or a handle. Without a number, its ends are half circles.
+paint::Corners rounded(const paint::Rect &rect, const Value &radius, float scale) noexcept {
+    const float most = std::fmin(rect.width, rect.height) / 2;
+    const float size =
+        radius.kind() == Value::Kind::number ? std::fmin(radius.number() * scale, most) : most;
+    return {size, size, size, size};
+}
+
 // How far along a bar is, from 0 to 1.
 float fraction(const Node &node) noexcept {
     const float low = node.get(Prop::min).number();
@@ -204,7 +212,8 @@ void Tree::paint_node(paint::Canvas &canvas, Node &node, const paint::Area &area
     }
     if (visible && is_scroller(node.type_)) {
         if (const paint::Rect thumb = scroll_thumb(node); thumb.width > 0) {
-            canvas.box(thumb, round(thumb), node.get(Prop::scrollbar_color).fill());
+            canvas.box(thumb, rounded(thumb, node.get(Prop::scrollbar_radius), scale_),
+                       node.get(Prop::scrollbar_color).fill());
         }
     }
     if (visible) {

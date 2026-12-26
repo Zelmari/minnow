@@ -91,7 +91,8 @@ struct ScrollPart : Part {
     double content = 0;  // the size of everything inside
     double viewport = 0; // how much of it can be seen
     double from = 0, to = 0;
-    float duration = 0;
+    float duration = 0, delay = 0;
+    Easing easing;
     float speed = 0; // logical pixels in a second, while fingers move
     Time last_move{};
     Time start{};

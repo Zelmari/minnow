@@ -386,7 +386,10 @@ class Tree {
 
     // scroll.cpp
     bool scroll_by(Node &node, paint::Point delta, bool smooth);
-    void set_scroll(Node &node, double position, bool smooth);
+    bool scroll_far(Node &node, double by, bool smooth);
+    // glide: how it gets there. Without a duration it jumps.
+    void set_scroll(Node &node, double position, const Transition &glide = {});
+    void flick(Node &node);
     double content_length(const Node &node) const noexcept;
     void limit_scroll(Node &node, double content);
     void damage_thumb(const Node &node);

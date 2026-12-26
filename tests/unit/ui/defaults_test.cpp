@@ -202,5 +202,41 @@ TEST_F(WithDefaults, TheRingAroundTheFocus) {
     EXPECT_EQ(window.canvas.at(14, 30), red);
 }
 
+TEST_F(WithDefaults, ScrollbarsAndSteps) {
+    Node *area = window.add(Type::scroll);
+    area->set(Prop::height, px(100));
+    Node *inside = window.add(Type::box, area);
+    inside->set(Prop::height, px(1000));
+    area->set(Prop::scrollbar_color, Value::color(red));
+    window.frame();
+    EXPECT_EQ(window.canvas.at(195, 10), red);
+    EXPECT_NE(window.canvas.at(180, 10), red);
+    area->set(Prop::scrollbar_width, px(20));
+    area->set(Prop::scrollbar_margin, px(0));
+    area->set(Prop::scrollbar_radius, px(0));
+    window.frame();
+    window.check_picture();
+    EXPECT_EQ(window.canvas.at(199, 0), red);
+    EXPECT_EQ(window.canvas.at(180, 23), red);
+    EXPECT_NE(window.canvas.at(180, 24), red);
+    area->set(Prop::scrollbar_min_length, px(50));
+    window.frame();
+    EXPECT_EQ(window.canvas.at(180, 49), red);
+
+    area->set(Prop::scroll_speed, px(2));
+    area->set(Prop::scroll_transition, px(0));
+    window.move(10, 10);
+    window.tree.pointer_scroll({.delta = {0, 15}, .notches = {0, 1}}, {}, window.now);
+    EXPECT_EQ(area->scroll_position(), 30);
+    area->set(Prop::page_step, px(70));
+    inside->set(Prop::focusable, Value::boolean(true));
+    inside->focus();
+    window.key(Key::page_down);
+    EXPECT_EQ(area->scroll_position(), 100);
+    area->set(Prop::page_step, Value::percent(50));
+    window.key(Key::page_down);
+    EXPECT_EQ(area->scroll_position(), 150);
+}
+
 } // namespace
 } // namespace minnow::ui

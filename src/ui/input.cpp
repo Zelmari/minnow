@@ -11,6 +11,10 @@ namespace {
 
 using namespace std::chrono_literals;
 
+// A finger that stopped, or that moved this slowly in logical pixels for each
+// second, did not flick.
+constexpr auto flick_pause = 80ms;
+constexpr float slowest_flick = 50;
 constexpr auto long_press_time = 500ms;
 constexpr auto double_click_time = 400ms;
 constexpr auto tooltip_delay = 500ms;
@@ -420,7 +424,7 @@ void Tree::drag(Time now) {
         const float by = sideways ? moved.x : moved.y;
         if (finger_) {
             const double before = scroll.position;
-            set_scroll(*node, scroll.from - by, false);
+            set_scroll(*node, scroll.from - by);
             const float seconds = std::chrono::duration<float>(now - scroll.last_move).count();
             if (seconds > 0) {
                 const float speed = static_cast<float>(scroll.position - before) / seconds;
@@ -434,8 +438,7 @@ void Tree::drag(Time now) {
                                      : static_cast<float>(node->box_.height) - thumb.height;
         if (track > 0) {
             set_scroll(*node,
-                       scroll.from + static_cast<double>(by * scale_ / track) * scroll.limit(),
-                       false);
+                       scroll.from + static_cast<double>(by * scale_ / track) * scroll.limit());
         }
         return;
     }
@@ -511,10 +514,9 @@ void Tree::release(Button button, Modifiers modifiers, Time now) {
     if (Node *node = context_.find(press.node)) {
         if (press.scrolling) {
             auto &scroll = node->part<ScrollPart>();
-            // Glides on for as far as the finger was fast.
-            if (finger_ && now - scroll.last_move < 80ms && std::abs(scroll.speed) > 50) {
-                set_scroll(*node, scroll.position + scroll.speed * 0.25F, true);
-                scroll.duration = 0.6F;
+            if (finger_ && now - scroll.last_move < flick_pause &&
+                std::abs(scroll.speed) > slowest_flick) {
+                flick(*node);
             }
             refresh_hover();
             return;
@@ -619,10 +621,9 @@ void Tree::pointer_scroll(const ScrollInput &input, Modifiers modifiers, Time no
         if (is_scroller(node->type_)) {
             auto &scroll = node->part<ScrollPart>();
             if (input.finished) {
-                if (!wheel && scroll.speed != 0 && now - scroll.last_move < 80ms &&
-                    std::abs(scroll.speed) > 50) {
-                    set_scroll(*node, scroll.position + scroll.speed * 0.25F, true);
-                    scroll.duration = 0.6F;
+                if (!wheel && now - scroll.last_move < flick_pause &&
+                    std::abs(scroll.speed) > slowest_flick) {
+                    flick(*node);
                 }
                 scroll.speed = 0;
                 return;
@@ -732,7 +733,9 @@ bool Tree::slider_key(Node &node, Key key) {
     if (!(step > 0)) {
         step = (high - low) / 100;
     }
-    const float large = std::fmax((high - low) / 10, step);
+    const Value &page = node.get(Prop::page_step);
+    const float part = page.kind() == Value::Kind::percent ? (high - low) / 100 : 1;
+    const float large = std::fmax(page.number() * part, step);
     switch (key) {
     case Key::left:
     case Key::down:
@@ -914,9 +917,15 @@ bool Tree::key_press(const KeyInput &input, Time now) {
         if (!is_scroller(node->type_)) {
             continue;
         }
-        const auto page = static_cast<float>(node->part<ScrollPart>().viewport * 0.9);
-        const float by = input.key == Key::page_down ? page : input.key == Key::page_up ? -page : 0;
-        if (by != 0 && scroll_by(*node, {by, by}, true)) {
+        const Value &step = node->get(Prop::page_step);
+        const double page =
+            step.kind() == Value::Kind::percent
+                ? node->part<ScrollPart>().viewport * static_cast<double>(step.number()) / 100
+                : static_cast<double>(step.number());
+        const double by = input.key == Key::page_down ? page
+                          : input.key == Key::page_up ? -page
+                                                      : 0;
+        if (by != 0 && scroll_far(*node, by, true)) {
             return true;
         }
     }

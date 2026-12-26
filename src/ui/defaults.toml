@@ -76,6 +76,15 @@ max_length = 4096
 horizontal = false
 scrollbar = true
 scrollbar_color = "#ffffff60"
+scrollbar_width = 4
+scrollbar_min_length = 24
+scrollbar_margin = 2
+scrollbar_radius = "auto"
+scroll_speed = 1
+scroll_transition = { duration = 0.12, easing = "ease_out" }
+flick_distance = 0.25
+flick_transition = { duration = 0.6, easing = "ease_out" }
+page_step = "90%"
 count = 0
 row_height = 32
 row_height_varies = false
@@ -128,6 +137,7 @@ thickness = 1
 role = "image"
 
 [slider]
+page_step = "10%"
 focusable = true
 role = "slider"
 
