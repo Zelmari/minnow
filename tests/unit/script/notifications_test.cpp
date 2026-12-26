@@ -251,6 +251,30 @@ TEST_F(NotificationsTest, RecipeShowsPopups) {
     then("require('minnow.notifications').dismiss_all()");
 }
 
+TEST_F(NotificationsTest, RecipeShowsAllOneAfterTheOther) {
+    ASSERT_TRUE(run(recipe(), "init.lua")) << all_problems();
+    until([&] { return is_running(); });
+    const auto shows = [&](const std::string &title) {
+        return content("notifications").contains("text'" + title + "'");
+    };
+    for (int i = 0; i < 8; ++i) {
+        send({.title = "nr" + std::to_string(i), .timeout = 1000});
+    }
+    // The pointer is on the oldest, which is at the bottom.
+    ASSERT_TRUE(shows("nr0"));
+    move_to(*find_text(popups().root(), "nr0"));
+    EXPECT_FALSE(shows("nr5"));
+    for (int i = 1; i < 8; ++i) {
+        until([&] { return shows("nr" + std::to_string(i)); });
+        EXPECT_TRUE(shows("nr0"));
+    }
+    popups().pointer_leave();
+    until([&] { return content("notifications") == "closed"; });
+    EXPECT_EQ(ask("#notifications.all"), "8");
+    then("require('minnow.notifications').dismiss_all()");
+    EXPECT_EQ(all_problems(), "");
+}
+
 TEST_F(NotificationsTest, RecipeReactsToTheMouse) {
     ASSERT_TRUE(run(recipe(), "init.lua")) << all_problems();
     until([&] { return is_running(); });

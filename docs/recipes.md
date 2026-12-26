@@ -327,7 +327,7 @@ local notifications = require("minnow.notifications")
 
 local look = {
   position = "top_right", margin = 12, width = 380, gap = 8,
-  most = 5, -- popups at once, the others wait
+  most = 5, -- popups at once, the others wait until there is room
   background = "#1e1e2ef0", color = "#cdd6f4", link = "#89b4fa",
   border = { low = "#45475a", normal = "#89b4fa", critical = "#f38ba8" },
   padding = 12, radius = 12, icon_size = 40,
@@ -337,6 +337,7 @@ local look = {
 
 -- Seconds, if a program does not ask for a time of its own.
 notifications.timeout = 6
+notifications.popup_limit = look.most
 notifications.resume_timeout = 1 -- at least this long after the pointer has left
 -- Programs ask what they can use, so only say this if your popups have it.
 notifications.shows_links = true
@@ -442,7 +443,7 @@ local popups = ui.panel {
     return ui.column {
       gap = look.gap,
       ui.each {
-        items = function() return { table.unpack(notifications.popups, 1, look.most) } end,
+        items = function() return notifications.popups end,
         key = "id",
         card,
       },

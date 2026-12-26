@@ -73,7 +73,7 @@ ui.bar {
 [[field]]
 name = "popups"
 type = "notification[]"
-summary = "What to show on the screen now, newest first. A changed notification keeps its place."
+summary = "What to show on the screen now, newest first, at most `popup_limit`. A changed notification keeps its place."
 synonyms = ["current", "visible", "active"]
 
 [[field]]
@@ -165,6 +165,37 @@ local notifications = require("minnow.notifications")
 minnow.command("away", function() notifications.paused = true end)
 minnow.command("back", function() notifications.paused = false end)
 '''
+
+[[field]]
+name = "popup_limit"
+type = "integer"
+writable = true
+default = 100
+low = 1
+high = 100
+summary = "How many popups to show at once. The others wait, and their time only starts when they get into `popups`. Critical ones come first, then the oldest. A popup that you have `paused` keeps its place."
+synonyms = ["max_popups", "max_visible", "most"]
+example = '''
+local ui = require("minnow.ui")
+local notifications = require("minnow.notifications")
+
+notifications.popup_limit = 3
+
+ui.bar {
+  content = function()
+    return ui.text {
+      visible = function() return notifications.waiting > 0 end,
+      function() return notifications.waiting .. " more" end,
+    }
+  end,
+}
+'''
+
+[[field]]
+name = "waiting"
+type = "integer"
+summary = "How many popups wait because there are `popup_limit` already."
+sample = 2
 
 [[field]]
 name = "timeout"
@@ -479,7 +510,7 @@ notifications.resume_timeout = 2
 name = "popup"
 type = "boolean"
 writable = true
-summary = "Whether it is in `popups`. Set it to false to take it off the screen and keep it in `all`, or to true to show it again."
+summary = "Whether it is in `popups`, or waits until there is room. Set it to false to take it off the screen and keep it in `all`, or to true to show it again."
 synonyms = ["visible", "shown"]
 sample = true
 

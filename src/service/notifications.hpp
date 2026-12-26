@@ -37,6 +37,9 @@ class Notifications : public api::Notifications {
     Result<void> set_do_not_disturb(bool value) override;
     bool paused() override { return paused_; }
     Result<void> set_paused(bool value) override;
+    std::int64_t popup_limit() override { return popup_limit_; }
+    Result<void> set_popup_limit(std::int64_t value) override;
+    std::int64_t waiting() override { return waiting_; }
     double timeout() override { return timeout_; }
     Result<void> set_timeout(double value) override;
     double resume_timeout() override { return resume_timeout_; }
@@ -60,8 +63,8 @@ class Notifications : public api::Notifications {
     // Hears once when another program is the server.
     std::function<void(const Error &)> on_problem;
 
-    // More popups than this go into the list.
-    static constexpr std::size_t max_popups = 100;
+    // More popups than this go into the list, with those that wait for room.
+    static constexpr std::size_t max_popups = 100; // as in popup_limit
     // Of all pictures that were sent as pixels. The oldest lose theirs first.
     static constexpr std::size_t max_picture_bytes = std::size_t{4} << 20;
 
@@ -83,11 +86,13 @@ class Notifications : public api::Notifications {
     Item *find(std::uint32_t id) const noexcept;
     Item *find_tag(const Content &content) const noexcept;
 
-    // Brings the notification on the screen, if it should be there, and starts
-    // its time.
+    // Makes it a popup. Its time starts from the beginning when there is room.
     void show(Item &item);
     // Takes a popup off the screen. It may be gone after that.
     void hide(Item &item);
+    // Decides which popups are on the screen and which wait. Time runs only for
+    // the first. Call it after everything that could change this.
+    void share_room();
     void close(Item &item, api::NotificationEnd reason, std::uint32_t code);
     // Keeps the lists and pictures within their limits.
     void trim();
@@ -113,6 +118,8 @@ class Notifications : public api::Notifications {
     std::optional<std::string> blocked_by_;
     double timeout_ = 6;
     double resume_timeout_ = 1;
+    std::int64_t popup_limit_ = popup_limit_default;
+    std::int64_t waiting_ = 0;
     std::int64_t history_limit_ = 100;
     std::int64_t image_size_ = 128;
     bool available_ = false;
