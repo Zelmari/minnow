@@ -17,6 +17,8 @@
 #include <spawn.h>
 #include <string>
 #include <sys/epoll.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <vector>
@@ -28,10 +30,14 @@ namespace minnow::test {
 
 using namespace std::chrono_literals;
 
-// Runs dbus-daemon with nothing on it, in a folder of its own.
+// Runs a bus with nothing on it, in a folder of its own. There are two programs
+// for that, and they do not agree about everything, so meson.build runs each
+// test with both.
 class Daemon {
   public:
-    Daemon() {
+    static bool wants_broker() { return std::getenv("MINNOW_TEST_BROKER") != nullptr; }
+
+    explicit Daemon(bool broker = wants_broker()) : broker_(broker) {
         std::string name = std::filesystem::temp_directory_path() / "minnow-bus-XXXXXX";
         folder_ = mkdtemp(name.data());
         start();
@@ -54,6 +60,31 @@ class Daemon {
                "<allow eavesdrop=\"true\"/><allow own=\"*\"/>"
                "</policy><limit name=\"service_start_timeout\">200</limit><servicedir>"
             << folder_ << "</servicedir></busconfig>";
+        if (broker_) {
+            start_broker(config);
+        } else {
+            start_daemon(config);
+        }
+    }
+
+    void stop() {
+        if (pid_ > 0) {
+            kill(pid_, SIGTERM);
+            waitpid(pid_, nullptr, 0);
+            pid_ = -1;
+        }
+        parent_.reset();
+    }
+
+    // Lets the bus start a program for a name, once ReloadConfig is called. Not
+    // with the broker, which needs systemd for that.
+    void add_service(const std::string &name, const std::string &command) {
+        std::ofstream(folder_ + "/" + name + ".service")
+            << "[D-BUS Service]\nName=" << name << "\nExec=" << command << "\n";
+    }
+
+  private:
+    void start_daemon(const std::string &config) {
         const std::string option = "--config-file=" + config;
         std::array<int, 2> ends{};
         ASSERT_EQ(pipe2(ends.data(), O_CLOEXEC), 0);
@@ -75,23 +106,37 @@ class Daemon {
         ASSERT_GT(count, 0) << "dbus-daemon did not start";
     }
 
-    void stop() {
-        if (pid_ > 0) {
-            kill(pid_, SIGTERM);
-            waitpid(pid_, nullptr, 0);
-            pid_ = -1;
-        }
+    // The broker gets its socket from systemd and talks to it over another bus.
+    // Here this does the first, and a bus of our own is the second.
+    void start_broker(const std::string &config) {
+        parent_ = std::make_unique<Daemon>(false);
+        sockaddr_un address{.sun_family = AF_UNIX, .sun_path = {}};
+        const auto path = folder_ + "/bus";
+        ASSERT_LT(path.copy(address.sun_path, sizeof address.sun_path), sizeof address.sun_path);
+        unlink(path.c_str());
+        const int listener = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+        ASSERT_EQ(bind(listener, reinterpret_cast<sockaddr *>(&address), sizeof address), 0);
+        ASSERT_EQ(listen(listener, 64), 0);
+        posix_spawn_file_actions_t actions;
+        posix_spawn_file_actions_init(&actions);
+        posix_spawn_file_actions_adddup2(&actions, listener, 3);
+        const std::string command =
+            "export LISTEN_PID=$$ LISTEN_FDS=1 "
+            "DBUS_SESSION_BUS_ADDRESS=" +
+            parent_->address() + "; exec dbus-broker-launch --scope user --config-file " + config;
+        std::array<const char *, 7> arguments{"setpriv", "--pdeathsig",   "TERM", "sh",
+                                              "-c",      command.c_str(), nullptr};
+        const int error = posix_spawnp(&pid_, arguments[0], &actions, nullptr,
+                                       const_cast<char **>(arguments.data()), environ);
+        posix_spawn_file_actions_destroy(&actions);
+        close(listener);
+        ASSERT_EQ(error, 0) << "dbus-broker did not start";
     }
 
-    // Lets the bus start a program for a name, once ReloadConfig is called.
-    void add_service(const std::string &name, const std::string &command) {
-        std::ofstream(folder_ + "/" + name + ".service")
-            << "[D-BUS Service]\nName=" << name << "\nExec=" << command << "\n";
-    }
-
-  private:
+    bool broker_;
     std::string folder_;
     pid_t pid_ = -1;
+    std::unique_ptr<Daemon> parent_;
 };
 
 // Adds the value of a property to a message, as a variant.

@@ -400,6 +400,9 @@ TEST_F(BusCallTest, FollowsTheOwnerOfAName) {
 }
 
 TEST_F(BusCallTest, StartsAServiceIfAsked) {
+    if (Daemon::wants_broker()) {
+        GTEST_SKIP() << "dbus-broker needs systemd to start programs";
+    }
     // The program proves that it was started, and never appears on the bus.
     const auto proof =
         std::filesystem::temp_directory_path() / ("minnow-started-" + std::to_string(getpid()));

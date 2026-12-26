@@ -8,10 +8,11 @@ test_lamp = declare_dependency(
     include_directories: include_directories('.'), dependencies: script),
 )
 foreach name : ['engine', 'binding', 'state', 'services', 'shelf', 'time', 'ui', 'check']
-  test('script-' + name,
-    executable('test-script-' + name, name + '_test.cpp', dependencies: [test_lamp, gtest]),
-    suite: 'unit',
-  )
+  program = executable('test-script-' + name, name + '_test.cpp', dependencies: [test_lamp, gtest])
+  test('script-' + name, program, suite: 'unit')
+  if name == 'services' and dbus_broker.found()
+    test('script-services-broker', program, suite: 'unit', env: ['MINNOW_TEST_BROKER=1'])
+  endif
 endforeach
 
 # Runs all Lua code in the docs.
