@@ -122,6 +122,8 @@ class Device {
     virtual bool lost() const noexcept = 0;
 
     virtual Canvas &canvas() noexcept = 0;
+    // Pictures and shaders can also be made in the middle of a frame.
+    //
     // A picture with one of these modifiers. Its pixels can be anything at first.
     virtual Result<std::unique_ptr<Picture>> create(int width, int height, std::uint32_t format,
                                                     std::span<const std::uint64_t> modifiers) = 0;

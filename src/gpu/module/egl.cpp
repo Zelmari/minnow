@@ -329,7 +329,9 @@ Result<std::unique_ptr<Picture>> GlDevice::create(int width, int height, std::ui
         return failure("This graphics driver cannot share pictures with other programs");
     }
     auto picture = std::make_unique<Shared>(*this, width, height);
-    if (auto allocated = picture->allocate(format, modifiers); !allocated) {
+    auto allocated = picture->allocate(format, modifiers);
+    canvas_.bind_target();
+    if (!allocated) {
         return std::unexpected(std::move(allocated.error()));
     }
     return picture;

@@ -253,6 +253,22 @@ TEST_P(SharedPictureTest, TakesTheRestFromAnotherPicture) {
     EXPECT_EQ(show(*second).pixels, expected.pixels);
 }
 
+TEST_P(SharedPictureTest, CanBeMadeWhileAnotherIsDrawn) {
+    const auto first = create({});
+    ASSERT_TRUE(first);
+    draw_into(*first, {&all, 1}, [&](Canvas &canvas) { canvas.clear(all, {255, 0, 0}); });
+    draw_into(*first, {&all, 1}, [&](Canvas &canvas) {
+        const auto second = create({});
+        EXPECT_TRUE(second);
+        canvas.clear(all, {0, 255, 0});
+        EXPECT_FALSE(device->create(1 << 20, 1 << 20, argb8888, {}));
+        canvas.clear({0, 0, 5, 5}, {0, 0, 255});
+    });
+    const Picture seen = show(*first);
+    EXPECT_EQ(seen.at(0, 0), 0xff0000ff);
+    EXPECT_EQ(seen.at(5, 5), 0xff00ff00);
+}
+
 MINNOW_ON_EVERY_DEVICE(DeviceTest);
 MINNOW_ON_EVERY_DEVICE(SmallDeviceTest);
 INSTANTIATE_TEST_SUITE_P(Card, SharedPictureTest, testing::Values(false));

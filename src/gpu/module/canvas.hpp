@@ -93,6 +93,9 @@ class GlCanvas final : public Canvas {
     void picture(const Picture &picture, const paint::Rect &rect, const paint::Corners &corners,
                  float opacity) override;
 
+    // Goes on with the current frame after something else has used OpenGL.
+    void bind_target() const;
+
     std::size_t memory() const noexcept;
     void trim() noexcept;
     // Frees everything while there still is a context.
@@ -122,7 +125,6 @@ class GlCanvas final : public Canvas {
     };
 
     Result<void> start(int width, int height, std::span<const paint::Area> damage);
-    void bind_target() const;
     void begin_group(int level);
     template <class Use> void each_part(const paint::Area &area, const Use &use) const;
     void add_rectangle(const paint::Area &area, float u, float v);
