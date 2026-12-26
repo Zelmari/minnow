@@ -50,6 +50,8 @@ minnow.computed = nil
 minnow.watch = nil
 
 ---Runs a function once, later.
+---
+---With 0 seconds it runs right after everything that happens now. Timers under 0.1 seconds that start each other again and again wait for 0.1 seconds after the tenth, so that they do not keep the processor busy. To do something regularly, use `minnow.every`.
 ---@param seconds number How long to wait.
 ---@param run fun() What to do then.
 ---@return minnow.timer # The timer, to stop it before that.

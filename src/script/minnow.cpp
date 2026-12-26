@@ -200,10 +200,16 @@ class LuaTimer final : public Owned, public api::Timer {
 
   private:
     void start() {
+        auto length = length_;
+        chain_ = length < shortest_repeat ? chain + 1 : 0;
+        if (chain_ > longest_chain) {
+            length = shortest_repeat;
+        }
         // Being a little late lets timers share a wakeup.
-        timer_.start(length_, std::min<Loop::Duration>(length_ / 20, std::chrono::seconds(1)));
+        timer_.start(length, std::min<Loop::Duration>(length / 20, std::chrono::seconds(1)));
     }
     void ring() {
+        chain = std::max(chain, chain_);
         if (repeat_) {
             start();
         } else {
@@ -221,6 +227,13 @@ class LuaTimer final : public Owned, public api::Timer {
                       .line = line_,
                       .repeats = repeat_});
         ringing_ = holding;
+        // Later, because what watches the values that the function changed runs
+        // before that and belongs to the chain.
+        engine_.loop().defer([number = ++rings] {
+            if (number == rings) {
+                chain = 0;
+            }
+        });
         if (!held()) {
             let_go();
         }
@@ -246,12 +259,19 @@ class LuaTimer final : public Owned, public api::Timer {
         timer_.stop();
     }
 
+    // Short timers that start each other would keep the processor busy.
+    static constexpr auto shortest_repeat = std::chrono::milliseconds(100);
+    static constexpr int longest_chain = 10;
+    static inline int chain = 0; // that the running code belongs to
+    static inline unsigned rings = 0;
+
     Engine &engine_;
     Scope &scope_;
     Loop::Timer timer_;
     Loop::Duration length_{};
     Reference function_;
     std::uint32_t line_ = 0;
+    int chain_ = 0;
     std::uint16_t file_ = 0;
     bool repeat_, paused_ = false, ringing_ = false, retired_ = false;
 };
