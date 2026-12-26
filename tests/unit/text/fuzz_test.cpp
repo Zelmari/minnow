@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <csignal>
@@ -32,6 +33,9 @@
 
 #include <fcntl.h>
 #include <hb-ot.h>
+#include <linux/fuse.h>
+#include <sched.h>
+#include <sys/mount.h>
 #include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -1109,6 +1113,146 @@ TEST_F(Finder, GivesUpOnAChildThatHangs) {
     EXPECT_TRUE(finder.match({.family = "sans-serif", .language = {}}).empty());
     EXPECT_GE(std::chrono::steady_clock::now() - start, 199ms);
     EXPECT_TRUE(finder.busy());
+}
+
+// A network drive whose server is gone: it is there, but no question about its files
+// gets an answer. Only a process without other threads can create one, and it is not
+// possible everywhere.
+class DeadDrive {
+  public:
+    explicit DeadDrive(fs::path folder) : folder_(std::move(folder)) {
+        const auto user = getuid(), group = getgid();
+        if (unshare(CLONE_NEWUSER | CLONE_NEWNS) != 0)
+            return;
+        std::ofstream("/proc/self/setgroups") << "deny";
+        std::ofstream("/proc/self/uid_map") << std::format("0 {} 1", user);
+        std::ofstream("/proc/self/gid_map") << std::format("0 {} 1", group);
+        socket_ = open("/dev/fuse", O_RDWR | O_CLOEXEC);
+        const auto options = std::format("fd={},rootmode=40000,user_id=0,group_id=0", socket_);
+        if (socket_ < 0 ||
+            mount("dead", folder_.c_str(), "fuse", MS_NOSUID | MS_NODEV, options.c_str()) != 0)
+            return;
+        mounted_ = true;
+        server_ = std::thread([this] { serve(); });
+    }
+    ~DeadDrive() {
+        give_up();
+        if (server_.joinable())
+            server_.join();
+        if (socket_ >= 0)
+            ::close(socket_);
+    }
+    DeadDrive(const DeadDrive &) = delete;
+    DeadDrive &operator=(const DeadDrive &) = delete;
+
+    explicit operator bool() const { return mounted_; }
+    // The kernel holds whoever asked, and not even SIGKILL ends that process.
+    void wait_until_asked() const { asked_.wait(false); }
+    // Everybody who waits gets an error.
+    void give_up() {
+        if (std::exchange(mounted_, false))
+            umount2(folder_.c_str(), MNT_FORCE | MNT_DETACH);
+    }
+
+  private:
+    void serve() {
+        std::vector<char> data(FUSE_MIN_READ_BUFFER + (1U << 20));
+        while (true) {
+            const auto size = read(socket_, data.data(), data.size());
+            if (size < 0 && (errno == EINTR || errno == ENOENT))
+                continue;
+            if (size < static_cast<ssize_t>(sizeof(fuse_in_header)))
+                return;
+            fuse_in_header request{};
+            std::memcpy(&request, data.data(), sizeof request);
+            if (request.opcode != FUSE_INIT) {
+                asked_ = true;
+                asked_.notify_all();
+                continue;
+            }
+            struct {
+                fuse_out_header header{};
+                fuse_init_out body{};
+            } answer;
+            answer.header.len = sizeof answer;
+            answer.header.unique = request.unique;
+            answer.body.major = FUSE_KERNEL_VERSION;
+            answer.body.minor = 31;
+            answer.body.max_write = 4096;
+            [[maybe_unused]] const auto written = write(socket_, &answer, sizeof answer);
+        }
+    }
+
+    fs::path folder_;
+    int socket_ = -1;
+    bool mounted_ = false;
+    std::atomic<bool> asked_ = false;
+    std::thread server_;
+};
+
+// Runs a test in a process of its own, which may do what would disturb the others.
+// False if it was not possible.
+bool in_own_process(const std::function<bool()> &test) {
+    const auto child = fork();
+    if (child == 0) {
+        const bool possible = test();
+        std::fflush(stdout);
+        _exit(testing::Test::HasFailure() ? 1 : possible ? 0 : 77);
+    }
+    int status = 0;
+    waitpid(child, &status, 0);
+    EXPECT_TRUE(WIFEXITED(status)) << "signal " << WTERMSIG(status);
+    if (WIFEXITED(status) && WEXITSTATUS(status) == 77)
+        return false;
+    EXPECT_EQ(WEXITSTATUS(status), 0);
+    return true;
+}
+
+TEST_F(Finder, DoesNotWaitForAChildThatCannotBeKilled) {
+    const Folder folder;
+    use_only(folder);
+    const bool possible = in_own_process([&] {
+        DeadDrive drive(folder.path / "fonts");
+        if (!drive)
+            return false;
+        std::atomic<bool> done = false, helped = false;
+        std::thread helper([&] {
+            for (int i = 0; i < 200 && !done; ++i)
+                std::this_thread::sleep_for(100ms);
+            if (!done) {
+                helped = true;
+                drive.give_up();
+            }
+        });
+        FontFinder finder(20);
+        EXPECT_TRUE(finder.match({.family = "sans-serif", .language = {}}).empty());
+        EXPECT_TRUE(finder.busy());
+        drive.wait_until_asked();
+        const auto child = children();
+        EXPECT_EQ(child.size(), 1U);
+        finder.close();
+        EXPECT_FALSE(helped) << "it waited until the drive was gone";
+        // Another child would only get stuck as well.
+        finder.set_timeout(1'000'000'000);
+        for (int i = 0; i < 100 && !helped; ++i) {
+            EXPECT_TRUE(finder.match({.family = "serif", .language = {}}).empty());
+            EXPECT_TRUE(finder.busy());
+            finder.rest();
+            EXPECT_EQ(children(), child);
+        }
+        done = true;
+        helper.join();
+        drive.give_up();
+        while (finder.busy())
+            finder.match({.family = "serif", .language = {}});
+        EXPECT_NE(children(), child);
+        finder.close();
+        EXPECT_TRUE(children().empty());
+        return true;
+    });
+    unsetenv("FONTCONFIG_FILE");
+    if (!possible)
+        GTEST_SKIP() << "no FUSE, or no user namespaces";
 }
 
 TEST_F(Finder, AnswersAsSoonAsItsChildGoesOn) {

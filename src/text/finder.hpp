@@ -66,7 +66,7 @@ class FontFinder {
     FontFinder(const FontFinder &) = delete;
     FontFinder &operator=(const FontFinder &) = delete;
 
-    // Whether the last question has no answer yet, so that it is worth to ask again.
+    // Whether the last question has no answer yet, so that it is worth asking again.
     bool busy() const noexcept { return busy_; }
 
     // The best fonts for a query, best first. Empty if there are none, or if
@@ -76,7 +76,9 @@ class FontFinder {
     // that a text needs one question and not one for each character. The ranges
     // have no gaps and always include the character. While busy there are none.
     FontAnswer cover(const FontQuery &query, char32_t character);
-    // Ends the child process. The next question starts it again.
+    // Ends the child process. The next question starts it again, unless the kernel
+    // does not let go of the old one, because a drive with fonts is gone. A new one
+    // would get stuck as well, so until then the finder is busy.
     void close() noexcept;
     // The same, unless it still works on an answer.
     void rest() noexcept;
@@ -88,6 +90,7 @@ class FontFinder {
     using Clock = std::chrono::steady_clock;
 
     bool start();
+    bool stuck() noexcept;
     std::string ask(std::string_view request);
     std::optional<std::string> receive(int timeout_ms);
 
@@ -99,6 +102,7 @@ class FontFinder {
     bool often_ = false; // it was started again soon after the last question
     int socket_ = -1;
     pid_t child_ = -1;
+    pid_t stuck_ = -1; // a child that was killed but is still there
 };
 
 // The characters around one that have the same script or none.

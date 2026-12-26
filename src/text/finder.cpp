@@ -1,5 +1,7 @@
 #include "text/finder.hpp"
 
+#include "base/fd.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cerrno>
@@ -14,6 +16,7 @@
 #include <hb.h>
 #include <poll.h>
 #include <signal.h>
+#include <sys/pidfd.h>
 #include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
@@ -28,6 +31,7 @@ constexpr std::size_t most_matches = 4;
 constexpr std::chrono::seconds longest_work{60};
 constexpr std::chrono::seconds while_asked_often{2};
 constexpr int message_timeout_ms = 1000; // for the rest of an answer that has begun
+constexpr int kill_timeout_ms = 1000;    // usually it takes less than one
 
 class Writer {
   public:
@@ -476,6 +480,10 @@ CharacterRange script_range(char32_t character) noexcept {
 bool FontFinder::start() {
     if (socket_ >= 0)
         return true;
+    if (stuck()) {
+        busy_ = true;
+        return false;
+    }
     std::array<int, 2> sockets{};
     if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sockets.data()) != 0)
         return false;
@@ -550,17 +558,27 @@ FontAnswer FontFinder::cover(const FontQuery &query, char32_t character) {
 void FontFinder::close() noexcept {
     if (socket_ >= 0)
         ::close(socket_);
+    socket_ = -1;
     if (child_ > 0) {
         kill(child_, SIGKILL);
-        while (waitpid(child_, nullptr, 0) < 0 && errno == EINTR) {
-        }
+        const Fd ended(pidfd_open(child_, 0));
+        if (ended)
+            wait_for_data(ended.get(), kill_timeout_ms);
+        stuck_ = child_;
     }
-    socket_ = -1;
+    stuck();
     child_ = -1;
     late_.clear();
 }
 
+bool FontFinder::stuck() noexcept {
+    if (stuck_ > 0 && waitpid(stuck_, nullptr, WNOHANG) != 0)
+        stuck_ = -1;
+    return stuck_ > 0;
+}
+
 void FontFinder::rest() noexcept {
+    stuck();
     if (child_ > 0 && (late_.empty() || Clock::now() >= give_up_))
         close();
 }
