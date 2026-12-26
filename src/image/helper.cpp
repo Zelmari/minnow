@@ -17,8 +17,8 @@
 namespace minnow::image {
 namespace {
 
-// Requests the helper has at one time. The rest can still be cancelled.
-constexpr std::size_t sent_limit = 64;
+// Requests the helper works on at one time. The rest can still be cancelled.
+constexpr std::ptrdiff_t sent_limit = 64;
 
 Result<pid_t> spawn(const std::string &program, int socket) {
     posix_spawn_file_actions_t files;
@@ -167,7 +167,8 @@ void Helper::flush() {
     }
     linger_.stop();
     std::size_t count = 0;
-    while (count < queue_.size() && sent_.size() < sent_limit) {
+    auto working = std::ranges::count(sent_, false, &Item::waiting);
+    while (count < queue_.size() && working < sent_limit) {
         auto &item = queue_[count];
         if (item.alone && !sent_.empty()) {
             break;
@@ -179,6 +180,7 @@ void Helper::flush() {
         }
         sent_.push_back(std::move(item));
         ++count;
+        ++working;
     }
     queue_.erase(queue_.begin(), queue_.begin() + static_cast<std::ptrdiff_t>(count));
     process_->readable.change(process_->full ? EPOLLIN | EPOLLOUT : EPOLLIN);
@@ -227,6 +229,14 @@ void Helper::receive() {
             return;
         }
         const auto id = answer.reply.id;
+        if (answer.reply.status == wire::Status::waiting) {
+            const auto item = std::ranges::find(sent_, id, &Item::id);
+            if (item != sent_.end()) {
+                item->waiting = true;
+                patience_.start(options_.patience, options_.patience / 4);
+            }
+            continue;
+        }
         if (std::erase_if(sent_, [id](const Item &item) { return item.id == id; }) == 0) {
             continue;
         }
@@ -257,6 +267,7 @@ void Helper::lost(const char *reason, Retry retry) {
             continue;
         }
         item.again = true;
+        item.waiting = false;
         item.alone = retry == Retry::alone;
         queue_.push_back(std::move(item));
     }

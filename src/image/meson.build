@@ -1,5 +1,5 @@
-image_lib = static_library('minnow-images', 'cache.cpp', 'fit.cpp', 'helper.cpp', 'pixels.cpp',
-  'raw.cpp',
+image_lib = static_library('minnow-images', 'cache.cpp', 'fit.cpp', 'helper.cpp', 'known.cpp',
+  'pixels.cpp', 'raw.cpp',
   include_directories: include,
   dependencies: [base, paint],
   cpp_args: '-DMINNOW_IMAGE_PROGRAM="@0@"'.format(

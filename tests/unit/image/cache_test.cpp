@@ -446,6 +446,83 @@ TEST_F(CacheTest, ADeadDriveHoldsUpNothingElse) {
     });
 }
 
+// Of the helpers, those that have ended included.
+int processes() {
+    int count = 0;
+    std::error_code gone;
+    for (const auto &entry : std::filesystem::directory_iterator("/proc", gone)) {
+        std::string name;
+        std::getline(std::ifstream(entry.path() / "comm"), name);
+        // Other tests may run at the same time, but not in this namespace.
+        std::error_code hidden;
+        count += name == "minnow-image" && std::filesystem::equivalent(entry.path() / "ns/user",
+                                                                       "/proc/self/ns/user", hidden)
+                     ? 1
+                     : 0;
+    }
+    return count;
+}
+
+TEST_F(CacheTest, ManyPicturesOnADeadDriveDoNotHoldUpOthers) {
+    const auto folder = files.path() + "/dead";
+    with_dead_drive(folder, [&](Fd &connection) {
+        {
+            const SlowDrive drive(connection.get(), {}, SlowDrive::Mode::dead);
+            std::vector<Handle> covers;
+            for (int i = 0; i < 200; ++i) {
+                // They need not lie in the same folder, and links may lead there.
+                std::filesystem::create_symlink(folder + "/" + std::to_string(i),
+                                                files.path() + "/link" + std::to_string(i));
+                covers.push_back(request(folder + "/" + std::to_string(i) + "/cover.png"));
+                covers.push_back(request(files.path() + "/link" + std::to_string(i)));
+            }
+            const auto good = request(files.write("good.png", make_png(8, 8, 0xffff0000)));
+            until_loaded(good);
+            EXPECT_EQ(middle(good), 0xffff0000U) << good.error();
+            const auto loading = [&] {
+                return std::ranges::count_if(
+                    covers, [](const Handle &handle) { return handle.state() == State::loading; });
+            };
+            EXPECT_EQ(loading(), 400) << "it had to wait for them";
+            EXPECT_LE(processes(), 12);
+            // And they do not take turns in failing.
+            const auto start = Loop::Clock::now();
+            until([&] { return loading() == 0; });
+            EXPECT_LT(Loop::Clock::now() - start, 25s);
+            EXPECT_EQ(starts(), 1);
+        }
+        connection.reset();
+        until_helper_gone();
+        EXPECT_EQ(processes(), 0);
+    });
+}
+
+TEST_F(CacheTest, EveryPictureComesOnceASlowDriveAnswers) {
+    const auto folder = files.path() + "/slow";
+    with_dead_drive(folder, [&](Fd &connection) {
+        std::map<std::string, std::string> pictures;
+        for (int i = 0; i < 100; ++i) {
+            pictures[std::to_string(i) + ".png"] = make_png(8, 8, 0xffff0000);
+        }
+        {
+            SlowDrive drive(connection.get(), pictures, SlowDrive::Mode::keep_content);
+            std::vector<Handle> covers;
+            for (const auto &[name, unused] : pictures) {
+                covers.push_back(request(folder + "/" + name));
+            }
+            until([&] { return drive.files_waited_for() >= 8; });
+            EXPECT_LE(processes(), 12);
+            drive.answer_all();
+            for (const auto &handle : covers) {
+                until_loaded(handle);
+                EXPECT_EQ(middle(handle), 0xffff0000U) << handle.error();
+            }
+        }
+        connection.reset();
+        until_helper_gone();
+    });
+}
+
 TEST_F(CacheTest, PicturesOnADeadDriveFailInTheEnd) {
     const auto dead = files.path() + "/dead";
     with_dead_drive(dead, [&](Fd &) {

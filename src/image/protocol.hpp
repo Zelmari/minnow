@@ -8,14 +8,14 @@
 // What the shell and minnow-image say to each other over a SOCK_SEQPACKET
 // socket. The shell sends one Request for each picture, followed by its texts.
 // The helper answers each with one Reply, in any order, followed by the error
-// text if there is one. The pixels come as a sealed memory file next to it. A
-// file that only exists in the shell's memory goes to the helper the same way. The
-// helper exits when the shell closes the socket.
+// text if there is one. Before that, it may say that the picture waits. The pixels come as a sealed
+// memory file next to it. A file that only exists in the shell's memory goes to the helper the same
+// way. The helper exits when the shell closes the socket.
 namespace minnow::image::wire {
 
 // Change it whenever something below changes. An update can replace the helper
 // while an older shell is running.
-inline constexpr std::uint32_t version = 0x6d6e6903;
+inline constexpr std::uint32_t version = 0x6d6e6904;
 
 inline constexpr std::size_t path_limit = 4096;
 inline constexpr std::size_t message_limit = 256;
@@ -48,7 +48,14 @@ struct Stamp {
     bool operator==(const Stamp &) const = default;
 };
 
-enum class Status : std::uint8_t { ready, missing, failed };
+enum class Status : std::uint8_t {
+    ready,
+    missing,
+    failed,
+    // Not the answer yet. Its drive takes long, so the shell should not wait for
+    // this one before it sends others.
+    waiting,
+};
 
 struct Reply {
     static constexpr std::uint8_t symbolic = 1;

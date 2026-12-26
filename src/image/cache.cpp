@@ -3,6 +3,7 @@
 #include "base/limits.hpp"
 #include "base/picture.hpp"
 #include "image/helper.hpp"
+#include "image/known.hpp"
 #include "image/pixels.hpp"
 #include "image/raw.hpp"
 
@@ -12,10 +13,7 @@
 #include <cmath>
 #include <cstring>
 #include <fcntl.h>
-#include <linux/openat2.h>
 #include <sys/mman.h>
-#include <sys/stat.h>
-#include <sys/syscall.h>
 #include <unistd.h>
 #include <utility>
 #include <vector>
@@ -70,31 +68,6 @@ bool is_icon_name(std::string_view name) {
 
 bool is_path(std::string_view path) {
     return path.starts_with('/') && path.size() < wire::path_limit && !path.contains('\0');
-}
-
-enum class Known : std::uint8_t { file, nothing, unsure };
-
-// What the kernel remembers about a file. It never asks a disk or a network
-// drive, which could take forever, and rather is unsure.
-Known look_up(const std::string &path, wire::Stamp &stamp) {
-    open_how how{};
-    how.flags = O_PATH | O_CLOEXEC;
-    how.resolve = RESOLVE_CACHED;
-    const Fd file(
-        static_cast<int>(syscall(SYS_openat2, AT_FDCWD, path.c_str(), &how, sizeof(how))));
-    if (!file) {
-        return errno == ENOENT || errno == ENOTDIR ? Known::nothing : Known::unsure;
-    }
-    struct statx info;
-    if (statx(file.get(), "", AT_EMPTY_PATH | AT_STATX_DONT_SYNC,
-              STATX_MTIME | STATX_SIZE | STATX_INO, &info) != 0) {
-        return Known::unsure;
-    }
-    stamp = {.seconds = info.stx_mtime.tv_sec,
-             .size = info.stx_size,
-             .inode = info.stx_ino,
-             .nanoseconds = info.stx_mtime.tv_nsec};
-    return Known::file;
 }
 
 // Puts a file that another program sent where the helper can read it.
@@ -245,8 +218,13 @@ Handle Store::request(const Request &request, std::function<void()> changed) {
         wire.flags |= wire::Request::generic_names;
     }
     const bool by_path = !by_name && !wanted->memory;
-    const auto known = by_path ? look_up(wanted->texts, wanted->stamp) : Known::file;
-    if (known == Known::nothing) {
+    Known::State known = Known::State::file;
+    if (by_path) {
+        const auto file = look_up(wanted->texts);
+        known = file.state;
+        wanted->stamp = file.stamp;
+    }
+    if (known == Known::State::nothing) {
         wanted->state = State::missing;
         wanted->decided = Clock::now();
     }
@@ -265,14 +243,14 @@ Handle Store::request(const Request &request, std::function<void()> changed) {
             entry->texts != wanted->texts) {
             continue;
         }
-        if (known == Known::unsure) {
+        if (known == Known::State::unsure) {
             // The latest one, which may still be on its way.
             if (found == nullptr || entry->state == State::loading ||
                 (found->state != State::loading && entry->decided > found->decided)) {
                 found = entry.get();
             }
-        } else if (known == Known::file ? entry->stamp == wanted->stamp
-                                        : entry->state == State::missing) {
+        } else if (known == Known::State::file ? entry->stamp == wanted->stamp
+                                               : entry->state == State::missing) {
             found = entry.get();
             break;
         }
@@ -280,8 +258,9 @@ Handle Store::request(const Request &request, std::function<void()> changed) {
     if (found != nullptr) {
         const auto age = Clock::now() - found->decided;
         const bool gone = found->state == State::missing || found->state == State::failed;
-        if (known == Known::unsure ? found->state != State::loading && age >= recently
-                                   : known == Known::file && gone && age >= options_.missing) {
+        if (known == Known::State::unsure
+                ? found->state != State::loading && age >= recently
+                : known == Known::State::file && gone && age >= options_.missing) {
             load(*found);
         }
         return use(*found, std::move(changed));

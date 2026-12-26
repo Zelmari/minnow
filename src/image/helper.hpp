@@ -52,8 +52,9 @@ class Helper {
         std::uint32_t id;
         std::string message;
         Fd file;
-        bool again = false; // a helper stopped while it had this
-        bool alone = false; // not together with others, because it may be the reason
+        bool again = false;   // a helper stopped while it had this
+        bool alone = false;   // not together with others, because it may be the reason
+        bool waiting = false; // for its drive, so it does not count for the limit
     };
     // What to do with the requests that a stopped helper had. None goes out more
     // than twice.
