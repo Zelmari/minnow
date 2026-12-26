@@ -1,3 +1,4 @@
+#include "base/fd.hpp"
 #include "base/picture.hpp"
 #include "files.hpp"
 #include "image/cache.hpp"
@@ -5,14 +6,19 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cstdio>
+#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <gtest/gtest.h>
 #include <optional>
+#include <sched.h>
 #include <string>
+#include <sys/mount.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <unistd.h>
 #include <vector>
 
 namespace minnow::image {
@@ -340,6 +346,112 @@ TEST_F(CacheTest, NoticesChangedFiles) {
     until_loaded(fresh);
     EXPECT_EQ(middle(fresh), 0xff0000ffU);
     EXPECT_EQ(middle(old), 0xffff0000U);
+}
+
+TEST_F(CacheTest, FilesTheKernelIsUnsureAboutAreCheckedOutside) {
+    // The kernel does not follow such a path without some work, as if it had to
+    // ask a network drive.
+    const auto file = "/proc/self/root" + files.write("a.png", make_png(8, 8, 0xffff0000));
+    const auto first = request(file);
+    EXPECT_EQ(first.state(), State::loading);
+    until_loaded(first);
+    ASSERT_EQ(first.state(), State::ready) << first.error();
+    const auto again = request(file);
+    EXPECT_EQ(again.picture(), first.picture()) << "there is one, so it is shown at once";
+
+    files.write("a.png", make_png(9, 9, 0xff0000ff));
+    bool always_shown = true;
+    until([&] {
+        const auto later = request(file);
+        always_shown = always_shown && later.picture() != nullptr;
+        return middle(later) == 0xff0000ffU;
+    });
+    EXPECT_TRUE(always_shown);
+    ASSERT_EQ(std::remove((files.path() + "/a.png").c_str()), 0);
+    until([&] { return request(file).state() == State::missing; });
+    files.write("a.png", make_png(8, 8, 0xff00ff00));
+    until([&] { return middle(request(file)) == 0xff00ff00U; });
+}
+
+// Runs in a process of its own, where the folder is on a file system that never answers.
+template <typename Action> void with_dead_drive(const std::string &folder, const Action &action) {
+    std::filesystem::create_directories(folder);
+    constexpr int impossible = 77;
+    const pid_t child = fork();
+    if (child == 0) {
+        // Ends the process if even the shell waits for the drive.
+        alarm(50);
+        const auto user = "0 " + std::to_string(getuid()) + " 1";
+        const auto group = "0 " + std::to_string(getgid()) + " 1";
+        if (unshare(CLONE_NEWUSER | CLONE_NEWNS) != 0) {
+            _exit(impossible);
+        }
+        std::ofstream("/proc/self/uid_map") << user;
+        std::ofstream("/proc/self/setgroups") << "deny";
+        std::ofstream("/proc/self/gid_map") << group;
+        Fd drive(open("/dev/fuse", O_RDWR | O_CLOEXEC));
+        const auto how =
+            "fd=" + std::to_string(drive.get()) + ",rootmode=40000,user_id=0,group_id=0";
+        if (!drive ||
+            mount("none", folder.c_str(), "fuse", MS_NOSUID | MS_NODEV, how.c_str()) != 0) {
+            _exit(impossible);
+        }
+        action(drive);
+        _exit(testing::Test::HasFailure() ? 1 : 0);
+    }
+    int status = 0;
+    waitpid(child, &status, 0);
+    if (WIFEXITED(status) && WEXITSTATUS(status) == impossible) {
+        GTEST_SKIP() << "This needs user namespaces and FUSE";
+    }
+    EXPECT_TRUE(WIFEXITED(status)) << "it had to be stopped by signal " << WTERMSIG(status);
+    EXPECT_EQ(WEXITSTATUS(status), 0);
+}
+
+TEST_F(CacheTest, ADeadDriveHoldsUpNothingElse) {
+    theme("hicolor");
+    files.write("usr/icons/hicolor/s/mail.png", make_png(24, 24, 0xffff0000));
+    const auto dead = files.path() + "/dead";
+    with_dead_drive(dead, [&](Fd &drive) {
+        const auto app = Picture::create({.icon = "chat", .folder = dead + "/icons"});
+        std::vector<Handle> stuck;
+        for (int i = 0; i < 10; ++i) {
+            stuck.push_back(request(dead + "/cover" + std::to_string(i) + ".png"));
+        }
+        stuck.push_back(request(app->name()));
+        std::vector<Handle> good;
+        good.push_back(request("mail"));
+        for (int i = 0; i < 10; ++i) {
+            good.push_back(
+                request(files.write(std::to_string(i) + ".png", make_png(8, 8, 0xffff0000))));
+            good.push_back(request(files.write(std::to_string(i) + ".svg", make_svg("red"))));
+        }
+        for (const auto &handle : good) {
+            until_loaded(handle);
+            EXPECT_EQ(middle(handle), 0xffff0000U) << handle.error();
+        }
+        for (const auto &handle : stuck) {
+            EXPECT_EQ(handle.state(), State::loading);
+        }
+        // Once the drive is known to be gone, its pictures fail.
+        drive.reset();
+        for (const auto &handle : stuck) {
+            until_loaded(handle);
+            EXPECT_NE(handle.state(), State::ready);
+        }
+        EXPECT_EQ(starts(), 1);
+    });
+}
+
+TEST_F(CacheTest, PicturesOnADeadDriveFailInTheEnd) {
+    const auto dead = files.path() + "/dead";
+    with_dead_drive(dead, [&](Fd &) {
+        const auto cover = request(dead + "/cover.png");
+        until_loaded(cover);
+        EXPECT_EQ(cover.state(), State::failed);
+        EXPECT_NE(cover.error().find("too long to load"), std::string::npos) << cover.error();
+        until_helper_gone();
+    });
 }
 
 TEST_F(CacheTest, DrawnIconsComeFromTheDiskNextTime) {

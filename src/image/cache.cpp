@@ -12,8 +12,10 @@
 #include <cmath>
 #include <cstring>
 #include <fcntl.h>
+#include <linux/openat2.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 #include <utility>
 #include <vector>
@@ -30,13 +32,9 @@ constexpr std::size_t unused_limit = 512;
 // size may be.
 constexpr int usual_icon = 48;
 
-// Tells one version of a file from the next.
-struct Stamp {
-    std::int64_t seconds = 0;
-    std::uint32_t nanoseconds = 0;
-    std::uint64_t size = 0, inode = 0;
-    bool operator==(const Stamp &) const = default;
-};
+// If only the helper can tell whether a file has changed, how long its last
+// answer counts.
+constexpr auto recently = std::chrono::seconds(1);
 
 struct User {
     std::uint32_t id;
@@ -74,6 +72,31 @@ bool is_path(std::string_view path) {
     return path.starts_with('/') && path.size() < wire::path_limit && !path.contains('\0');
 }
 
+enum class Known : std::uint8_t { file, nothing, unsure };
+
+// What the kernel remembers about a file. It never asks a disk or a network
+// drive, which could take forever, and rather is unsure.
+Known look_up(const std::string &path, wire::Stamp &stamp) {
+    open_how how{};
+    how.flags = O_PATH | O_CLOEXEC;
+    how.resolve = RESOLVE_CACHED;
+    const Fd file(
+        static_cast<int>(syscall(SYS_openat2, AT_FDCWD, path.c_str(), &how, sizeof(how))));
+    if (!file) {
+        return errno == ENOENT || errno == ENOTDIR ? Known::nothing : Known::unsure;
+    }
+    struct statx info;
+    if (statx(file.get(), "", AT_EMPTY_PATH | AT_STATX_DONT_SYNC,
+              STATX_MTIME | STATX_SIZE | STATX_INO, &info) != 0) {
+        return Known::unsure;
+    }
+    stamp = {.seconds = info.stx_mtime.tv_sec,
+             .size = info.stx_size,
+             .inode = info.stx_ino,
+             .nanoseconds = info.stx_mtime.tv_nsec};
+    return Known::file;
+}
+
 // Puts a file that another program sent where the helper can read it.
 Result<Fd> memory_file(const std::vector<std::uint8_t> &content) {
     if (content.size() > limits::image_file) {
@@ -101,7 +124,8 @@ struct Entry {
     wire::Request wire;
     // The source, then the folder.
     std::string texts;
-    Stamp stamp;
+    // Of the file. Empty as long as it is not known, and for everything else.
+    wire::Stamp stamp;
     std::size_t hash = 0;
 
     State state = State::loading;
@@ -220,23 +244,15 @@ Handle Store::request(const Request &request, std::function<void()> changed) {
     if (request.generic && by_name) {
         wire.flags |= wire::Request::generic_names;
     }
-    if (!by_name && !wanted->memory) {
-        struct statx info;
-        // What is known about a file on a network drive has to do, instead of
-        // waiting for the network.
-        if (statx(AT_FDCWD, wanted->texts.c_str(), AT_STATX_DONT_SYNC,
-                  STATX_MTIME | STATX_SIZE | STATX_INO, &info) == 0) {
-            wanted->stamp = {.seconds = info.stx_mtime.tv_sec,
-                             .nanoseconds = info.stx_mtime.tv_nsec,
-                             .size = info.stx_size,
-                             .inode = info.stx_ino};
-        } else {
-            wanted->state = State::missing;
-            wanted->decided = Clock::now();
-        }
+    const bool by_path = !by_name && !wanted->memory;
+    const auto known = by_path ? look_up(wanted->texts, wanted->stamp) : Known::file;
+    if (known == Known::nothing) {
+        wanted->state = State::missing;
+        wanted->decided = Clock::now();
     }
     wanted->hash = std::hash<std::string_view>{}(wanted->texts);
 
+    Entry *found = nullptr;
     for (const auto &entry : entries_) {
         const auto &other = entry->wire;
         constexpr auto other_flags = static_cast<std::uint8_t>(~wire::Request::with_color);
@@ -246,15 +262,29 @@ Handle Store::request(const Request &request, std::function<void()> changed) {
             other.height != wire.height || other.scale != wire.scale || other.fit != wire.fit ||
             other.source_size != wire.source_size ||
             ((other.flags ^ wire.flags) & other_flags) != 0 || !(same_color || entry->any_color) ||
-            entry->stamp != wanted->stamp || entry->texts != wanted->texts) {
+            entry->texts != wanted->texts) {
             continue;
         }
-        const bool gone = entry->state == State::missing || entry->state == State::failed;
-        if (gone && wanted->state != State::missing &&
-            Clock::now() - entry->decided >= options_.missing) {
-            load(*entry);
+        if (known == Known::unsure) {
+            // The latest one, which may still be on its way.
+            if (found == nullptr || entry->state == State::loading ||
+                (found->state != State::loading && entry->decided > found->decided)) {
+                found = entry.get();
+            }
+        } else if (known == Known::file ? entry->stamp == wanted->stamp
+                                        : entry->state == State::missing) {
+            found = entry.get();
+            break;
         }
-        return use(*entry, std::move(changed));
+    }
+    if (found != nullptr) {
+        const auto age = Clock::now() - found->decided;
+        const bool gone = found->state == State::missing || found->state == State::failed;
+        if (known == Known::unsure ? found->state != State::loading && age >= recently
+                                   : known == Known::file && gone && age >= options_.missing) {
+            load(*found);
+        }
+        return use(*found, std::move(changed));
     }
     entries_.push_back(std::move(wanted));
     auto &entry = *entries_.back();
@@ -441,7 +471,12 @@ void Store::arrived(std::uint32_t id, Helper::Answer answer) {
     entry.error.clear();
     entry.natural_width = entry.natural_height = 0;
     entry.symbolic = entry.any_color = false;
-    if (entry.trying_icon && answer.reply.status != wire::Status::ready) {
+    const auto &reply = answer.reply;
+    if (entry.texts.starts_with('/') &&
+        (reply.status == wire::Status::missing || reply.stamp != wire::Stamp{})) {
+        entry.stamp = reply.stamp;
+    }
+    if (entry.trying_icon && reply.status != wire::Status::ready) {
         const auto picture = Picture::find(entry.texts);
         if (picture && (picture->content().pixels || !picture->content().file.empty())) {
             load_content(entry, *picture);

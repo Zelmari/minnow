@@ -15,7 +15,7 @@ namespace minnow::image::wire {
 
 // Change it whenever something below changes. An update can replace the helper
 // while an older shell is running.
-inline constexpr std::uint32_t version = 0x6d6e6902;
+inline constexpr std::uint32_t version = 0x6d6e6903;
 
 inline constexpr std::size_t path_limit = 4096;
 inline constexpr std::size_t message_limit = 256;
@@ -39,6 +39,15 @@ struct Request {
 
 inline constexpr std::size_t request_limit = sizeof(Request) + 3 * path_limit;
 
+// Tells one version of a file from the next.
+struct Stamp {
+    std::int64_t seconds = 0;
+    std::uint64_t size = 0, inode = 0;
+    std::uint32_t nanoseconds = 0;
+    std::uint32_t unused = 0;
+    bool operator==(const Stamp &) const = default;
+};
+
 enum class Status : std::uint8_t { ready, missing, failed };
 
 struct Reply {
@@ -50,6 +59,7 @@ struct Reply {
     std::uint32_t id = 0;
     std::int32_t width = 0, height = 0;                 // of the pixels
     std::int32_t natural_width = 0, natural_height = 0; // of the file
+    Stamp stamp = {};                                   // of the file, if it could be opened
     Status status = Status::failed;
     std::uint8_t flags = 0;
 };
