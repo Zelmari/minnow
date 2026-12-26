@@ -20,6 +20,7 @@
 #include <string>
 #include <sys/mount.h>
 #include <sys/stat.h>
+#include <sys/uio.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <vector>
@@ -662,6 +663,33 @@ TEST_F(CacheTest, DrawnIconsComeFromTheDiskNextTime) {
     // A new version of the icon is drawn again.
     files.write("usr/icons/hicolor/s/app.svg", make_svg("#0000ff"));
     EXPECT_EQ(load(), 0xff0000ffU);
+}
+
+TEST_F(CacheTest, DrawnIconsNeedNoProcessOfTheirOwn) {
+    const auto drawn = files.write("drawn.svg", make_svg("red"));
+    const auto fresh = files.write("fresh.svg", make_svg("red"));
+    // Unlike /tmp, this is on a disk everywhere, and only disks can say what is
+    // in memory.
+    const TemporaryFolder disk("/var/tmp");
+    setenv("XDG_CACHE_HOME", disk.path().c_str(), 1);
+    const Fd file(open(disk.write("probe", "x").c_str(), O_RDONLY | O_CLOEXEC));
+    char letter = 0;
+    const iovec part{.iov_base = &letter, .iov_len = 1};
+    if (geteuid() == 0 || preadv2(file.get(), &part, 1, 0, RWF_NOWAIT) != 1) {
+        GTEST_SKIP() << "This needs a limit for processes, and files that can be read from memory";
+    }
+    options.linger = 1ms;
+    until_loaded(request(drawn));
+    until_helper_gone();
+    cache().shrink();
+    // A helper that cannot start any process.
+    script("ulimit -u 1; exec \"" MINNOW_IMAGE "\"");
+    const auto from_memory = request(drawn);
+    const auto needs_process = request(fresh);
+    until_loaded(from_memory);
+    until_loaded(needs_process);
+    EXPECT_EQ(middle(from_memory), 0xffff0000U) << from_memory.error();
+    EXPECT_EQ(needs_process.state(), State::failed);
 }
 
 TEST_F(CacheTest, DrawnIconsAreKeptForEachColorOnlyIfItMatters) {

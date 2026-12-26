@@ -27,7 +27,8 @@ class DiskCache {
 
     const std::string &folder() const noexcept { return folder_; }
     // The key has to contain everything that affects the pixels.
-    std::optional<Picture> load(std::string_view key) const;
+    // Without `wait`, only what the kernel has in memory is found.
+    std::optional<Picture> load(std::string_view key, bool wait = true) const;
     void store(std::string_view key, const Picture &picture);
     // Deletes the files that were not needed for the longest time if there are
     // too many. Does nothing if nothing was stored.

@@ -1,5 +1,6 @@
 #include "base/fd.hpp"
 #include "base/limits.hpp"
+#include "image/known.hpp"
 #include "image/program/decode.hpp"
 #include "image/program/disk_cache.hpp"
 #include "image/program/drive.hpp"
@@ -226,6 +227,34 @@ std::string color_key(std::uint32_t color) {
     return ' ' + std::to_string(color);
 }
 
+// Which version of which file it is.
+std::string version_of(const std::string &path, const wire::Stamp &stamp) {
+    return path + '\n' + std::to_string(stamp.seconds) + '.' + std::to_string(stamp.nanoseconds) +
+           ' ' + std::to_string(stamp.size) + ' ' + std::to_string(stamp.inode);
+}
+
+// Symbolic icons get their color from a tint.
+std::optional<std::uint32_t> color_for(const Request &request, std::string_view path) {
+    if ((request.wire.flags & wire::Request::with_color) == 0 || is_symbolic(path)) {
+        return {};
+    }
+    return request.wire.color;
+}
+
+std::optional<DiskCache::Picture> load_drawn(const DiskCache &cache, const Request &request,
+                                             std::string_view version,
+                                             std::optional<std::uint32_t> color, bool wait) {
+    const auto key = cache_key(request, version);
+    auto picture = cache.load(color ? key + color_key(*color) : key, wait);
+    if (!picture && color) {
+        picture = cache.load(key, wait);
+        if (picture && (picture->flags & wire::Reply::follows_color) != 0) {
+            picture.reset();
+        }
+    }
+    return picture;
+}
+
 Result<std::string> read_all(int fd, std::size_t size) {
     std::string file;
     int error = 0;
@@ -324,26 +353,14 @@ Result<End> make_picture(const Request &request, IconThemes *themes, const DiskC
 
     // Symbolic icons get their color from a tint.
     outcome.flags = is_symbolic(path) ? wire::Reply::symbolic : std::uint8_t{0};
-    std::optional<std::uint32_t> color;
-    if ((wire.flags & wire::Request::with_color) != 0 && outcome.flags == 0) {
-        color = wire.color;
-    }
+    const auto color = color_for(request, path);
     // Small bitmaps decode as quickly as a cached file loads.
     if (!request.attached() && wire.fit == Fit::icon && (svg || info.st_size > ssize_t{16} << 10)) {
-        const auto version = path + '\n' + std::to_string(info.st_mtim.tv_sec) + '.' +
-                             std::to_string(info.st_mtim.tv_nsec) + ' ' +
-                             std::to_string(info.st_size) + ' ' + std::to_string(info.st_ino);
+        const auto version = version_of(path, outcome.stamp);
         if (version.size() < outcome.version.size()) {
             std::ranges::copy(version, outcome.version.begin());
         }
-        const auto key = cache_key(request, version);
-        auto picture = cache.load(color ? key + color_key(*color) : key);
-        if (!picture && color) {
-            picture = cache.load(key);
-            if (picture && (picture->flags & wire::Reply::follows_color) != 0) {
-                picture.reset();
-            }
-        }
+        const auto picture = load_drawn(cache, request, version, color, true);
         if (picture && write_all(STDOUT_FILENO, picture->pixels.as_bytes())) {
             outcome.width = picture->pixels.width();
             outcome.height = picture->pixels.height();
@@ -670,7 +687,41 @@ class Service {
                 request.found = std::move(*found);
             }
         }
-        start(std::move(request));
+        if (!answer_at_once(request)) {
+            start(std::move(request));
+        }
+    }
+
+    // Most icons were drawn before, and are still in memory although they are
+    // files. Then nothing can wait, and no process of their own is needed.
+    bool answer_at_once(const Request &request) const {
+        const auto &wire = request.wire;
+        if (request.attached() || wire.fit != Fit::icon ||
+            (request.by_name() && !request.folder.empty())) {
+            return false;
+        }
+        const auto &path = request.by_name() ? request.found : request.source;
+        const auto known = look_up(path);
+        if (known.state != Known::State::file) {
+            return false;
+        }
+        const auto picture = load_drawn(cache_, request, version_of(path, known.stamp),
+                                        color_for(request, path), false);
+        const Fd pixels = picture ? memory_file() : Fd();
+        if (!pixels || !write_all(pixels.get(), picture->pixels.as_bytes()) ||
+            !seal(pixels.get())) {
+            return false;
+        }
+        reply({.id = wire.id,
+               .width = picture->pixels.width(),
+               .height = picture->pixels.height(),
+               .natural_width = picture->natural_width,
+               .natural_height = picture->natural_height,
+               .stamp = known.stamp,
+               .status = wire::Status::ready,
+               .flags = picture->flags},
+              {}, pixels.get());
+        return true;
     }
 
     void start(Request request) {
