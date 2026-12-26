@@ -424,9 +424,28 @@ TEST_F(Ui, ABrokenHandlerStopsNothing) {
     click("bad");
     click("bad");
     EXPECT_EQ(content(), "row[button#bad'bad' text'2']");
-    ASSERT_EQ(problems.size(), 2U);
+    // The same problem is not reported again so soon.
+    ASSERT_EQ(problems.size(), 1U);
     EXPECT_NE(problems[0].text().find("in on_click of ui.button"), std::string::npos)
         << problems[0].text();
+}
+
+TEST_F(Ui, EntriesCannotTakeTheFocusFromEachOtherForever) {
+    show_content("local count = 0", R"(ui.column {
+        ui.button { "go", id = "go", width = 50, height = 20,
+            on_click = function() ui.find("a"):focus() end },
+        ui.entry { id = "a", on_blur = function() count = count + 1 print(count) ui.find("a"):focus() end },
+        ui.entry { id = "b", on_blur = function() count = count + 1 print(count) ui.find("b"):focus() end },
+    })");
+    click("go");
+    EXPECT_EQ(all_problems(), "");
+    node("b").focus();
+    ASSERT_EQ(problems.size(), 1U) << all_problems();
+    EXPECT_NE(problems[0].message.find("take the focus from each other"), std::string::npos)
+        << all_problems();
+    EXPECT_GT(problems[0].line, 0);
+    EXPECT_NE(printed, "");
+    EXPECT_EQ(printed.find("20"), std::string::npos) << printed;
 }
 
 TEST_F(Ui, ReportsWrongOptionsAndGoesOn) {

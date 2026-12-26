@@ -484,10 +484,8 @@ bool Node::shown() const noexcept {
     return true;
 }
 
-void Node::focus() {
-    if (tree_ != nullptr) {
-        tree_->set_focus(this, !tree_->uses_pointer_);
-    }
+bool Node::focus() {
+    return tree_ == nullptr || tree_->set_focus(this, !tree_->uses_pointer_);
 }
 
 std::string_view Node::text() const noexcept {
