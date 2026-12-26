@@ -52,6 +52,7 @@ class ShellTest : public testing::TestWithParam<const char *> {
             kill(minnow, SIGTERM);
             EXPECT_EQ(wait(), 0);
         }
+        unsetenv("SWAYSOCK");
     }
 
     static pid_t spawn(std::vector<std::string> arguments, int output) {
@@ -242,6 +243,109 @@ TEST_P(ShellTest, ProgramsEndWithTheRightCode) {
     EXPECT_EQ(ctl({"quit"}).code, 0);
     EXPECT_EQ(wait(), 0);
     EXPECT_EQ(ctl({"status"}).code, 3);
+}
+
+// Green buttons are active, blue ones are not. The workspaces come first.
+constexpr const char *taskbar = R"(
+    local minnow = require("minnow")
+    local ui = require("minnow.ui")
+    local windows = require("minnow.windows")
+    local workspaces = require("minnow.workspaces")
+    local function button(item, click)
+      return ui.button { width = 100, height = 30, on_click = click,
+        background = function() return item.active and "#00ff00" or "#0000ff" end }
+    end
+    ui.bar { id = "taskbar", height = 30, background = "#000000", content = function(monitor)
+      return ui.row {
+        ui.each { items = function() return workspaces.on(monitor.name) end, key = "id",
+          function(workspace)
+            return button(workspace, function() workspace:activate() end)
+          end },
+        ui.each { items = function() return windows.all end, key = "id",
+          function(window) return button(window, function() window:focus() end) end },
+      }
+    end }
+    local apps = {}
+    for _, name in ipairs { "one", "two" } do
+      apps[name] = ui.window { id = name, title = name, width = 100, height = 100,
+                               content = function() return ui.row {} end }
+    end
+    minnow.command("open", function(name) apps[name]:open() end)
+    minnow.command("windows", function()
+      local names = {}
+      for _, window in ipairs(windows.all) do
+        local place = window.workspace and window.workspace.name or "?"
+        names[#names + 1] = window.title .. " on " .. place
+      end
+      return table.concat(names, ", ")
+    end)
+    minnow.command("workspaces", function(monitor)
+      local names = {}
+      for _, workspace in ipairs(workspaces.on(monitor)) do
+        names[#names + 1] = workspace.name .. (workspace.active and "*" or "")
+      end
+      return table.concat(names, " ")
+    end)
+)";
+
+TEST_P(ShellTest, ShowsWindowsAndSwitchesWorkspaces) {
+    // Sway makes workspaces when they are needed. labwc has two, shares them
+    // between the monitors, and does not tell which windows are on them.
+    const bool sway = std::string_view(GetParam()) == "sway";
+    const auto expect = [](std::vector<std::string> command, std::string expected) {
+        command.insert(command.begin(), "call");
+        expected += expected.empty() ? "" : "\n";
+        std::string answer;
+        const auto deadline = Clock::now() + 10s;
+        do {
+            answer = ctl(command).output;
+        } while (answer != expected && Clock::now() < deadline);
+        EXPECT_EQ(answer, expected) << command[1];
+    };
+    const auto click = [this](int x) {
+        desktop->move_pointer(x, 15);
+        desktop->press(BTN_LEFT, true);
+        desktop->press(BTN_LEFT, false);
+    };
+    if (sway) {
+        for (const auto &file : std::filesystem::directory_iterator(desktop->folder())) {
+            if (file.path().filename().string().starts_with("sway-ipc.")) {
+                setenv("SWAYSOCK", file.path().c_str(), 1);
+            }
+        }
+        ASSERT_EQ(
+            run({"/usr/bin/env", "swaymsg", "focus output HEADLESS-1; rename workspace to first"})
+                .code,
+            0);
+    }
+    start(taskbar);
+    expect({"windows"}, "");
+    expect({"workspaces", "HEADLESS-1"}, sway ? "first*" : "first* second");
+    EXPECT_EQ(ctl({"call", "workspaces", "HEADLESS-2"}).output.contains("first"), !sway);
+
+    ctl({"call", "open", "one"});
+    expect({"windows"}, sway ? "one on first" : "one on ?");
+    ctl({"call", "open", "two"});
+    expect({"windows"}, sway ? "one on first, two on first" : "one on ?, two on ?");
+    const int one = sway ? 150 : 250, two = one + 100;
+    expect_color("HEADLESS-1", one, 15, blue);
+    expect_color("HEADLESS-1", two, 15, green);
+    click(one);
+    expect_color("HEADLESS-1", one, 15, green);
+    expect_color("HEADLESS-1", two, 15, blue);
+
+    if (sway) {
+        ASSERT_EQ(run({"/usr/bin/env", "swaymsg", "workspace second"}).code, 0);
+    } else {
+        click(150);
+    }
+    expect({"workspaces", "HEADLESS-1"}, "first second*");
+    expect_color("HEADLESS-1", 50, 15, blue);
+    expect_color("HEADLESS-1", 150, 15, green);
+    click(50);
+    expect({"workspaces", "HEADLESS-1"}, sway ? "first*" : "first* second");
+    expect_color("HEADLESS-1", 50, 15, green);
+    EXPECT_EQ(log(), "");
 }
 
 TEST_P(ShellTest, NoticesTheEndOfTheCompositor) {
