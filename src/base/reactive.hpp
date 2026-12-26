@@ -109,6 +109,7 @@ class Owned {
     friend class Scope;
     friend detail::Graph;
     Owned *next_ = nullptr;
+    Owned **place_ = nullptr; // what points to this in the list of its scope
 };
 
 // Owns effects, timers and other scopes. They end with it, newest first.

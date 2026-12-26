@@ -1,4 +1,5 @@
 #include "fixture.hpp"
+#include "support/runaway.hpp"
 
 #include <malloc.h>
 
@@ -50,6 +51,21 @@ TEST_F(ReloadTest, ChangesTheContentOfTheSameWindow) {
     EXPECT_EQ(before.pixel(5, 5), green);
     EXPECT_EQ(before.painted, commits + 1) << "nothing in between";
     EXPECT_EQ(compositor->surfaces.size(), 1U);
+}
+
+class RunawayTest : public ReloadTest, public testing::WithParamInterface<test::Runaway> {};
+INSTANTIATE_TEST_SUITE_P(Configs, RunawayTest, testing::ValuesIn(test::runaways));
+
+TEST_P(RunawayTest, DoesNotStopMinnow) {
+    start(test::runaway_config(GetParam()));
+    if (!GetParam().message.empty()) {
+        ASSERT_FALSE(messages.empty());
+        EXPECT_TRUE(messages.front().contains(GetParam().message)) << messages.front();
+        messages.clear();
+    }
+    write(bar("#00ff00"));
+    EXPECT_TRUE(reload());
+    EXPECT_EQ(window("minnow-main").pixel(5, 5), green);
 }
 
 TEST_F(ReloadTest, WindowsComeAndGo) {

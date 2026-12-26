@@ -432,7 +432,8 @@ class Tree {
     void end_input(const Node &around);
     void run_ended();
     void activate(Node &node, Modifiers modifiers);
-    void set_focus(Node *node, bool visible);
+    // Returns false if handlers have moved the focus too often, see Node::focus().
+    bool set_focus(Node *node, bool visible);
     Handle move_focus(Node *node, bool visible);
     void drop_focus();
     bool slider_key(Node &node, Key key);
@@ -474,6 +475,8 @@ class Tree {
     int hover_changes_ = 0; // since the user last did something
     bool has_keyboard_ = false;
     bool focus_visible_ = false;
+    // Handlers can move the focus again. This counts how often they did.
+    std::uint8_t focus_moves_ = 0;
     bool uses_pointer_ = false; // the last thing the user did was not a key
     Cursor cursor_ = Cursor::default_;
     Handle hovered_; // the deepest one

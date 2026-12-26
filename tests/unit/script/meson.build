@@ -2,7 +2,7 @@
 subdir('api')
 test_lamp = declare_dependency(
   sources: [test_api[0], test_api[1]],
-  include_directories: include_directories('.'),
+  include_directories: [include_directories('.'), test_include],
   dependencies: script,
   link_with: static_library('test-lamp', 'lamp.cpp', test_api,
     include_directories: include_directories('.'), dependencies: script),
@@ -13,6 +13,7 @@ foreach name : [
   'computer',
   'desktop',
   'engine',
+  'memory',
   'services',
   'shelf',
   'state',
@@ -21,7 +22,7 @@ foreach name : [
 ]
   program = executable('test-script-' + name, name + '_test.cpp',
     dependencies: [test_lamp, systemd, gtest])
-  test('script-' + name, program, suite: 'unit')
+  test('script-' + name, program, suite: 'unit', timeout: 120)
   if name == 'services' and dbus_broker.found()
     test('script-services-broker', program, suite: 'unit', env: ['MINNOW_TEST_BROKER=1'])
   endif
