@@ -230,7 +230,13 @@ TEST_F(MistakesTest, OptionsThatFailDoNotCount) {
     EXPECT_EQ(message.layer.top, 12);
     EXPECT_EQ(message.layer.right, 12);
     EXPECT_EQ(message.layer.layer, 2U);
-    EXPECT_GE(take_messages().size(), 4U);
+    const auto lines = take_messages();
+    EXPECT_EQ(lines.size(), 4U) << "each is said once: " << testing::PrintToString(lines);
+    for (const std::string_view start : {"init.lua:5:", "init.lua:6:"}) {
+        EXPECT_TRUE(std::ranges::any_of(
+            lines, [&](const std::string &line) { return line.starts_with(start); }))
+            << start << " is not in " << testing::PrintToString(lines);
+    }
 }
 
 TEST_F(MistakesTest, TellThatACheckIsSlow) {

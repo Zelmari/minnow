@@ -216,6 +216,11 @@ class Reader {
         if (const auto fault = elements_.set_window_default(*window_, option)) {
             complain("ui.defaults: " + fault->message, fault->word.empty() ? option : fault->word,
                      fault->suggestion);
+        } else if (*window_ == WindowKind::mistakes && lua_isfunction(state_, -1) &&
+                   engine_.simulated()) {
+            // No window of the config runs it.
+            engine_.rehearse(
+                [&elements = elements_] { Window::defaults(&elements, WindowKind::mistakes); });
         }
         return true;
     }

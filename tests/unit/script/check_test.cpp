@@ -173,6 +173,18 @@ TEST_F(CheckTest, TriesTheMessageAboutMistakes) {
               "3:62 error ui.defaults: 'content' of 'mistakes' must be a function, got 'text'\n");
 }
 
+TEST_F(CheckTest, TriesTheOptionsOfTheMessageAboutMistakes) {
+    EXPECT_EQ(problems(R"(
+        local ui = require("minnow.ui")
+        ui.defaults { mistakes = {
+          visible = function() local t; return t.x end,
+          margin = function() return 5 end,
+          timeout = function() return "x" end,
+        } })"),
+              "4:0 error attempt to index a nil value (local 't')\n"
+              "6:11 error 'timeout' must be a number, got 'x'\n");
+}
+
 TEST_F(CheckTest, PopupsMayOpenInEvents) {
     EXPECT_EQ(problems(std::string(start) + R"(
 local menu = ui.popup { content = function() return ui.text { "x" } end }
