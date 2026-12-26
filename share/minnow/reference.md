@@ -1773,7 +1773,7 @@ Why connecting to a Wi-Fi network did not work.
 
 Suspend, restart, turn off, and how the computer trades speed for power.
 
-The system may ask the user for a password first. That needs a polkit agent.
+The system may ask the user for a password first. `minnow.admin` can show that prompt.
 
 Profiles come from `power-profiles-daemon`. Reading them never starts it, because that would stop other programs that save power, such as TLP. Setting `profile` does start it.
 
