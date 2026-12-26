@@ -368,11 +368,50 @@ TEST_F(NotificationsTest, TimeStandsStillDuringAPause) {
     settle();
     EXPECT_EQ(wakeups(200ms), 0);
     EXPECT_EQ(popups(), "three one ");
-    const auto start = Loop::Clock::now();
+    auto start = Loop::Clock::now();
     EXPECT_TRUE(notifications.set_paused(false));
     until([&] { return popups().empty(); });
     // The user gets a moment to look at them.
     EXPECT_GE(Loop::Clock::now() - start, 1s);
+
+    // Or as long as the config says.
+    EXPECT_TRUE(notifications.set_resume_timeout(0.3));
+    auto *four = send({.title = "four", .timeout = 100});
+    EXPECT_TRUE(four->set_paused(true));
+    start = Loop::Clock::now();
+    EXPECT_TRUE(four->set_paused(false));
+    until([&] { return popups().empty(); });
+    EXPECT_GE(Loop::Clock::now() - start, 300ms);
+    EXPECT_TRUE(notifications.set_resume_timeout(0));
+    four = send({.title = "five", .timeout = 60'000});
+    EXPECT_TRUE(four->set_paused(true) && four->set_paused(false));
+    settle();
+    EXPECT_EQ(popups(), "five ");
+    notifications.dismiss_all();
+}
+
+TEST_F(NotificationsTest, ConfigsDecideHowLong) {
+    const auto times = [](api::Notification *item) {
+        EXPECT_TRUE(item->set_timeout(item->title() == "short" ? 0.2 : 0));
+    };
+    const auto added = notifications.on_added.listen(times);
+    const auto start = Loop::Clock::now();
+    send({.title = "short", .timeout = 60'000});
+    auto *item = send({.title = "long", .timeout = 10});
+    EXPECT_EQ(item->timeout(), std::nullopt);
+    until([&] { return popups() == "long "; });
+    EXPECT_GE(Loop::Clock::now() - start, 200ms);
+    settle();
+    EXPECT_EQ(wakeups(100ms), 0);
+    // A new value starts from the beginning.
+    EXPECT_TRUE(item->set_timeout(60));
+    EXPECT_TRUE(item->set_timeout(0.1));
+    until([&] { return popups().empty(); });
+    // One that is only in the list stays there.
+    EXPECT_TRUE(item->set_timeout(0.01));
+    settle();
+    EXPECT_EQ(wakeups(50ms), 0);
+    EXPECT_EQ(all(), "long short ");
     notifications.dismiss_all();
 }
 
@@ -850,7 +889,7 @@ TEST_F(NotificationsTest, NamesAServerThatDoesNotAnswer) {
         std::make_unique<Peer>(*loop, daemon.address(), std::vector<std::string>{App::server});
     hold.emplace(notifications);
     until([&] { return notifications.blocked_by().has_value(); });
-    EXPECT_EQ(notifications.blocked_by(), "another program");
+    EXPECT_EQ(notifications.blocked_by(), "");
     strange.reset();
     until([&] { return notifications.available(); });
 }

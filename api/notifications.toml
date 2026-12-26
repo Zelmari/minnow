@@ -54,7 +54,7 @@ sample = true
 name = "blocked_by"
 type = "string?"
 absent = "No other program receives them."
-summary = "The program that receives notifications instead, such as `mako`. Stop it, and Minnow takes over."
+summary = "The program that receives notifications instead, such as `mako`. Stop it, and Minnow takes over. Empty if it does not say its name."
 example = '''
 local ui = require("minnow.ui")
 local notifications = require("minnow.notifications")
@@ -173,9 +173,19 @@ unit = "seconds"
 writable = true
 low = 0
 high = 86400
-summary = "How long a popup stays if its program does not say. 0 means until the user removes it. Critical ones always stay, unless their program sets a time."
+summary = "How long a popup stays if its program does not say. 0 means until the user removes it. Critical ones always stay, unless their program sets a time. To decide it for each one, set its `timeout` in `on_added`."
 synonyms = ["duration", "expire", "expire_timeout", "default_timeout"]
 sample = 6
+
+[[field]]
+name = "resume_timeout"
+type = "number"
+unit = "seconds"
+writable = true
+low = 0
+high = 86400
+summary = "How long a popup stays at least after a pause, so that it does not vanish right when the pointer leaves it."
+sample = 1
 
 [[field]]
 name = "history_limit"
@@ -448,9 +458,22 @@ samples = [1766620800, 1766620500]
 name = "timeout"
 type = "number?"
 unit = "seconds"
+writable = true
+low = 0
+high = 86400
 absent = "It stays until somebody removes it."
-summary = "How long the popup is shown."
+summary = "How long the popup is shown. A new value starts the time again, and 0 means until the user removes it. When a program changes its notification, the time is what the program or `notifications.timeout` says, so set it in `on_changed` too."
 sample = 6
+example = '''
+local notifications = require("minnow.notifications")
+
+-- Times of your own, whatever the programs want.
+local seconds = { low = 3, normal = 8, critical = 0 }
+local function set_time(n) n.timeout = seconds[n.urgency] end
+notifications.on_added(set_time)
+notifications.on_changed(set_time)
+notifications.resume_timeout = 2
+'''
 
 [[object.field]]
 name = "popup"

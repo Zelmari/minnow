@@ -2024,13 +2024,14 @@ end)
 ## Values of minnow.notifications
 
 - `available`: true or false. Whether notifications arrive here. It is false for a moment at the start, and while another program receives them.
-- `blocked_by`: string or `nil`. The program that receives notifications instead, such as `mako`. Stop it, and Minnow takes over. `nil`: No other program receives them.
+- `blocked_by`: string or `nil`. The program that receives notifications instead, such as `mako`. Stop it, and Minnow takes over. Empty if it does not say its name. `nil`: No other program receives them.
 - `popups`: list of `notification`. What to show on the screen now, newest first. A changed notification keeps its place.
 - `all`: list of `notification`. Everything that was not removed yet, newest first. This includes `popups`.
 - `groups`: list of `notification_group`. The same notifications, but those of one app together. The app with the newest one comes first.
 - `do_not_disturb`: true or false. Set it to true to keep new notifications off the screen. They still arrive in `all`. Critical ones are shown anyway. **Can be set.**
 - `paused`: true or false. Set it to true to stop the time limits of all popups, for example while the user is away. To pause a single one, use its own `paused`. **Can be set.**
-- `timeout`: number, 0 to 86400, seconds. How long a popup stays if its program does not say. 0 means until the user removes it. Critical ones always stay, unless their program sets a time. **Can be set.**
+- `timeout`: number, 0 to 86400, seconds. How long a popup stays if its program does not say. 0 means until the user removes it. Critical ones always stay, unless their program sets a time. To decide it for each one, set its `timeout` in `on_added`. **Can be set.**
+- `resume_timeout`: number, 0 to 86400, seconds. How long a popup stays at least after a pause, so that it does not vanish right when the pointer leaves it. **Can be set.**
 - `history_limit`: whole number, 0 to 500. How many notifications to keep after their popup has gone. The oldest unimportant ones go first. With 0, a notification ends together with its popup. **Can be set.**
 - `image_size`: whole number, 16 to 1024, pixels. Programs can send pictures of any size. They are kept with at most this many real pixels on the longer side, so think of the scale of your monitor. A picture of 128 x 128 takes 64 KiB. **Can be set.**
 - `shows_links`: true or false. Set it to true if your popups let the user open links. Programs are told, and some then send links. **Can be set.**
@@ -2102,7 +2103,7 @@ A message from a program. Its text and pictures can change at any time.
 - `category`: string. What kind of message it is, such as `im.received` or `device.added`. Often empty.
 - `percent`: number, 0 to 100 or `nil`. How far something is, or how loud. Show it as a progress bar. `nil`: It is not about progress or a level.
 - `time`: whole number, seconds. When it arrived or was last changed, as in Lua's `os.time()`.
-- `timeout`: number, seconds or `nil`. How long the popup is shown. `nil`: It stays until somebody removes it.
+- `timeout`: number, 0 to 86400, seconds or `nil`. How long the popup is shown. A new value starts the time again, and 0 means until the user removes it. When a program changes its notification, the time is what the program or `notifications.timeout` says, so set it in `on_changed` too. `nil`: It stays until somebody removes it. **Can be set.**
 - `popup`: true or false. Whether it is in `popups`. Set it to false to take it off the screen and keep it in `all`, or to true to show it again. **Can be set.**
 - `paused`: true or false. Set it to true to stop its time limit, for example while the pointer is over it. After that it stays for at least one more second. **Can be set.**
 - `actions`: list of `notification_action`. What the user can choose, to show as buttons. The list becomes empty when the program ends, because nobody would answer.

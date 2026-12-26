@@ -39,6 +39,8 @@ class Notifications : public api::Notifications {
     Result<void> set_paused(bool value) override;
     double timeout() override { return timeout_; }
     Result<void> set_timeout(double value) override;
+    double resume_timeout() override { return resume_timeout_; }
+    Result<void> set_resume_timeout(double value) override;
     std::int64_t history_limit() override { return history_limit_; }
     Result<void> set_history_limit(std::int64_t value) override;
     std::int64_t image_size() override { return image_size_; }
@@ -110,6 +112,7 @@ class Notifications : public api::Notifications {
     std::string owner_;
     std::optional<std::string> blocked_by_;
     double timeout_ = 6;
+    double resume_timeout_ = 1;
     std::int64_t history_limit_ = 100;
     std::int64_t image_size_ = 128;
     bool available_ = false;

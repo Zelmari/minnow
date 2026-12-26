@@ -30,8 +30,6 @@ constexpr std::size_t max_actions = 16;
 constexpr std::size_t max_hint_bytes = 4096;
 constexpr std::size_t max_reply = std::size_t{64} << 10;
 constexpr std::size_t large_message = std::size_t{128} << 10;
-// How long a popup stays at least after its pause.
-constexpr auto least_time = 1s;
 constexpr auto slack = 50ms;
 
 // The numbers of the specification for why a notification was closed.
@@ -41,6 +39,10 @@ enum Code : std::uint32_t {
     code_withdrawn = 3,
     code_other = 4
 };
+
+Loop::Duration to_duration(double seconds) {
+    return std::chrono::duration_cast<Loop::Duration>(std::chrono::duration<double>(seconds));
+}
 
 // The name of an icon or sound, or the path of a file. Anything else becomes
 // empty, also the names of pictures that other programs have sent us.
@@ -287,6 +289,14 @@ class Notifications::Item final : public api::Notification {
         }
         return {};
     }
+    Result<void> set_timeout(double value) override {
+        set_field(*this, timeout_field, limit_, to_duration(value));
+        left_ = limit_;
+        due_.reset();
+        update_clock();
+        server_.rearm();
+        return {};
+    }
     Result<void> set_paused(bool value) override {
         set_field(*this, paused_field, paused_, value);
         update_clock();
@@ -351,7 +361,7 @@ class Notifications::Item final : public api::Notification {
         if (runs && !due_) {
             due_ = now + left_;
         } else if (!runs && due_) {
-            left_ = std::max<Loop::Duration>(*due_ - now, least_time);
+            left_ = std::max(*due_ - now, to_duration(server_.resume_timeout_));
             due_.reset();
         }
     }
@@ -554,14 +564,11 @@ void Notifications::owner_changed() {
                 reply->read().read(text);
             }
             auto name = clean_line(text, limits::name);
-            if (name.empty()) {
-                name = "another program";
-            }
             if (blocked_by_ == name) {
                 return;
             }
             if (on_problem) {
-                on_problem({"Notifications go to " + name +
+                on_problem({"Notifications go to " + (name.empty() ? "another program" : name) +
                                 ", because it was there first. Minnow takes over when it ends.",
                             0});
             }
@@ -666,11 +673,9 @@ void Notifications::notify(const Message &call) {
     }
     item->sender = call.sender();
     item->set(std::move(content));
-    item->set_limit(
-        milliseconds > 0 ? std::chrono::milliseconds(milliseconds)
-        : milliseconds == 0 || item->content.critical()
-            ? Loop::Duration()
-            : std::chrono::duration_cast<Loop::Duration>(std::chrono::duration<double>(timeout_)));
+    item->set_limit(milliseconds > 0 ? std::chrono::milliseconds(milliseconds)
+                    : milliseconds == 0 || item->content.critical() ? Loop::Duration()
+                                                                    : to_duration(timeout_));
     const bool popup = !do_not_disturb_ || item->content.critical();
     if (popup) {
         show(*item);
@@ -991,6 +996,11 @@ Result<void> Notifications::set_paused(bool value) {
         item->update_clock();
     }
     rearm();
+    return {};
+}
+
+Result<void> Notifications::set_resume_timeout(double value) {
+    set_field(*this, resume_timeout_field, resume_timeout_, value);
     return {};
 }
 
