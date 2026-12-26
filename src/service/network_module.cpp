@@ -56,7 +56,7 @@ class NetworkModule final : OnBus, public api::Network {
   public:
     explicit NetworkModule(Loop &loop)
         : OnBus{Bus::shared(loop, Bus::Kind::system)}, commands_(loop), airplane_(loop, commands_),
-          network_(*bus), wifi_(*bus),
+          network_(*bus), wifi_(*bus, to_duration(scan_interval_default)),
           networks_(
               [this]() -> const auto & { return wifi_.networks(); },
               [this](const auto &value) { return std::make_unique<NetworkItem>(wifi_, value); }) {}
@@ -88,8 +88,7 @@ class NetworkModule final : OnBus, public api::Network {
     Result<void> set_scan_interval(double value) override {
         if (scan_interval_ != value) {
             scan_interval_ = value;
-            wifi_.set_scan_interval(
-                std::chrono::duration_cast<Loop::Duration>(std::chrono::duration<double>(value)));
+            wifi_.set_scan_interval(to_duration(value));
             changed(scan_interval_field);
         }
         return {};
@@ -106,7 +105,11 @@ class NetworkModule final : OnBus, public api::Network {
     void stop() noexcept override {}
 
   private:
-    double scan_interval_ = 15;
+    static Loop::Duration to_duration(double seconds) {
+        return std::chrono::duration_cast<Loop::Duration>(std::chrono::duration<double>(seconds));
+    }
+
+    double scan_interval_ = scan_interval_default;
     Commands commands_;
     Airplane airplane_;
     minnow::Network network_;

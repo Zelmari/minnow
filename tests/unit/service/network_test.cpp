@@ -348,7 +348,7 @@ class WifiTest : public NetworkTest {
     std::string password, old_password, chosen, activated, result;
     std::vector<Message> updates;
     int scans = 0;
-    WifiNetworks wifi{bus};
+    WifiNetworks wifi{bus, 15s};
 };
 
 TEST_F(WifiTest, ListsNetworksOnce) {

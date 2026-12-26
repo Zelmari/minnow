@@ -416,9 +416,9 @@ const Property WifiNetworks::wireless_properties[] = {
     property<&Device::access_points>("AccessPoints"),
 };
 
-WifiNetworks::WifiNetworks(Bus &system)
+WifiNetworks::WifiNetworks(Bus &system, Loop::Duration scan_interval)
     : bus_(system), rebuild_(system.loop(), [this] { rebuild(); }),
-      scan_(system.loop(), [this] { scan(); }) {}
+      scan_(system.loop(), [this] { scan(); }), scan_interval_(scan_interval) {}
 
 WifiNetworks::~WifiNetworks() = default;
 

@@ -54,7 +54,8 @@ struct WifiError : Error {
 // that is open. Connecting works on its own and goes on when the list closes.
 class WifiNetworks final : public Service {
   public:
-    explicit WifiNetworks(Bus &system);
+    // How long to wait between two scans while somebody reads the list.
+    WifiNetworks(Bus &system, Loop::Duration scan_interval);
     ~WifiNetworks() override;
 
     enum : Field { networks_field, connecting_field };
@@ -73,7 +74,6 @@ class WifiNetworks final : public Service {
     // Deletes everything NetworkManager saved about a network.
     void forget(const std::string &id, Bus::Done done);
 
-    // How long to wait between two scans while somebody reads the list.
     void set_scan_interval(Loop::Duration every);
     static constexpr Loop::Duration connect_limit = std::chrono::seconds(90);
 
@@ -118,7 +118,7 @@ class WifiNetworks final : public Service {
     std::vector<std::string> unread_;
     Loop::Timer rebuild_;
     Loop::Timer scan_;
-    Loop::Duration scan_interval_ = std::chrono::seconds(15);
+    Loop::Duration scan_interval_;
     std::unique_ptr<Attempt> attempt_;
 };
 

@@ -104,7 +104,7 @@ end)
 - `wifi_enabled`: true or false. Whether Wi-Fi is on. Set it to turn it on or off. **Can be set.**
 - `airplane_mode`: true or false. Whether all radios are off: Wi-Fi, Bluetooth and mobile. Set it to turn them off or on. **Can be set.**
 - `wifi_networks`: list of [wifi_network](#wifi_network). Saved Wi-Fi networks and those nearby. While something shows them, the computer keeps looking for more, which uses power.
-- `scan_interval`: number, 5 to 3600, seconds. How long to wait before looking for networks again, while something shows `wifi_networks`. Longer saves power. **Can be set.**
+- `scan_interval`: number, 5 to 3600, seconds. How long to wait before looking for networks again, while something shows `wifi_networks`. Longer saves power. **Can be set.** Default: `15`.
 
 `network.scan_interval`:
 
