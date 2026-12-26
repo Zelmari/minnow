@@ -390,6 +390,9 @@ void Surface::commit() {
             }
         }
     }
+    if (on_commit) {
+        on_commit();
+    }
     if (!compositor.hold_frames) {
         finish_frame();
     }
@@ -825,7 +828,10 @@ struct Compositor::Binder {
                 },
             .get_toplevel = get_toplevel,
             .get_popup = get_popup,
-            .set_window_geometry = [](wl_client *, wl_resource *, int, int, int, int) {},
+            .set_window_geometry =
+                [](wl_client *, wl_resource *resource, int x, int y, int width, int height) {
+                    data_of<Surface>(resource)->geometry = {x, y, width, height};
+                },
             .ack_configure =
                 [](wl_client *, wl_resource *resource, std::uint32_t serial) {
                     data_of<Surface>(resource)->acknowledge(serial);

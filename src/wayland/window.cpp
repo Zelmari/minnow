@@ -125,7 +125,8 @@ void Window::create_surface() {
             wp_fractional_scale_v1_add_listener(fractional_scale_.get(), &Events::scale, this);
         }
     }
-    regions_changed_ = input_area_ || !opaque_area_.empty() || !blur_area_.empty();
+    regions_changed_ =
+        input_area_ || !opaque_area_.empty() || !blur_area_.empty() || around() != Margins{};
 }
 
 void Window::hide() noexcept {
@@ -158,7 +159,7 @@ void Window::hide() noexcept {
     solid_.reset();
     scale_ = 120;
     configured_ = unconfirmed_ = scale_known_ = news_ = resized_ = false;
-    frame_wanted_ = commit_wanted_ = mapped_ = false;
+    frame_wanted_ = commit_wanted_ = mapped_ = around_resized_ = false;
 }
 
 void Window::close() {
@@ -241,6 +242,7 @@ void Window::set_size(Size size) {
     size = {std::clamp(size.width, 1, side_limit), std::clamp(size.height, 1, side_limit)};
     if (std::exchange(size_, size) != size) {
         news_ = resized_ = true;
+        regions_changed_ = regions_changed_ || around() != Margins{};
     }
 }
 
@@ -249,6 +251,27 @@ void Window::changed() {
         commit_wanted_ = true;
         connection_.internal().schedule(*this);
     }
+}
+
+void Window::around_changed() {
+    regions_changed_ = true;
+    changed();
+}
+
+// Without waiting for the compositor to confirm the size: until then it would
+// show the old picture where the larger window begins.
+void Window::resize_around(const Margins &before) {
+    if (configured_) {
+        const auto now = around();
+        set_size({size_.width + now.left + now.right - before.left - before.right,
+                  size_.height + now.top + now.bottom - before.top - before.bottom});
+        around_resized_ = resized_ = true;
+    }
+}
+
+Size Window::content_size() const noexcept {
+    const auto [top, right, bottom, left] = around();
+    return {std::max(size_.width - left - right, 1), std::max(size_.height - top - bottom, 1)};
 }
 
 void Window::request_frame() {
@@ -281,7 +304,8 @@ void Window::update() {
         draw();
     }
     // Before the first frame there is only the request for a size to send.
-    if (visible() && commit_wanted_ && (mapped_ || (!configured_ && asks_first()))) {
+    if (visible() && commit_wanted_ && !around_resized_ &&
+        (mapped_ || (!configured_ && asks_first()))) {
         send_state();
         wl_surface_commit(surface_.get());
     }
@@ -299,8 +323,9 @@ void Window::draw() {
     frame_wanted_ = false;
     Changes changes;
     owner_.prepare(changes);
-    // Hidden, and perhaps shown again, in which case everything starts over.
-    if (!configured_) {
+    // Hidden, and perhaps shown again, in which case everything starts over. Or
+    // there is more room around it now, and update() comes again.
+    if (!configured_ || resized_) {
         return;
     }
     auto damage = changes.damage;
@@ -379,7 +404,7 @@ void Window::commit(const Damage &damage, std::optional<std::uint32_t> solid) {
         }
     }
     solid_ = solid;
-    failing_ = false;
+    failing_ = around_resized_ = false;
     drawn_size_ = pixel_size();
     if (!std::exchange(mapped_, true)) {
         for (auto *popup : popups_) {
@@ -404,6 +429,9 @@ void Window::send_state() {
     if (std::exchange(regions_changed_, false)) {
         if (input_area_) {
             send_region(wl_surface_set_input_region, *input_area_);
+        } else if (const auto room = around(); room != Margins{}) {
+            const auto [width, height] = content_size();
+            send_region(wl_surface_set_input_region, {{room.left, room.top, width, height}});
         } else {
             wl_surface_set_input_region(surface_.get(), nullptr);
         }

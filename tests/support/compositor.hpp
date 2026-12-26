@@ -94,7 +94,8 @@ struct Surface {
     std::vector<Area> opaque, blur;
     wl_resource *buffer = nullptr; // still in use
 
-    int commits = 0, painted = 0; // all commits, and those with a buffer
+    std::function<void()> on_commit; // after each one
+    int commits = 0, painted = 0;    // all commits, and those with a buffer
 
     // Role state.
     Layer layer;
@@ -103,6 +104,7 @@ struct Surface {
     Surface *parent = nullptr;
     std::vector<Surface *> popups;
     std::optional<std::uint32_t> grab; // the serial
+    std::optional<Area> geometry;      // the part that counts for its place
     std::string title, app_id;
     bool server_decoration = false;
     bool asked = false; // has committed without a buffer
