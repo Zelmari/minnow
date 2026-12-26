@@ -244,7 +244,7 @@ If your colors never change, a plain table is simpler and does the same without 
 
 ## What Minnow does if you say nothing
 
-All defaults of Minnow are in these tables. To change one for everything, write it into the table of `ui.defaults` with the name in the heading. To change it in one place, give the option to that element or window.
+All defaults of Minnow are in these tables. To change one for everything, write it into the table of `ui.defaults` with the name in the heading. To change it in one place, give the option to that element or window. Options that say what one element shows or does, such as `text`, `value`, `checked` and `enabled`, have no place in `ui.defaults`. What they start with is in [the reference](reference/ui.md).
 
 <!-- defaults -->
 #### Every element: `all`
@@ -279,7 +279,6 @@ All defaults of Minnow are in these tables. To change one for everything, write 
 | `left` | where the layout puts it |
 | `translate_x` | `0` |
 | `translate_y` | `0` |
-| `visible` | `true` |
 | `gap` | `0` |
 | `row_gap` | `gap` |
 | `column_gap` | `gap` |
@@ -313,13 +312,11 @@ All defaults of Minnow are in these tables. To change one for everything, write 
 | `shorten` | `"end"` |
 | `shorten_text` | `"…"` |
 | `fit` | `"contain"` |
-| `value` | `0` |
 | `min` | `0` |
 | `max` | `100` |
 | `step` | `1` |
 | `key_step` | `"1%"` |
 | `vertical` | `false` |
-| `checked` | `false` |
 | `thickness` | `4` |
 | `track_color` | `"#ffffff30"` |
 | `fill_color` | the color of the text |
@@ -333,7 +330,6 @@ All defaults of Minnow are in these tables. To change one for everything, write 
 | `selection_color` | `"#5080d0a0"` |
 | `caret_color` | the color of the text |
 | `caret_width` | `1` |
-| `password` | `false` |
 | `password_character` | `"•"` |
 | `read_only` | `false` |
 | `max_length` | `4096` |
@@ -355,9 +351,7 @@ All defaults of Minnow are in these tables. To change one for everything, write 
 | `page_step` | `"90%"` |
 | `row_height` | `32` |
 | `row_height_varies` | `false` |
-| `enabled` | `true` |
 | `focusable` | `false` |
-| `autofocus` | `false` |
 | `cursor` | a hand on what can be clicked, a text cursor in an entry |
 | `tooltip_side` | `"bottom"` |
 | `tooltip_distance` | `4` |
