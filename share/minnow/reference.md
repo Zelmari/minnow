@@ -47,6 +47,7 @@ ui.bar {
 - Things that may be missing have `available`, or are `nil`. Check that before you use them: `battery.available and battery.percent .. "%" or ""`.
 - Use the modules instead of running programs again and again. They update by themselves and cost nothing while nobody looks.
 - `os.execute`, `io.popen` and C modules do not exist. `os.date()` does not update, so use `minnow.time`.
+- To read or write files, prefer `minnow.files` to `io.open`: what you show updates, and a network drive that is gone cannot hold up Minnow.
 - A file that is loaded with `require` returns a table, like any Lua module.
 
 # Modules
@@ -1584,6 +1585,8 @@ Read, write and watch files.
 Paths start with `/` or with `~/` for your home folder. What you show updates when the file changes, also if it did not exist before.
 
 A network drive that is gone does not hold up Minnow. What you show appears as soon as the drive answers. Handlers and timers wait 0.1 seconds for it, and then `read` and `list` fail with an error. Changes that other computers make on a network drive go unnoticed.
+
+Lua's own `io.open`, `io.lines`, `os.remove` and `os.rename` work too. They also wait 0.1 seconds for a drive, and then return an error. But if a drive goes away while a file from `io.open` is in use, Minnow stands still until it is back. So use this module for files on a network drive.
 
 ```lua
 local ui = require("minnow.ui")

@@ -6,6 +6,9 @@
 #include <filesystem>
 #include <fstream>
 
+#include "base/errand.hpp"
+#include "support/drives.hpp"
+
 namespace minnow::script {
 namespace {
 
@@ -348,6 +351,53 @@ TEST_F(FolderTest, OpensOnlyRegularFiles) {
                     "local f = io.open('/proc/self/stat') print(f ~= nil) f:close()"))
         << all_problems();
     EXPECT_EQ(printed, "one\ntwo\nnil\t/dev/zero: it is not a regular file\ntrue\n");
+}
+
+TEST_F(FolderTest, RemovesAndRenamesFiles) {
+    write("a", "text");
+    EXPECT_TRUE(run("local folder = '" + folder +
+                    "/'\n"
+                    "print(os.rename(folder .. 'a', folder .. 'b'))\n"
+                    "print(os.rename(folder .. 'a', folder .. 'b'))\n"
+                    "print(os.remove(folder .. 'b'))\n"
+                    "print(select(3, os.remove(folder .. 'b')))\n"))
+        << all_problems();
+    EXPECT_EQ(printed, "true\nnil\tNo such file or directory\t2\ntrue\n2\n");
+}
+
+TEST_F(FolderTest, FilesOnDrivesThatDoNotAnswer) {
+    minnow::testing::with_drives(folder, [&](minnow::testing::Drives &drives) {
+        const auto names = "local live, dead = '" + drives.live + "', '" + drives.dead + "'\n";
+        drive_patience = std::chrono::seconds(20);
+        write("live/data.txt", "one\n");
+        EXPECT_TRUE(run(names + "for line in io.lines(live .. '/data.txt') do print(line) end\n"
+                                "print(io.open(live))\n"
+                                "print(os.rename(live .. '/data.txt', live .. '/new'))\n"
+                                "local f = io.open(live .. '/new') print(f:read()) f:close()\n"
+                                "f = io.open(live .. '/other', 'w') f:write('x') f:close()\n"
+                                "print(os.remove(live .. '/new'))\n"
+                                "print(select(3, os.remove(live .. '/new')))\n"))
+            << all_problems();
+        EXPECT_EQ(printed,
+                  "one\nnil\t" + drives.live + ": it is not a regular file\ntrue\none\ntrue\n2\n");
+        EXPECT_TRUE(std::filesystem::exists(drives.live + "/other"));
+
+        printed.clear();
+        drive_patience = std::chrono::milliseconds(100);
+        std::filesystem::create_symlink(drives.dead + "/a", folder + "/link");
+        EXPECT_TRUE(run(names +
+                        "print(io.open(dead .. '/a'))\n"
+                        "print(io.open(dead .. '/a', 'w'))\n"
+                        "print(pcall(io.lines, dead .. '/a'))\n"
+                        "print(os.remove(dead .. '/a'))\n"
+                        "print(select('#', os.rename(live .. '/other', dead .. '/a')))\n"
+                        "print(os.remove('" +
+                        folder + "/link'))\n"))
+            << all_problems();
+        const auto silent = drives.dead + "/a: its drive does not answer";
+        EXPECT_EQ(printed, "nil\t" + silent + "\nnil\t" + silent + "\nfalse\t" + silent +
+                               "\nnil\t" + silent + ". It may still happen later\t110\n3\ntrue\n");
+    });
 }
 
 TEST_F(FolderTest, HostileFiles) {

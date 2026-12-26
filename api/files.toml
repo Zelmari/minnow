@@ -4,6 +4,8 @@ description = """
 Paths start with `/` or with `~/` for your home folder. What you show updates when the file changes, also if it did not exist before.
 
 A network drive that is gone does not hold up Minnow. What you show appears as soon as the drive answers. Handlers and timers wait 0.1 seconds for it, and then `read` and `list` fail with an error. Changes that other computers make on a network drive go unnoticed.
+
+Lua's own `io.open`, `io.lines`, `os.remove` and `os.rename` work too. They also wait 0.1 seconds for a drive, and then return an error. But if a drive goes away while a file from `io.open` is in use, Minnow stands still until it is back. So use this module for files on a network drive.
 """
 example = '''
 local ui = require("minnow.ui")

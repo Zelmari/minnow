@@ -1,14 +1,21 @@
 #include "script/sandbox.hpp"
 
+#include "base/errand.hpp"
+#include "base/fd.hpp"
+#include "base/pack.hpp"
 #include "script/engine.hpp"
 #include "script/suggest.hpp"
 #include "script/watchdog.hpp"
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
+#include <cstdio>
 #include <cstring>
+#include <fcntl.h>
 #include <optional>
 #include <sys/stat.h>
+#include <unistd.h>
 
 namespace minnow::script {
 
@@ -213,13 +220,36 @@ bool writes(const char *mode) {
     return std::strpbrk(mode, "wa+") != nullptr;
 }
 
-// io.open and io.lines, but not for pipes and devices, which could block.
+// Why io.open and io.lines may not have a file: pipes and devices could block,
+// and so could a drive that does not answer. Once a file is open, nothing can
+// help any more if its drive goes away.
+std::string reason_against(const char *path) {
+    const auto look = [&] {
+        struct stat info{};
+        return std::string(
+            stat(path, &info) == 0 && !S_ISREG(info.st_mode) ? "it is not a regular file" : "");
+    };
+    if (reach(path) != Reach::away) {
+        return look();
+    }
+    const auto found = Errand::ask(path, [&] {
+        auto reason = look();
+        if (reason.empty()) {
+            // The drive may remember what the file is, but not what is in it.
+            const Fd file(::open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK));
+            char byte = 0;
+            static_cast<void>(!read(file.get(), &byte, 1));
+        }
+        return reason;
+    });
+    return found ? *found : "its drive does not answer";
+}
+
 int open_file(lua_State *state) {
     const char *path = luaL_checkstring(state, 1);
-    struct stat info{};
-    if (stat(path, &info) == 0 && !S_ISREG(info.st_mode)) {
+    if (const auto reason = reason_against(path); !reason.empty()) {
         luaL_pushfail(state);
-        lua_pushfstring(state, "%s: it is not a regular file", path);
+        lua_pushfstring(state, "%s: %s", path, reason.c_str());
         return 2;
     }
     if (Engine::from(state).simulated() && writes(luaL_optstring(state, 2, "r"))) {
@@ -234,9 +264,8 @@ int open_file(lua_State *state) {
 
 int read_lines(lua_State *state) {
     const char *path = luaL_checkstring(state, 1);
-    struct stat info{};
-    if (stat(path, &info) == 0 && !S_ISREG(info.st_mode)) {
-        raise(state, {.message = std::string(path) + ": it is not a regular file"});
+    if (const auto reason = reason_against(path); !reason.empty()) {
+        raise(state, {.message = std::string(path) + ": " + reason});
     }
     lua_pushvalue(state, lua_upvalueindex(1));
     lua_insert(state, 1);
@@ -244,16 +273,46 @@ int read_lines(lua_State *state) {
     return lua_gettop(state);
 }
 
-// os.remove and os.rename do nothing while a config is only checked.
-int change_files(lua_State *state) {
+// Renames a file, or removes it if there is no new name.
+int change_file(lua_State *state, const char *path, const char *new_path) {
+    // They do nothing while a config is only checked.
     if (Engine::from(state).simulated()) {
         lua_pushboolean(state, 1);
         return 1;
     }
-    lua_pushvalue(state, lua_upvalueindex(1));
-    lua_insert(state, 1);
-    lua_call(state, lua_gettop(state) - 1, LUA_MULTRET);
-    return lua_gettop(state);
+    const auto change = [&] {
+        const int result = new_path ? std::rename(path, new_path) : std::remove(path);
+        return result == 0 ? 0 : errno;
+    };
+    const char *away = nullptr;
+    for (const char *name : {path, new_path}) {
+        // A link itself is changed, and not what it leads to.
+        if (name && reach(name, false) == Reach::away) {
+            away = name;
+        }
+    }
+    int error = 0;
+    if (!away) {
+        error = change();
+    } else if (const auto done = Errand::ask(away, [&] { return Packer().add(change()).take(); })) {
+        error = Unpacker(*done).number<int>();
+    } else {
+        luaL_pushfail(state);
+        lua_pushfstring(state, "%s: its drive does not answer. It may still happen later", away);
+        lua_pushinteger(state, ETIMEDOUT);
+        return 3;
+    }
+    errno = error;
+    return luaL_fileresult(state, error == 0, new_path ? nullptr : path);
+}
+
+int remove_file(lua_State *state) {
+    return change_file(state, luaL_checkstring(state, 1), nullptr);
+}
+
+int rename_file(lua_State *state) {
+    const char *path = luaL_checkstring(state, 1);
+    return change_file(state, path, luaL_checkstring(state, 2));
 }
 
 // os.date and os.time without a given time. In a function that runs again when
@@ -352,8 +411,8 @@ std::string Sandbox::open(lua_State *state) {
     open_library(state, LUA_OSLIBNAME, luaopen_os,
                  {{"date", read_date},
                   {"time", read_time},
-                  {"remove", change_files},
-                  {"rename", change_files},
+                  {"remove", remove_file},
+                  {"rename", rename_file},
                   {"execute", nullptr},
                   {"exit", nullptr},
                   {"setlocale", nullptr},
