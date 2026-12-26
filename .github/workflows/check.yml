@@ -70,8 +70,9 @@ jobs:
           librsvg libpng libjpeg-turbo libwebp pipewire pipewire-audio systemd-libs pam libglvnd cairo pango
           grim sway labwc niri mesa wl-clipboard dbus dbus-broker glib2 libnotify wireplumber
           adwaita-fonts ttf-dejavu noto-fonts noto-fonts-cjk noto-fonts-emoji
-      - uses: actions/checkout@v4
-      - uses: actions/cache@v4
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        if: ${{ !matrix.part }} # the code jobs compile nothing
         with:
           path: ${{ env.CCACHE_DIR }}
           key: ccache-${{ matrix.name }}-${{ github.sha }}
