@@ -193,6 +193,46 @@ TEST(Animate, EnteringAndLeaving) {
     window.check_picture();
 }
 
+// Such as a pointer that crosses an element between two frames.
+TEST(Animate, StoppedTransitionDoesNotKeepARemovedElement) {
+    Box box;
+    Window &window = box.window;
+    ASSERT_EQ(window.canvas.at(10, 10).alpha, 255);
+    box.node->set(Prop::background, Value::color({0, 0, 200, 255}), State::hover);
+    window.move(10, 10);
+    window.tree.pointer_leave();
+    // Nothing to see when it leaves: it looks the same.
+    box.node->set(Prop::opacity, px(1), State::leave);
+    box.node->remove();
+    window.settle();
+    window.check_picture();
+    EXPECT_EQ(window.canvas.at(10, 10).alpha, 0);
+}
+
+TEST(Animate, CurvesThatGoTooFarStayInRange) {
+    Box box(0);
+    Window &window = box.window;
+    Transition back;
+    back.duration = 0.3F;
+    back.easing = {0.34F, 1.56F, 0.64F, 1};
+    box.node->set(Prop::transition, Value::transitions({&back, 1}));
+    box.node->set(Prop::padding, px(40));
+    box.node->set(Prop::opacity, px(0));
+    window.settle();
+    box.node->set(Prop::padding, px(0));
+    box.node->set(Prop::opacity, px(1));
+    box.node->set(Prop::width, px(80));
+    float widest = 0;
+    for (int i = 0; i < 25; ++i) {
+        window.frame(16ms);
+        window.check_picture();
+        EXPECT_GE(box.node->get(Prop::padding).edges().left, 0);
+        EXPECT_LE(box.node->get(Prop::opacity).number(), 1);
+        widest = std::max(widest, box.node->get(Prop::width).number());
+    }
+    EXPECT_GT(widest, 81) << "where it can, it still goes too far";
+}
+
 TEST(Animate, ParentGoesWhileAChildFadesOut) {
     Box box;
     Window &window = box.window;

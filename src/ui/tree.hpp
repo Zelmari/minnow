@@ -411,6 +411,7 @@ class Tree {
     // animate.cpp
     bool animate(Node &node, Prop prop, const Value &from, const Value &to, bool always = false);
     void advance(Time now);
+    void refresh_animated(Node &node) noexcept;
     void stop_animations(Node &node, bool below);
     void start_enter(Node &node);
     bool start_leave(Node &node);

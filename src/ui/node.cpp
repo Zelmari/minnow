@@ -9,10 +9,6 @@
 #include <utility>
 
 namespace minnow::ui {
-namespace {
-
-// Moves numbers into the range of the property. Returns false for values that
-// make no sense, such as NaN.
 bool tidy(const PropInfo &row, Value &value) {
     const auto fix = [&](float number) { return std::clamp(number, row.low, row.high); };
     const auto finite = [](std::initializer_list<float> numbers) {
@@ -82,6 +78,8 @@ bool tidy(const PropInfo &row, Value &value) {
         return true;
     }
 }
+
+namespace {
 
 std::unique_ptr<Part> make_part(Type type) {
     switch (type) {

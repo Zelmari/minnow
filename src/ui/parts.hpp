@@ -134,6 +134,10 @@ inline bool holds_children(Type type) noexcept {
 }
 
 // Whether a node is the other one, or somewhere inside of it.
+// Moves numbers into the range of the property. Returns false for values that
+// make no sense, such as NaN.
+bool tidy(const PropInfo &row, Value &value);
+
 inline bool is_part_of(const Node *node, const Node &outer) noexcept {
     while (node != nullptr && node != &outer) {
         node = node->parent();
