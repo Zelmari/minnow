@@ -122,7 +122,8 @@ class Engine {
     // Frees what has not been used since the last call. Everything still works
     // afterwards. Call it when nothing has changed for a while.
     virtual void shrink() noexcept = 0;
-    // Tells it to look for fonts again, after some were installed or removed.
+    // Tells it to look for fonts again, after some were installed or removed. As in
+    // create(), the next text may have to wait for Fontconfig.
     virtual void fonts_changed() = 0;
 };
 

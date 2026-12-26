@@ -127,7 +127,7 @@ class FontBook {
     std::shared_ptr<const Font> emoji(float size);
 
     // Ends the search for fonts for now. The next unknown character starts it again.
-    void finish_search() noexcept { finder_.close(); }
+    void finish_search() noexcept { finder_.rest(); }
     // Has to be called before fonts are used, with the time in milliseconds. Closes
     // those whose file was written to. The next text opens them again.
     void check_files(std::uint64_t now) noexcept;
@@ -150,7 +150,10 @@ class FontBook {
     std::uint32_t slot(const FontSource &source);
     std::shared_ptr<FontFile> file(std::uint32_t slot);
     std::shared_ptr<const Font> font(std::uint32_t slot, float size);
-    std::uint32_t first_usable(const FontQuery &query, bool colored);
+    // Nothing if Fontconfig has no answer yet.
+    std::optional<std::uint32_t> first_usable(const FontQuery &query, bool colored);
+    std::optional<std::uint32_t> first_usable(const FontFamily &family);
+    void choose_primary(FontFamily &family);
 
     FontFinder finder_;
     std::vector<Slot> slots_;

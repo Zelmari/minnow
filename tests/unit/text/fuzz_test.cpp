@@ -1107,6 +1107,71 @@ TEST_F(Finder, GivesUpOnAChildThatHangs) {
     const auto start = std::chrono::steady_clock::now();
     EXPECT_TRUE(finder.match({.family = "sans-serif", .language = {}}).empty());
     EXPECT_GE(std::chrono::steady_clock::now() - start, 199ms);
+    EXPECT_TRUE(finder.busy());
+}
+
+TEST_F(Finder, AnswersAsSoonAsItsChildGoesOn) {
+    FontFinder finder;
+    const auto expected = finder.match({.family = "sans-serif", .language = {}});
+    const auto other = finder.match({.family = "monospace", .language = {}});
+    ASSERT_NE(expected, other);
+    const auto child = children().front();
+    // The late answer may be for this question or for another one.
+    for (const auto &[first, answer] : {std::pair("sans-serif", expected), {"monospace", other}}) {
+        kill(child, SIGSTOP);
+        finder.set_timeout(20);
+        EXPECT_TRUE(finder.match({.family = first, .language = {}}).empty());
+        EXPECT_TRUE(finder.busy());
+        finder.set_timeout(1'000'000'000);
+        for (int i = 0; i < 100; ++i) {
+            EXPECT_TRUE(finder.cover({.family = "serif", .language = {}}, U'a').ranges.empty());
+            EXPECT_TRUE(finder.busy()) << "it must not wait again";
+        }
+        finder.rest();
+        EXPECT_EQ(children(), std::vector{child}) << "its work would be lost";
+        kill(child, SIGCONT);
+        std::vector<FontSource> found;
+        while (found.empty())
+            found = finder.match({.family = "monospace", .language = {}});
+        EXPECT_EQ(found, other);
+        EXPECT_FALSE(finder.busy());
+        EXPECT_EQ(finder.match({.family = "sans-serif", .language = {}}), expected);
+    }
+    finder.rest();
+    EXPECT_TRUE(children().empty());
+}
+
+// As with a font folder on a network drive that is gone.
+TEST_F(Finder, TextsDoNotWaitForAChildThatHangs) {
+    auto created = Engine::create();
+    ASSERT_TRUE(created);
+    auto &engine = **created;
+    const std::string text = "ab \u0e01 \u0915 \u4e2d \U0001F600";
+    const Style bold{.family = "monospace", .weight = 700};
+    std::vector<float> expected;
+    {
+        auto other = std::move(*Engine::create());
+        for (const auto &style : {Style{}, bold})
+            expected.push_back(other->layout(text, style, {})->width());
+    }
+    const auto child = children().front();
+    kill(child, SIGSTOP);
+    TestCanvas canvas(200, 40);
+    const auto start = std::chrono::steady_clock::now();
+    for (int i = 0; i < 20; ++i)
+        for (const auto &style : {Style{}, bold}) {
+            const auto layout = engine.layout(text, style, {});
+            EXPECT_GT(layout->width(), 0);
+            layout->draw(canvas, {0, 0}, {255, 255, 255, 255});
+        }
+    EXPECT_LT(std::chrono::steady_clock::now() - start, 30s) << "it takes 2 s at the first text";
+    EXPECT_EQ(children(), std::vector{child});
+    kill(child, SIGCONT);
+    // The right fonts come with the next texts.
+    for (std::size_t i = 0; i < expected.size(); ++i)
+        while (engine.layout(text, i == 0 ? Style{} : bold, {})->width() != expected[i])
+            std::this_thread::sleep_for(1ms);
+    engine.shrink();
     EXPECT_TRUE(children().empty());
 }
 
