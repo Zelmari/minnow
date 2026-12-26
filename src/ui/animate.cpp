@@ -235,16 +235,16 @@ void Tree::advance(Time now) {
             node.discard(prop, running);
             animations_.erase(animations_.begin() + static_cast<std::ptrdiff_t>(i));
             if (!(node.get(prop) == before)) {
-                invalidate(node, prop);
+                invalidate(node, prop, before);
             }
             finished.push_back(&node);
             continue;
         }
         if (t > 0) {
             Value value = mix(animation.from, animation.to, animation.easing.at(t));
-            if (!(node.get(prop) == value)) {
+            if (const Value before = node.get(prop); !(before == value)) {
                 node.store(prop, running, std::move(value));
-                invalidate(node, prop);
+                invalidate(node, prop, before);
             }
         }
         ++i;

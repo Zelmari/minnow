@@ -72,6 +72,62 @@ TEST(Paint, DamageHasTheShadowToo) {
     EXPECT_EQ(window.canvas.at(20, 50).alpha, 0);
 }
 
+TEST(Damage, RingGoesWhenTheConfigSaysHowFocusLooks) {
+    Card card;
+    Window &window = card.window;
+    card.node->set(Prop::on_click, window.note());
+    card.node->focus();
+    window.frame();
+    // It cannot be seen by itself, but there is no ring any more.
+    card.node->set(Prop::radius, px(0), State::focused);
+    window.frame();
+    window.check_picture();
+    card.node->unset(Prop::radius, State::focused);
+    window.frame();
+    window.check_picture();
+}
+
+TEST(Damage, OldShadowIsRemoved) {
+    Card card(1.5F);
+    Window &window = card.window;
+    const auto shadow = [](float blur) {
+        const paint::Shadow one{.x = 2, .blur = blur, .spread = 2, .color = {0, 0, 0, 99}};
+        return Value::shadows({&one, 1});
+    };
+    card.node->set(Prop::shadow, shadow(9));
+    window.frame();
+    card.node->set(Prop::shadow, shadow(2));
+    window.frame();
+    window.check_picture();
+    card.node->set(Prop::shadow, shadow(9), State::hover);
+    window.move(30, 25);
+    window.frame();
+    window.check_picture();
+    window.tree.pointer_leave();
+    window.frame();
+    window.check_picture();
+    card.node->unset(Prop::shadow);
+    window.frame();
+    window.check_picture();
+}
+
+TEST(Damage, OverflowHidesWhatWasOutside) {
+    Card card;
+    Window &window = card.window;
+    Node *child = window.add(Type::box, card.node);
+    child->set(Prop::position, Value::choice(Position::absolute));
+    child->set(Prop::left, px(-15));
+    child->set(Prop::width, px(10));
+    child->set(Prop::height, px(10));
+    child->set(Prop::background, Value::color({200, 0, 0, 255}));
+    window.frame();
+    for (const Overflow overflow : {Overflow::hidden, Overflow::visible}) {
+        card.node->set(Prop::overflow, Value::choice(overflow));
+        window.frame();
+        window.check_picture();
+    }
+}
+
 TEST(Paint, ShadowsDoNotCountForInnerOnes) {
     Card card;
     const paint::Shadow shadow{
