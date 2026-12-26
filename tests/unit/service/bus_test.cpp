@@ -83,7 +83,7 @@ TEST_F(BusCallTest, ReportsErrorsOfTheOtherSide) {
 }
 
 TEST_F(BusCallTest, ReportsMissingServicesAndInvalidCalls) {
-    EXPECT_EQ(ask(method("Work"))->error().name, SD_BUS_ERROR_SERVICE_UNKNOWN);
+    EXPECT_FALSE(ask(method("Work"))->has_value());
     EXPECT_EQ(ask(bus.method("not a name", "/", "org.example.Thing", "Work"))->error().name,
               SD_BUS_ERROR_INVALID_ARGS);
     EXPECT_EQ(ask(method("Work").add("o", "not a path"))->error().name, SD_BUS_ERROR_INVALID_ARGS);
@@ -403,25 +403,22 @@ TEST_F(BusCallTest, StartsAServiceIfAsked) {
     if (Daemon::wants_broker()) {
         GTEST_SKIP() << "dbus-broker needs systemd to start programs";
     }
-    // The program proves that it was started, and never appears on the bus.
-    const auto proof =
-        std::filesystem::temp_directory_path() / ("minnow-started-" + std::to_string(getpid()));
-    daemon.add_service("org.example.Lazy", "/usr/bin/touch " + proof.string());
-    ASSERT_TRUE(ask(bus.method("org.freedesktop.DBus", "/org/freedesktop/DBus",
-                               "org.freedesktop.DBus", "ReloadConfig"))
-                    ->has_value());
+    const std::string name = "org.example.Lazy";
+    const auto proof = add_lazy_service(name);
     std::optional<std::string> owner;
-    const NameWatch patient(bus, "org.example.Lazy", false,
-                            [&](const std::string &now) { owner = now; });
+    const NameWatch patient(bus, name, false, [&](const std::string &now) { owner = now; });
     until([&] { return owner.has_value(); });
+    EXPECT_FALSE(ask(bus.method(name, "/", thing, "Work"))->has_value());
     EXPECT_FALSE(std::filesystem::exists(proof));
+
+    EXPECT_FALSE(ask(bus.method(name, "/", thing, "Work").may_start())->has_value());
+    until([&] { return std::filesystem::exists(proof); });
+    std::filesystem::remove(proof);
     owner.reset();
-    const NameWatch eager(bus, "org.example.Lazy", true,
-                          [&](const std::string &now) { owner = now; });
+    const NameWatch eager(bus, name, true, [&](const std::string &now) { owner = now; });
     until([&] { return owner.has_value(); });
     EXPECT_EQ(owner, "");
     EXPECT_TRUE(std::filesystem::exists(proof));
-    std::filesystem::remove(proof);
 }
 
 struct Values {

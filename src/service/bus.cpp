@@ -356,6 +356,13 @@ Message &Message::may_ask() noexcept {
     return *this;
 }
 
+Message &Message::may_start() noexcept {
+    if (message_) {
+        sd_bus_message_set_auto_start(message_, 1);
+    }
+    return *this;
+}
+
 Message &Message::secret() noexcept {
     if (message_) {
         sd_bus_message_sensitive(message_);
@@ -784,8 +791,10 @@ Message Bus::method(const std::string &service, const std::string &path, const c
     sd_bus_message *message = nullptr;
     if (connect()) {
         // Fails if a name or path is not valid.
-        sd_bus_message_new_method_call(bus_, &message, service.c_str(), path.c_str(), interface,
-                                       member);
+        if (sd_bus_message_new_method_call(bus_, &message, service.c_str(), path.c_str(), interface,
+                                           member) >= 0) {
+            sd_bus_message_set_auto_start(message, 0);
+        }
     }
     return Message::adopt(message);
 }

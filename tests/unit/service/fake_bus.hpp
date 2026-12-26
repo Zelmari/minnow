@@ -49,6 +49,7 @@ class Daemon {
     Daemon(const Daemon &) = delete;
     Daemon &operator=(const Daemon &) = delete;
 
+    const std::string &folder() const { return folder_; }
     std::string address() const { return "unix:path=" + folder_ + "/bus"; }
 
     void start() {
@@ -455,6 +456,19 @@ class BusTest : public testing::Test {
                                        20s, [&](const Bus::Reply &) { done = true; });
             until([&] { return done; });
         }
+    }
+
+    // Offers a program that only leaves a file behind when the bus starts it for
+    // a name, and returns that file.
+    std::filesystem::path add_lazy_service(const std::string &name) {
+        const auto proof = daemon.folder() + "/started";
+        daemon.add_service(name, "/usr/bin/touch " + proof);
+        bool done = false;
+        const auto call = bus.call(bus.method("org.freedesktop.DBus", "/org/freedesktop/DBus",
+                                              "org.freedesktop.DBus", "ReloadConfig"),
+                                   20s, [&](const Bus::Reply &) { done = true; });
+        until([&] { return done; });
+        return proof;
     }
 
     // How often the loop finds something to do in a while.

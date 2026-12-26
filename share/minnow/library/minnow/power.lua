@@ -8,7 +8,7 @@
 ---@field can_restart boolean Whether `restart` can work.
 ---@field can_shut_down boolean Whether `shut_down` can work.
 ---@field lid_closed boolean Whether the lid of the laptop is closed.
----@field profiles string[] What `profile` can be. Empty if the computer has no profiles.
+---@field profiles string[] What `profile` can be. Empty if the computer has no profiles, or `power-profiles-daemon` is not running.
 ---@field profile? string The profile in use, usually `"power-saver"`, `"balanced"` or `"performance"`. Set it to choose another.
 ---@field slowed? string Why the computer is slower than the profile allows, such as `"high-operating-temperature"`.
 local power = {}
