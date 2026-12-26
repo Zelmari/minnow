@@ -1,6 +1,8 @@
 #include "shell/shell.hpp"
 
+#include "desktop/clipboard.hpp"
 #include "desktop/modules.hpp"
+#include "service/tray.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -71,6 +73,13 @@ Result<void> Shell::start() {
     modules_->provide(script::Windows_type, [this] { return desktop::make_windows(desktop()); });
     modules_->provide(script::Workspaces_type,
                       [this] { return desktop::make_workspaces(desktop()); });
+    modules_->provide(script::Clipboard_type,
+                      [this] { return std::make_unique<desktop::ClipboardHistory>(*connection_); });
+    modules_->provide(script::Tray_type, [this] {
+        auto tray = api::Tray::create(loop_);
+        static_cast<Tray &>(*tray).activation_token = activation_tokens();
+        return tray;
+    });
     toolkit_ = std::make_unique<Toolkit>(
         loop_, *text_, options_.images,
         [this](const std::string &message) { log(Level::warning, message); });
@@ -97,6 +106,11 @@ desktop::Desktop &Shell::desktop() {
         desktop_backend_ = std::make_unique<desktop::WaylandBackend>(*desktop_, *connection_);
     }
     return *desktop_;
+}
+
+std::function<std::string()> Shell::activation_tokens() {
+    screen_->activation().enable();
+    return [this] { return screen_->activation().take(); };
 }
 
 void Shell::ready() {
