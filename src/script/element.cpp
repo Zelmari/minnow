@@ -477,18 +477,9 @@ class Step {
         const bool many = ++work_->count > max_at_once;
         work_->too_many = work_->too_many || many;
         if (deep || many) {
-            const auto [step, times] = most_repeated();
-            if (times >= 5) {
-                step->stop(std::string(step->name_) + " is inside of itself " +
-                           std::to_string(times) +
-                           " times, so Minnow stopped there. A function that shows itself again "
-                           "needs an end, such as an empty list");
-            } else if (deep) {
-                stop("elements are inside of each other too deeply");
-            } else {
-                stop("this makes more than " + std::to_string(max_at_once) +
-                     " elements at once. For long lists, use ui.list");
-            }
+            stop_this(deep ? "elements are inside of each other too deeply"
+                           : "this makes more than " + std::to_string(max_at_once) +
+                                 " elements at once. For long lists, use ui.list");
         } else if (elements_.context().node_count() > max_elements) {
             work_->too_many = true;
             stop("there are more than " + std::to_string(max_elements) +
@@ -499,8 +490,8 @@ class Step {
     // Whether nothing else may be made, because there is too much already.
     bool over() const {
         if (!work_->stopped && work_->too_long()) {
-            stop("making this took too long, so Minnow stopped it. Look for work that is repeated "
-                 "for each element");
+            stop_this("making this took too long, so Minnow stopped it. Look for work that is "
+                      "repeated for each element");
         }
         return work_->stopped;
     }
@@ -549,6 +540,17 @@ class Step {
         Clock::duration limit_, begin_;
         Clock::time_point look_at_;
     };
+    // Or stops the step that is around it again and again, which is the likely cause.
+    void stop_this(const std::string &message) const {
+        const auto [step, times] = most_repeated();
+        if (times < 10) {
+            stop(message);
+            return;
+        }
+        step->stop(std::string(step->name_) + " is inside of itself " + std::to_string(times) +
+                   " times, so Minnow stopped there. A function that shows itself again needs an "
+                   "end, such as an empty list");
+    }
     bool counts() const noexcept { return kind_ < Kind::part; }
     bool is_at(const Place &place, std::string_view name) const noexcept {
         return place_.line == place.line && place_.file == place.file && name_ == name;

@@ -432,6 +432,10 @@ void Scope::remove(Owned &owned) noexcept {
     if (owned.next_) {
         owned.next_->place_ = owned.place_;
     }
+    end(owned);
+}
+
+void Scope::end(Owned &owned) noexcept {
     owned.place_ = nullptr;
     if (graph.depth == 0) {
         delete &owned;
@@ -442,10 +446,12 @@ void Scope::remove(Owned &owned) noexcept {
 }
 
 void Scope::clear() noexcept {
-    // The place of the first one is first_ itself, so removing it moves first_ on.
-    // The analyzer does not see that.
-    while (first_) {
-        remove(*first_); // NOLINT(clang-analyzer-cplusplus.NewDelete)
+    while (auto *owned = first_) {
+        first_ = owned->next_;
+        if (first_) {
+            first_->place_ = &first_;
+        }
+        end(*owned);
     }
 }
 
