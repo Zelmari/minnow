@@ -57,6 +57,8 @@ class ClipboardHistory final : public api::Clipboard {
     void set_current(Entry *entry);
     void forget(Entry &entry);
     void trim();
+    // Drops this entry and all older ones.
+    void drop_from(std::size_t index) noexcept;
 
     wayland::Connection &connection_;
     std::unique_ptr<wayland::Clipboard> clipboard_;

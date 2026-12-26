@@ -8,7 +8,9 @@
 #include <csignal>
 #include <ctime>
 #include <fcntl.h>
+#include <fstream>
 #include <gtest/gtest.h>
+#include <malloc.h>
 #include <map>
 #include <optional>
 #include <stdexcept>
@@ -266,6 +268,48 @@ TEST_F(LargeClipboardTest, KeepsAtMostSoManyBytes) {
     EXPECT_EQ(history->entries().size(), 2U);
     EXPECT_EQ(current(), "small");
 }
+
+// Sanitizers keep freed memory on purpose.
+#ifndef __SANITIZE_ADDRESS__
+TEST_F(LargeClipboardTest, GivesMemoryBack) {
+    // Only what belongs to this process alone.
+    const auto used = [] {
+        std::ifstream file("/proc/self/smaps_rollup");
+        std::size_t total = 0;
+        for (std::string line; std::getline(file, line);) {
+            if (line.starts_with("Private_Dirty:")) {
+                total += std::stoul(line.substr(line.find_first_of("0123456789"))) * 1024;
+            }
+        }
+        return total;
+    };
+    constexpr std::size_t megabyte = std::size_t{1} << 20, size = 10 * megabyte;
+    read();
+    // The C library learns from this that such sizes are usual, and keeps them.
+    copy("image/png", filled(limits::clipboard_picture, 'x'));
+    history->clear();
+    settle();
+    malloc_trim(0);
+    const auto before = used();
+    ASSERT_GT(before, 0U);
+
+    for (const char byte : {'a', 'b', 'c', 'd'}) {
+        copy("image/png", filled(size, byte));
+    }
+    ASSERT_EQ(history->entries().size(), 3U);
+    malloc_trim(0); // for what the test itself has used
+    EXPECT_LT(used(), before + 3 * size + 2 * megabyte);
+    history->entries()[1]->remove();
+    EXPECT_LT(used(), before + 2 * size + 2 * megabyte);
+    history->clear();
+    settle();
+    EXPECT_LT(used(), before + 2 * megabyte);
+    copy("image/png", filled(size, 'e'));
+    malloc_trim(0);
+    stop_reading();
+    EXPECT_LT(used(), before + 2 * megabyte);
+}
+#endif
 
 TEST_F(ClipboardHistoryTest, CopiesText) {
     read();

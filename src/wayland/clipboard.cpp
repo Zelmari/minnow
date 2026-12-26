@@ -1,5 +1,6 @@
 #include "wayland/clipboard.hpp"
 
+#include "base/memory.hpp"
 #include "wayland/internal.hpp"
 #include "wayland/seat.hpp"
 
@@ -52,6 +53,11 @@ struct Clipboard::Reading {
               owner.finish(fd ? failure("The program that owns the clipboard does not answer")
                               : failure("The clipboard does not have this kind of data"));
           }) {}
+    ~Reading() {
+        const auto size = data.capacity();
+        std::string().swap(data); // really frees it
+        return_memory(size);
+    }
 
     Fd fd;
     Read done;
@@ -127,10 +133,7 @@ struct Clipboard::Events {
     }
 
     static void send(Clipboard &self, const char *, std::int32_t fd) { self.send(Fd(fd)); }
-    static void cancelled(Clipboard &self) {
-        self.source_.reset();
-        self.content_ = {};
-    }
+    static void cancelled(Clipboard &self) { self.forget_content(); }
 
     static constexpr ext_data_control_device_v1_listener device{
         .data_offer = Callback<introduce>::call,
@@ -223,7 +226,9 @@ void Clipboard::receive() {
 void Clipboard::finish(Result<std::string> data) {
     // The callback may read again or destroy this.
     const auto reading = std::move(reading_);
+    const auto size = data ? data->size() : 0;
     reading->done(std::move(data));
+    return_memory(size);
 }
 
 void Clipboard::write_text(std::shared_ptr<const std::string> text) {
@@ -250,9 +255,15 @@ void Clipboard::write(Content content) {
 void Clipboard::clear() {
     if (device_ != nullptr) {
         ext_data_control_device_v1_set_selection(device_.get(), nullptr);
-        source_.reset();
-        content_ = {};
+        forget_content();
     }
+}
+
+void Clipboard::forget_content() noexcept {
+    const auto size = content_.data.size();
+    source_.reset();
+    content_ = {};
+    return_memory(size);
 }
 
 void Clipboard::send(Fd fd) {

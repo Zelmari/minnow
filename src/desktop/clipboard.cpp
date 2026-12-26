@@ -1,6 +1,7 @@
 #include "desktop/clipboard.hpp"
 
 #include "base/limits.hpp"
+#include "base/memory.hpp"
 #include "base/picture.hpp"
 #include "base/utf8.hpp"
 
@@ -149,7 +150,7 @@ void ClipboardHistory::clear() {
     }
     set_current(nullptr);
     if (!entries_.empty()) {
-        entries_.clear();
+        drop_from(0);
         changed(entries_field);
     }
 }
@@ -166,10 +167,10 @@ void ClipboardHistory::start() {
 void ClipboardHistory::stop() noexcept {
     running_ = false;
     current_ = nullptr;
-    entries_.clear();
     if (!clipboard_ || !clipboard_->owns()) {
         close();
     }
+    drop_from(0);
 }
 
 Result<void> ClipboardHistory::open() {
@@ -289,7 +290,9 @@ void ClipboardHistory::forget(Entry &entry) {
         clipboard_->clear();
         set_current(nullptr);
     }
+    const auto size = entry.data().size();
     std::erase_if(entries_, [&](const auto &item) { return item.get() == &entry; });
+    return_memory(size);
     changed(entries_field);
 }
 
@@ -300,9 +303,18 @@ void ClipboardHistory::trim() {
         return ++count > limit_ || (count > 1 && bytes > limits::clipboard_history);
     });
     if (first != entries_.end()) {
-        entries_.erase(first, entries_.end());
+        drop_from(static_cast<std::size_t>(first - entries_.begin()));
         changed(entries_field);
     }
+}
+
+void ClipboardHistory::drop_from(std::size_t index) noexcept {
+    std::size_t size = 0;
+    for (auto i = index; i < entries_.size(); ++i) {
+        size += entries_[i]->data().size();
+    }
+    entries_.resize(std::min(index, entries_.size()));
+    return_memory(size);
 }
 
 } // namespace minnow::desktop

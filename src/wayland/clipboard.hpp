@@ -68,6 +68,7 @@ class Clipboard {
     Clipboard(Connection &connection, std::function<void()> changed);
     void receive();
     void finish(Result<std::string> data);
+    void forget_content() noexcept;
     void send(Fd fd);
 
     Connection &connection_;
