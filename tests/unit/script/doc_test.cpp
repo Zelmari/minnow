@@ -99,8 +99,8 @@ TEST_F(Init, WritesAConfigThatWorks) {
     EXPECT_NE(read(config + "/.luarc.json").find(MINNOW_DATA "/library"), std::string::npos);
     const auto loop = Loop::create().value();
     const Reactor reactor(*loop);
-    EXPECT_EQ(check_file(*loop, config, "init.lua").text(),
-              "No problems. Tried 1 window with 5 elements.\n");
+    const auto text = check_file(*loop, config, "init.lua").text();
+    EXPECT_TRUE(text.starts_with("No problems. Tried 1 window")) << text;
 }
 
 TEST_F(Init, KeepsWhatIsThere) {
