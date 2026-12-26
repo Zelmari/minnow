@@ -97,7 +97,7 @@ Installing or changing icons goes unnoticed until somebody calls `refresh()`, be
 
 **Properties** are all in one table, `src/ui/props.def`: name, kinds of value, range, first value, which elements have it, and what a change affects. The script part reads the same table for its checks. Setting a property only marks what has to be done. Nothing is measured, arranged or painted until the window is about to draw a frame, and a hidden tree does nothing at all.
 
-**States** such as `hover` and `pressed` are partial sets of properties. If several apply, the last in this list wins: normal, `hover`, `focused`, `pressed`, `disabled`, `enter`, `leave`. Handlers and properties that change how an element reacts, such as `focusable`, have no states. Otherwise an element could switch itself on and off forever.
+**States** such as `hover` and `pressed` are partial sets of properties. If several apply, the last in this list wins: normal, `hover`, `focused`, `pressed`, `disabled`, `enter`, `leave`. Handlers, `visible` and properties that change how an element reacts, such as `focusable`, have no states. Otherwise an element could switch itself on and off forever.
 
 | File | Job |
 |---|---|
@@ -112,6 +112,7 @@ Installing or changing icons goes unnoticed until somebody calls `refresh()`, be
 Good to know before changing something:
 
 - **Edges are rounded, not sizes.** Neighbours share an edge, so there is never a gap between them, at any scale. Borders and separators are whole pixels and at least one.
+- **Elements can go away while they are in use.** Hiding, removing or disabling one ends its presses and drags at once, and the first two also take the focus away. The handlers for that run with the next frame, because they can change anything and must not do so in the middle of another change.
 - **What is drawn depends only on whole pixels.** An element that keeps its box does not have to be drawn again. `tests/unit/ui/tree_test.cpp` changes elements at random and compares every partial redraw with a full one.
 - **A list only has the rows that can be seen,** and a few more. It guesses the height of the others.
 - **A password** exists once, in memory that is never swapped out and is wiped after use. `text()` is empty and events do not contain it.

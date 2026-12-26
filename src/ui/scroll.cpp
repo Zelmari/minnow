@@ -137,6 +137,22 @@ bool Tree::scroll_by(Node &node, paint::Point delta, bool smooth) {
     return true;
 }
 
+// Everything inside of a node that goes away jumps to where it was going.
+void Tree::end_scrolling(const Node &around) {
+    std::erase_if(scrolling_, [&](Handle handle) {
+        Node *node = context_.find(handle);
+        if (node == nullptr || !is_part_of(node, around)) {
+            return node == nullptr;
+        }
+        auto &scroll = node->part<ScrollPart>();
+        if (scroll.gliding) {
+            scroll.position = scroll.to;
+            scroll.gliding = false;
+        }
+        return true;
+    });
+}
+
 void Tree::advance_scrolling(Time now) {
     for (std::size_t i = 0; i < scrolling_.size();) {
         Node *node = context_.find(scrolling_[i]);

@@ -527,6 +527,7 @@ void Tree::sync_children(Node &node) {
     for (const NodePtr &child : node.children_) {
         if (!child->has(flag::leaving | flag::hiding) && !child->get(Prop::visible).boolean()) {
             if (child->yoga_ != nullptr) {
+                end_input(*child);
                 forget_layout(*child);
             }
             continue;

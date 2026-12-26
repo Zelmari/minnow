@@ -13,6 +13,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // Elements on screen: layout, drawing, input and animation of one window.
@@ -389,6 +390,7 @@ class Tree {
     void arrange_rows(Node &list);
     NodePtr make_row(Node &list, std::size_t index);
     void advance_scrolling(Time now);
+    void end_scrolling(const Node &around);
     paint::Rect scroll_thumb(const Node &node) const noexcept;
 
     // paint.cpp
@@ -425,8 +427,13 @@ class Tree {
     void drag(Time now);
     void click(Node &node, Modifiers modifiers);
     void cancel_press();
+    void end_presses(const Node &around);
+    void end_input(const Node &around);
+    void run_ended();
     void activate(Node &node, Modifiers modifiers);
     void set_focus(Node *node, bool visible);
+    Handle move_focus(Node *node, bool visible);
+    void drop_focus();
     bool slider_key(Node &node, Key key);
     void set_slider(Node &node, float value, bool dragging);
     void refresh_timer();
@@ -476,6 +483,9 @@ class Tree {
     bool tooltip_stale_ = false; // it has another text
     Time tooltip_time_{};
     std::array<Press, 6> presses_{}; // by Button
+    // What ended because its element went away. Handlers can change anything, so
+    // they have to wait until the change is complete.
+    std::vector<std::pair<Handle, Event>> ended_;
     std::optional<int> finger_;
     Handle last_click_;
     Time last_click_time_{};

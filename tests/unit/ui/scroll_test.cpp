@@ -126,6 +126,37 @@ TEST(Scroll, TheInnerAreaScrollsFirst) {
     EXPECT_EQ(window.take_log(), "on_scroll ");
 }
 
+TEST(Scroll, HidingEndsGliding) {
+    for (const bool whole_window : {false, true}) {
+        Area area(Type::scroll);
+        Window &window = area.window;
+        window.add(Type::box, area.node)->set(Prop::height, px(500));
+        window.settle();
+        const auto turn = [&](float by) {
+            window.move(20, 20);
+            window.tree.pointer_scroll({.delta = {0, by}, .notches = {0, 1}}, {}, window.now);
+        };
+        turn(200);
+        window.frame(16ms);
+        window.frame(16ms);
+        ASSERT_GT(area.node->child(0)->box().y, -200);
+        if (whole_window) {
+            window.hide();
+            window.tree.show();
+        } else {
+            area.node->set(Prop::visible, Value::boolean(false));
+            window.settle();
+            area.node->set(Prop::visible, Value::boolean(true));
+        }
+        window.settle();
+        EXPECT_EQ(area.node->child(0)->box().y, -200);
+        turn(-200);
+        window.settle();
+        EXPECT_EQ(area.node->child(0)->box().y, 0);
+        window.check_picture();
+    }
+}
+
 TEST(Scroll, TooSmallForAScrollbar) {
     for (const bool sideways : {false, true}) {
         for (const float size : {1.F, 3.F, 5.F, 6.F, 20.F}) {
@@ -270,6 +301,7 @@ TEST(List, RowsBelongToTheirList) {
     rows.node->child(2)->remove();
     rows.node->child(2)->move_to(0);
     rows.node->remove_children();
+    EXPECT_FALSE(rows.node->child(2)->set(Prop::visible, Value::boolean(false)));
     rows.window.frame();
     EXPECT_EQ(rows.visible(), (std::vector<std::size_t>{0, 1, 2, 3, 4, 5}));
     rows.window.check_picture();

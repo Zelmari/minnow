@@ -133,6 +133,14 @@ inline bool holds_children(Type type) noexcept {
     return type <= Type::scroll;
 }
 
+// Whether a node is the other one, or somewhere inside of it.
+inline bool is_part_of(const Node *node, const Node &outer) noexcept {
+    while (node != nullptr && node != &outer) {
+        node = node->parent();
+    }
+    return node != nullptr;
+}
+
 // Real pixels. Halves go down and right, and noise from adding up is ignored,
 // so elements that touch stay together at any scale.
 inline double round_pixel(double value) noexcept {

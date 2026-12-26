@@ -196,6 +196,9 @@ bool Node::set(Prop prop, Value value, State state) {
     if (!row.accepts(type_)) {
         return false;
     }
+    if (prop == Prop::visible && parent_ != nullptr && parent_->type_ == Type::list) {
+        return false; // the list decides which rows there are
+    }
     if (!value) {
         unset(prop, state);
         return true;
@@ -329,7 +332,9 @@ void Node::refresh_enabled() {
     const bool on = (parent_ == nullptr || parent_->enabled()) && get(Prop::enabled).boolean();
     if (!on) {
         set_state(State::hover, false);
-        set_state(State::pressed, false);
+        if (tree_ != nullptr) {
+            tree_->end_presses(*this);
+        }
     }
     set_state(State::disabled, !on);
     if (tree_ != nullptr) {
