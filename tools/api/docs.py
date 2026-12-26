@@ -2,6 +2,7 @@
 
 import re
 
+from api.defaults import VALUES
 from api.words import plain
 
 
@@ -413,6 +414,15 @@ def interface_hints(interface):
                 text += field_line(entry.name + "?",
                                    f"({entry.type.present().hint()}|fun(): any)",
                                    entry.table["summary"])
+    text += "\n---What ui.defaults takes.\n---@class minnow.defaults\n"
+    text += field_line("all?", "minnow.style", "For every element.")
+    for kind in [*interface.elements, *(window.table for window in interface.windows)]:
+        text += field_line(kind["name"] + "?", f"minnow.{kind['name']}_options",
+                           f"For every `ui.{kind['name']}`.")
+    text += field_line("tooltip?", "minnow.style",
+                       "The box of tooltips, and their `delay`, `side` and `distance`.")
+    for name, what in VALUES.items():
+        text += field_line(name + "?", "table", f"For {what}.")
     return text + "\n"
 
 

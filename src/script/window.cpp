@@ -11,6 +11,7 @@ namespace {
 
 constexpr Source::Field open_field = api::WindowHandle::is_open_field;
 constexpr Source::Field dismissed_field = open_field + 1;
+constexpr Source::Field defaults_field = open_field + 2;
 
 // Options that every kind of window has, besides those of elements.
 constexpr std::string_view shared_names = "id|content|open|on_open|on_close";
@@ -37,17 +38,6 @@ int position_in(std::string_view names, std::string_view name) {
     return -1;
 }
 
-// "border_radius=radius|"
-void consider_synonyms(Suggestion &suggestion, std::string_view synonyms, std::string_view among) {
-    while (!synonyms.empty()) {
-        const auto entry = next_word(synonyms);
-        const auto equals = entry.find('=');
-        if (const auto meant = entry.substr(equals + 1); position_in(among, meant) >= 0) {
-            suggestion.consider(entry.substr(0, equals), meant);
-        }
-    }
-}
-
 Window::Options initial(WindowKind kind) {
     switch (kind) {
     case WindowKind::bar:
@@ -62,7 +52,31 @@ Window::Options initial(WindowKind kind) {
     return api::WindowOptions{};
 }
 
+// Reads the value on top of the stack, and returns what is wrong with it.
+std::optional<Fault> read_member(Engine &engine, unsigned member, Window::Options &into) {
+    auto *state = engine.state();
+    lua_pushvalue(state, -1);
+    Reference value(state);
+    auto fault = engine.attempt([&](lua_State *inner) {
+        value.push(inner);
+        std::visit([&](auto &options) { read_option(inner, 1, options, member); }, into);
+    });
+    value.release(state);
+    return fault;
+}
+
 } // namespace
+
+bool is_window_option(WindowKind kind, std::string_view name) noexcept {
+    return in_list(info(kind).options, name);
+}
+
+std::optional<Fault> Window::check_option(Engine &engine, WindowKind kind,
+                                          std::string_view option) {
+    auto options = initial(kind);
+    return read_member(engine, static_cast<unsigned>(position_in(info(kind).options, option)),
+                       options);
+}
 
 // Follows the options that are functions, and tells the host.
 class Window::Update final : public Effect {
@@ -82,7 +96,8 @@ Window::Window(Elements &elements, lua_State *state, WindowKind kind)
     table_ = Reference(state);
     choose_id(state, 1);
     check_names(state, 1);
-    read_options(state, 1);
+    read_options(state, options_);
+    read_handlers(state, 1);
     elements_.windows.push_back(this);
     scope_.add<Update>(*this);
 }
@@ -163,9 +178,12 @@ void Window::check_names(lua_State *state, int table) const {
         suggestion.consider_all(shared_names);
         suggestion.consider_all(info(kind()).options);
         suggestion.consider_all(window_properties);
-        consider_synonyms(suggestion, shared_synonyms, shared_names);
-        consider_synonyms(suggestion, info(kind()).synonyms, info(kind()).options);
-        consider_synonyms(suggestion, property_synonyms, window_properties);
+        const auto among = [](std::string_view names) {
+            return [names](std::string_view name) { return in_list(names, name); };
+        };
+        suggestion.consider_synonyms(shared_synonyms, among(shared_names));
+        suggestion.consider_synonyms(info(kind()).synonyms, among(info(kind()).options));
+        suggestion.consider_synonyms(property_synonyms, among(window_properties));
         std::string message = "Unknown option '" + option + "' for " + name + ".";
         if (suggestion.best().empty() && ui::find_prop(option)) {
             message += " It is for elements, so give it to one in 'content'";
@@ -187,16 +205,9 @@ void Window::check_names(lua_State *state, int table) const {
     }
 }
 
-void Window::read(lua_State *state, unsigned member, Options &into) const {
-    lua_pushvalue(state, -1);
-    const Reference value(state);
-    auto fault = elements_.engine().attempt([&](lua_State *inner) {
-        value.push(inner);
-        std::visit([&](auto &options) { read_option(inner, 1, options, member); }, into);
-    });
-    auto held = value;
-    held.release(state);
-    if (fault) {
+// Takes over the value on top of the stack, and leaves it there.
+void Window::read(unsigned member, Options &into) const {
+    if (const auto fault = read_member(elements_.engine(), member, into)) {
         auto names = std::string_view(info(kind()).options);
         std::string_view option;
         for (unsigned i = 0; i <= member; ++i) {
@@ -207,20 +218,44 @@ void Window::read(lua_State *state, unsigned member, Options &into) const {
     }
 }
 
-void Window::read_options(lua_State *state, int table) {
+// Each option from the window itself, or else from ui.defaults.
+void Window::read_options(lua_State *state, Options &into) {
+    for (auto &entry : dynamic_) {
+        entry.function.release(state);
+    }
+    dynamic_.clear();
+    const int top = lua_gettop(state);
+    table_.push(state);
+    const auto &defaults = elements_.window_defaults(kind());
+    if (defaults) {
+        defaults.push(state);
+    }
     unsigned member = 0;
     for (std::string_view rest = info(kind()).options; !rest.empty(); ++member) {
         const std::string name(next_word(rest));
-        const int type = lua_getfield(state, table, name.c_str());
+        int type = lua_getfield(state, top + 1, name.c_str());
+        if (type == LUA_TNIL && defaults) {
+            lua_pop(state, 1);
+            type = lua_getfield(state, top + 2, name.c_str());
+        }
         if (type == LUA_TFUNCTION) {
             dynamic_.push_back({member, Reference(state)});
             continue;
         }
         if (type != LUA_TNIL) {
-            read(state, member, options_);
+            read(member, into);
         }
         lua_pop(state, 1);
     }
+    lua_settop(state, top);
+}
+
+void Window::defaults_changed() noexcept {
+    stale_ = true;
+    changed(defaults_field);
+}
+
+void Window::read_handlers(lua_State *state, int table) {
     const auto take_function = [&](const char *name, Reference &into) {
         const int type = lua_getfield(state, table, name);
         if (type == LUA_TFUNCTION) {
@@ -330,14 +365,19 @@ void Window::update() {
     auto &engine = elements_.engine();
     auto *state = engine.state();
     lua_checkstack(state, 8);
+    Source::read(defaults_field);
     auto next = options_;
+    if (std::exchange(stale_, false)) {
+        next = initial(kind());
+        read_options(state, next);
+    }
     bool open = open_;
     {
         const Engine::ReadOnly read_only(engine);
         for (const auto &[member, function] : dynamic_) {
             function.push(state);
             if (engine.call(0, 1, origin())) {
-                read(state, member, next);
+                read(member, next);
                 lua_pop(state, 1);
             }
         }

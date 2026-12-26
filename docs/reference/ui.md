@@ -636,6 +636,42 @@ ui.bar {
 }
 ```
 
+## `ui.defaults(defaults)`
+
+Changes what elements and windows are like if they do not say it themselves.
+
+- `defaults`: any value. One table with options for each kind of element or window.
+
+Everything Minnow does by itself is a default that you can change here: colors, sizes, places, times and distances. "What Minnow does if you say nothing" in the styling guide lists all of them.
+
+There is one table for each kind of element or window, with the options it has: `text`, `button`, `bar` and so on. States such as `hover` work as in `style`. The other tables are:
+
+- `all`: every element.
+- `tooltip`: the box of tooltips. It also has `delay`, `side` and `distance`.
+- `shadow`, `gradient` and `change`: the entries of a `shadow`, of a gradient and of a `transition` that are left out.
+
+The nearest one counts: what an element says itself or gets from what is around it, then the default for its kind, then `all`, then what Minnow does. A value can be a function, as everywhere. If you call `ui.defaults` again, the new values are added to the ones before.
+
+```lua
+local ui = require("minnow.ui")
+
+ui.defaults {
+  all = { focus_color = "#f5c2e7" },
+  text = { size = 14, color = "#cdd6f4" },
+  row = { align = "center", gap = 6 },
+  button = { radius = 6, padding = { 4, 8 }, hover = { background = "#ffffff20" } },
+  scroll = { scrollbar_width = 6 },
+  bar = { position = "bottom", background = "#1e1e2e" },
+  tooltip = { delay = 0.2, side = "auto", background = "#313244" },
+}
+
+ui.bar {
+  content = function()
+    return ui.row { ui.button { "Files", tooltip = "Open the file manager" } }
+  end,
+}
+```
+
 ## `ui.find(id)`
 
 Finds an element that is on screen by its `id`.

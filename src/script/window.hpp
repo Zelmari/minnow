@@ -7,7 +7,9 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -47,6 +49,12 @@ class Window final : public api::WindowHandle, public Owned {
     std::unique_ptr<Content> fill(ui::Node &root,
                                   std::function<int(lua_State *)> push_monitor = {}) const;
 
+    // The defaults for its own options are different now.
+    void defaults_changed() noexcept;
+    // Says what is wrong with the value on top of the stack for an option.
+    static std::optional<Fault> check_option(Engine &engine, WindowKind kind,
+                                             std::string_view option);
+
     // Reports a mistake in its options.
     void complain(std::string message, std::string word, std::string suggestion = {}) const;
 
@@ -58,9 +66,10 @@ class Window final : public api::WindowHandle, public Owned {
     };
     void retire() noexcept override;
     Origin origin(std::string_view role = {}) const;
-    void read_options(lua_State *state, int table);
+    void read_options(lua_State *state, Options &into);
+    void read_handlers(lua_State *state, int table);
     void check_names(lua_State *state, int table) const;
-    void read(lua_State *state, unsigned member, Options &into) const;
+    void read(unsigned member, Options &into) const;
     void choose_id(lua_State *state, int table);
     void update();
     void notify(const Reference &handler, std::string_view name) const;
@@ -78,8 +87,12 @@ class Window final : public api::WindowHandle, public Owned {
     bool shown_ = false; // what the host was told
     bool added_ = false;
     bool dismissed_ = false; // on_close has already run
+    bool stale_ = false;     // the defaults have changed
     Scope scope_;
 };
+
+// Whether a kind of window has this option itself, unlike "background".
+bool is_window_option(WindowKind kind, std::string_view name) noexcept;
 
 // Implemented by the shell.
 class WindowHost {

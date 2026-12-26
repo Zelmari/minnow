@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -39,6 +40,11 @@ class Defaults {
             : number_(static_cast<std::uint8_t>(type_count + static_cast<std::size_t>(surface))) {}
         static constexpr Group all() noexcept { return Group(type_count + surface_count); }
         constexpr std::size_t number() const noexcept { return number_; }
+        // Empty if it is not for a kind of element.
+        constexpr std::optional<Type> type() const noexcept {
+            return number_ < type_count ? std::optional(static_cast<Type>(number_)) : std::nullopt;
+        }
+        constexpr bool operator==(const Group &) const noexcept = default;
 
       private:
         constexpr explicit Group(std::size_t number) noexcept

@@ -404,6 +404,35 @@
 ---@field height? (number|fun(): any) Its height at first. Without it, as high as its content.
 ---@field resizable? (boolean|fun(): any) Whether the user can change its size.
 
+---What ui.defaults takes.
+---@class minnow.defaults
+---@field all? minnow.style For every element.
+---@field row? minnow.row_options For every `ui.row`.
+---@field column? minnow.column_options For every `ui.column`.
+---@field box? minnow.box_options For every `ui.box`.
+---@field button? minnow.button_options For every `ui.button`.
+---@field scroll? minnow.scroll_options For every `ui.scroll`.
+---@field list? minnow.list_options For every `ui.list`.
+---@field text? minnow.text_options For every `ui.text`.
+---@field icon? minnow.icon_options For every `ui.icon`.
+---@field image? minnow.image_options For every `ui.image`.
+---@field spacer? minnow.spacer_options For every `ui.spacer`.
+---@field separator? minnow.separator_options For every `ui.separator`.
+---@field progress? minnow.progress_options For every `ui.progress`.
+---@field ring? minnow.ring_options For every `ui.ring`.
+---@field graph? minnow.graph_options For every `ui.graph`.
+---@field slider? minnow.slider_options For every `ui.slider`.
+---@field switch? minnow.switch_options For every `ui.switch`.
+---@field entry? minnow.entry_options For every `ui.entry`.
+---@field bar? minnow.bar_options For every `ui.bar`.
+---@field panel? minnow.panel_options For every `ui.panel`.
+---@field popup? minnow.popup_options For every `ui.popup`.
+---@field window? minnow.window_options For every `ui.window`.
+---@field tooltip? minnow.style The box of tooltips, and their `delay`, `side` and `distance`.
+---@field shadow? table For the entries of `shadow`.
+---@field gradient? table For the entries of a gradient.
+---@field change? table For the entries of `transition`.
+
 ---An element on screen, from `ui.find`.
 ---@class minnow.element
 ---@field text string What it shows, or what the user typed into an entry.
@@ -471,6 +500,20 @@ function ui.each(options) end
 ---Put it inside a row, column or other element. When the condition changes, the element is removed or created again. To only hide something for a moment, `visible` is simpler and keeps the element.
 ---@param options minnow.ui.when_options
 function ui.when(options) end
+
+---Changes what elements and windows are like if they do not say it themselves.
+---
+---Everything Minnow does by itself is a default that you can change here: colors, sizes, places, times and distances. "What Minnow does if you say nothing" in the styling guide lists all of them.
+---
+---There is one table for each kind of element or window, with the options it has: `text`, `button`, `bar` and so on. States such as `hover` work as in `style`. The other tables are:
+---
+---- `all`: every element.
+---- `tooltip`: the box of tooltips. It also has `delay`, `side` and `distance`.
+---- `shadow`, `gradient` and `change`: the entries of a `shadow`, of a gradient and of a `transition` that are left out.
+---
+---The nearest one counts: what an element says itself or gets from what is around it, then the default for its kind, then `all`, then what Minnow does. A value can be a function, as everywhere. If you call `ui.defaults` again, the new values are added to the ones before.
+---@type fun(defaults: minnow.defaults)
+ui.defaults = nil
 
 ---Finds an element that is on screen by its `id`.
 ---@param id string The `id` of the element.

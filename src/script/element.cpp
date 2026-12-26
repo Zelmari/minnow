@@ -1730,6 +1730,49 @@ class TooltipBlock final : public Block {
 
 } // namespace
 
+ui::Defaults &Elements::change_defaults() {
+    if (!defaults_) {
+        defaults_ = std::make_shared<ui::Defaults>();
+    }
+    return *defaults_;
+}
+
+void Elements::defaults_changed() {
+    if (!defaults_) {
+        return;
+    }
+    for (const auto *content : contents_) {
+        if (auto *root = context_.find(content->root_)) {
+            content->use_defaults(*root);
+        }
+    }
+}
+
+std::optional<Fault> Elements::set_window_default(WindowKind kind, const std::string &option) {
+    auto *state = engine_.state();
+    if (!lua_isfunction(state, -1)) {
+        if (auto fault = Window::check_option(engine_, kind, option)) {
+            lua_pop(state, 1);
+            return fault;
+        }
+    }
+    auto &table = window_defaults_[static_cast<std::size_t>(kind)];
+    if (!table) {
+        lua_newtable(state);
+        table = Reference(state);
+    }
+    table.push(state);
+    lua_insert(state, -2);
+    lua_setfield(state, -2, option.c_str());
+    lua_pop(state, 1);
+    for (auto *window : windows) {
+        if (window->kind() == kind) {
+            window->defaults_changed();
+        }
+    }
+    return std::nullopt;
+}
+
 std::unique_ptr<Content> Elements::fill_tooltip(std::uint32_t callback, ui::Node &box) {
     const auto *found = handler(callback);
     return found ? std::make_unique<Content>(*this, box, *found) : nullptr;
@@ -1748,11 +1791,10 @@ Elements::~Elements() {
 Content::Content(Elements &elements, ui::Node &root, const Reference &options,
                  std::string_view names, const Reference &content, const Origin &origin,
                  std::function<int(lua_State *)> push)
-    : elements_(&elements) {
+    : elements_(&elements), root_(root.handle()), surface_() {
     auto &engine = elements.engine();
     auto *state = engine.state();
     elements.contents_.push_back(this);
-    root_ = root.handle();
     const Untracked untracked;
     const Engine::InScope scope(engine, scope_);
     Place place{.line = origin.line, .file = origin.file, .type = root.type()};
@@ -1760,6 +1802,12 @@ Content::Content(Elements &elements, ui::Node &root, const Reference &options,
         if (window_name(static_cast<WindowKind>(kind)) == origin.element) {
             place.window = kind;
         }
+    }
+    if (const auto *surface = ui::find_surface(origin.element.substr(3))) {
+        surface_ = *surface;
+    }
+    if (elements.defaults()) {
+        use_defaults(root);
     }
     lua_checkstack(state, 10);
     options.push(state);
@@ -1770,7 +1818,7 @@ Content::Content(Elements &elements, ui::Node &root, const Reference &options,
 }
 
 Content::Content(Elements &elements, ui::Node &box, const Handler &tooltip)
-    : elements_(&elements), root_(box.handle()) {
+    : elements_(&elements), root_(box.handle()), surface_(ui::Surface::tooltip) {
     auto &engine = elements.engine();
     elements.contents_.push_back(this);
     const Untracked untracked;
@@ -1779,6 +1827,12 @@ Content::Content(Elements &elements, ui::Node &box, const Handler &tooltip)
     tooltip.push_function(engine.state());
     block_ = std::make_unique<TooltipBlock>(engine, box, tooltip.place());
     scope_.add<Piece>(elements, *block_);
+}
+
+void Content::use_defaults(ui::Node &root) const {
+    if (root.tree()) {
+        root.tree()->use(elements_->defaults(), surface_);
+    }
 }
 
 Content::~Content() {

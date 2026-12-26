@@ -7,6 +7,9 @@ namespace {
 
 using ui::Prop;
 
+constexpr paint::Color red{255, 0, 0, 255};
+constexpr paint::Color green{0, 255, 0, 255};
+
 class TooltipTest : public Stage {
   protected:
     // What the tooltip of an element shows. It is kept up to date until the next one.
@@ -72,6 +75,33 @@ TEST_F(TooltipTest, AreATextOrWhatAFunctionReturns) {
     EXPECT_NE(all_problems().find("the function must return one element, got a table"),
               std::string::npos)
         << all_problems();
+}
+
+TEST_F(TooltipTest, LookAsTheConfigSays) {
+    ASSERT_TRUE(show_content(R"(
+        ui.defaults {
+          tooltip = { background = "#ff0000", max_lines = 2, wrap = false, delay = 2 },
+          button = { tooltip_style = { radius = 9 } },
+        })",
+                             R"(ui.row {
+            ui.box { id = "plain", tooltip = function() return "a" end },
+            ui.button { id = "own", tooltip = function() return "a" end, tooltip_delay = 0.1,
+                        tooltip_style = { background = "#00ff00", max_lines = 7, padding = 1 } },
+        })"))
+        << all_problems();
+    EXPECT_EQ(node("plain").get(Prop::tooltip_delay).number(), 2);
+    EXPECT_FLOAT_EQ(node("own").get(Prop::tooltip_delay).number(), 0.1F);
+    tooltip("plain");
+    EXPECT_EQ(box().get(Prop::background).color(), red);
+    EXPECT_EQ(box().get(Prop::radius).number(), 6); // what Minnow does
+    EXPECT_EQ(box().child(0)->get(Prop::max_lines).number(), 2);
+    EXPECT_FALSE(box().child(0)->get(Prop::wrap).boolean());
+    tooltip("own");
+    EXPECT_EQ(box().get(Prop::background).color(), green);
+    EXPECT_EQ(box().get(Prop::radius).number(), 9);
+    EXPECT_EQ(box().get(Prop::padding).number(), 1);
+    EXPECT_EQ(box().child(0)->get(Prop::max_lines).number(), 7);
+    EXPECT_EQ(all_problems(), "");
 }
 
 TEST_F(TooltipTest, ComplainAboutStylesThatDoNothing) {

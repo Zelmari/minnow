@@ -3,6 +3,7 @@
 #include "api/ui.hpp"
 #include "base/reactive.hpp"
 #include "script/engine.hpp"
+#include "ui/defaults.hpp"
 #include "ui/tree.hpp"
 
 #include <array>
@@ -10,6 +11,8 @@
 #include <functional>
 #include <lua.hpp>
 #include <memory>
+#include <optional>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -26,6 +29,7 @@
 namespace minnow::script {
 
 class Block;
+class ChangingDefaults;
 class Content;
 class Handler;
 class ListRows;
@@ -84,6 +88,21 @@ class Elements {
     std::vector<Window *> windows;
     Window *find_window(std::string_view id) const;
 
+    // What the config said with ui.defaults, or null.
+    const std::shared_ptr<ui::Defaults> &defaults() const noexcept { return defaults_; }
+    // Makes them if there are none yet.
+    ui::Defaults &change_defaults();
+    // Call it after a change: what is on screen looks again.
+    void defaults_changed();
+    ChangingDefaults *changing_defaults = nullptr; // those that are functions
+    // The same for an option of a window itself, such as its position. Takes the
+    // value on top of the stack, and returns what is wrong with it.
+    std::optional<Fault> set_window_default(WindowKind kind, const std::string &option);
+    // A table with them, or nothing.
+    const Reference &window_defaults(WindowKind kind) const noexcept {
+        return window_defaults_[static_cast<std::size_t>(kind)];
+    }
+
     ui::Context &context() const noexcept { return context_; }
     Engine &engine() const noexcept { return engine_; }
 
@@ -108,6 +127,8 @@ class Elements {
     std::vector<Slot> handlers_;
     std::vector<std::uint32_t> free_;
     std::vector<Content *> contents_;
+    std::shared_ptr<ui::Defaults> defaults_;
+    std::array<Reference, 4> window_defaults_;
     std::vector<std::unique_ptr<api::Element>> found_;
     std::uint32_t generation_ = 0;
     ui::Handle current_;
@@ -138,8 +159,10 @@ class Content {
 
   private:
     friend Elements;
+    void use_defaults(ui::Node &root) const;
     Elements *elements_; // null once the config is gone
     ui::Handle root_;
+    ui::Surface surface_;
     std::unique_ptr<Block> block_;
     Scope scope_;
 };

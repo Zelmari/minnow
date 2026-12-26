@@ -152,7 +152,7 @@ Installing or changing icons goes unnoticed until somebody calls `refresh()`, be
 
 `ui::Node` in `src/ui/node.hpp` is one element, and `ui::Tree` in `src/ui/tree.hpp` holds the elements of one window. They know nothing about Lua or Wayland: a `Host` asks for frames, passes on input and gets the events. `ui::Handle` remembers an element without keeping it alive.
 
-**Properties** are all in one table, `src/ui/props.def`: name, kinds of value, range, which elements have it, and what a change affects. The script part reads the same table for its checks. What counts if a config says nothing is in `src/ui/defaults.toml` and nowhere else. Setting a property only marks what has to be done. Nothing is measured, arranged or painted until the window is about to draw a frame, and a hidden tree does nothing at all.
+**Properties** are all in one table, `src/ui/props.def`: name, kinds of value, range, which elements have it, and what a change affects. The script part reads the same table for its checks. What counts if a config says nothing is in `src/ui/defaults.toml` and nowhere else. `ui::Defaults` holds what a config changes with `ui.defaults`. Setting a property only marks what has to be done. Nothing is measured, arranged or painted until the window is about to draw a frame, and a hidden tree does nothing at all.
 
 **States** such as `hover` and `pressed` are partial sets of properties. If several apply, the last in this list wins: normal, `hover`, `focused`, `pressed`, `disabled`, `enter`, `leave`. Handlers and properties that change how an element reacts, such as `focusable`, have no states. Otherwise an element could switch itself on and off forever.
 

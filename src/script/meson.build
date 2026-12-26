@@ -10,7 +10,7 @@ script = declare_dependency(
   include_directories: include,
   sources: api_bindings[1],
   dependencies: script_uses,
-  link_with: static_library('minnow-script', 'binding.cpp', 'check.cpp', 'doc.cpp', 'element.cpp', 'engine.cpp',
+  link_with: static_library('minnow-script', 'binding.cpp', 'check.cpp', 'defaults.cpp', 'doc.cpp', 'element.cpp', 'engine.cpp',
     'minnow.cpp', 'problem.cpp', 'sandbox.cpp', 'state.cpp', 'suggest.cpp', 'time.cpp', 'value.cpp', 'watchdog.cpp',
     'window.cpp', 'zone.cpp', api_bindings,
     include_directories: include,
