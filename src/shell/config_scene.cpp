@@ -3,9 +3,7 @@
 #include "script/binding.hpp"
 
 namespace minnow::shell {
-namespace {
 
-// The argument of content functions.
 int push_monitor(lua_State *state, const wayland::Monitor &monitor) {
     lua_createtable(state, 0, 5);
     script::push(state, monitor.name);
@@ -20,8 +18,6 @@ int push_monitor(lua_State *state, const wayland::Monitor &monitor) {
     lua_setfield(state, -2, "scale");
     return 1;
 }
-
-} // namespace
 
 ConfigScene::ConfigScene(Toolkit &toolkit, script::Engine &engine, const script::Window &window,
                          const wayland::Monitor &monitor)

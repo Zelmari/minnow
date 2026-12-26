@@ -18,9 +18,9 @@ class ConfigLookTest : public ScreenTest {
             (std::filesystem::temp_directory_path() / "minnow-lock-look-XXXXXX").string();
         ASSERT_NE(mkdtemp(pattern.data()), nullptr);
         folder = pattern;
-        look = [this](ui::Context &context) {
+        look = [this](shell::Toolkit &toolkit) {
             auto result = config_look(
-                *loop, context,
+                toolkit,
                 {.folder = folder.string(),
                  .problem =
                      [this](const script::Problem &item) { mistakes.push_back(item.text()); },
@@ -165,15 +165,15 @@ TEST_F(ConfigLookTest, AMistakeGivesThePlainLook) {
     const auto fonts = std::move(*text::Engine::create());
     for (const auto &[text, message] : cases) {
         write(text);
-        ui::Context context(*fonts);
+        shell::Toolkit tools(*loop, *fonts, {}, {});
         mistakes.clear();
-        EXPECT_EQ(look(context), nullptr) << text;
+        EXPECT_EQ(look(tools), nullptr) << text;
         ASSERT_FALSE(mistakes.empty()) << text;
         EXPECT_TRUE(mistakes.at(0).contains(message)) << text << "\n" << mistakes.at(0);
     }
     std::filesystem::remove(folder / "lock.lua");
-    ui::Context context(*fonts);
-    EXPECT_EQ(look(context), nullptr);
+    shell::Toolkit tools(*loop, *fonts, {}, {});
+    EXPECT_EQ(look(tools), nullptr);
 }
 
 TEST_F(ConfigLookTest, APlainLookReplacesOneThatBreaks) {

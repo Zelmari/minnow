@@ -62,7 +62,7 @@ class Screen::Monitor final : public wayland::WindowOwner, public ui::Host {
 
     void fill(const wayland::Monitor &monitor) {
         if (screen_.look_ != nullptr) {
-            tree_ = std::make_unique<ui::Tree>(*screen_.context_, *this);
+            tree_ = std::make_unique<ui::Tree>(screen_.toolkit_->elements, *this);
             view_ = screen_.look_->show(tree_->root(), monitor);
             view_->update(screen_.unlocker_.status());
             tree_->show();
@@ -104,7 +104,7 @@ class Screen::Monitor final : public wayland::WindowOwner, public ui::Host {
         for (const auto handle : found) {
             const auto before = std::ranges::find(entries_, handle, &Entry::handle);
             const bool known = before != entries_.end();
-            auto &node = *screen_.context_->find(handle);
+            auto &node = *screen_.toolkit_->elements.find(handle);
             if (!known) {
                 node.set(Prop::password, Value::boolean(true));
                 node.focus();
@@ -211,15 +211,9 @@ Screen::Screen(wayland::Connection &connection, Options options)
         listeners_.push_back(std::make_shared<decltype(listener)>(std::move(listener)));
     };
     keep(connection.on_ready.listen([this] { lock(); }));
-    keep(connection.on_problem.listen([this](const Error &error) {
-        if (options_.problem) {
-            options_.problem(error);
-        }
-    }));
+    keep(connection.on_problem.listen([this](const Error &error) { report(error); }));
     keep(connection.on_lost.listen([this](const Error &error) {
-        if (options_.problem) {
-            options_.problem(error);
-        }
+        report(error);
         end(End::lost);
     }));
     keep(connection.on_monitor_added.listen([this](const wayland::Monitor &monitor) {
@@ -250,24 +244,24 @@ void Screen::lock() {
                                                         },
                                                     .finished = [this] { end(End::refused); }});
     if (!lock) {
-        if (options_.problem) {
-            options_.problem(lock.error());
-        }
+        report(lock.error());
         return end(End::refused);
     }
     lock_ = std::move(*lock);
     if (auto text = text::Engine::create()) {
         text_ = std::move(*text);
-        context_ = std::make_unique<ui::Context>(*text_);
+        toolkit_ = std::make_unique<shell::Toolkit>(
+            loop_, *text_, options_.images,
+            [this](const std::string &message) { report({.message = message}); });
         if (options_.look) {
-            look_ = options_.look(*context_);
+            look_ = options_.look(*toolkit_);
         }
         if (look_ == nullptr) {
             look_ = built_in_look(loop_);
         }
         look_->update(unlocker_.status());
-    } else if (options_.problem) {
-        options_.problem(text.error());
+    } else {
+        report(text.error());
     }
     for (const auto &monitor : connection_.monitors()) {
         add_monitor(*monitor);
@@ -276,8 +270,8 @@ void Screen::lock() {
 
 void Screen::add_monitor(const wayland::Monitor &monitor) {
     monitors_.push_back(std::make_unique<Monitor>(*this, monitor));
-    if (const auto shown = monitors_.back()->show(); !shown && options_.problem) {
-        options_.problem(shown.error());
+    if (const auto shown = monitors_.back()->show(); !shown) {
+        report(shown.error());
     }
     watch_focus();
 }
@@ -304,8 +298,8 @@ void Screen::regain_focus() {
     waiting_ = false;
     auto &monitor = *monitors_[focus_tries_++ % monitors_.size()];
     monitor.hide();
-    if (const auto shown = monitor.show(); !shown && options_.problem) {
-        options_.problem(shown.error());
+    if (const auto shown = monitor.show(); !shown) {
+        report(shown.error());
     }
     watch_focus();
 }
@@ -335,6 +329,12 @@ void Screen::replace_look() {
         if (const auto *place = connection_.monitor(monitor->name())) {
             monitor->fill(*place);
         }
+    }
+}
+
+void Screen::report(const Error &error) const {
+    if (options_.problem) {
+        options_.problem(error);
     }
 }
 

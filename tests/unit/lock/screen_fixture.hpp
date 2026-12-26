@@ -106,7 +106,7 @@ class ScreenTest : public LoopTest {
 
     test::Compositor compositor{*loop};
     std::unique_ptr<wayland::Connection> connection;
-    std::function<std::unique_ptr<Look>(ui::Context &)> look;
+    std::function<std::unique_ptr<Look>(shell::Toolkit &)> look;
     std::unique_ptr<Screen> screen;
     int locked = 0;
     std::optional<Screen::End> ended;

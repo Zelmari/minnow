@@ -10,6 +10,9 @@
 
 namespace minnow::shell {
 
+// The argument of content functions.
+int push_monitor(lua_State *state, const wayland::Monitor &monitor);
+
 // What a window from a config shows on one monitor.
 class ConfigScene final : public Scene {
   public:

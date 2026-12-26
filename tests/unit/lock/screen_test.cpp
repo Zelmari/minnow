@@ -52,7 +52,7 @@ class CuriousTest : public ScreenTest {
   protected:
     void SetUp() override {
         ScreenTest::SetUp();
-        look = [this](ui::Context &) { return std::make_unique<CuriousLook>(seen); };
+        look = [this](shell::Toolkit &) { return std::make_unique<CuriousLook>(seen); };
     }
     void TearDown() override {
         ScreenTest::TearDown();

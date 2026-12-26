@@ -4,6 +4,7 @@
 #include "script/engine.hpp"
 #include "script/types.hpp"
 #include "script/window.hpp"
+#include "shell/config_scene.hpp"
 
 #include <algorithm>
 #include <array>
@@ -93,18 +94,8 @@ class ConfigLook final : public Look, public script::WindowHost {
     std::unique_ptr<View> show(ui::Node &root, const wayland::Monitor &monitor) override {
         auto view = std::make_unique<Monitor>(*this);
         if (window_ != nullptr) {
-            view->content = window_->fill(root, [&](lua_State *state) {
-                lua_createtable(state, 0, 4);
-                lua_pushlstring(state, monitor.name.data(), monitor.name.size());
-                lua_setfield(state, -2, "name");
-                lua_pushinteger(state, monitor.size.width);
-                lua_setfield(state, -2, "width");
-                lua_pushinteger(state, monitor.size.height);
-                lua_setfield(state, -2, "height");
-                lua_pushnumber(state, monitor.scale);
-                lua_setfield(state, -2, "scale");
-                return 1;
-            });
+            view->content = window_->fill(
+                root, [monitor](lua_State *state) { return shell::push_monitor(state, monitor); });
         }
         return view;
     }
@@ -185,9 +176,11 @@ class ConfigLook final : public Look, public script::WindowHost {
 
 } // namespace
 
-std::unique_ptr<Look> config_look(Loop &loop, ui::Context &context, ConfigLookOptions options) {
-    auto look = std::make_unique<ConfigLook>(loop, std::move(options));
-    return look->load(context) ? std::move(look) : nullptr;
+std::unique_ptr<Look> config_look(shell::Toolkit &toolkit, ConfigLookOptions options) {
+    toolkit.pictures.cache().set_icon_theme(shell::icon_theme());
+    toolkit.pictures.set_folder(options.folder);
+    auto look = std::make_unique<ConfigLook>(toolkit.loop, std::move(options));
+    return look->load(toolkit.elements) ? std::move(look) : nullptr;
 }
 
 } // namespace minnow::lock

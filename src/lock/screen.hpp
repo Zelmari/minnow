@@ -4,6 +4,7 @@
 #include "lock/look.hpp"
 #include "lock/unlocker.hpp"
 #include "paint/raster.hpp"
+#include "shell/scene.hpp"
 #include "text/text.hpp"
 #include "ui/tree.hpp"
 #include "wayland/connection.hpp"
@@ -27,9 +28,10 @@ class Screen {
     };
     struct Options {
         std::string auth_program{};
+        image::CacheOptions images{};
         // Makes the look, once the session is about to be locked. Null, or a null
         // result, means the built-in one.
-        std::function<std::unique_ptr<Look>(ui::Context &context)> look{};
+        std::function<std::unique_ptr<Look>(shell::Toolkit &toolkit)> look{};
         std::function<void()> locked{}; // the desktop can no longer be seen
         std::function<void(End end)> ended{};
         std::function<void(const Error &error)> problem{};
@@ -54,6 +56,7 @@ class Screen {
     void show_status();
     void replace_look();
     void end(End end);
+    void report(const Error &error) const;
     void watch_focus();
     void regain_focus();
 
@@ -61,7 +64,7 @@ class Screen {
     Options options_;
     wayland::Connection &connection_;
     std::unique_ptr<text::Engine> text_; // null if there are no fonts
-    std::unique_ptr<ui::Context> context_;
+    std::unique_ptr<shell::Toolkit> toolkit_;
     paint::Raster raster_;
     std::unique_ptr<Look> look_; // null without fonts
     std::unique_ptr<wayland::SessionLock> lock_;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "lock/look.hpp"
+#include "shell/scene.hpp"
 
 #include <functional>
 #include <memory>
@@ -24,6 +25,6 @@ struct ConfigLookOptions {
 // The look that a config describes with ui.lock_screen, or null if the config has
 // an error. The Lua code gets minnow, minnow.ui, minnow.time and the Status, but
 // no other module.
-std::unique_ptr<Look> config_look(Loop &loop, ui::Context &context, ConfigLookOptions options);
+std::unique_ptr<Look> config_look(shell::Toolkit &toolkit, ConfigLookOptions options);
 
 } // namespace minnow::lock

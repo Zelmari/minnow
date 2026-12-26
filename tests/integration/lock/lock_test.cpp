@@ -48,6 +48,8 @@ class Program {
             setenv("WAYLAND_DISPLAY", desktop.socket(), 1);
             setenv("XDG_RUNTIME_DIR", desktop.folder().c_str(), 1);
             setenv("MINNOW_TEST_AUTH", auth.c_str(), 1);
+            setenv("MINNOW_IMAGE", MINNOW_IMAGE, 1);
+            setenv("XDG_CONFIG_HOME", desktop.folder().c_str(), 1);
             const int log = open(log_.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0600);
             dup2(log, 1);
             dup2(log, 2);
@@ -178,6 +180,14 @@ class LockTest : public testing::TestWithParam<const char *> {
                             << "\n";
         std::filesystem::permissions(file, std::filesystem::perms::owner_all);
         std::filesystem::rename(file, auth());
+    }
+    // Writes a lock.lua.
+    void configure(const std::string &text) const {
+        std::filesystem::create_directory(desktop->folder() / "minnow");
+        std::ofstream(desktop->folder() / "minnow/lock.lua")
+            << "local ui = require('minnow.ui')\n"
+               "local lock_screen = require('minnow.lock_screen')\n"
+            << text;
     }
     std::string auth() const { return desktop->folder() / "auth"; }
     Program &start(std::vector<std::string> options = {}) {
@@ -475,6 +485,57 @@ TEST_P(LockTest, EndsWithTheCompositor) {
     desktop->signal(SIGKILL);
     until([&] { return program->ended().has_value(); });
     EXPECT_NE(program->ended(), 0);
+}
+
+TEST_P(LockTest, LooksAsTheConfigSays) {
+    configure(R"(
+        ui.lock_screen { align = "center", justify = "center", content = function(monitor)
+            return ui.box {
+                ui.image { source = "wall.svg", width = monitor.width, height = monitor.height,
+                           fit = "cover" },
+                ui.box { width = 200, height = 100, background = function()
+                    return lock_screen.problem and "#ff0000" or "#0000ff" end },
+                ui.entry { width = 200 },
+            }
+        end })");
+    std::ofstream(desktop->folder() / "minnow/wall.svg")
+        << R"(<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">)"
+           R"(<rect width="100" height="100" fill="#ffff00"/></svg>)";
+    lock();
+    until([&] { return shows(0xffffff00, "HEADLESS-1") && shows(0xffffff00, "HEADLESS-2"); });
+    EXPECT_GT(count(0xff0000ff), 10 * 1000);
+    enter("wrong");
+    until([&] { return count(0xffff0000) > 10 * 1000; });
+    // After a crash it looks plain, because the config may be the reason.
+    kill(*program->screens().begin(), SIGKILL);
+    until([&] { return shows_lock("HEADLESS-1") && shows_lock("HEADLESS-2"); });
+    enter("secret");
+    expect_unlocked();
+}
+
+TEST_P(LockTest, AConfigCannotKeepItBusy) {
+    // Each of these is stopped after a second, but together they are too much.
+    configure(R"(
+        ui.lock_screen { content = function()
+            local texts = {}
+            for i = 1, 60 do
+                texts[i] = ui.text { function() while lock_screen.typed > 2 do end return "" end }
+            end
+            texts[61] = ui.box { width = 200, height = 200, background = function()
+                return lock_screen.layout and "#0000ff" or "#ff0000" end }
+            return ui.column(texts)
+        end })");
+    lock();
+    const auto before = program->screens();
+    until([&] { return count(0xff0000ff) > 10 * 1000; }); // It has the keyboard.
+    desktop->type("abc");
+    until([&] {
+        expect_hidden();
+        const auto now = program->screens();
+        return now.size() == 1 && now != before && shows_lock("HEADLESS-1");
+    });
+    enter("secret");
+    expect_unlocked();
 }
 
 INSTANTIATE_TEST_SUITE_P(Compositors, LockTest, testing::Values("sway", "labwc"),

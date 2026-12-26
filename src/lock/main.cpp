@@ -113,6 +113,16 @@ const char *auth_program() {
     return MINNOW_AUTH;
 }
 
+// The program that reads pictures. Empty: the installed one.
+std::string image_program() {
+#ifdef MINNOW_TEST_LOCK
+    if (const char *program = std::getenv("MINNOW_IMAGE")) {
+        return program;
+    }
+#endif
+    return {};
+}
+
 // Nobody may look into this process, and nothing of it ends up in a file.
 void hide() {
 #ifndef MINNOW_TEST_LOCK // measured from outside
@@ -141,16 +151,16 @@ int run_screen(const Options &options, bool plain, const Report &report) {
         complain(connection.error().message);
         return exit_failed;
     }
-    std::function<std::unique_ptr<Look>(ui::Context &)> look;
+    std::function<std::unique_ptr<Look>(shell::Toolkit &)> look;
     Loop::Hook hook;
     Screen *shown = nullptr;
     std::error_code error;
     if (!plain && !options.config.empty() &&
         (options.config_wanted || std::filesystem::exists(options.config, error))) {
         hook = (*loop)->on_prepare(stop_if_stuck);
-        look = [&](ui::Context &context) {
+        look = [&](shell::Toolkit &toolkit) {
             return config_look(
-                **loop, context,
+                toolkit,
                 {.folder = options.config.parent_path().string(),
                  .file = options.config.filename().string(),
                  .problem = [](const script::Problem &problem) { complain(problem.text()); },
@@ -160,6 +170,7 @@ int run_screen(const Options &options, bool plain, const Report &report) {
     }
     Screen screen(**connection,
                   {.auth_program = auth_program(),
+                   .images = {.helper = image_program()},
                    .look = std::move(look),
                    .locked = [&] { report(Progress::locked); },
                    .ended =
