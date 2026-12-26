@@ -148,7 +148,10 @@ class Studio final : public script::WindowHost {
         if (const auto *popup = std::get_if<api::PopupOptions>(&options)) {
             return place(*popup, {}, Side::bottom, room, measured).size;
         }
-        return window_size(std::get<api::WindowOptions>(options), room, measured);
+        if (const auto *window = std::get_if<api::WindowOptions>(&options)) {
+            return window_size(*window, room, measured);
+        }
+        return room; // the lock screen
     }
 
     void draw_monitor() {
@@ -175,20 +178,21 @@ class Studio final : public script::WindowHost {
     }
     void draw_all() {
         start_picture(options_.monitor);
+        using script::WindowKind;
         using wayland::Layer;
         for (const auto layer : {Layer::background, Layer::bottom}) {
             draw_layer(layer);
         }
-        for (const auto &drawn : drawn_) {
-            if (drawn->window->kind() == script::WindowKind::window) {
-                draw(*drawn);
-            }
-        }
+        draw_kind(WindowKind::window);
         for (const auto layer : {Layer::top, Layer::overlay}) {
             draw_layer(layer);
         }
+        draw_kind(WindowKind::popup);
+        draw_kind(WindowKind::lock_screen);
+    }
+    void draw_kind(script::WindowKind kind) {
         for (const auto &drawn : drawn_) {
-            if (drawn->window->kind() == script::WindowKind::popup) {
+            if (drawn->window->kind() == kind) {
                 draw(*drawn);
             }
         }
@@ -245,6 +249,9 @@ class Studio final : public script::WindowHost {
                 update(*drawn);
             } else if (const auto *popup = std::get_if<api::PopupOptions>(&options)) {
                 arrange(*drawn, *popup);
+            } else if (std::holds_alternative<api::LockScreenOptions>(options)) {
+                drawn->place = whole;
+                update(*drawn);
             }
         }
     }

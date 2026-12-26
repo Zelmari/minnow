@@ -114,6 +114,8 @@ TEST_F(ReloadTest, ABrokenConfigChangesNothing) {
              )"),
              std::string("while true do end"),
              std::string("error('stop')"),
+             std::string("local ui = require('minnow.ui')\n"
+                         "ui.lock_screen { content = function() return ui.row {} end }"),
          }) {
         change(broken);
         EXPECT_EQ(&window("minnow-main"), &before) << broken;

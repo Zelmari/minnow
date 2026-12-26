@@ -83,6 +83,27 @@ TEST_F(ShotTest, DrawsOneWindow) {
     EXPECT_TRUE(missing.error().message.contains("launcher")) << missing.error().message;
 }
 
+TEST_F(ShotTest, DrawsTheLockScreen) {
+    constexpr const char *lock = R"(
+        local ui = require("minnow.ui")
+        local lock_screen = require("minnow.lock_screen")
+        ui.lock_screen { background = "#0000ff", align = "end", content = function()
+            return ui.box { width = 20, height = 20,
+                background = function()
+                    return lock_screen.problem and "#ff0000" or "#00ff00"
+                end }
+        end }
+    )";
+    for (const char *window : {"", "lock_screen"}) {
+        const auto shot = take(lock, {.window = window, .monitor = {800, 600}});
+        EXPECT_TRUE(shot.problems.empty());
+        EXPECT_EQ(shot.width, 800);
+        EXPECT_EQ(shot.height, 600);
+        EXPECT_EQ(at(shot, 0, 599), blue);
+        EXPECT_EQ(at(shot, 799, 0), red);
+    }
+}
+
 TEST_F(ShotTest, TellsWhatIsWrong) {
     const auto broken = take("nonsense");
     EXPECT_FALSE(broken.problems.empty());

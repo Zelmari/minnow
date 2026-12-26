@@ -68,6 +68,12 @@ void Windows::monitors_changed() {
 
 void Windows::added(script::Window &window) {
     const Untracked untracked;
+    if (window.kind() == script::WindowKind::lock_screen) {
+        window.complain("the lock screen belongs into a file of its own, lock.lua. The program "
+                        "minnow-lock shows it",
+                        {});
+        return;
+    }
     auto entry = std::make_unique<Entry>(&window);
     entry->open_at_first = window.is_open();
     entries_.push_back(std::move(entry));
