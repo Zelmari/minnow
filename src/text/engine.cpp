@@ -235,6 +235,7 @@ std::unique_ptr<Layout> TextEngine::layout(std::string_view text, const Style &s
     auto result = std::make_unique<FinishedLayout>();
     result_ = result.get();
     result->shared_ = shared_;
+    shared_->fonts.check_files(coarse_time());
     if (text.size() > most_text) {
         std::size_t end = most_text;
         while (end > most_text - 4 && (static_cast<unsigned char>(text[end]) & 0xc0) == 0x80)

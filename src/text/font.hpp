@@ -1,5 +1,6 @@
 #pragma once
 
+#include "base/fd.hpp"
 #include "text/finder.hpp"
 
 #include <cstddef>
@@ -24,6 +25,10 @@ struct HarfBuzzDelete {
 template <typename T> using HarfBuzzPointer = std::unique_ptr<T, HarfBuzzDelete>;
 
 // A font file, mapped into memory. All sizes share it.
+//
+// Reading a part of the file that somebody has cut off would end the process with
+// SIGBUS, and other bytes in the same place would mislead HarfBuzz and FreeType,
+// which have checked the old ones. So check() has to come before the file is used.
 class FontFile {
   public:
     // Nothing if the file is missing or not a font.
@@ -35,8 +40,15 @@ class FontFile {
     const FontSource &source() const noexcept { return source_; }
     hb_face_t *face() const;
     std::span<const std::byte> data() const noexcept { return data_; }
+    // Whether the font has glyphs that are drawn in the color of the text.
+    bool tinted() const noexcept { return tinted_; }
     // Frees everything that can be read again from the file.
     void rest() const noexcept;
+
+    // Looks whether the file was written to since it was opened. If so, it must not
+    // be read any more, and has to be opened again.
+    bool check() noexcept;
+    bool intact() const noexcept { return intact_; } // what check() found
 
   private:
     explicit FontFile(FontSource source) : source_(std::move(source)) {}
@@ -44,6 +56,9 @@ class FontFile {
     FontSource source_;
     std::span<const std::byte> data_;
     mutable HarfBuzzPointer<hb_face_t> face_;
+    std::int64_t written_ = 0, changed_ = 0; // in nanoseconds, see check()
+    Fd fd_;
+    bool tinted_ = false, intact_ = true;
 };
 
 // In pixels. Ascent and descent are whole, so that lines start on whole pixels.
@@ -113,6 +128,9 @@ class FontBook {
 
     // Ends the search for fonts for now. The next unknown character starts it again.
     void finish_search() noexcept { finder_.close(); }
+    // Has to be called before fonts are used, with the time in milliseconds. Closes
+    // those whose file was written to. The next text opens them again.
+    void check_files(std::uint64_t now) noexcept;
     // Closes fonts nobody uses, and frees most of those that no new text used
     // since the last call.
     void shrink() noexcept;
@@ -123,7 +141,9 @@ class FontBook {
     struct Slot {
         FontSource source;
         std::weak_ptr<FontFile> file;
-        bool broken = false;
+        // When a file that is not a font was changed last. It gets another chance
+        // after the next change.
+        std::optional<std::int64_t> broken;
     };
 
     FontFamily &any_family(); // for when nothing else is found
@@ -143,6 +163,8 @@ class FontBook {
     std::vector<Sized> fonts_;
     std::uint32_t clock_ = 0, last_shrink_ = 0;
     std::optional<std::uint32_t> emoji_font_;
+    std::vector<std::weak_ptr<FontFile>> files_; // all that are open
+    std::uint64_t checked_ = 0;
 };
 
 // The user's language from the environment, such as "pt-br". Empty if unknown.

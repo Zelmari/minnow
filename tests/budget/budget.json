@@ -37,7 +37,7 @@
   "text": {
     "private_kib": 756,
     "threads": 1,
-    "open_files": 3,
+    "open_files": 6,
     "wakeups_per_minute": 0,
     "cpu_ms_per_minute": 0
   },

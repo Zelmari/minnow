@@ -91,10 +91,11 @@ Other parts bind their own protocols with `connection.bind<T>()`.
 | `glyphs` | Draws glyphs with FreeType and keeps the pictures, up to 768 KiB |
 | `engine`, `layout` | Lines, shortening and alignment, then drawing and carets |
 
-Two things may look odd, and both save memory:
+Three things may look odd. The first two save memory:
 
 - **Fontconfig runs in a child process.** It leaves about 0.5 MiB behind when it is unloaded, and nothing when the process ends. The child starts when a font has to be found and ends at the next `draw()` or `shrink()`.
 - **FreeType has its own small allocator.** What it needs while drawing would otherwise leave holes in the heap.
+- **Fonts are checked before they are used.** Their files are mapped, not read, so somebody who writes to one could end Minnow with a SIGBUS. `FontBook::check_files()` notices it before the next text and opens the font again. It asks once every few milliseconds, so only a font that is cut off at the very moment of drawing is still a danger. A signal handler would not help much there: HarfBuzz and FreeType trust what they checked before, and other bytes in the same place are as bad as missing ones.
 
 `tests/budget/text_memory.cpp` holds the accepted memory of each step, from a Latin bar to Chinese and Arabic.
 

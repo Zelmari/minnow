@@ -19,6 +19,9 @@ struct Shared {
     GlyphCache glyphs;
 };
 
+// In milliseconds. It moves on only every few of them, but costs almost nothing.
+std::uint64_t coarse_time() noexcept;
+
 // The lines of a text, made by the engine. Offsets are bytes of the text.
 class FinishedLayout final : public Layout {
   public:

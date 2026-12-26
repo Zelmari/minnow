@@ -1204,6 +1204,67 @@ TEST_F(Finder, SurvivesFontsThatVanish) {
     unsetenv("FONTCONFIG_FILE");
 }
 
+// Like cp onto a font that exists. A package manager renames a new file instead.
+TEST_F(Finder, FontsCanBeOverwritten) {
+    std::array<fs::path, 2> originals;
+    {
+        FontFinder finder;
+        originals = {finder.match({.family = "sans-serif", .language = {}}).at(0).path,
+                     finder.match({.family = "monospace", .language = {}}).at(0).path};
+    }
+    ASSERT_NE(originals[0], originals[1]);
+    const Folder folder;
+    use_only(folder);
+    const auto font = folder.path / "fonts" / "font.ttf";
+    fs::copy_file(originals[0], font);
+    fs::permissions(font, fs::perms::owner_all);
+    const std::string text = "Clock 10:31";
+    const auto copy = [&](const fs::path &from, std::uintmax_t size) {
+        std::ifstream input(from, std::ios::binary);
+        std::string bytes((std::istreambuf_iterator<char>(input)), {});
+        bytes.resize(std::min<std::uintmax_t>(bytes.size(), size));
+        std::ofstream(font, std::ios::binary) << bytes; // cuts the file off first
+        // Files are looked at once for each step of this clock.
+        for (const auto now = coarse_time(); coarse_time() == now;)
+            std::this_thread::sleep_for(1ms);
+    };
+    const auto draw = [](Layout &layout) {
+        TestCanvas canvas(200, 40);
+        layout.draw(canvas, {0, 0}, {255, 255, 255, 255});
+        return canvas.pixels;
+    };
+    for (const bool rested : {false, true}) {
+        auto created = Engine::create();
+        ASSERT_TRUE(created) << created.error().message;
+        auto &engine = **created;
+        const auto before = engine.layout(text, {}, {});
+        const auto width = before->width();
+        ASSERT_GT(width, 0);
+        const auto picture = draw(*before);
+        for (const std::uintmax_t size : {std::uintmax_t{0}, std::uintmax_t{5000}}) {
+            if (rested)
+                for (int i = 0; i < 3; ++i)
+                    engine.shrink();
+            copy(originals[0], size);
+            draw(*engine.layout("Then something else: xyz", {}, {}));
+            draw(*engine.layout(text, {.size = 40}, {}));
+            draw(*before);
+            copy(originals[0], ~std::uintmax_t{0});
+            const auto after = engine.layout(text, {}, {});
+            EXPECT_EQ(after->width(), width);
+            EXPECT_EQ(draw(*after), picture);
+        }
+        copy(originals[1], ~std::uintmax_t{0});
+        const auto other = engine.layout(text, {}, {});
+        EXPECT_GT(other->width(), 0);
+        EXPECT_NE(draw(*other), picture) << "it still shows the old font";
+        draw(*before);
+        copy(originals[0], ~std::uintmax_t{0});
+        EXPECT_EQ(engine.layout(text, {}, {})->width(), width);
+    }
+    unsetenv("FONTCONFIG_FILE");
+}
+
 TEST_F(Finder, SurvivesRunningOutOfFiles) {
     rlimit before{};
     ASSERT_EQ(getrlimit(RLIMIT_NOFILE, &before), 0);

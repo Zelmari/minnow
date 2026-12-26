@@ -316,14 +316,16 @@ std::size_t GlyphCache::Hash::operator()(const Key &key) const noexcept {
 
 const Glyph *GlyphCache::find(const std::shared_ptr<const Font> &font, std::uint32_t glyph,
                               unsigned quarter, paint::Color color) {
-    auto *const face = font->file()->face();
-    const bool colored = font->file()->source().colored;
+    const auto &file = *font->file();
+    const bool colored = file.source().colored;
     Key key{font->id(), glyph << 2 | (colored ? 0 : quarter), 0};
-    if (colored && (hb_ot_color_has_paint(face) != 0 || hb_ot_color_has_layers(face) != 0))
+    if (file.tinted())
         key.color = static_cast<std::uint32_t>(color.red << 16 | color.green << 8 | color.blue);
     auto [place, added] = glyphs_.try_emplace(key);
     if (added) {
-        place->second = draw(font, glyph, key.glyph & 3, color);
+        // A text from before the file changed. Its glyphs are gone.
+        if (file.intact())
+            place->second = draw(font, glyph, key.glyph & 3, color);
         place->second.image.id = ++last_id_;
         bytes_ += cost(place->second);
     }

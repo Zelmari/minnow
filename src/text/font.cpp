@@ -25,22 +25,52 @@ float pixels(hb_position_t value) {
     return static_cast<float>(value) * Font::unit;
 }
 
+std::int64_t nanoseconds(const struct statx_timestamp &time) {
+    return time.tv_sec * 1'000'000'000 + time.tv_nsec;
+}
+
+// When the file was changed last, in whatever way. 0 if it does not exist.
+std::int64_t last_change(const std::string &path) {
+    struct statx info{};
+    return statx(AT_FDCWD, path.c_str(), AT_STATX_DONT_SYNC, STATX_CTIME, &info) == 0
+               ? nanoseconds(info.stx_ctime)
+               : 0;
+}
+
 } // namespace
 
 std::shared_ptr<FontFile> FontFile::open(FontSource source) {
     std::shared_ptr<FontFile> file(new FontFile(std::move(source)));
-    const int fd = ::open(file->source_.path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
-    if (fd < 0)
+    file->fd_.reset(::open(file->source_.path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK));
+    struct statx info{};
+    if (!file->fd_ || statx(file->fd_.get(), "", AT_EMPTY_PATH, STATX_BASIC_STATS, &info) != 0 ||
+        !S_ISREG(info.stx_mode) || info.stx_size == 0)
         return nullptr;
-    struct stat info{};
-    void *data = MAP_FAILED;
-    if (fstat(fd, &info) == 0 && S_ISREG(info.st_mode) && info.st_size > 0)
-        data = mmap(nullptr, static_cast<std::size_t>(info.st_size), PROT_READ, MAP_PRIVATE, fd, 0);
-    close(fd);
+    const auto size = static_cast<std::size_t>(info.stx_size);
+    void *const data = mmap(nullptr, size, PROT_READ, MAP_PRIVATE, file->fd_.get(), 0);
     if (data == MAP_FAILED)
         return nullptr;
-    file->data_ = {static_cast<const std::byte *>(data), static_cast<std::size_t>(info.st_size)};
-    return hb_face_get_glyph_count(file->face()) > 0 ? file : nullptr;
+    file->data_ = {static_cast<const std::byte *>(data), size};
+    file->written_ = nanoseconds(info.stx_mtime);
+    file->changed_ = nanoseconds(info.stx_ctime);
+    auto *const face = file->face();
+    if (hb_face_get_glyph_count(face) == 0)
+        return nullptr;
+    file->tinted_ = file->source_.colored &&
+                    (hb_ot_color_has_paint(face) != 0 || hb_ot_color_has_layers(face) != 0);
+    return file;
+}
+
+bool FontFile::check() noexcept {
+    struct statx info{};
+    // The file is open, so not even a network drive that is gone makes this wait.
+    if (intact_ &&
+        statx(fd_.get(), "", AT_EMPTY_PATH | AT_STATX_DONT_SYNC, STATX_BASIC_STATS, &info) == 0)
+        // A package manager puts a new file in place of the old one, which nobody
+        // can write to from then on.
+        intact_ = info.stx_size == data_.size() && nanoseconds(info.stx_mtime) == written_ &&
+                  (nanoseconds(info.stx_ctime) == changed_ || info.stx_nlink == 0);
+    return intact_;
 }
 
 hb_face_t *FontFile::face() const {
@@ -173,6 +203,8 @@ class FontFamily {
     int weight;
     bool italic;
     std::uint32_t primary;
+    // Takes its place while its file cannot be read.
+    std::optional<std::uint32_t> substitute;
     // Sorted by language, then by character.
     struct Range {
         std::uint32_t language; // a hash; only Chinese, Japanese and Korean differ
@@ -189,20 +221,43 @@ FontBook::~FontBook() = default;
 std::uint32_t FontBook::slot(const FontSource &source) {
     const auto place = std::ranges::find(slots_, source, &Slot::source) - slots_.begin();
     if (std::cmp_equal(place, slots_.size()))
-        slots_.push_back({source, {}, false});
+        slots_.push_back({source, {}, {}});
     return static_cast<std::uint32_t>(place);
 }
 
 std::shared_ptr<FontFile> FontBook::file(std::uint32_t slot) {
-    if (slot == no_font || slots_[slot].broken)
+    if (slot == no_font)
         return nullptr;
-    auto file = slots_[slot].file.lock();
-    if (!file) {
-        file = FontFile::open(slots_[slot].source);
-        slots_[slot].file = file;
-        slots_[slot].broken = file == nullptr;
-    }
+    auto &known = slots_[slot];
+    if (auto file = known.file.lock(); file && file->intact())
+        return file;
+    const auto change = last_change(known.source.path);
+    if (known.broken == change)
+        return nullptr;
+    auto file = FontFile::open(known.source);
+    known.file = file;
+    known.broken.reset();
+    if (file)
+        files_.push_back(file);
+    else
+        known.broken = change;
     return file;
+}
+
+void FontBook::check_files(std::uint64_t now) noexcept {
+    if (now == checked_)
+        return;
+    checked_ = now;
+    bool changed = false;
+    std::erase_if(files_, [&](const std::weak_ptr<FontFile> &known) {
+        const auto file = known.lock();
+        if (file && file->check())
+            return false;
+        changed = changed || file;
+        return true;
+    });
+    if (changed)
+        std::erase_if(fonts_, [](const Sized &sized) { return !sized.font->file()->intact(); });
 }
 
 std::shared_ptr<const Font> FontBook::font(std::uint32_t slot, float size) {
@@ -259,12 +314,20 @@ FontFamily &FontBook::family(std::string_view names, int weight, bool italic) {
     if (primary == no_font && (names != "sans-serif" || weight != 400 || italic))
         primary = any_family().primary;
     families_.push_back(std::make_unique<FontFamily>(
-        FontFamily{std::string(names), weight, italic, primary, {}, clock_}));
+        FontFamily{std::string(names), weight, italic, primary, {}, {}, clock_}));
     return *families_.back();
 }
 
 std::shared_ptr<const Font> FontBook::primary(FontFamily &family, float size) {
-    auto found = font(family.primary, size);
+    if (auto found = font(family.primary, size))
+        return found;
+    if (!family.substitute)
+        family.substitute = first_usable({.family = family.names,
+                                          .language = {},
+                                          .weight = family.weight,
+                                          .italic = family.italic},
+                                         false);
+    auto found = font(*family.substitute, size);
     return found ? found : font(any_family().primary, size);
 }
 
