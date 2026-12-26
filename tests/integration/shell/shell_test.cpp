@@ -45,6 +45,7 @@ class ShellTest : public testing::TestWithParam<const char *> {
         std::filesystem::permissions(folder / "run", std::filesystem::perms::owner_all);
         setenv("WAYLAND_DISPLAY", desktop->socket(), 1);
         setenv("XDG_RUNTIME_DIR", (folder / "run").c_str(), 1);
+        setenv("MINNOW_DATA", MINNOW_DATA, 1);
         setenv("XDG_CONFIG_HOME", (folder / "config").c_str(), 1);
     }
     void TearDown() override {
@@ -101,6 +102,9 @@ class ShellTest : public testing::TestWithParam<const char *> {
     }
     void start(const std::string &config) {
         write(config);
+        start_minnow();
+    }
+    void start_minnow() {
         const int log = open((folder / "log").c_str(), O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
         minnow = spawn({MINNOW}, log);
         close(log);
@@ -346,6 +350,45 @@ TEST_P(ShellTest, ShowsWindowsAndSwitchesWorkspaces) {
     expect({"workspaces", "HEADLESS-1"}, sway ? "first*" : "first* second");
     expect_color("HEADLESS-1", 50, 15, green);
     EXPECT_EQ(log(), "");
+}
+
+TEST_P(ShellTest, StartsWithTheConfigThatItWrites) {
+    const auto written = run({MINNOW, "init"});
+    EXPECT_EQ(written.code, 0) << written.output;
+    const auto file = folder / "config" / "minnow" / "init.lua";
+    ASSERT_TRUE(std::filesystem::exists(file)) << written.output;
+    const auto checked = run({MINNOW, "check"});
+    EXPECT_EQ(checked.code, 0);
+    EXPECT_TRUE(checked.output.starts_with("No problems")) << checked.output;
+    const auto picture = folder / "picture.png";
+    EXPECT_EQ(run({MINNOW, "shot", picture}).code, 0);
+    EXPECT_GT(std::filesystem::file_size(picture), 1000U);
+
+    start_minnow();
+    expect_color("HEADLESS-1", 600, 16, 0xff1e1e2e);
+    const auto tree = ctl({"tree"}).output;
+    EXPECT_TRUE(tree.contains(R"("type": "button")")) << "no workspaces: " << tree;
+    EXPECT_EQ(log(), "");
+
+    // It never overwrites what the user has.
+    write("-- mine");
+    EXPECT_EQ(run({MINNOW, "init"}).code, 0);
+    EXPECT_EQ(std::filesystem::file_size(file), 7U);
+}
+
+TEST_P(ShellTest, ToolsTellWhetherTheyWorked) {
+    write("local ui = require('minnow.ui')\nui.baar {}");
+    const auto checked = run({MINNOW, "check"});
+    EXPECT_EQ(checked.code, 1);
+    EXPECT_TRUE(checked.output.contains("init.lua:2")) << checked.output;
+    const auto picture = (folder / "picture.png").string();
+    EXPECT_EQ(run({MINNOW, "shot", picture}).code, 1);
+    EXPECT_FALSE(std::filesystem::exists(picture));
+    EXPECT_EQ(run({MINNOW, "shot"}).code, 2);
+    const auto word = run({MINNOW, "doc", "workspaces"});
+    EXPECT_EQ(word.code, 0);
+    EXPECT_TRUE(word.output.contains("minnow.workspaces")) << word.output;
+    EXPECT_EQ(run({MINNOW, "doc", "xyzzyx"}).code, 1);
 }
 
 TEST_P(ShellTest, NoticesTheEndOfTheCompositor) {

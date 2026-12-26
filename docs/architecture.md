@@ -109,9 +109,13 @@ Two things may look odd, and both save memory:
 | `windows` | The `WindowHost` of the scripts. Decides which window is on which monitor |
 | `scene` | The elements of one window. Exists without a window, so a new config can be tried |
 | `view` | A window that shows a scene: passes on input, draws, and lets the user close it |
-| `config_view` | Views for bars and panels, popups and normal windows, with their size and place |
+| `config_view` | Views for bars and panels, popups and normal windows |
+| `placement` | The size and place of each kind of window, for `config_view` and `shot` |
 | `notice` | The message about a broken config. It uses no Lua, so it always works |
 | `control` | The socket for `minnowctl` |
+| `shot` | `minnow shot`: draws a config into a file, with the sample values from `api/` |
+
+**Modules** that need more than the event loop, such as the open windows, are handed to the scripts in `Shell::start()`. They are made when a config requires them for the first time. See [adding a module](adding-a-module.md#a-module-that-needs-more-than-a-loop).
 
 **A reload** happens when a file that the config has loaded changes, or with `minnowctl reload`:
 
@@ -130,6 +134,8 @@ If anything goes wrong before the third step, the old config stays as it is, and
 ```
 
 The methods are `reload`, `quit`, `status`, `tree` and `call`. Only the same user can open the socket. A second Minnow on the same display finds it in use and ends.
+
+To run `minnow` from a build folder, set `MINNOW_IMAGE` to `build/src/image/program/minnow-image`, which loads pictures, and `MINNOW_DATA` to `share/minnow`, which `minnow init` copies from.
 
 ## Icons and pictures
 
