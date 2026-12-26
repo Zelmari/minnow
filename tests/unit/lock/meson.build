@@ -1,5 +1,5 @@
 fake_auth = executable('fake-auth', '../../support/fake_auth.cpp', include_directories: include)
-foreach name : ['checker', 'screen', 'supervisor', 'unlocker']
+foreach name : ['checker', 'config_look', 'screen', 'supervisor', 'unlocker']
   test('lock-' + name, executable('test-lock-' + name, name + '_test.cpp',
       dependencies: [lock, test_compositor, xkbcommon, gtest],
       include_directories: test_include,

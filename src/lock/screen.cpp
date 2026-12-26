@@ -13,6 +13,7 @@ using ui::Value;
 constexpr auto quiet_time = std::chrono::seconds(10);
 constexpr auto quiet_slack = std::chrono::seconds(5);
 
+constexpr auto hidden_wait = std::chrono::seconds(3);
 constexpr auto focus_wait = std::chrono::milliseconds(500);
 
 // Without fonts there is only color. Something must say that keys arrive.
@@ -43,7 +44,13 @@ class Screen::Monitor final : public wayland::WindowOwner, public ui::Host {
   public:
     Monitor(Screen &screen, const wayland::Monitor &monitor)
         : screen_(screen), name_(monitor.name), window_(*screen.lock_, monitor.name, *this),
-          wake_(screen.loop_, [this] { tree_->wake(ui::Clock::now()); }) {
+          wake_(screen.loop_, [this] { tree_->wake(ui::Clock::now()); }),
+          hidden_(screen.loop_, [this] {
+              // The compositor does not want a new frame.
+              if (!std::exchange(paused_, true)) {
+                  view_->pause();
+              }
+          }) {
         window_.set_cursor(wayland::Cursor::none);
         fill(monitor);
     }
@@ -63,13 +70,15 @@ class Screen::Monitor final : public wayland::WindowOwner, public ui::Host {
                 tree_->keyboard_enter();
             }
         }
-        window_.request_frame();
+        paused_ = false;
+        request_frame();
     }
     // The elements must go before the look.
     void empty() {
         view_.reset();
         entries_.clear();
         wake_.stop();
+        hidden_.stop();
         tree_.reset();
     }
     void update(const Status &status) {
@@ -77,7 +86,7 @@ class Screen::Monitor final : public wayland::WindowOwner, public ui::Host {
             view_->update(status);
         }
         // Also for the dots, which are not part of the look.
-        window_.request_frame();
+        request_frame();
     }
 
   private:
@@ -114,7 +123,10 @@ class Screen::Monitor final : public wayland::WindowOwner, public ui::Host {
             return;
         }
         preparing_ = true;
-        screen_.look_->before_frame();
+        hidden_.stop();
+        if (std::exchange(paused_, false)) {
+            view_->resume();
+        }
         show_dots();
         const auto size = window_.pixel_size();
         tree_->resize(size.width, size.height, static_cast<float>(window_.scale()));
@@ -148,8 +160,12 @@ class Screen::Monitor final : public wayland::WindowOwner, public ui::Host {
     void key(const wayland::KeyEvent &event) override { screen_.unlocker_.key(event); }
 
     void request_frame() override {
-        if (!preparing_) {
-            window_.request_frame();
+        if (preparing_) {
+            return;
+        }
+        window_.request_frame();
+        if (tree_ != nullptr && !paused_) {
+            hidden_.start(hidden_wait, hidden_wait);
         }
     }
     void wake_at(std::optional<ui::Time> time) override {
@@ -168,12 +184,13 @@ class Screen::Monitor final : public wayland::WindowOwner, public ui::Host {
     Screen &screen_;
     std::string name_;
     wayland::LockWindow window_;
-    Loop::Timer wake_;
+    Loop::Timer wake_, hidden_;
     std::unique_ptr<ui::Tree> tree_;
     std::unique_ptr<Look::View> view_;
     std::vector<Entry> entries_;
     bool focused_ = false;
     bool preparing_ = false;
+    bool paused_ = false;
 };
 
 Screen::Screen(wayland::Connection &connection, Options options)

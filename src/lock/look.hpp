@@ -20,6 +20,11 @@ class Look {
       public:
         virtual ~View() = default;
         virtual void update(const Status & /*status*/) {}
+        // Nobody can see it, for example because the monitor is off. Until
+        // resume() nothing needs to be up to date, so nothing should wake up.
+        // A new view is visible.
+        virtual void pause() {}
+        virtual void resume() {}
     };
 
     virtual ~Look() = default;
@@ -27,9 +32,6 @@ class Look {
     virtual std::unique_ptr<View> show(ui::Node &root, const wayland::Monitor &monitor) = 0;
     // Before the views hear of it.
     virtual void update(const Status & /*status*/) {}
-    // A monitor is about to show a new frame. While this does not come, nobody can
-    // see anything, and there is no need to keep it up to date.
-    virtual void before_frame() {}
     // Elements call this for the rows of a list.
     virtual void fill_row(ui::Node & /*list*/, std::uint32_t /*callback*/, std::size_t /*index*/,
                           ui::Node & /*row*/) {}

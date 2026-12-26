@@ -76,10 +76,9 @@ class BuiltIn final : public Look {
             below_.set(Prop::gap, Value::number(6));
             below_.set(Prop::width, Value::number(480));
             below_.set(Prop::height, Value::number(120));
-            tick();
-            look_.monitors_.push_back(this);
+            Monitor::resume();
         }
-        ~Monitor() override { std::erase(look_.monitors_, this); }
+        ~Monitor() override { Monitor::pause(); }
         Monitor(const Monitor &) = delete;
         Monitor &operator=(const Monitor &) = delete;
 
@@ -93,7 +92,12 @@ class BuiltIn final : public Look {
             write(problem_, status.problem);
             write(message_, status.message);
         }
-        void tick() { clock_.set(Prop::text, Value::text(time_now())); }
+        void pause() override { std::erase(look_.visible_, this); }
+        void resume() override {
+            look_.visible_.push_back(this);
+            look_.tick();
+        }
+        void show_time() { clock_.set(Prop::text, Value::text(time_now())); }
 
       private:
         BuiltIn &look_;
@@ -111,31 +115,21 @@ class BuiltIn final : public Look {
         return std::make_unique<Monitor>(*this, root);
     }
 
-    // Frames stop while the monitors are off, and then the clock stops as well.
-    void before_frame() override {
-        for (auto *monitor : monitors_) {
-            monitor->tick();
-        }
-        if (clock_ && !running_) {
-            const auto now = std::chrono::system_clock::now();
-            running_ =
-                clock_
-                    ->start(std::chrono::floor<std::chrono::minutes>(now) + std::chrono::minutes(1))
-                    .has_value();
-        }
-    }
-
   private:
+    // Runs once a minute, as long as somebody can see the time.
     void tick() {
-        running_ = false;
-        for (auto *monitor : monitors_) {
-            monitor->tick();
+        for (auto *monitor : visible_) {
+            monitor->show_time();
+        }
+        if (clock_ && !visible_.empty()) {
+            const auto now = std::chrono::system_clock::now();
+            static_cast<void>(clock_->start(std::chrono::floor<std::chrono::minutes>(now) +
+                                            std::chrono::minutes(1)));
         }
     }
 
     std::unique_ptr<WallTimer> clock_;
-    std::vector<Monitor *> monitors_;
-    bool running_ = false;
+    std::vector<Monitor *> visible_;
 };
 
 } // namespace

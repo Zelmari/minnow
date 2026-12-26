@@ -1,20 +1,8 @@
-#include "lock/screen.hpp"
+#include "screen_fixture.hpp"
 
-#include "ext-session-lock-v1-server.h"
-#include "fixture.hpp"
-#include "support/compositor.hpp"
-
-#include <algorithm>
-#include <csignal>
 #include <filesystem>
 #include <fstream>
-#include <linux/input-event-codes.h>
-#include <optional>
-#include <string>
 #include <unistd.h>
-#include <vector>
-#include <wayland-server-protocol.h>
-#include <xkbcommon/xkbcommon.h>
 
 namespace minnow::lock {
 namespace {
@@ -31,16 +19,19 @@ class CuriousLook final : public Look {
         ui::Handle entry{};
         std::vector<Status> statuses{};
         int views = 0;
+        bool paused = false;
     };
     explicit CuriousLook(Seen &seen) : seen_(seen) {}
 
     std::unique_ptr<View> show(ui::Node &root, const wayland::Monitor &) override {
         struct Counted final : View {
-            explicit Counted(int &count) : count(count) { ++count; }
-            ~Counted() override { --count; }
+            explicit Counted(Seen &its) : seen(its) { ++seen.views; }
+            ~Counted() override { --seen.views; }
             Counted(const Counted &) = delete;
             Counted &operator=(const Counted &) = delete;
-            int &count;
+            void pause() override { seen.paused = true; }
+            void resume() override { seen.paused = false; }
+            Seen &seen;
         };
         seen_.context = &root.context();
         root.set(Prop::tooltip, Value::text("Look here"));
@@ -49,7 +40,7 @@ class CuriousLook final : public Look {
         entry->set(Prop::password, Value::boolean(false));
         entry->set(Prop::tooltip, Value::text("Look here"));
         seen_.entry = root.append(std::move(entry))->handle();
-        return std::make_unique<Counted>(seen_.views);
+        return std::make_unique<Counted>(seen_);
     }
     void update(const Status &status) override { seen_.statuses.push_back(status); }
 
@@ -57,102 +48,17 @@ class CuriousLook final : public Look {
     Seen &seen_;
 };
 
-class ScreenTest : public LoopTest {
+class CuriousTest : public ScreenTest {
   protected:
     void SetUp() override {
-        std::signal(SIGPIPE, SIG_IGN);
-        play("hPassword: |read|expect abc|y|exit 0");
-        seat().keymap = american();
+        ScreenTest::SetUp();
+        look = [this](ui::Context &) { return std::make_unique<CuriousLook>(seen); };
     }
     void TearDown() override {
-        screen.reset();
-        connection.reset();
-        EXPECT_EQ(compositor.faults, std::vector<std::string>());
+        ScreenTest::TearDown();
         EXPECT_EQ(seen.views, 0);
     }
-
-    static std::string american() {
-        const xkb_rule_names names{.rules = "evdev",
-                                   .model = "pc105",
-                                   .layout = "us",
-                                   .variant = nullptr,
-                                   .options = nullptr};
-        auto *context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
-        auto *keymap = xkb_keymap_new_from_names(context, &names, XKB_KEYMAP_COMPILE_NO_FLAGS);
-        char *text = xkb_keymap_get_as_string(keymap, XKB_KEYMAP_FORMAT_TEXT_V1);
-        std::string result = text;
-        std::free(text); // NOLINT(cppcoreguidelines-no-malloc)
-        xkb_keymap_unref(keymap);
-        xkb_context_unref(context);
-        return result;
-    }
-    test::Seat &seat() { return *compositor.seats.at(0); }
-
-    // Asks for the lock. The compositor has not granted it yet.
-    void start(bool curious = false) {
-        auto connected = wayland::Connection::connect(*loop, compositor.connect());
-        ASSERT_TRUE(connected);
-        connection = std::move(*connected);
-        Screen::Options options{
-            .auth_program = MINNOW_FAKE,
-            .locked = [this] { ++locked; },
-            .ended =
-                [this](Screen::End end) {
-                    ended = end;
-                    unlocked_at_end = compositor.lock.unlocked;
-                },
-            .problem = [this](const Error &error) { problems.push_back(error.message); }};
-        if (curious) {
-            options.look = [this](ui::Context &) { return std::make_unique<CuriousLook>(seen); };
-        }
-        screen = std::make_unique<Screen>(*connection, std::move(options));
-    }
-    void lock(bool curious = false) {
-        start(curious);
-        until([&] { return shown() == compositor.outputs.size(); });
-        compositor.lock.locked = true;
-        ext_session_lock_v1_send_locked(compositor.lock.resource);
-        until([&] { return locked > 0; });
-        seat().focus(*compositor.window());
-        seat().modifiers(0);
-        settle();
-    }
-    // Lock windows with something on them.
-    std::size_t shown() const {
-        return static_cast<std::size_t>(
-            std::ranges::count_if(compositor.surfaces, [](const auto &item) {
-                return item->role == test::Surface::Role::lock && item->mapped;
-            }));
-    }
-    void settle() {
-        for (int i = 0; i < 5; ++i) {
-            bool done = false;
-            connection->after_sync([&] { done = true; });
-            until([&] { return done || ended == Screen::End::lost; });
-        }
-    }
-    void pass(Loop::Duration time) {
-        const auto end = Loop::Clock::now() + time;
-        while (Loop::Clock::now() < end) {
-            loop->turn(5ms);
-        }
-    }
-    void type(const std::vector<std::uint32_t> &keys) {
-        for (const auto key : keys) {
-            seat().key(key, true);
-            seat().key(key, false);
-        }
-        settle();
-    }
-
-    test::Compositor compositor{*loop};
-    std::unique_ptr<wayland::Connection> connection;
-    std::unique_ptr<Screen> screen;
     CuriousLook::Seen seen;
-    int locked = 0;
-    std::optional<Screen::End> ended;
-    bool unlocked_at_end = false;
-    std::vector<std::string> problems;
 };
 
 TEST_F(ScreenTest, EndsAfterTheCompositorHasHeardOfIt) {
@@ -223,8 +129,8 @@ TEST_F(ScreenTest, WaitsForAKeyboardWithoutDoingAnything) {
     EXPECT_EQ(ended, Screen::End::unlocked);
 }
 
-TEST_F(ScreenTest, ALookOnlyEverSeesDots) {
-    lock(true);
+TEST_F(CuriousTest, OnlyEverSeesDots) {
+    lock();
     type({KEY_A, KEY_B, KEY_C});
     until([&] { return !seen.statuses.empty() && seen.statuses.back().typed == 3; });
     settle();
@@ -255,8 +161,8 @@ TEST_F(ScreenTest, ALookOnlyEverSeesDots) {
     EXPECT_EQ(ended, Screen::End::unlocked);
 }
 
-TEST_F(ScreenTest, ReplacesABrokenLook) {
-    lock(true);
+TEST_F(CuriousTest, CanBeReplaced) {
+    lock();
     EXPECT_EQ(seen.views, 1);
     type({KEY_A});
     const auto painted = compositor.window()->painted;
@@ -266,6 +172,24 @@ TEST_F(ScreenTest, ReplacesABrokenLook) {
     type({KEY_B, KEY_C, KEY_ENTER});
     until([&] { return ended.has_value(); });
     EXPECT_EQ(ended, Screen::End::unlocked);
+}
+
+// Pauses while its monitor is off, and comes back with it.
+TEST_F(CuriousTest, RestsWhileNobodyCanSeeIt) {
+    lock();
+    EXPECT_FALSE(seen.paused);
+    compositor.hold_frames = true;
+    type({KEY_A});
+    type({KEY_B}); // This one waits for a frame.
+    until([&] { return seen.paused; });
+    type({KEY_C});
+    EXPECT_TRUE(seen.paused);
+    compositor.finish_frames();
+    until([&] { return !seen.paused; });
+    compositor.hold_frames = false;
+    compositor.finish_frames();
+    type({KEY_ENTER});
+    until([&] { return ended.has_value(); });
 }
 
 TEST_F(ScreenTest, WorksWithoutFonts) {

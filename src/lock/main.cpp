@@ -1,7 +1,9 @@
 #include "base/fd.hpp"
 #include "base/loop.hpp"
+#include "lock/config_look.hpp"
 #include "lock/screen.hpp"
 #include "lock/supervisor.hpp"
+#include "script/problem.hpp"
 #include "ui/secret.hpp"
 
 #include <array>
@@ -12,11 +14,13 @@
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <sys/prctl.h>
 #include <sys/resource.h>
+#include <sys/time.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <vector>
@@ -33,6 +37,10 @@ Locks the screen until the password of the user is typed.
   --background     Returns as soon as the desktop is hidden. Use it to lock
                    before the computer goes to sleep:
                    minnow-lock --background && systemctl suspend
+  --config FILE    What it looks like. Without this, lock.lua in the config folder
+                   of Minnow, usually ~/.config/minnow. If there is none, or it has
+                   a mistake, a plain lock screen appears. Try your file out with:
+                   minnow check ~/.config/minnow/lock.lua
   --ready-fd FD    Writes a line to this file descriptor at that moment.
   --help           Shows this text.
 
@@ -43,7 +51,21 @@ options. 3 the compositor refused, usually because the screen is locked already.
 struct Options {
     bool background = false;
     std::optional<int> ready_fd;
+    std::filesystem::path config; // empty: nobody knows where it could be
+    bool config_wanted = false;   // it was given, so it should exist
 };
+
+std::filesystem::path usual_config() {
+    const auto folder = [](const char *name) {
+        const char *value = std::getenv(name);
+        return std::filesystem::path(value == nullptr || *value != '/' ? "" : value);
+    };
+    if (const auto config = folder("XDG_CONFIG_HOME"); !config.empty()) {
+        return config / "minnow/lock.lua";
+    }
+    const auto home = folder("HOME");
+    return home.empty() ? home : home / ".config/minnow/lock.lua";
+}
 
 void complain(const std::string &message) {
     std::fprintf(stderr, "minnow-lock: %s\n", message.c_str());
@@ -51,10 +73,19 @@ void complain(const std::string &message) {
 
 Result<Options> read_options(int count, char **arguments) {
     Options options;
+    options.config = usual_config();
     for (int i = 1; i < count; ++i) {
         const std::string_view name = arguments[i];
         if (name == "--background") {
             options.background = true;
+        } else if (name == "--config") {
+            std::error_code error;
+            const char *file = i + 1 < count ? arguments[++i] : "";
+            options.config = std::filesystem::absolute(file, error);
+            options.config_wanted = true;
+            if (*file == '\0' || error) {
+                return failure("--config needs a file");
+            }
         } else if (name == "--ready-fd") {
             const std::string_view value = i + 1 < count ? arguments[++i] : "";
             int fd = -1;
@@ -91,7 +122,15 @@ void hide() {
     setrlimit(RLIMIT_CORE, &none);
 }
 
-int run_screen(const Report &report) {
+// A look that takes too long keeps the password from being typed. This ends the
+// process when it has worked for so long without looking at the keyboard, and
+// then the supervisor starts a plain one.
+void stop_if_stuck() {
+    const itimerval time{.it_interval = {}, .it_value = {.tv_sec = 5, .tv_usec = 0}};
+    setitimer(ITIMER_PROF, &time, nullptr);
+}
+
+int run_screen(const Options &options, bool plain, const Report &report) {
     auto loop = Loop::create();
     if (!loop) {
         complain(loop.error().message);
@@ -102,23 +141,42 @@ int run_screen(const Report &report) {
         complain(connection.error().message);
         return exit_failed;
     }
-    const Screen screen(
-        **connection, {.auth_program = auth_program(),
-                       .locked = [&] { report(Progress::locked); },
-                       .ended =
-                           [&](Screen::End end) {
-                               if (end == Screen::End::unlocked) {
-                                   report(Progress::unlocked);
-                                   (*loop)->quit(exit_unlocked);
-                               } else if (end == Screen::End::refused) {
-                                   complain("The compositor did not lock the screen. Another lock "
-                                            "screen may be running");
-                                   (*loop)->quit(exit_refused);
-                               } else {
-                                   (*loop)->quit(exit_lost);
-                               }
-                           },
-                       .problem = [](const Error &error) { complain(error.message); }});
+    std::function<std::unique_ptr<Look>(ui::Context &)> look;
+    Loop::Hook hook;
+    Screen *shown = nullptr;
+    std::error_code error;
+    if (!plain && !options.config.empty() &&
+        (options.config_wanted || std::filesystem::exists(options.config, error))) {
+        hook = (*loop)->on_prepare(stop_if_stuck);
+        look = [&](ui::Context &context) {
+            return config_look(
+                **loop, context,
+                {.folder = options.config.parent_path().string(),
+                 .file = options.config.filename().string(),
+                 .problem = [](const script::Problem &problem) { complain(problem.text()); },
+                 .print = [](std::string_view text) { complain(std::string(text)); },
+                 .broken = [&] { shown->use_built_in_look(); }});
+        };
+    }
+    Screen screen(**connection,
+                  {.auth_program = auth_program(),
+                   .look = std::move(look),
+                   .locked = [&] { report(Progress::locked); },
+                   .ended =
+                       [&](Screen::End end) {
+                           if (end == Screen::End::unlocked) {
+                               report(Progress::unlocked);
+                               (*loop)->quit(exit_unlocked);
+                           } else if (end == Screen::End::refused) {
+                               complain("The compositor did not lock the screen. Another lock "
+                                        "screen may be running");
+                               (*loop)->quit(exit_refused);
+                           } else {
+                               (*loop)->quit(exit_lost);
+                           }
+                       },
+                   .problem = [](const Error &error) { complain(error.message); }});
+    shown = &screen;
     return (*loop)->run();
 }
 
@@ -144,16 +202,16 @@ class Waiting {
     std::vector<Fd> fds_;
 };
 
-int run(bool background, Waiting &waiting) {
+int run(const Options &options, Waiting &waiting) {
     // Whoever reads our output is not kept waiting.
     const auto detach = [&] {
         waiting.leave();
-        if (background) {
+        if (options.background) {
             discard(STDERR_FILENO);
         }
     };
-    const auto screen = [&](bool /*again*/, const Report &report) {
-        return run_screen([&](Progress progress) {
+    const auto screen = [&](bool again, const Report &report) {
+        return run_screen(options, again, [&](Progress progress) {
             report(progress);
             detach();
         });
@@ -165,7 +223,7 @@ int run(bool background, Waiting &waiting) {
 }
 
 // Leaves everything else to a child, and returns once the screen is locked.
-int run_in_background(Waiting &waiting) {
+int run_in_background(const Options &options, Waiting &waiting) {
     std::array<int, 2> ends{};
     if (pipe2(ends.data(), O_CLOEXEC) != 0) {
         complain(std::string("Could not create a pipe: ") + std::strerror(errno));
@@ -184,7 +242,7 @@ int run_in_background(Waiting &waiting) {
         discard(STDIN_FILENO);
         discard(STDOUT_FILENO);
         waiting.add(tell.release());
-        return run(true, waiting);
+        return run(options, waiting);
     }
     tell.reset();
     waiting.leave();
@@ -241,5 +299,5 @@ int main(int count, char **arguments) {
     if (options->ready_fd) {
         waiting.add(*options->ready_fd);
     }
-    return options->background ? run_in_background(waiting) : run(false, waiting);
+    return options->background ? run_in_background(*options, waiting) : run(*options, waiting);
 }
