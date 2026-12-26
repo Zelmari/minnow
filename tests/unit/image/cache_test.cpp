@@ -544,6 +544,31 @@ TEST_F(CacheTest, PicturesStayWhenTheirDriveGoes) {
     });
 }
 
+TEST_F(CacheTest, AFailedPictureGetsAnotherChanceWhenItsDriveIsBack) {
+    options.missing = 1500ms;
+    const auto folder = files.path() + "/drive";
+    with_dead_drive(folder, [&](Fd &connection) {
+        const auto good = make_png(8, 8, 0xffff0000);
+        {
+            // It delivers nonsense at first, for a file that never looks different.
+            SlowDrive drive(connection.get(), {{"a.png", std::string(good.size(), 'x')}},
+                            SlowDrive::Mode::answer);
+            const auto shown = request(folder + "/a.png");
+            until_loaded(shown);
+            EXPECT_EQ(shown.state(), State::failed);
+            drive.replace("a.png", good);
+            // Asking for it all the time does not put that off.
+            until([&] {
+                static_cast<void>(request(folder + "/a.png"));
+                return shown.state() == State::ready;
+            });
+            EXPECT_EQ(middle(shown), 0xffff0000U);
+        }
+        connection.reset();
+        until_helper_gone();
+    });
+}
+
 TEST_F(CacheTest, StuckProcessesDoNotAddUp) {
     options.linger = 1ms;
     options.missing = 0s;

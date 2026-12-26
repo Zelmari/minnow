@@ -122,6 +122,8 @@ struct Entry {
     // When the last user left, or since when it is missing or failed.
     Clock::time_point unused_since;
     Clock::time_point decided;
+    // When the helper last looked whether the file has changed.
+    Clock::time_point checked;
 
     // Whether it depends on the icon theme.
     bool by_name() const noexcept { return memory ? themed : !unshared && !texts.starts_with('/'); }
@@ -267,7 +269,7 @@ Handle Store::request(const Request &request, std::function<void()> changed) {
             // It is known which version was shown or failed.
             const bool can_check =
                 found->stamp != wire::Stamp{} && !(gone && age >= options_.missing);
-            if (can_check && age >= recently) {
+            if (can_check && std::min(age, Clock::now() - found->checked) >= recently) {
                 send(*found, found->wire, found->source(), {}, {}, true);
             } else if (!can_check && age >= (failed ? options_.missing : recently)) {
                 load(*found);
@@ -467,13 +469,16 @@ void Store::arrived(std::uint32_t id, Helper::Answer answer) {
     }
     auto &entry = **found;
     entry.wire.id = 0;
-    entry.decided = Clock::now();
     const bool unreachable =
         answer.reply.status == wire::Status::failed && answer.reply.stamp == wire::Stamp{};
     if (std::exchange(entry.checking, false) &&
         (answer.reply.status == wire::Status::unchanged || unreachable)) {
+        // A failure does not become younger by this. It may be the drive's fault,
+        // so the file gets another chance even if it stays the same.
+        entry.checked = Clock::now();
         return;
     }
+    entry.decided = Clock::now();
     entry.error.clear();
     entry.natural_width = entry.natural_height = 0;
     entry.symbolic = entry.any_color = false;

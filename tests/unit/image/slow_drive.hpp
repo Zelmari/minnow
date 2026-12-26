@@ -59,6 +59,11 @@ class SlowDrive {
             answer(request);
         }
     }
+    // The size has to stay the same, so that nobody notices.
+    void replace(const std::string &name, std::string content) {
+        const std::lock_guard lock(mutex_);
+        std::ranges::find(files_, name, &File::name)->content = std::move(content);
+    }
     // How many files somebody waits for the content of.
     std::size_t files_waited_for() {
         const std::lock_guard lock(mutex_);
