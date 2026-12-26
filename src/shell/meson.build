@@ -10,6 +10,7 @@ shell = declare_dependency(
     'config_view.cpp',
     'control.cpp',
     'convert.cpp',
+    'ending.cpp',
     'notice.cpp',
     'pictures.cpp',
     'placement.cpp',
