@@ -137,6 +137,47 @@ TEST_F(EngineTest, StopsLoopsThatHide) {
     }
 }
 
+// Loops of the standard library that run as often as their arguments say.
+TEST_F(EngineTest, StopsEndlessLibraryCalls) {
+    const std::string endless =
+        "local endless = setmetatable({}, { __len = function() return math.maxinteger - 1 end })\n";
+    const std::string words = "local words = setmetatable({}, { __index = type,\n"
+                              "    __len = function() return 2147483000 end })\n";
+    const std::string long_text = "local long = string.rep('a', 10000000)\n";
+    const std::vector<std::string> calls{
+        "table.move({}, 1, math.maxinteger - 1, 2)",
+        "table.move({}, 1, math.maxinteger - 1, 1, {})",
+        endless + "table.insert(endless, 1, 'x')",
+        endless + "table.remove(endless, 1)",
+        words + "table.sort(words)",
+        words + "table.sort(words, rawequal)",
+        "table.concat(setmetatable({}, { __index = function() return '' end }), '', 1, 1 << 60)",
+        long_text + "long:find(long:sub(1, 5000000) .. 'b', 1, true)",
+        long_text + "long:find('[' .. string.rep('b', 10000000) .. 'a]*')",
+        long_text + "long:gsub('.-b', '')",
+        long_text + "local list = table.move({ long }, 1, 1, 1)\n"
+                    "for i = 1, 100000 do list[i] = long end\n"
+                    "string.format(string.rep('%.1s', 100000), table.unpack(list))",
+        "load(math.random)",
+        "load(function() return ' ' end)",
+        "local parts = {}\n"
+        "for i = 1, 30000 do parts[i] = '::a' .. i .. '::x=1 ' end\n"
+        "local labels = 'do ' .. table.concat(parts) .. ' end '\n"
+        "load(labels:rep(40))",
+        "os.date(string.rep('%c', 2000000), 0)",
+    };
+    for (const auto &text : calls) {
+        restart({.time_limit = std::chrono::milliseconds(50)});
+        const auto begin = std::clock();
+        const auto found = message(text);
+        EXPECT_TRUE(found.find("so Minnow stopped it") != std::string::npos ||
+                    found.find("took too long") != std::string::npos)
+            << text << "\n"
+            << found;
+        EXPECT_LT(std::clock() - begin, 2 * CLOCKS_PER_SEC) << text;
+    }
+}
+
 TEST_F(EngineTest, ManyShortCallsAreNotStopped) {
     restart({.time_limit = std::chrono::milliseconds(20)});
     ASSERT_TRUE(run("local minnow = require('minnow')\n"
