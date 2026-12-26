@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -97,11 +98,16 @@ class Studio final : public script::WindowHost {
     static Measure measure(Drawn &drawn) {
         return [&drawn](Size room) { return content_size(*drawn.scene, room); };
     }
-    // Pictures come from another process.
-    void wait_for_pictures() {
+    // Elements ask for pictures when they are drawn, and those come from another
+    // process. They may also have another size than expected.
+    void draw_until_complete(const std::function<void()> &draw) {
         const auto deadline = Loop::Clock::now() + 5s;
+        draw();
         while (toolkit_.pictures.loading() && Loop::Clock::now() < deadline) {
-            loop_.turn(100ms);
+            while (toolkit_.pictures.loading() && Loop::Clock::now() < deadline) {
+                loop_.turn(100ms);
+            }
+            draw();
         }
     }
 
@@ -116,12 +122,12 @@ class Studio final : public script::WindowHost {
                            "'. The config has: " + (names.empty() ? "none" : names));
         }
         auto &drawn = make(**found);
-        lay_out(drawn);
-        wait_for_pictures();
-        const auto size = lay_out(drawn);
-        start_picture(size);
-        drawn.place = {0, 0, size.width, size.height};
-        draw(drawn);
+        draw_until_complete([&] {
+            const auto size = lay_out(drawn);
+            start_picture(size);
+            drawn.place = {0, 0, size.width, size.height};
+            draw(drawn);
+        });
         return {};
     }
     // Its size, by itself.
@@ -162,9 +168,12 @@ class Studio final : public script::WindowHost {
         for (auto *popup : popups) {
             make(*popup);
         }
-        wait_for_pictures();
-        arrange(); // pictures may have another size than expected
-
+        draw_until_complete([this] {
+            arrange();
+            draw_all();
+        });
+    }
+    void draw_all() {
         start_picture(options_.monitor);
         using wayland::Layer;
         for (const auto layer : {Layer::background, Layer::bottom}) {

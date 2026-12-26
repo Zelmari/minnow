@@ -95,6 +95,23 @@ TEST_F(ShotTest, TellsWhatIsWrong) {
     EXPECT_EQ(at(partly, 5, 5), red) << "the rest is drawn";
 }
 
+TEST_F(ShotTest, WaitsForPictures) {
+    const std::vector<std::uint32_t> pixels(64, blue);
+    std::ofstream(folder / "blue.png", std::ios::binary) << to_png(8, 8, pixels);
+    const auto shot = take(R"(
+        local ui = require("minnow.ui")
+        ui.bar { background = "#ff0000", content = function()
+          return ui.row { ui.image { source = "blue.png" }, ui.image { source = "none.png" } }
+        end }
+    )",
+                           {.images = {.helper = MINNOW_IMAGE}});
+    EXPECT_EQ(at(shot, 7, 7), blue);
+    EXPECT_EQ(at(shot, 8, 7), red);
+    EXPECT_NE(at(shot, 8, 8), red) << "the bar is as high as the picture";
+    ASSERT_EQ(shot.problems.size(), 1U);
+    EXPECT_TRUE(shot.problems.front().message.contains("none.png"));
+}
+
 TEST_F(ShotTest, WritesPngFiles) {
     const std::vector<std::uint32_t> pixels{red, green, blue, 0xff123456, 0xffffffff, 0xff000000};
     const auto file = to_png(3, 2, pixels);

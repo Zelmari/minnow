@@ -11,6 +11,8 @@ foreach name : ['windows', 'popups', 'reload', 'control']
   )
 endforeach
 test('shell-shot',
-  executable('test-shell-shot', 'shot_test.cpp', dependencies: [shell, libpng, gtest]),
+  executable('test-shell-shot', 'shot_test.cpp', dependencies: [shell, libpng, gtest],
+    cpp_args: '-DMINNOW_IMAGE="@0@"'.format(minnow_image.full_path())),
+  depends: minnow_image,
   suite: 'unit',
 )
