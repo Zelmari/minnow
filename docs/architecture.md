@@ -87,6 +87,7 @@ The shell never decodes a file. `image::Cache` sends requests to `minnow-image`,
 - **librsvg gets no address** for the drawing, so it refuses references to other files.
 - **Drawn icons are kept** in `~/.cache/minnow/images`, at most 16 MiB. Then even librsvg is not needed.
 - **Raw pixels** from tray icons and notifications need no decoder. `image::from_raw` checks them inside the shell.
+- **Pictures from other programs** have names such as `memory:5`, see `src/base/picture.hpp`. A config uses them like any other icon or picture, and never sees the pixels. If one comes as a file, it goes to `minnow-image` in a memory file and is not kept on disk.
 
 Installing or changing icons goes unnoticed until somebody calls `refresh()`, because watching every icon folder would cost more than it is worth.
 

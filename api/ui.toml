@@ -298,7 +298,7 @@ name = "Icons and pictures"
 summary = "Icons are 16 high and wide, unless `size` is set on them or around them."
 properties = [
   { name = "name", summary = "The name of an icon, such as `\"firefox\"`, or the path of a picture.", synonyms = ["icon", "icon_name"] },
-  { name = "source", summary = "The path of a picture. `~` is your home folder.", synonyms = ["src", "path", "file", "image", "url"] },
+  { name = "source", summary = "The path of a picture, or a picture from another program, such as `item.icon` of a tray icon. `~` is your home folder.", synonyms = ["src", "path", "file", "image", "url"] },
   { name = "fit", summary = "`\"contain\"` shows all of it, `\"cover\"` fills the space and cuts off the rest, `\"fill\"` stretches it.", synonyms = ["object_fit", "fill_mode", "content_fit"] },
 ]
 

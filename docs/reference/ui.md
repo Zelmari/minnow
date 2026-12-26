@@ -445,7 +445,7 @@ Except for `text`, `max_lines` and `shorten`, elements inside use these too, unl
 Icons are 16 high and wide, unless `size` is set on them or around them.
 
 - `name`: string. The name of an icon, such as `"firefox"`, or the path of a picture. For `icon`.
-- `source`: string. The path of a picture. `~` is your home folder. For `image`.
+- `source`: string. The path of a picture, or a picture from another program, such as `item.icon` of a tray icon. `~` is your home folder. For `image`.
 - `fit`: `"contain"`, `"cover"`, `"fill"`, `"none"`, default `"contain"`. `"contain"` shows all of it, `"cover"` fills the space and cuts off the rest, `"fill"` stretches it. For `image`.
 
 ### Values

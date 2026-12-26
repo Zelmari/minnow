@@ -169,7 +169,9 @@ class Picture {
 class Pictures {
   public:
     struct Request {
-        std::string_view source; // the name of an icon, or the path of a file
+        // The name of an icon, the path of a file, or the name of a
+        // minnow::Picture.
+        std::string_view source;
         bool icon = false;
         // Logical pixels. 0 leaves a side of a picture free.
         int width = 0, height = 0;
