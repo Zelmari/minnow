@@ -109,8 +109,12 @@ TEST_P(SmallDeviceTest, KeepsToTheLimit) {
     EXPECT_EQ(device->memory(), 0U);
 }
 
-GLenum GL_APIENTRY always_reset() {
-    return GL_GUILTY_CONTEXT_RESET_EXT;
+// The sanitizer would look for the type of the device in this program, but only the
+// module has it.
+[[gnu::no_sanitize("vptr")]] void pretend_reset(Device &device) {
+    static_cast<GlDevice &>(device).reset_status = []() -> GLenum {
+        return GL_GUILTY_CONTEXT_RESET_EXT;
+    };
 }
 
 TEST_P(DeviceTest, SurvivesALostGpu) {
@@ -123,7 +127,7 @@ TEST_P(DeviceTest, SurvivesALostGpu) {
         shader->reset();
         use = {};
     });
-    static_cast<GlDevice *>(device)->reset_status = always_reset;
+    pretend_reset(*device);
     Picture picture(20, 20);
     const Area all = whole(picture);
     for (int i = 0; i < 2; i++) {
