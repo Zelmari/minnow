@@ -42,8 +42,11 @@ using Clock = std::chrono::steady_clock;
 using namespace std::chrono_literals;
 
 constexpr int shell = STDIN_FILENO;
-// How many may work at the same time.
-constexpr std::size_t process_limit = 4;
+// How many may work at the same time with a small share of memory and time. If
+// that is not enough for a picture, it gets the full share later, when no other
+// has it. So a few hostile files neither fill the memory nor hold up the rest.
+constexpr std::size_t small_limit = 3;
+constexpr std::size_t full_limit = 1;
 // Those that still wait for their file after this time do not count as working.
 constexpr auto prompt = 100ms;
 // All together, as many as the shell asks for at once.
@@ -62,6 +65,7 @@ struct Request {
     std::string found;
     // librsvg was loaded for it.
     bool again = false;
+    Share share = Share::small;
 
     bool attached() const { return (wire.flags & wire::Request::attached) != 0; }
     bool by_name() const { return !attached() && !source.starts_with('/'); }
@@ -298,7 +302,7 @@ Result<End> make_picture(const Request &request, IconThemes *themes, const DiskC
     outcome.loaded = true;
 
     // The file comes from a stranger, and this is the first look at what is in it.
-    confine_decoder();
+    confine_decoder(request.share);
     auto decoded = decode(std::as_bytes(std::span(*content)), target, color);
     if (!decoded) {
         return std::unexpected(std::move(decoded.error()));
@@ -324,10 +328,15 @@ class Service {
 
     int run() {
         while (receive()) {
-            while (!waiting_.empty() && may_start()) {
+            while (!waiting_.empty() && may_start(Share::small)) {
                 auto request = std::move(waiting_.front());
                 waiting_.pop_front();
                 begin(std::move(request));
+            }
+            while (!large_.empty() && may_start(Share::full)) {
+                auto request = std::move(large_.front());
+                large_.pop_front();
+                start(std::move(request));
             }
             if (jobs_.empty()) {
                 // By the next request, icons may have been installed.
@@ -397,11 +406,14 @@ class Service {
         }
     }
 
-    bool may_start() const {
+    bool may_start(Share share) const {
         const auto now = Clock::now();
-        const auto working =
-            std::ranges::count_if(jobs_, [now](const Job &job) { return !job.stuck(now); });
-        return static_cast<std::size_t>(working) < process_limit && jobs_.size() < job_limit;
+        const auto working = std::ranges::count_if(jobs_, [now, share](const Job &job) {
+            return job.request.share == share && !job.stuck(now);
+        });
+        return static_cast<std::size_t>(working) <
+                   (share == Share::small ? small_limit : full_limit) &&
+               jobs_.size() < job_limit;
     }
 
     void wait() {
@@ -413,7 +425,8 @@ class Service {
             if (!job.given_up) {
                 next = std::min(next, job.started + time_limit);
             }
-            if (!waiting_.empty() && !job.outcome->loaded && !job.stuck(before)) {
+            if (!(waiting_.empty() && large_.empty()) && !job.outcome->loaded &&
+                !job.stuck(before)) {
                 next = std::min(next, job.started + prompt);
             }
         }
@@ -523,6 +536,14 @@ class Service {
         const auto stamp = outcome.stamp;
         const End end =
             WIFEXITED(status) && WEXITSTATUS(status) == 0 ? outcome.end.load() : End::none;
+        // Whatever went wrong, it may have been for lack of memory. Files that
+        // are really broken fail quickly a second time.
+        if ((end == End::none || end == End::failed) && outcome.loaded &&
+            job.request.share == Share::small) {
+            job.request.share = Share::full;
+            large_.push_back(std::move(job.request));
+            return;
+        }
         switch (end) {
         case End::ready:
         case End::cached:
@@ -600,6 +621,8 @@ class Service {
     std::unique_ptr<IconThemes> themes_;
     bool svg_loaded_ = false;
     std::deque<Request> waiting_;
+    // For which the small share was not enough.
+    std::deque<Request> large_;
     std::list<Job> jobs_;
 };
 

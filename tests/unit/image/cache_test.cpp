@@ -7,11 +7,13 @@
 #include <algorithm>
 #include <cerrno>
 #include <cstdio>
+#include <cstdlib>
 #include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <gtest/gtest.h>
+#include <map>
 #include <optional>
 #include <sched.h>
 #include <string>
@@ -564,6 +566,88 @@ TEST_F(CacheTest, BrokenAndEndlessFilesDoNotHoldUpOthers) {
     EXPECT_NE(endless.error().find("too long"), std::string::npos) << endless.error();
     until_helper_gone();
     EXPECT_EQ(starts(), 1);
+}
+
+#ifndef __SANITIZE_ADDRESS__
+// The memory of the helper and the processes it has started.
+std::size_t helpers_memory() {
+    std::map<pid_t, pid_t> parents;
+    std::error_code gone;
+    for (const auto &entry : std::filesystem::directory_iterator("/proc", gone)) {
+        // "12 (name) S 11 ...", and the name may contain anything.
+        std::string text;
+        std::getline(std::ifstream(entry.path() / "stat"), text);
+        if (const auto end = text.rfind(") "); end != std::string::npos) {
+            parents[std::atoi(text.c_str())] = std::atoi(text.c_str() + end + 4);
+        }
+    }
+    std::size_t pages = 0;
+    for (const auto &[pid, parent] : parents) {
+        if (parent == getpid() || (parents.contains(parent) && parents[parent] == getpid())) {
+            std::ifstream file("/proc/" + std::to_string(pid) + "/statm");
+            std::size_t total = 0;
+            std::size_t used = 0;
+            file >> total >> used;
+            pages += used;
+        }
+    }
+    return pages * static_cast<std::size_t>(sysconf(_SC_PAGESIZE));
+}
+
+TEST_F(CacheTest, PicturesThatUnpackToALotTakeTurns) {
+    // A few KiB on the disk, 137 MiB in memory.
+    constexpr int side = 6000;
+    png_image image{};
+    image.version = PNG_IMAGE_VERSION;
+    image.width = image.height = side;
+    image.format = PNG_FORMAT_GRAY;
+    const std::vector<std::uint8_t> black(std::size_t{side} * side);
+    std::string bomb(std::size_t{1} << 20, '\0');
+    png_alloc_size_t size = bomb.size();
+    ASSERT_NE(png_image_write_to_memory(&image, bomb.data(), &size, 0, black.data(), 0, nullptr),
+              0);
+    bomb.resize(size);
+
+    std::vector<Handle> bombs;
+    for (int i = 0; i < 5; ++i) {
+        bombs.push_back(request(files.write("bomb" + std::to_string(i) + ".png", bomb)));
+    }
+    const auto red = request(files.write("red.png", make_png(8, 8, 0xffff0000)));
+    const auto loading = [&] {
+        return std::ranges::count_if(
+            bombs, [](const Handle &handle) { return handle.state() == State::loading; });
+    };
+    std::size_t most = 0;
+    const auto measured = [&](bool done) {
+        most = std::max(most, helpers_memory());
+        return done;
+    };
+    until([&] { return measured(red.state() != State::loading); });
+    EXPECT_EQ(middle(red), 0xffff0000U);
+    EXPECT_GE(loading(), 4) << "it had to wait for them";
+    until([&] { return measured(loading() == 0); });
+    EXPECT_GT(most, std::size_t{100} << 20) << "or there is nothing to test";
+    EXPECT_LT(most, std::size_t{400} << 20);
+    for (const auto &handle : bombs) {
+        EXPECT_EQ(handle.state(), State::ready) << handle.error();
+        EXPECT_EQ(middle(handle), 0xff000000U);
+    }
+}
+#endif
+
+TEST_F(CacheTest, EndlessFilesTakeTurns) {
+    std::vector<Handle> endless;
+    for (int i = 0; i < 8; ++i) {
+        endless.push_back(
+            request(files.write("endless" + std::to_string(i) + ".svg", endless_svg())));
+    }
+    const auto red = request(files.write("red.png", make_png(8, 8, 0xffff0000)));
+    until_loaded(red);
+    EXPECT_EQ(middle(red), 0xffff0000U);
+    EXPECT_GE(std::ranges::count_if(
+                  endless, [](const Handle &handle) { return handle.state() == State::loading; }),
+              5)
+        << "it had to wait for them";
 }
 
 TEST_F(CacheTest, OddFilesAreErrors) {
