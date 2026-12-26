@@ -83,5 +83,5 @@ ui.bar {
 - Each file runs once, however often it is loaded. All files get the same table back, so a `minnow.state` in one file can be shared by all.
 - Every file declares what it uses at its top. There are no global variables: a missing `local` is an error, with its line.
 - Files cannot load each other in a circle. Move what both need into a third file.
-- Minnow reloads when any of these files changes.
+- Minnow reloads when any of these files changes. Settings of modules that the new version does not have any more, such as the `limit` of `minnow.clipboard`, go back to their default.
 - Names with `minnow.` belong to Minnow. Call your files something else.

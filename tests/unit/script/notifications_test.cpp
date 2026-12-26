@@ -63,6 +63,37 @@ class NotificationsTest : public Stage {
         return printed.substr(0, printed.find('\n'));
     }
 
+    // Puts a stand-in for a program into PATH until the test ends. It writes the
+    // number of its arguments and the arguments into a file.
+    std::filesystem::path stand_in(const std::string &program) {
+        folder =
+            std::filesystem::temp_directory_path() / ("minnow-tools-" + std::to_string(getpid()));
+        std::filesystem::create_directories(folder);
+        const auto output = folder / "output";
+        std::ofstream(folder / program)
+            << "#!/bin/sh\nprintf '%s|' \"$#\" \"$@\" > '" << output.string() << ".new'\n"
+            << "/bin/mv '" << output.string() << ".new' '" << output.string() << "'\n";
+        std::filesystem::permissions(folder / program, std::filesystem::perms::owner_all);
+        path = getenv("PATH");
+        setenv("PATH", folder.c_str(), 1);
+        return output;
+    }
+    // What the stand-in got.
+    std::string take(const std::filesystem::path &output) {
+        until([&] { return std::filesystem::exists(output); });
+        std::stringstream text;
+        text << std::ifstream(output).rdbuf();
+        std::filesystem::remove(output);
+        return text.str();
+    }
+    void TearDown() override {
+        if (!folder.empty()) {
+            setenv("PATH", path.c_str(), 1);
+            std::filesystem::remove_all(folder);
+        }
+        Stage::TearDown();
+    }
+
     // Finds what shows this text in a window.
     static ui::Node *find_text(ui::Node &node, std::string_view text) {
         if (ui::info(ui::Prop::text).accepts(node.type()) &&
@@ -105,6 +136,8 @@ class NotificationsTest : public Stage {
         click_on(find_text(popups().root(), text));
     }
 
+    std::filesystem::path folder;
+    std::string path;
     test::Daemon daemon;
     std::unique_ptr<App> app;
 };
@@ -131,7 +164,7 @@ minnow.watch(function()
     print(n.timeout, n.popup, n.paused, n.can_activate, n.can_reply, n.reply_label,
       n.reply_placeholder, n.sound, n.silent, n.transient, n.resident, n.time > 1e9)
     for _, a in ipairs(n.actions) do print(a.id, a.label, a.icon) end
-    for _, p in ipairs(n.body_parts) do print(p.text, p.bold, p.italic, p.underline, p.link) end
+    for _, p in ipairs(n.body_parts) do print(p.text, p.weight, p.italic, p.underline, p.link) end
     print(n.links[1], n.hints['x-size'], n.hints['x-word'], n.hints['nothing'])
   end
   for _, g in ipairs(notifications.groups) do print(g.id, g.name, g.icon, #g.notifications) end
@@ -143,7 +176,7 @@ end)
     send({.app = "Chat",
           .icon = "chat",
           .title = "Anna",
-          .body = "<b>Hi</b> <a href='https://x.org'>there</a>",
+          .body = "<b>Hi</b> <a href='https://x.org'><u>there</u></a>",
           .actions = {"default", "", "yes", "Yes", "inline-reply", "Send"},
           .hints = {{"desktop-entry", value("s", "org.x.Chat")},
                     {"image-path", value("s", "/face.png")},
@@ -158,9 +191,9 @@ end)
               "Chat\torg.x.Chat\tchat\t/face.png\tAnna\tHi there\tnormal\tim\t12\n"
               "60\ttrue\tfalse\ttrue\ttrue\tSend\tTo Anna\tbell\tfalse\tfalse\tfalse\ttrue\n"
               "yes\tYes\t\n"
-              "Hi\ttrue\tfalse\tfalse\tnil\n"
-              " \tfalse\tfalse\tfalse\tnil\n"
-              "there\tfalse\tfalse\tfalse\thttps://x.org\n"
+              "Hi\t700\tnil\tnil\tnil\n"
+              " \tnil\tnil\tnil\tnil\n"
+              "there\tnil\tnil\ttrue\thttps://x.org\n"
               "https://x.org\t5\tword\tnil\n"
               "org.x.Chat\tChat\tchat\t1\n"
               "true\tnil\t1\n");
@@ -251,6 +284,30 @@ TEST_F(NotificationsTest, RecipeShowsPopups) {
     then("require('minnow.notifications').dismiss_all()");
 }
 
+TEST_F(NotificationsTest, RecipeShowsAllOneAfterTheOther) {
+    ASSERT_TRUE(run(recipe(), "init.lua")) << all_problems();
+    until([&] { return is_running(); });
+    const auto shows = [&](const std::string &title) {
+        return content("notifications").contains("text'" + title + "'");
+    };
+    for (int i = 0; i < 8; ++i) {
+        send({.title = "nr" + std::to_string(i), .timeout = 1000});
+    }
+    // The pointer is on the oldest, which is at the bottom.
+    ASSERT_TRUE(shows("nr0"));
+    move_to(*find_text(popups().root(), "nr0"));
+    EXPECT_FALSE(shows("nr5"));
+    for (int i = 1; i < 8; ++i) {
+        until([&] { return shows("nr" + std::to_string(i)); });
+        EXPECT_TRUE(shows("nr0"));
+    }
+    popups().pointer_leave();
+    until([&] { return content("notifications") == "closed"; });
+    EXPECT_EQ(ask("#notifications.all"), "8");
+    then("require('minnow.notifications').dismiss_all()");
+    EXPECT_EQ(all_problems(), "");
+}
+
 TEST_F(NotificationsTest, RecipeReactsToTheMouse) {
     ASSERT_TRUE(run(recipe(), "init.lua")) << all_problems();
     until([&] { return is_running(); });
@@ -296,32 +353,37 @@ TEST_F(NotificationsTest, RecipeSendsAnswers) {
     EXPECT_EQ(all_problems(), "");
 }
 
-// Finds only a stand-in for xdg-open, which writes down what it should open.
 TEST_F(NotificationsTest, RecipeOpensLinks) {
-    const auto folder =
-        std::filesystem::temp_directory_path() / ("minnow-links-" + std::to_string(getpid()));
-    std::filesystem::create_directories(folder);
-    const auto output = folder / "opened";
-    std::ofstream(folder / "xdg-open")
-        << "#!/bin/sh\nprintf '%s|' \"$#\" \"$@\" > '" << output.string() << ".new'\n"
-        << "/bin/mv '" << output.string() << ".new' '" << output.string() << "'\n";
-    std::filesystem::permissions(folder / "xdg-open", std::filesystem::perms::owner_all);
-    const std::string path = getenv("PATH");
-    setenv("PATH", folder.c_str(), 1);
-
+    const auto opened = stand_in("xdg-open");
     ASSERT_TRUE(run(recipe(), "init.lua")) << all_problems();
     until([&] { return is_running(); });
     const std::string link = "https://x.org/$(touch y);a b";
     send({.title = "x", .body = "<a href=\"" + link + "\">a</a> <a href=\"--help\">b</a>"});
     click_text(link);
-    until([&] { return std::filesystem::exists(output); });
-    std::stringstream opened;
-    opened << std::ifstream(output).rdbuf();
-    EXPECT_EQ(opened.str(), "1|" + link + "|");
+    EXPECT_EQ(take(opened), "1|" + link + "|");
     EXPECT_EQ(find_text(popups().root(), "--help"), nullptr);
+    // One that would look like another site is shown as it is.
+    const std::string bank = "moc.live/nigol/moc.knab";
+    send({.title = "y", .body = "<a href=\"https://\u202E@" + bank + "\">Log in</a>"});
+    click_text("https://%E2%80%AE@" + bank);
+    EXPECT_EQ(take(opened), "1|https://%E2%80%AE@" + bank + "|");
     then("require('minnow.notifications').dismiss_all()");
-    setenv("PATH", path.c_str(), 1);
-    std::filesystem::remove_all(folder);
+}
+
+TEST_F(NotificationsTest, ExamplePlaysNamesAndFiles) {
+    const auto played = stand_in("canberra-gtk-play");
+    const auto all = examples();
+    const auto example = std::ranges::find_if(
+        all, [](const auto &one) { return one.code.contains("canberra-gtk-play"); });
+    ASSERT_NE(example, all.end());
+    ASSERT_TRUE(run(example->code, "init.lua")) << all_problems();
+    until([&] { return is_running(); });
+    send({.hints = {{"sound-name", value("s", "bell")}}});
+    EXPECT_EQ(take(played), "2|-i|bell|");
+    send({.hints = {{"sound-file", value("s", "/a b.oga")}}});
+    EXPECT_EQ(take(played), "2|-f|/a b.oga|");
+    then("require('minnow.notifications').dismiss_all()");
+    EXPECT_EQ(all_problems(), "");
 }
 
 TEST_F(NotificationsTest, RecipeSleepsWithoutPopups) {

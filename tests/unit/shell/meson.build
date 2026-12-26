@@ -10,6 +10,18 @@ foreach name : ['windows', 'popups', 'reload', 'control', 'modules', 'activation
     timeout: 120,
   )
 endforeach
+# Runs the recipe in docs/recipes.md.
+test('shell-levels',
+  executable('test-shell-levels', 'levels_test.cpp', script_examples, libwayland_leak,
+    include_directories: include_directories('../script'),
+    dependencies: [shell, test_compositor, xkbcommon, gtest],
+    cpp_args: ['-DMINNOW="@0@"'.format(minnow.full_path()),
+      '-DMINNOW_IMAGE="@0@"'.format(minnow_image.full_path())],
+  ),
+  depends: [minnow, minnow_image],
+  suite: 'unit',
+  timeout: 120,
+)
 test('shell-ending',
   executable('test-shell-ending', 'ending_test.cpp', dependencies: [shell, gtest]),
   suite: 'unit',

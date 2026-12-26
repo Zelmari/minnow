@@ -65,6 +65,8 @@ class ShellTest : public testing::Test {
     void write(std::string_view text, const std::string &name = "init.lua") const {
         std::ofstream(folder / name, std::ios::binary) << text;
     }
+    // Replaces modules. The config runs later.
+    virtual void provide(script::Modules & /*modules*/) {}
     // Starts Minnow with this config and waits until everything is drawn.
     void start(std::string_view text) {
         write(text);
@@ -79,6 +81,7 @@ class ShellTest : public testing::Test {
                                       }});
         ASSERT_TRUE(created) << created.error().message;
         shell = std::move(*created);
+        provide(shell->modules());
         until([this] { return connection->ready(); });
         settle();
     }
