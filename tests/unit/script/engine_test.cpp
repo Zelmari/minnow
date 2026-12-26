@@ -109,6 +109,19 @@ TEST_F(EngineTest, KeepsFinalizersOutOfReach) {
     EXPECT_EQ(message("getmetatable()"), "bad argument #1 to 'getmetatable' (value expected)");
 }
 
+TEST_F(EngineTest, CallsHandlersOfXpcall) {
+    EXPECT_TRUE(run("print(xpcall(function(...) return 1, ... end, print, 2, nil))\n"
+                    "print(xpcall(error, function(m) return 'got ' .. m end, 'x'))\n"
+                    "local c = coroutine.wrap(function()\n"
+                    "    return xpcall(function() coroutine.yield(1) error('y') end,\n"
+                    "                  function() return 'handled' end)\n"
+                    "end)\n"
+                    "print(c()) print(c())"));
+    EXPECT_EQ(printed, "true\t1\t2\tnil\nfalse\tgot x\n1\nfalse\thandled\n");
+    EXPECT_EQ(message("xpcall(print)"),
+              "bad argument #2 to 'xpcall' (function expected, got no value)");
+}
+
 TEST_F(EngineTest, StopsEndlessLoops) {
     const auto begin = std::clock();
     const auto found = problem("local x = 0\nwhile true do x = x + 1 end");
@@ -137,6 +150,9 @@ TEST_F(EngineTest, StopsLoopsThatHide) {
         "table.sort({ 3, 2, 1, 5, 4 }, function() while true do end end)",
         "local t = setmetatable({}, { __index = function() while true do end end })\n"
         "return t.x",
+        // Lua calls these without hooks.
+        "xpcall(function() while true do end end, function() while true do end end)",
+        "xpcall(table.move, function() while true do end end, {}, 1, math.maxinteger - 1, 2)",
         // Functions of coroutines that run when these are closed.
         hang +
             "local c = coroutine.create(function() local x <close> = hang coroutine.yield() end)\n"

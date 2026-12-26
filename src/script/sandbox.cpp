@@ -110,6 +110,31 @@ int get_metatable(lua_State *state) {
     return 1;
 }
 
+// xpcall. Lua calls the function for errors while the hook that stops a script
+// is still running, and without hooks nothing could stop that function.
+int protected_call(lua_State *state) {
+    luaL_checktype(state, 2, LUA_TFUNCTION);
+    lua_pushvalue(state, 2);
+    lua_pushcclosure(
+        state,
+        [](lua_State *failed) {
+            if (watchdog::expired()) {
+                return 1; // the message as it is
+            }
+            lua_pushvalue(failed, lua_upvalueindex(1));
+            lua_insert(failed, 1);
+            lua_call(failed, lua_gettop(failed) - 1, 1);
+            return 1;
+        },
+        1);
+    lua_replace(state, 2);
+    lua_pushvalue(state, lua_upvalueindex(1));
+    lua_insert(state, 1);
+    const auto finish = [](lua_State *done, int, lua_KContext) { return lua_gettop(done); };
+    lua_callk(state, lua_gettop(state) - 1, LUA_MULTRET, 0, finish);
+    return lua_gettop(state);
+}
+
 // Returns the number of results, or -1 with an error on the stack.
 int resume(lua_State *state, lua_State *coroutine, int arguments) {
     if (!lua_checkstack(coroutine, arguments)) {
@@ -312,6 +337,7 @@ std::string Sandbox::open(lua_State *state) {
                   {"load", load_text},
                   {"getmetatable", get_metatable},
                   {"setmetatable", set_metatable},
+                  {"xpcall", protected_call},
                   {"dofile", nullptr},
                   {"loadfile", nullptr},
                   {"collectgarbage", nullptr},

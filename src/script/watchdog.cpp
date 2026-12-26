@@ -16,7 +16,7 @@ std::atomic<lua_State *> running;
 std::atomic<unsigned> call_number;
 std::atomic<unsigned> timed_call;
 std::atomic<bool> armed;
-std::atomic<bool> expired;
+std::atomic<bool> is_expired;
 std::atomic<long> limit_ms;
 int depth = 0;
 timer_t timer;
@@ -44,7 +44,7 @@ void on_timer(int) {
             // This is one of the few functions a signal handler may call. The
             // hook stays until the call has ended, so pcall cannot escape it.
             lua_sethook(state, stop_script, LUA_MASKCOUNT, 1);
-            expired = true;
+            is_expired = true;
         }
         timed_call = number;
         arm();
@@ -91,7 +91,7 @@ Guard::Guard(lua_State *state, std::chrono::milliseconds limit) noexcept
             timed_call = call_number.load();
             arm();
         }
-    } else if (expired) {
+    } else if (is_expired) {
         lua_sethook(state, stop_script, LUA_MASKCOUNT, 1);
     }
     running = state;
@@ -101,20 +101,24 @@ Guard::~Guard() {
     lua_sethook(running, nullptr, 0, 0);
     running = previous_;
     if (--depth == 0) {
-        expired = false;
-    } else if (expired) {
+        is_expired = false;
+    } else if (is_expired) {
         lua_sethook(previous_, stop_script, LUA_MASKCOUNT, 1);
     }
 }
 
+bool expired() noexcept {
+    return is_expired;
+}
+
 Coroutine::Coroutine(lua_State *coroutine) noexcept : previous_(running.exchange(coroutine)) {
-    lua_sethook(coroutine, expired ? stop_script : nullptr, LUA_MASKCOUNT, 1);
+    lua_sethook(coroutine, is_expired ? stop_script : nullptr, LUA_MASKCOUNT, 1);
 }
 
 Coroutine::~Coroutine() {
     lua_sethook(running, nullptr, 0, 0);
     running = previous_;
-    if (expired) {
+    if (is_expired) {
         lua_sethook(previous_, stop_script, LUA_MASKCOUNT, 1);
     }
 }
