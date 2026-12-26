@@ -77,7 +77,8 @@ class Node {
     void move_to(std::size_t index);
     // Destroys this element and everything in it. If it has values for
     // State::leave, it fades out first, but handles no longer find it. Does
-    // nothing for the root of a tree and for elements without a parent.
+    // nothing for the root of a tree, for elements without a parent, and for rows,
+    // which belong to their list.
     void remove();
     void remove_children();
 
@@ -126,6 +127,7 @@ class Node {
     void store(Prop prop, std::uint8_t state, Value value);
     bool discard(Prop prop, std::uint8_t state) noexcept;
     void set_state(State state, bool on);
+    void refresh_ring(State state);
     void changed(Prop prop, const Value &before);
     void follow(Prop prop);
     void refresh_input() noexcept;

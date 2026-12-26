@@ -14,7 +14,7 @@
     "cpu_ms_per_minute": 0
   },
   "script": {
-    "private_kib": 1050,
+    "private_kib": 1030,
     "threads": 1,
     "open_files": 6,
     "wakeups_per_minute": 0,

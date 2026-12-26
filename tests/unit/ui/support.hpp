@@ -273,10 +273,17 @@ class FakeCanvas final : public paint::Canvas {
     void shadow(const paint::Rect &rect, const paint::Corners &corners,
                 const paint::Shadow &shadow) override {
         log.push_back("shadow");
-        const float reach = shadow.inside ? 0 : shadow.blur * 1.5F + shadow.spread;
+        const auto draw = [&](Pixel &pixel, int, int) {
+            blend(pixel, premultiplied(shadow.color));
+        };
+        if (shadow.inside) {
+            each(rect, corners, draw);
+            return;
+        }
+        const float reach = shadow.blur * 1.5F + shadow.spread;
         each({rect.x + shadow.x - reach, rect.y + shadow.y - reach, rect.width + 2 * reach,
               rect.height + 2 * reach},
-             corners, [&](Pixel &pixel, int, int) { blend(pixel, premultiplied(shadow.color)); });
+             corners, draw);
     }
     void glyphs(std::span<const paint::PlacedGlyph> /*glyphs*/, paint::Color /*color*/) override {}
     void image(const paint::Image &image, const paint::Rect &rect, const paint::Corners &corners,
@@ -486,7 +493,7 @@ class Window final : public Host {
     // Frames until nothing moves any more.
     void settle() {
         for (int i = 0; i < 1000 && (frame_wanted || i == 0); ++i) {
-            frame(16ms);
+            frame(i < 200 ? 16ms : 1000ms);
         }
         EXPECT_FALSE(frame_wanted);
     }
@@ -495,11 +502,16 @@ class Window final : public Host {
         FakeCanvas fresh(canvas.width, canvas.height);
         const paint::Area all{0, 0, canvas.width, canvas.height};
         tree.paint(fresh, {&all, 1});
+        // Asking GoogleTest about each of them would take most of the time.
+        const auto width = static_cast<std::size_t>(canvas.width);
         for (std::size_t i = 0; i < fresh.pixels.size(); ++i) {
             for (std::size_t channel = 0; channel < 4; ++channel) {
-                ASSERT_NEAR(canvas.pixels[i][channel], fresh.pixels[i][channel], 1e-3)
-                    << "at " << i % static_cast<std::size_t>(canvas.width) << ", "
-                    << i / static_cast<std::size_t>(canvas.width);
+                const float shown = canvas.pixels[i][channel];
+                const float right = fresh.pixels[i][channel];
+                if (!(std::abs(shown - right) <= 1e-3F)) {
+                    FAIL() << shown << " instead of " << right << " in channel " << channel
+                           << " at " << i % width << ", " << i / width;
+                }
             }
         }
     }

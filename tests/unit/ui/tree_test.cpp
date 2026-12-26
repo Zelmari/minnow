@@ -355,7 +355,15 @@ class Random : public testing::TestWithParam<std::uint32_t> {
             node->unset(static_cast<Prop>(next(prop_count)), static_cast<State>(next(state_count)));
             break;
         default: {
-            const auto prop = static_cast<Prop>(next(prop_count));
+            // Often another value for what was changed before: the old one must leave
+            // nothing behind.
+            auto prop = static_cast<Prop>(next(prop_count));
+            if (Node *old = window.context.find(last_node_); old != nullptr && next(3) == 0) {
+                node = old;
+                prop = last_prop_;
+            }
+            last_node_ = node->handle();
+            last_prop_ = prop;
             const auto state = next(3) == 0 ? static_cast<State>(next(state_count)) : State::normal;
             if (node->set(prop, value(window, prop), state)) {
                 note("set " + std::string(info(prop).name) + " in state " +
@@ -424,6 +432,8 @@ class Random : public testing::TestWithParam<std::uint32_t> {
 
   private:
     std::uint32_t seed_ = GetParam();
+    Handle last_node_;
+    Prop last_prop_ = Prop::width;
 };
 
 TEST_P(Random, DamageIsAlwaysEnough) {

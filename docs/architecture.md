@@ -151,9 +151,11 @@ Every function, element, property, field and event a config can use is described
 
 - the table the script engine checks every call against, including "did you mean" suggestions,
 - the enums and names the C++ code uses,
-- type hints for editors (`minnow.lua` for the Lua language server),
-- the reference in `docs/reference/` and the single-file version for AI agents,
-- a test that runs every example.
+- type hints for the Lua language server in `share/minnow/library`,
+- the reference in `docs/reference/`, and in one file in `share/minnow/reference.md`, which `minnow doc` reads,
+- a test that checks every piece of Lua code in the docs.
+
+`tools/generate-api --docs` writes the reference and the hints. Run it after every change in `api/`, and after a merge that touches it: conflicts in generated files never have to be solved by hand.
 
 A description without an implementation, or an implementation without a description, fails the build or a test. Never write reference docs by hand.
 
@@ -218,11 +220,21 @@ ui.bar {
 
 `require` starts nothing. A service starts when one of its fields is first read inside something visible.
 
+## Running a config
+
+`script::Engine` runs the files of a config and reports everything that is wrong as a `Problem`, with file, line, column and a suggestion. It never throws, and a mistake in one function stops nothing else. Code that runs for more than half a second of processor time is stopped.
+
+- `Modules` holds what `require("minnow...")` finds. It outlives the engine, so that a reload keeps services running.
+- `Elements` turns the tables of the config into elements. Give it to `ui::Host`: `handle()` and `fill_row()` run the right function of the config.
+- `WindowHost` is implemented by the shell. It hears about every window that the config describes, and about changes once per loop turn. `Window::fill()` puts the content into a tree and keeps it up to date until the returned `Content` is destroyed.
+
+`script::check_file()` is `minnow check`. It runs the config with the sample values from `api/`, fills every window, and tries both sides of each condition and every handler. Nothing outside of Minnow changes. Then it does the same as if there was no battery, no network and so on, and warns about what fails then. `script::find_doc()` and `script::init_config()` are `minnow doc` and `minnow init`.
+
 ## Tests
 
 - **Unit tests** in `tests/unit`, one file per source file, with GoogleTest.
 - **Pictures**: `tests/support/picture.hpp` compares what a test draws with an accepted picture in `tests/pictures`. Run the test with `MINNOW_UPDATE_PICTURES=1` to accept a change, and look at the picture before you commit it. `tests/pictures/scenes.hpp` has scenes that every `Canvas` must draw alike. Drawing tests also compare with Cairo and Pango, which only the tests link.
 - **Speed**: `tests/bench` has programs to run by hand from a release build.
 - **Integration tests** in `tests/integration` run real compositors without a screen: sway and labwc through wlroots' headless backend.
-- **Budgets**: `tools/measure` runs a program for a while and reports private memory, threads, open files and wakeups. `tests/budget.json` holds the accepted numbers. A higher number fails the test until the file is changed, together with the reason in the commit message.
+- **Budgets**: `tools/measure` runs a program for a while and reports its own memory, threads, open files and wakeups. Pages of files, such as fonts, are listed separately and have no limit, because the kernel can drop them. `tests/budget/budget.json` holds the accepted numbers. A higher number fails the test until the file is changed, together with the reason in the commit message.
 - **On Seaside**, in a virtual machine: see [`tools/vm`](../tools/vm/README.md).
