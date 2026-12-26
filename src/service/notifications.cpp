@@ -659,7 +659,11 @@ void Notifications::notify(const Message &call) {
     bus_.send(Bus::answer(call).add("u", item->number));
 
     content.picture = keep_picture(images);
-    content.image = content.picture ? content.picture->name() : std::move(images.path);
+    if (content.picture) {
+        content.image = content.picture->name();
+    } else {
+        content.image = std::move(images.path);
+    }
     item->sender = call.sender();
     item->set(std::move(content));
     item->set_limit(

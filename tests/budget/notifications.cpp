@@ -59,8 +59,11 @@ test::Value picture(int side, int red) {
 // The program that sends them: PROGRAM send ADDRESS COUNT SIDE
 int send(const std::string &address, int count, int side) {
     prctl(PR_SET_PDEATHSIG, SIGKILL);
-    const auto loop = Loop::create().value();
-    test::App app(*loop, address);
+    const auto loop = Loop::create();
+    if (!loop) {
+        return EXIT_FAILURE;
+    }
+    test::App app(**loop, address);
     for (int i = 0; i < count; ++i) {
         test::Properties hints{{"desktop-entry", test::value("s", "org.example.Chat")}};
         if (side > 0) {
@@ -72,7 +75,7 @@ int send(const std::string &address, int count, int side) {
                        .actions = {"default", "Open", "reply", "Answer"},
                        .hints = std::move(hints)});
         while (app.ids.size() <= static_cast<std::size_t>(i)) {
-            loop->turn(1ms);
+            (*loop)->turn(1ms);
         }
     }
     return EXIT_SUCCESS;
