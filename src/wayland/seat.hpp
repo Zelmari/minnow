@@ -26,6 +26,7 @@ class Seat {
     std::uint32_t name() const noexcept { return name_; }
     wl_seat *object() const noexcept { return seat_.get(); }
 
+    bool has_keyboard() const noexcept { return has_keyboard_; }
     // A keyboard is only asked for while a window can use it.
     void want_keyboard(bool wanted);
     // The window is being hidden.

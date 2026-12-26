@@ -399,7 +399,11 @@ void Connection::Internal::remove_global(std::uint32_t name) {
         // While it is still in the list, so that it hears of windows that their
         // owners hide in reply.
         gone->leave();
+        const bool had_keyboard = gone->has_keyboard();
         std::erase_if(seats, [gone](const auto &item) { return item.get() == gone; });
+        if (had_keyboard) {
+            connection.on_keyboard_changed.emit();
+        }
     }
     for (std::size_t i = 0; i < managers.size(); ++i) {
         auto &manager = managers[i];
@@ -418,6 +422,11 @@ void Connection::Internal::remove_global(std::uint32_t name) {
         connection.on_support_changed.emit();
     }
     connection.on_global_removed.emit(removed);
+}
+
+bool Connection::has_keyboard() const noexcept {
+    return std::ranges::any_of(internal_->seats,
+                               [](const auto &seat) { return seat->has_keyboard(); });
 }
 
 Seat *Connection::Internal::seat(std::uint32_t name) const noexcept {

@@ -574,6 +574,10 @@ TEST_F(InputTest, DevicesComeAndGo) {
     seat().enter(surface(), 1, 1);
     wl_touch_send_down(seat().touches.at(0), 1, 1, surface().resource, 0, 0, 0);
     settle();
+    std::vector<bool> keyboards;
+    const auto listener = connection->on_keyboard_changed.listen(
+        [&] { keyboards.push_back(connection->has_keyboard()); });
+    EXPECT_TRUE(connection->has_keyboard());
     seat().set_capabilities(0);
     settle();
     EXPECT_EQ(owner.pointers.back().kind, Kind::leave);
@@ -582,6 +586,10 @@ TEST_F(InputTest, DevicesComeAndGo) {
     EXPECT_TRUE(seat().pointers.empty() && seat().keyboards.empty() && seat().touches.empty());
     seat().set_capabilities(WL_SEAT_CAPABILITY_POINTER | WL_SEAT_CAPABILITY_KEYBOARD);
     settle();
+    seat().set_capabilities(WL_SEAT_CAPABILITY_KEYBOARD);
+    seat().set_capabilities(WL_SEAT_CAPABILITY_POINTER | WL_SEAT_CAPABILITY_KEYBOARD);
+    settle();
+    EXPECT_EQ(keyboards, (std::vector{false, true}));
     EXPECT_EQ(seat().pointers.size(), 1U);
     EXPECT_EQ(seat().keyboards.size(), 1U);
     seat().focus(surface());

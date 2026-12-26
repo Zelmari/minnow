@@ -120,6 +120,9 @@ class Connection {
     Signal<const Monitor &> on_monitor_changed;
     Signal<const Monitor &> on_monitor_removed;
 
+    bool has_keyboard() const noexcept;
+    Signal<> on_keyboard_changed;
+
     Loop &loop() const noexcept { return loop_; }
     // Null after on_lost.
     wl_display *display() const noexcept { return lost_ ? nullptr : display_; }

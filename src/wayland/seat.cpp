@@ -272,7 +272,8 @@ Seat::Seat(Connection::Internal &internal, std::uint32_t name, wl_seat *seat)
 }
 
 void Seat::capabilities(std::uint32_t capabilities) {
-    has_keyboard_ = (capabilities & WL_SEAT_CAPABILITY_KEYBOARD) != 0;
+    const bool had_keyboard =
+        std::exchange(has_keyboard_, (capabilities & WL_SEAT_CAPABILITY_KEYBOARD) != 0);
     if ((capabilities & WL_SEAT_CAPABILITY_POINTER) == 0) {
         cursor_shapes_.reset();
         cursor_surface_.reset();
@@ -294,6 +295,9 @@ void Seat::capabilities(std::uint32_t capabilities) {
         wl_touch_add_listener(touch_.get(), &Events::touch, this);
     }
     update_keyboard();
+    if (had_keyboard != has_keyboard_) {
+        internal_.connection.on_keyboard_changed.emit();
+    }
 }
 
 void Seat::want_keyboard(bool wanted) {
