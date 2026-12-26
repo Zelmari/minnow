@@ -1,0 +1,136 @@
+name = "minnow.workspaces"
+summary = "The workspaces of the compositor, the same on every compositor."
+description = """
+They come from a standard protocol, so a config that shows them works on Seaside, Sway, labwc, niri and Hyprland. What is on a workspace is in [`windows.on`](windows.md).
+"""
+provided_by_shell = true
+example = '''
+local ui = require("minnow.ui")
+local workspaces = require("minnow.workspaces")
+
+ui.bar {
+  id = "workspaces",
+  content = function(monitor)
+    return ui.row {
+      ui.each {
+        items = function() return workspaces.on(monitor.name) end,
+        key = "id",
+        function(workspace)
+          return ui.button {
+            function() return workspace.name end,
+            background = function()
+              if workspace.urgent then return "#c04040" end
+              return workspace.active and "#5080d0" or "#00000000"
+            end,
+            on_click = function() workspace:activate() end,
+          }
+        end,
+      },
+    }
+  end,
+}
+'''
+
+[[field]]
+name = "available"
+type = "boolean"
+summary = "Whether this compositor tells about its workspaces."
+sample = true
+example = '''
+local minnow = require("minnow")
+local workspaces = require("minnow.workspaces")
+
+minnow.watch(function()
+  if not workspaces.available then print("This compositor has no workspaces to show") end
+end)
+'''
+
+[[field]]
+name = "all"
+type = "workspace[]"
+summary = "All workspaces, sorted by monitor and then by their order."
+synonyms = ["list", "items", "workspaces"]
+example = '''
+local minnow = require("minnow")
+local workspaces = require("minnow.workspaces")
+
+minnow.watch(function()
+  for _, workspace in ipairs(workspaces.all) do
+    if not workspace.hidden then
+      print(workspace.id, workspace.order, workspace.name, table.concat(workspace.monitors, ", "))
+    end
+  end
+end)
+'''
+
+[[function]]
+name = "on"
+summary = "The workspaces of one monitor, in their order and without hidden ones."
+parameters = [
+  { name = "monitor", type = "string", summary = "The name of the monitor, such as `DP-1`." },
+]
+returns = "workspace[]"
+returns_summary = "Empty if there is no such monitor."
+synonyms = ["on_monitor", "of", "for_monitor"]
+example = '''
+local workspaces = require("minnow.workspaces")
+for _, workspace in ipairs(workspaces.on("DP-1")) do
+  print(workspace.name, workspace.active)
+end
+'''
+
+[[object]]
+name = "workspace"
+summary = "One workspace."
+samples = 3
+
+[[object.field]]
+name = "id"
+type = "integer"
+summary = "A number that stays the same and is never used again. It is not the number the compositor shows."
+samples = [1, 2, 3]
+
+[[object.field]]
+name = "name"
+type = "string"
+summary = "Its name, which is often a number."
+samples = ["1", "2", "web"]
+synonyms = ["title", "label"]
+
+[[object.field]]
+name = "monitors"
+type = "string[]"
+summary = "The names of its monitors. Usually one, but some compositors, such as labwc, share all workspaces between the monitors."
+synonyms = ["monitor", "output", "outputs", "screen"]
+
+[[object.field]]
+name = "order"
+type = "integer"
+summary = "Its place among the workspaces of its monitor, from 1."
+samples = [1, 2, 3]
+synonyms = ["index", "number", "position"]
+
+[[object.field]]
+name = "active"
+type = "boolean"
+summary = "Whether its monitor shows it now. With two monitors, two can be active."
+samples = [true, false, false]
+synonyms = ["focused", "visible", "current"]
+
+[[object.field]]
+name = "urgent"
+type = "boolean"
+summary = "Whether a window on it wants attention."
+samples = [false, false, true]
+
+[[object.field]]
+name = "hidden"
+type = "boolean"
+summary = "Whether the compositor asks not to list it."
+samples = [false, false, false]
+
+[[object.function]]
+name = "activate"
+summary = "Shows it on its monitor."
+errors = "The compositor cannot do it."
+synonyms = ["focus", "show", "switch"]

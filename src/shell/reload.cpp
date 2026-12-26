@@ -1,0 +1,90 @@
+#include "shell/reload.hpp"
+
+#include "ctl/protocol.hpp"
+
+#include <algorithm>
+#include <utility>
+
+namespace minnow::shell {
+namespace {
+
+using namespace std::chrono_literals;
+
+std::optional<std::vector<script::Problem>> read_problems(std::string_view json) {
+    const auto doc = ctl::parse(json);
+    auto *list = yyjson_obj_get(yyjson_doc_get_root(doc.get()), "problems");
+    if (!yyjson_is_arr(list)) {
+        return std::nullopt;
+    }
+    using Severity = script::Problem::Severity;
+    std::vector<script::Problem> problems;
+    std::size_t index = 0, count = 0;
+    yyjson_val *entry = nullptr;
+    yyjson_arr_foreach(list, index, count, entry) {
+        const auto text = [&](const char *key) {
+            return std::string(ctl::text_of(yyjson_obj_get(entry, key)));
+        };
+        script::Problem problem{
+            .severity = text("severity") == "warning" ? Severity::warning : Severity::error,
+            .file = text("file"),
+            .line = yyjson_get_int(yyjson_obj_get(entry, "line")),
+            .column = yyjson_get_int(yyjson_obj_get(entry, "column")),
+            .message = text("message"),
+            .suggestion = text("suggestion"),
+        };
+        auto *trace = yyjson_obj_get(entry, "trace");
+        std::size_t place = 0, places = 0;
+        yyjson_val *line = nullptr;
+        yyjson_arr_foreach(trace, place, places, line) {
+            problem.trace.emplace_back(ctl::text_of(line));
+        }
+        problems.push_back(std::move(problem));
+    }
+    return problems;
+}
+
+} // namespace
+
+void Checker::check(const ConfigFile &file, Done done) {
+    if (program_.empty()) {
+        done(std::vector<script::Problem>{});
+        return;
+    }
+    // The result may destroy or restart the process, so it is kept until then.
+    auto finished = std::make_shared<Done>(std::move(done));
+    auto started = commands_.start({.arguments = {program_, "check", "--json", file.path()}},
+                                   {.on_exit =
+                                        [finished](const Exit &exit) {
+                                            (*finished)(exit.signal != 0 || exit.too_much_output
+                                                            ? std::nullopt
+                                                            : read_problems(exit.output));
+                                        },
+                                    .collect = true,
+                                    .time_limit = 20s});
+    if (!started) {
+        (*finished)(std::nullopt);
+        return;
+    }
+    process_ = std::move(*started);
+}
+
+void ConfigWatcher::watch(const std::string &folder, const std::vector<std::string> &files,
+                          bool complete) {
+    std::erase_if(files_,
+                  [&](const File &file) { return !std::ranges::contains(files, file.name); });
+    for (const auto &name : files) {
+        if (std::ranges::contains(files_, name, &File::name)) {
+            continue;
+        }
+        if (auto watch = watcher_.file(folder + "/" + name, changed_)) {
+            files_.push_back({name, std::move(*watch)});
+        }
+    }
+    if (complete) {
+        folder_ = {};
+    } else if (!folder_) {
+        folder_ = watcher_.folder(folder, changed_).value_or(FileWatcher::Watch{});
+    }
+}
+
+} // namespace minnow::shell
