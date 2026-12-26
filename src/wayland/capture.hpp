@@ -11,8 +11,9 @@ struct ext_foreign_toplevel_handle_v1;
 
 namespace minnow::wayland {
 
-// Takes one picture of a window, also of one that is hidden behind others. The
-// compositor stops capturing once it is there. Destroying this stops it early.
+// Takes one picture of a window, also of one that is hidden behind others.
+// Destroy it when the picture is there, or to stop waiting: the compositor may
+// never answer.
 class Capture {
   public:
     struct Image {
@@ -24,7 +25,7 @@ class Capture {
         // How the picture was turned, as in wl_output::transform.
         std::uint32_t transform = 0;
     };
-    // Called once, never before window() returns. It may destroy the capture.
+    // Called at most once, never before window() returns. It may destroy the capture.
     using Done = std::function<void(Result<Image>)>;
 
     static bool supported(const Connection &connection) noexcept;

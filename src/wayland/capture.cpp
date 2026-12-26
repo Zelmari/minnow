@@ -12,10 +12,6 @@
 namespace minnow::wayland {
 namespace {
 
-using namespace std::chrono_literals;
-
-// How long the compositor may take.
-constexpr auto patience = 5s;
 // A window may change its size while its picture is taken.
 constexpr int most_attempts = 4;
 
@@ -26,18 +22,11 @@ constexpr std::array<std::uint32_t, 2> formats{WL_SHM_FORMAT_ARGB8888, WL_SHM_FO
 
 struct Capture::State {
     State(Connection &connection, Done callback)
-        : connection(connection), done(std::move(callback)), timeout(connection.loop(), [this] {
-              finish(failure("The compositor did not send a picture of the window"));
-          }) {}
+        : connection(connection), done(std::move(callback)) {}
 
+    // The callback may destroy this.
     void finish(Result<Image> image) {
-        frame.reset();
-        session.reset();
-        timeout.stop();
-        // The callback may destroy this.
-        const auto callback = std::exchange(done, {});
-        const auto kept = std::move(buffer);
-        if (callback) {
+        if (const auto callback = std::exchange(done, {})) {
             callback(std::move(image));
         }
     }
@@ -123,7 +112,6 @@ struct Capture::State {
 
     Connection &connection;
     Done done;
-    Loop::Timer timeout;
     Owned<ext_image_copy_capture_session_v1> session;
     Owned<ext_image_copy_capture_frame_v1> frame;
     std::unique_ptr<ReadableBuffer> buffer;
@@ -158,7 +146,6 @@ Capture::window(Connection &connection, ext_foreign_toplevel_handle_v1 *toplevel
         ext_image_copy_capture_manager_v1_create_session(manager, source.get(), 0));
     ext_image_copy_capture_session_v1_add_listener(state->session.get(), &State::session_events,
                                                    state.get());
-    state->timeout.start(patience);
     return std::unique_ptr<Capture>(new Capture(std::move(state)));
 }
 

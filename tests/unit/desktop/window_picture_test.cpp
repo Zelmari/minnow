@@ -152,6 +152,18 @@ TEST_F(WindowPictureTest, IsFreedWhenNobodyReadsIt) {
     EXPECT_EQ(scope.add<Reader>(*picture).name, "");
 }
 
+TEST_F(WindowPictureTest, IsFreedIfNobodyEverReadsIt) {
+    identify();
+    ASSERT_TRUE(picture->take(10, 10));
+    auto pixels = std::make_shared<const Pixels>(1, 1, std::vector{0xffffffffU});
+    const std::weak_ptr<const Pixels> kept = pixels;
+    const auto done = std::move(camera.requests.back().done);
+    done(std::move(pixels));
+    EXPECT_FALSE(kept.expired());
+    Reactor::stop_unused_services();
+    EXPECT_TRUE(kept.expired());
+}
+
 TEST_F(WindowPictureTest, FailuresLeaveTheOldOne) {
     identify();
     auto &reader = scope.add<Reader>(*picture);
