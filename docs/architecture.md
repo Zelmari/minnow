@@ -113,13 +113,15 @@ Two things may look odd, and both save memory:
 | `placement` | The size and place of each kind of window, for `config_view` and `shot` |
 | `notice` | The message about a broken config. It uses no Lua, so it always works |
 | `control` | The socket for `minnowctl` |
+| `ending` | SIGTERM ends Minnow, by force if something hangs |
+| `activation` | Tokens that let a program bring its window to the front after a click |
 | `shot` | `minnow shot`: draws a config into a file, with the sample values from `api/` |
 
 **Modules** that need more than the event loop, such as the open windows, are handed to the scripts in `Shell::start()`. They are made when a config requires them for the first time. See [adding a module](adding-a-module.md#a-module-that-needs-more-than-a-loop).
 
 **A reload** happens when a file that the config has loaded changes, or with `minnowctl reload`:
 
-1. `minnow check` runs on the new config, in another process. It also finds mistakes in windows that are closed. Its memory is gone when it ends.
+1. `minnow check` runs on the new config, in another process. It also finds mistakes in windows that are closed. Its memory is gone when it ends. A config that makes it crash or run for more than five seconds is not loaded.
 2. The new config runs next to the old one and fills its windows, but shows nothing.
 3. If both went well, the windows of the new config take over those of the old one with the same `id`, kind and monitor. They keep their place on the screen and draw once. Panels that the user has opened stay open.
 

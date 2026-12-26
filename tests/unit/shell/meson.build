@@ -10,6 +10,10 @@ foreach name : ['windows', 'popups', 'reload', 'control', 'modules', 'activation
     timeout: 120,
   )
 endforeach
+test('shell-ending',
+  executable('test-shell-ending', 'ending_test.cpp', dependencies: [shell, gtest]),
+  suite: 'unit',
+)
 test('shell-shot',
   executable('test-shell-shot', 'shot_test.cpp', dependencies: [shell, libpng, gtest],
     cpp_args: '-DMINNOW_IMAGE="@0@"'.format(minnow_image.full_path())),
