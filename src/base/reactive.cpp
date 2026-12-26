@@ -417,21 +417,27 @@ void Scope::adopt(std::unique_ptr<Owned> owned) noexcept {
         owned->pause();
     }
     owned->next_ = first_;
+    owned->place_ = &first_;
+    if (first_) {
+        first_->place_ = &owned->next_;
+    }
     first_ = owned.release();
 }
 
 void Scope::remove(Owned &owned) noexcept {
-    for (auto **place = &first_; *place; place = &(*place)->next_) {
-        if (*place == &owned) {
-            *place = owned.next_;
-            if (graph.depth == 0) {
-                delete &owned;
-            } else {
-                owned.retire();
-                owned.next_ = std::exchange(graph.retired, &owned);
-            }
-            return;
-        }
+    if (!owned.place_) {
+        return; // it is on its way out already
+    }
+    *owned.place_ = owned.next_;
+    if (owned.next_) {
+        owned.next_->place_ = owned.place_;
+    }
+    owned.place_ = nullptr;
+    if (graph.depth == 0) {
+        delete &owned;
+    } else {
+        owned.retire();
+        owned.next_ = std::exchange(graph.retired, &owned);
     }
 }
 

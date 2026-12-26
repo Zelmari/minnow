@@ -144,6 +144,31 @@ TEST(Reactive, StopsWithItsScope) {
     EXPECT_EQ(runs, 1);
 }
 
+TEST(Reactive, RemovesOneOfVeryMany) {
+    struct Thing final : Owned {
+        explicit Thing(int &number) : count(number) { ++count; }
+        ~Thing() override { --count; }
+        int &count;
+    };
+    int count = 0;
+    Scope scope;
+    std::vector<Thing *> things;
+    for (int i = 0; i < 200'000; ++i) {
+        things.push_back(&scope.add<Thing>(count));
+    }
+    // From the middle, both ends and the rest. Walking a list each time would
+    // take minutes.
+    scope.remove(*std::exchange(things[1000], nullptr));
+    scope.remove(*std::exchange(things.back(), nullptr));
+    for (auto *thing : things) {
+        if (thing) {
+            scope.remove(*thing);
+        }
+    }
+    EXPECT_EQ(count, 0);
+    EXPECT_TRUE(scope.empty());
+}
+
 TEST(Reactive, ContinuesAfterAnException) {
     const auto loop = Loop::create().value();
     const Reactor reactor(*loop);
