@@ -147,7 +147,7 @@ ui.bar {
 name = "do_not_disturb"
 type = "boolean"
 writable = true
-summary = "Set it to true to keep new notifications off the screen. They still arrive in `all`. Critical ones are shown anyway."
+summary = "Set it to true to keep new notifications off the screen. They still arrive in `all`. Critical ones are shown anyway. This is up to the user, so it stays as it is after a reload, unless your config sets it."
 synonyms = ["dnd", "muted", "silent", "inhibited"]
 sample = false
 
@@ -156,7 +156,7 @@ name = "paused"
 type = "boolean"
 writable = true
 summary = "Set it to true to stop the time limits of all popups, for example while the user is away. To pause a single one, use its own `paused`."
-sample = false
+default = false
 example = '''
 local minnow = require("minnow")
 local notifications = require("minnow.notifications")
@@ -206,7 +206,7 @@ low = 0
 high = 86400
 summary = "How long a popup stays if its program does not say. 0 means until the user removes it. Critical ones always stay, unless their program sets a time. To decide it for each one, set its `timeout` in `on_added`."
 synonyms = ["duration", "expire", "expire_timeout", "default_timeout"]
-sample = 6
+default = 6
 
 [[field]]
 name = "resume_timeout"
@@ -216,7 +216,7 @@ writable = true
 low = 0
 high = 86400
 summary = "How long a popup stays at least after a pause, so that it does not vanish right when the pointer leaves it."
-sample = 1
+default = 1
 
 [[field]]
 name = "history_limit"
@@ -226,7 +226,7 @@ low = 0
 high = 500
 summary = "How many notifications to keep after their popup has gone. The oldest unimportant ones go first. With 0, a notification ends together with its popup."
 synonyms = ["max_history", "history_size", "limit"]
-sample = 100
+default = 100
 example = '''
 local notifications = require("minnow.notifications")
 
@@ -242,14 +242,14 @@ writable = true
 low = 16
 high = 1024
 summary = "Programs can send pictures of any size. They are kept with at most this many real pixels on the longer side, so think of the scale of your monitor. A picture of 128 x 128 takes 64 KiB."
-sample = 128
+default = 128
 
 [[field]]
 name = "shows_links"
 type = "boolean"
 writable = true
 summary = "Set it to true if your popups let the user open links. Programs are told, and some then send links."
-sample = false
+default = false
 example = '''
 -- Popups of this config have a button for each link and a place to type an answer.
 notifications.shows_links = true
@@ -261,14 +261,14 @@ name = "takes_replies"
 type = "boolean"
 writable = true
 summary = "Set it to true if your popups have a place to type an answer. Programs are told, and chat programs then offer it."
-sample = false
+default = false
 
 [[field]]
 name = "plays_sounds"
 type = "boolean"
 writable = true
 summary = "Set it to true if your config plays the sound of a notification. Programs are told, and some then stop playing their own."
-sample = false
+default = false
 
 [[function]]
 name = "dismiss_all"
@@ -518,8 +518,8 @@ sample = true
 name = "paused"
 type = "boolean"
 writable = true
-summary = "Set it to true to stop its time limit, for example while the pointer is over it. After that it stays for at least one more second."
-sample = false
+summary = "Set it to true to stop its time limit, for example while the pointer is over it. After that it stays for at least `resume_timeout`. After a reload it is false again, unless the new config sets it."
+default = false
 
 [[object.field]]
 name = "actions"

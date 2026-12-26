@@ -2030,17 +2030,17 @@ end)
 - `popups`: list of `notification`. What to show on the screen now, newest first, at most `popup_limit`. A changed notification keeps its place.
 - `all`: list of `notification`. Everything that was not removed yet, newest first. This includes `popups`.
 - `groups`: list of `notification_group`. The same notifications, but those of one app together. The app with the newest one comes first.
-- `do_not_disturb`: true or false. Set it to true to keep new notifications off the screen. They still arrive in `all`. Critical ones are shown anyway. **Can be set.**
-- `paused`: true or false. Set it to true to stop the time limits of all popups, for example while the user is away. To pause a single one, use its own `paused`. **Can be set.**
+- `do_not_disturb`: true or false. Set it to true to keep new notifications off the screen. They still arrive in `all`. Critical ones are shown anyway. This is up to the user, so it stays as it is after a reload, unless your config sets it. **Can be set.**
+- `paused`: true or false. Set it to true to stop the time limits of all popups, for example while the user is away. To pause a single one, use its own `paused`. **Can be set.** Default: `false`.
 - `popup_limit`: whole number, 1 to 100. How many popups to show at once. The others wait, and their time only starts when they get into `popups`. Critical ones come first, then the oldest. A popup that you have `paused` keeps its place. **Can be set.** Default: `100`.
 - `waiting`: whole number. How many popups wait because there are `popup_limit` already.
-- `timeout`: number, 0 to 86400, seconds. How long a popup stays if its program does not say. 0 means until the user removes it. Critical ones always stay, unless their program sets a time. To decide it for each one, set its `timeout` in `on_added`. **Can be set.**
-- `resume_timeout`: number, 0 to 86400, seconds. How long a popup stays at least after a pause, so that it does not vanish right when the pointer leaves it. **Can be set.**
-- `history_limit`: whole number, 0 to 500. How many notifications to keep after their popup has gone. The oldest unimportant ones go first. With 0, a notification ends together with its popup. **Can be set.**
-- `image_size`: whole number, 16 to 1024, pixels. Programs can send pictures of any size. They are kept with at most this many real pixels on the longer side, so think of the scale of your monitor. A picture of 128 x 128 takes 64 KiB. **Can be set.**
-- `shows_links`: true or false. Set it to true if your popups let the user open links. Programs are told, and some then send links. **Can be set.**
-- `takes_replies`: true or false. Set it to true if your popups have a place to type an answer. Programs are told, and chat programs then offer it. **Can be set.**
-- `plays_sounds`: true or false. Set it to true if your config plays the sound of a notification. Programs are told, and some then stop playing their own. **Can be set.**
+- `timeout`: number, 0 to 86400, seconds. How long a popup stays if its program does not say. 0 means until the user removes it. Critical ones always stay, unless their program sets a time. To decide it for each one, set its `timeout` in `on_added`. **Can be set.** Default: `6`.
+- `resume_timeout`: number, 0 to 86400, seconds. How long a popup stays at least after a pause, so that it does not vanish right when the pointer leaves it. **Can be set.** Default: `1`.
+- `history_limit`: whole number, 0 to 500. How many notifications to keep after their popup has gone. The oldest unimportant ones go first. With 0, a notification ends together with its popup. **Can be set.** Default: `100`.
+- `image_size`: whole number, 16 to 1024, pixels. Programs can send pictures of any size. They are kept with at most this many real pixels on the longer side, so think of the scale of your monitor. A picture of 128 x 128 takes 64 KiB. **Can be set.** Default: `128`.
+- `shows_links`: true or false. Set it to true if your popups let the user open links. Programs are told, and some then send links. **Can be set.** Default: `false`.
+- `takes_replies`: true or false. Set it to true if your popups have a place to type an answer. Programs are told, and chat programs then offer it. **Can be set.** Default: `false`.
+- `plays_sounds`: true or false. Set it to true if your config plays the sound of a notification. Programs are told, and some then stop playing their own. **Can be set.** Default: `false`.
 
 ## `notifications.dismiss_all()`
 
@@ -2109,7 +2109,7 @@ A message from a program. Its text and pictures can change at any time.
 - `time`: whole number, seconds. When it arrived or was last changed, as in Lua's `os.time()`.
 - `timeout`: number, 0 to 86400, seconds or `nil`. How long the popup is shown. A new value starts the time again, and 0 means until the user removes it. When a program changes its notification, the time is what the program or `notifications.timeout` says, so set it in `on_changed` too. `nil`: It stays until somebody removes it. **Can be set.**
 - `popup`: true or false. Whether it is in `popups`, or waits until there is room. Set it to false to take it off the screen and keep it in `all`, or to true to show it again. **Can be set.**
-- `paused`: true or false. Set it to true to stop its time limit, for example while the pointer is over it. After that it stays for at least one more second. **Can be set.**
+- `paused`: true or false. Set it to true to stop its time limit, for example while the pointer is over it. After that it stays for at least `resume_timeout`. After a reload it is false again, unless the new config sets it. **Can be set.** Default: `false`.
 - `actions`: list of `notification_action`. What the user can choose, to show as buttons. The list becomes empty when the program ends, because nobody would answer.
 - `can_activate`: true or false. Whether a click on it does something in the program.
 - `can_reply`: true or false. Whether the user can type an answer. Call `reply` with it.

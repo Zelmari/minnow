@@ -49,7 +49,7 @@
 ---@field time integer When it arrived or was last changed, as in Lua's `os.time()`.
 ---@field timeout? number How long the popup is shown. A new value starts the time again, and 0 means until the user removes it. When a program changes its notification, the time is what the program or `notifications.timeout` says, so set it in `on_changed` too.
 ---@field popup boolean Whether it is in `popups`, or waits until there is room. Set it to false to take it off the screen and keep it in `all`, or to true to show it again.
----@field paused boolean Set it to true to stop its time limit, for example while the pointer is over it. After that it stays for at least one more second.
+---@field paused boolean Set it to true to stop its time limit, for example while the pointer is over it. After that it stays for at least `resume_timeout`. After a reload it is false again, unless the new config sets it.
 ---@field actions minnow.notification_action[] What the user can choose, to show as buttons. The list becomes empty when the program ends, because nobody would answer.
 ---@field can_activate boolean Whether a click on it does something in the program.
 ---@field can_reply boolean Whether the user can type an answer. Call `reply` with it.
@@ -84,7 +84,7 @@ function notification:dismiss() end
 ---@field popups minnow.notification[] What to show on the screen now, newest first, at most `popup_limit`. A changed notification keeps its place.
 ---@field all minnow.notification[] Everything that was not removed yet, newest first. This includes `popups`.
 ---@field groups minnow.notification_group[] The same notifications, but those of one app together. The app with the newest one comes first.
----@field do_not_disturb boolean Set it to true to keep new notifications off the screen. They still arrive in `all`. Critical ones are shown anyway.
+---@field do_not_disturb boolean Set it to true to keep new notifications off the screen. They still arrive in `all`. Critical ones are shown anyway. This is up to the user, so it stays as it is after a reload, unless your config sets it.
 ---@field paused boolean Set it to true to stop the time limits of all popups, for example while the user is away. To pause a single one, use its own `paused`.
 ---@field popup_limit integer How many popups to show at once. The others wait, and their time only starts when they get into `popups`. Critical ones come first, then the oldest. A popup that you have `paused` keeps its place.
 ---@field waiting integer How many popups wait because there are `popup_limit` already.
