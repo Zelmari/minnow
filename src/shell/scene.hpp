@@ -4,6 +4,7 @@
 #include "shell/pictures.hpp"
 #include "text/text.hpp"
 #include "ui/tree.hpp"
+#include "wayland/geometry.hpp"
 
 #include <optional>
 #include <string_view>
@@ -59,5 +60,9 @@ class Scene : public ui::Host {
     Loop::Timer timer_;
     ui::Tree tree_;
 };
+
+// How large the elements are in logical pixels, if there is this much room. Both
+// sides are at least 1.
+wayland::Size content_size(Scene &scene, wayland::Size room);
 
 } // namespace minnow::shell

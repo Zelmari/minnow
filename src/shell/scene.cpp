@@ -2,6 +2,8 @@
 
 #include "shell/view.hpp"
 
+#include <algorithm>
+
 namespace minnow::shell {
 
 Scene::Scene(Toolkit &toolkit)
@@ -59,6 +61,13 @@ void Scene::closed() {
     if (view_) {
         view_->faded_out();
     }
+}
+
+wayland::Size content_size(Scene &scene, wayland::Size room) {
+    const auto size =
+        scene.tree().content_size(static_cast<float>(room.width), static_cast<float>(room.height));
+    return {std::clamp(static_cast<int>(size.x), 1, room.width),
+            std::clamp(static_cast<int>(size.y), 1, room.height)};
 }
 
 } // namespace minnow::shell

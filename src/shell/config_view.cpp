@@ -1,10 +1,8 @@
 #include "shell/config_view.hpp"
 
-#include "shell/convert.hpp"
+#include "shell/placement.hpp"
 
-#include <algorithm>
-#include <cmath>
-#include <type_traits>
+#include <optional>
 #include <utility>
 #include <variant>
 
@@ -13,43 +11,6 @@ namespace {
 
 using script::WindowKind;
 using wayland::Size;
-
-int whole(double length) {
-    return static_cast<int>(std::lround(std::clamp(length, -16384.0, 16384.0)));
-}
-
-wayland::Layer to_wayland(api::Layer layer) {
-    switch (layer) {
-    case api::Layer::background:
-        return wayland::Layer::background;
-    case api::Layer::bottom:
-        return wayland::Layer::bottom;
-    case api::Layer::top:
-        break;
-    case api::Layer::overlay:
-        return wayland::Layer::overlay;
-    }
-    return wayland::Layer::top;
-}
-
-wayland::KeyboardMode to_wayland(api::KeyboardMode mode) {
-    switch (mode) {
-    case api::KeyboardMode::none:
-        break;
-    case api::KeyboardMode::on_click:
-        return wayland::KeyboardMode::on_demand;
-    case api::KeyboardMode::always:
-        return wayland::KeyboardMode::exclusive;
-    }
-    return wayland::KeyboardMode::none;
-}
-
-wayland::Margins to_wayland(const api::Edges &edges) {
-    return {.top = whole(edges.top),
-            .right = whole(edges.right),
-            .bottom = whole(edges.bottom),
-            .left = whole(edges.left)};
-}
 
 // Bars and panels.
 class LayerView final : public ConfigView {
@@ -78,101 +39,21 @@ class LayerView final : public ConfigView {
         check(layer_->change(now));
         return now.size != before.size || now.anchors != before.anchors;
     }
-
-    Options common(const auto &options) const {
-        return {.name = "minnow-" + described()->id(),
-                .monitor = monitor(),
-                .layer = to_wayland(options.layer),
-                .margins = to_wayland(options.margin),
-                .keyboard = to_wayland(options.keyboard)};
-    }
-    // What is left of the monitor between the margins.
-    Size limit(const wayland::Margins &margins) const {
-        const auto [width, height] = room();
-        return {std::max(width - margins.left - margins.right, 1),
-                std::max(height - margins.top - margins.bottom, 1)};
-    }
-
-    Options wanted(const api::BarOptions &bar) {
-        using Position = api::BarPosition;
-        auto options = common(bar);
-        const bool level = bar.position == Position::top || bar.position == Position::bottom;
-        options.anchors = {.top = bar.position != Position::bottom,
-                           .bottom = bar.position != Position::top,
-                           .left = bar.position != Position::right,
-                           .right = bar.position != Position::left};
-        const auto &given = level ? bar.height : bar.width;
-        auto &side = level ? options.size.height : options.size.width;
-        if (given) {
-            side = std::max(whole(*given), 1);
+    Options wanted(const auto &options) {
+        if constexpr (requires { options.layer; }) {
+            auto result = place(options, room(), measure());
+            result.name = "minnow-" + described()->id();
+            result.monitor = monitor();
+            if constexpr (requires { options.click_through; }) {
+                layer_->set_input_area(options.click_through
+                                           ? std::optional(std::vector<wayland::Area>{})
+                                           : std::nullopt);
+            }
+            return result;
         } else {
-            const auto content = content_size(limit(options.margins));
-            side = level ? content.height : content.width;
+            return layer_->options(); // other kinds have other classes
         }
-        if (bar.reserve) {
-            // The compositor adds the margin at the edge, but not the one on the
-            // other side of the bar.
-            const auto &margins = options.margins;
-            const int behind = bar.position == Position::top      ? margins.bottom
-                               : bar.position == Position::bottom ? margins.top
-                               : bar.position == Position::left   ? margins.right
-                                                                  : margins.left;
-            options.reserve = std::max(side + behind, 0);
-        }
-        return options;
     }
-
-    Options wanted(const api::PanelOptions &panel) {
-        using Position = api::PanelPosition;
-        auto options = common(panel);
-        const auto at = [&](Position a, Position b, Position c) {
-            return panel.position == a || panel.position == b || panel.position == c;
-        };
-        auto &anchors = options.anchors;
-        anchors = {.top = at(Position::top, Position::top_left, Position::top_right),
-                   .bottom = at(Position::bottom, Position::bottom_left, Position::bottom_right),
-                   .left = at(Position::left, Position::top_left, Position::bottom_left),
-                   .right = at(Position::right, Position::top_right, Position::bottom_right)};
-        if (panel.reserve) {
-            const bool level = anchors.top || anchors.bottom;
-            // Has to be known before the size, so that it can depend on it.
-            options.reserve = level ? 2 : 1;
-        }
-        Size content;
-        if (!panel.width || !panel.height) {
-            auto most = limit(options.margins);
-            if (panel.width && !panel.width->fill) {
-                most.width = std::max(whole(panel.width->pixels), 1);
-            }
-            content = content_size(most);
-        }
-        const auto measure = [](const std::optional<api::Length> &length, int from_content,
-                                bool &first, bool &second) {
-            if (!length) {
-                return from_content;
-            }
-            if (length->fill) {
-                first = second = true;
-                return 0;
-            }
-            return std::max(whole(length->pixels), 1);
-        };
-        options.size.width = measure(panel.width, content.width, anchors.left, anchors.right);
-        options.size.height = measure(panel.height, content.height, anchors.top, anchors.bottom);
-        if (options.reserve != 0) {
-            options.reserve = options.reserve == 2 ? options.size.height : options.size.width;
-        } else if (options.size == Size{}) {
-            // It fills the monitor, so bars do not push it aside.
-            options.reserve = -1;
-        }
-        layer_->set_input_area(panel.click_through ? std::optional(std::vector<wayland::Area>{})
-                                                   : std::nullopt);
-        return options;
-    }
-
-    // Other kinds have other classes.
-    Options wanted(const api::PopupOptions & /*options*/) { return layer_->options(); }
-    Options wanted(const api::WindowOptions & /*options*/) { return layer_->options(); }
 
     void escaped() override {
         const auto *panel =
@@ -219,58 +100,20 @@ class PopupView final : public ConfigView {
     }
 
   private:
-    Side side(api::PopupSide wanted) const {
-        switch (wanted) {
-        case api::PopupSide::auto_:
-            break;
-        case api::PopupSide::top:
-            return Side::top;
-        case api::PopupSide::bottom:
-            return Side::bottom;
-        case api::PopupSide::left:
-            return Side::left;
-        case api::PopupSide::right:
-            return Side::right;
+    bool arrange() override {
+        if (!described()) {
+            return false;
+        }
+        if (const auto *element = described()->anchor(); element && element->shown()) {
+            element_ = element->box();
         }
         const auto *parent = dynamic_cast<const ConfigView *>(&parent_);
         const auto *bar = parent && parent->described()
                               ? std::get_if<api::BarOptions>(&parent->described()->options())
                               : nullptr;
-        if (bar) {
-            switch (bar->position) {
-            case api::BarPosition::top:
-                break;
-            case api::BarPosition::bottom:
-                return Side::top;
-            case api::BarPosition::left:
-                return Side::right;
-            case api::BarPosition::right:
-                return Side::left;
-            }
-        }
-        return Side::bottom;
-    }
-
-    bool arrange() override {
-        if (!described()) {
-            return false;
-        }
-        const auto &options = std::get<api::PopupOptions>(described()->options());
-        if (const auto *element = described()->anchor(); element && element->shown()) {
-            place_ = element->box();
-        }
-        auto limit = room();
-        if (options.width) {
-            limit.width = std::max(whole(*options.width), 1);
-        }
-        Size size;
-        if (!options.width || !options.height) {
-            size = content_size(limit);
-        }
-        size.width = options.width ? limit.width : size.width;
-        size.height = options.height ? std::max(whole(*options.height), 1) : size.height;
         const auto before = popup_->options();
-        auto now = popup_beside(place_, side(options.side), options.distance, size);
+        auto now = place(std::get<api::PopupOptions>(described()->options()), element_,
+                         bar ? inward(bar->position) : Side::bottom, room(), measure());
         now.grab = before.grab;
         if (now == before) {
             return false;
@@ -302,7 +145,7 @@ class PopupView final : public ConfigView {
     }
 
     View &parent_;
-    paint::Rect place_{};
+    paint::Rect element_{};
     wayland::Popup *popup_ = nullptr;
 };
 
@@ -327,12 +170,7 @@ class ToplevelView final : public ConfigView {
         now.app_id = "minnow";
         // The user decides on the size of a visible window.
         if (!toplevel_->visible() || !options.resizable) {
-            Size size;
-            if (!options.width || !options.height) {
-                size = content_size(room());
-            }
-            now.size = {options.width ? std::max(whole(*options.width), 1) : size.width,
-                        options.height ? std::max(whole(*options.height), 1) : size.height};
+            now.size = window_size(options, room(), measure());
         }
         now.smallest = now.largest = options.resizable ? Size{} : now.size;
         check(toplevel_->change(now));
@@ -382,11 +220,8 @@ void ConfigView::check(const Result<void> &result) {
     }
 }
 
-Size ConfigView::content_size(Size limit) {
-    const auto size = scene()->tree().content_size(static_cast<float>(limit.width),
-                                                   static_cast<float>(limit.height));
-    return {std::clamp(static_cast<int>(size.x), 1, limit.width),
-            std::clamp(static_cast<int>(size.y), 1, limit.height)};
+Measure ConfigView::measure() {
+    return [this](Size room) { return content_size(*scene(), room); };
 }
 
 bool ConfigView::wants_blur() const {

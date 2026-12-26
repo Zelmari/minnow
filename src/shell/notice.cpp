@@ -1,7 +1,5 @@
 #include "shell/notice.hpp"
 
-#include <algorithm>
-
 namespace minnow::shell {
 
 class Notice::Content final : public Scene {
@@ -62,12 +60,8 @@ void Notice::set(std::string_view title, std::string_view text) {
 }
 
 bool Notice::arrange() {
-    const auto limit = room();
-    const auto wanted = scene()->tree().content_size(static_cast<float>(limit.width),
-                                                     static_cast<float>(limit.height));
     auto options = layer_->options();
-    options.size = {std::clamp(static_cast<int>(wanted.x), 1, limit.width),
-                    std::clamp(static_cast<int>(wanted.y), 1, limit.height)};
+    options.size = content_size(*scene(), room());
     if (options == layer_->options()) {
         return false;
     }

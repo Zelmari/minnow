@@ -2,7 +2,7 @@
 
 #include "script/window.hpp"
 #include "shell/config_scene.hpp"
-#include "shell/tooltip.hpp"
+#include "shell/placement.hpp"
 #include "shell/view.hpp"
 
 #include <memory>
@@ -44,8 +44,7 @@ class ConfigView : public View {
   protected:
     ConfigView(Screen &screen, ConfigViewOwner &owner, script::Window &window, std::string monitor);
     void check(const Result<void> &result);
-    // How large the content is, within a limit. Both sides are at least 1.
-    wayland::Size content_size(wayland::Size limit);
+    Measure measure();
 
     bool wants_blur() const override;
     void gone(bool by_compositor) override { owner_->view_gone(*this, by_compositor); }

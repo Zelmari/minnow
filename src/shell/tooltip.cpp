@@ -1,37 +1,8 @@
 #include "shell/tooltip.hpp"
 
-#include "shell/convert.hpp"
-
-#include <algorithm>
-#include <cmath>
+#include "shell/placement.hpp"
 
 namespace minnow::shell {
-
-wayland::Popup::Options popup_beside(const paint::Rect &element, Side side, double distance,
-                                     wayland::Size size) {
-    using To = wayland::Popup::Side;
-    const int space = static_cast<int>(std::lround(distance));
-    wayland::Popup::Options options{.size = size, .anchor = around(element)};
-    switch (side) {
-    case Side::top:
-        options.attach = options.extend = To::top;
-        options.offset_y = -space;
-        break;
-    case Side::bottom:
-        options.attach = options.extend = To::bottom;
-        options.offset_y = space;
-        break;
-    case Side::left:
-        options.attach = options.extend = To::left;
-        options.offset_x = -space;
-        break;
-    case Side::right:
-        options.attach = options.extend = To::right;
-        options.offset_x = space;
-        break;
-    }
-    return options;
-}
 
 Tooltip::Tooltip(Screen &screen, View &parent, const paint::Rect &element, std::string_view text)
     : View(screen), parent_(parent), element_(element) {
@@ -62,11 +33,7 @@ void Tooltip::update(const paint::Rect &element, std::string_view text) {
 }
 
 bool Tooltip::arrange() {
-    const auto limit = room();
-    const auto wanted = scene()->tree().content_size(static_cast<float>(limit.width),
-                                                     static_cast<float>(limit.height));
-    const wayland::Size size{std::max(static_cast<int>(wanted.x), 1),
-                             std::max(static_cast<int>(wanted.y), 1)};
+    const auto size = content_size(*scene(), room());
     const auto before = popup_->options();
     auto options = popup_beside(element_, Side::bottom, 4, size);
     if (options == before) {

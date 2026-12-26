@@ -9,6 +9,7 @@ shell = declare_dependency(
     'convert.cpp',
     'notice.cpp',
     'pictures.cpp',
+    'placement.cpp',
     'reload.cpp',
     'scene.cpp',
     'shell.cpp',
