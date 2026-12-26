@@ -1,4 +1,5 @@
 test('image', executable('test-image', 'cache_test.cpp', 'pixels_test.cpp',
+    include_directories: test_include,
     dependencies: [image, dependency('libpng'), gtest],
     cpp_args: '-DMINNOW_IMAGE="@0@"'.format(minnow_image.full_path()),
   ),

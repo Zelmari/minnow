@@ -1,0 +1,547 @@
+#include "base/errand.hpp"
+
+#include "base/fd.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cerrno>
+#include <csignal>
+#include <cstdlib>
+#include <cstring>
+#include <fcntl.h>
+#include <linux/mount.h>
+#include <linux/openat2.h>
+#include <optional>
+#include <poll.h>
+#include <sys/epoll.h>
+#include <sys/pidfd.h>
+#include <sys/prctl.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#include <utility>
+
+namespace minnow {
+namespace {
+
+using Clock = Loop::Clock;
+
+// More wait until one of them has ended.
+constexpr std::size_t most_children = 64;
+
+// What statfs(2) calls f_type. Those that are not here may need the network or
+// another program: nfs, cifs, fuse, ceph, 9p and so on. overlay is not here,
+// because it can lie on one of them.
+constexpr std::array<std::uint64_t, 20> local_file_systems{
+    0xef53,     // ext2 to ext4
+    0x9123683e, // btrfs
+    0x58465342, // xfs
+    0xf2f52010, // f2fs
+    0xca451a4e, // bcachefs
+    0x2fc12fc1, // zfs
+    0x3153464a, // jfs
+    0x4d44,     // fat
+    0x2011bab0, // exfat
+    0x7366746e, // ntfs3
+    0x9660,     // iso9660
+    0x15013346, // udf
+    0x73717368, // squashfs
+    0xe0f5e1e2, // erofs
+    0x01021994, // tmpfs
+    0x858458f6, // ramfs
+    0x9fa0,     // proc
+    0x62656572, // sysfs
+    0x63677270, // cgroup2
+    0x64626720, // debugfs
+};
+
+// These have no disk either, and do not remember what is missing.
+constexpr std::array<std::uint64_t, 5> memory_file_systems{0x01021994, 0x858458f6, 0x9fa0,
+                                                           0x62656572, 0x63677270};
+
+struct Place {
+    bool local = false;
+    bool in_memory = false;
+    // Which file system it is, in words that nothing else has.
+    std::string device{};
+};
+
+// Never waits.
+Place place_of(const Fd &file) {
+    Place place;
+    struct statx info{};
+    if (statx(file.get(), "", AT_EMPTY_PATH | AT_STATX_DONT_SYNC, STATX_MNT_ID_UNIQUE, &info) !=
+        0) {
+        return place;
+    }
+    place.device =
+        "device " + std::to_string(info.stx_dev_major) + ':' + std::to_string(info.stx_dev_minor);
+    // Unlike statfs(), this does not ask the file system. Before Linux 6.8 there
+    // is nothing like it, and then every file counts as far away.
+    if ((info.stx_mask & STATX_MNT_ID_UNIQUE) != 0) {
+        mnt_id_req request{};
+        request.size = MNT_ID_REQ_SIZE_VER0;
+        request.mnt_id = info.stx_mnt_id;
+        request.param = STATMOUNT_SB_BASIC;
+        struct statmount mounted{};
+        if (syscall(SYS_statmount, &request, &mounted, sizeof(mounted), 0) == 0 &&
+            (mounted.mask & STATMOUNT_SB_BASIC) != 0) {
+            place.local = std::ranges::contains(local_file_systems, mounted.sb_magic);
+            place.in_memory = std::ranges::contains(memory_file_systems, mounted.sb_magic);
+        }
+    }
+    return place;
+}
+
+// Where the kernel remembers a path to lead, or an errno value. Never waits.
+std::expected<Place, int> look_up(const char *path, bool follow) {
+    open_how how{};
+    how.flags = O_PATH | O_CLOEXEC | (follow ? 0U : static_cast<unsigned>(O_NOFOLLOW));
+    how.resolve = RESOLVE_CACHED;
+    const Fd file(static_cast<int>(syscall(SYS_openat2, AT_FDCWD, path, &how, sizeof(how))));
+    if (!file) {
+        return std::unexpected(errno);
+    }
+    return place_of(file);
+}
+
+struct Obstacle {
+    // The folder up to which the kernel knows the path.
+    std::string folder;
+    Place place;
+    // The first part it does not know, and what comes after that.
+    std::string rest;
+};
+
+Obstacle find_obstacle(const std::string &path) {
+    for (auto end = path.size(); end > 0;) {
+        const auto slash = path.rfind('/', end - 1);
+        if (slash == std::string::npos) {
+            break;
+        }
+        auto folder = slash == 0 ? "/" : path.substr(0, slash);
+        if (auto place = look_up(folder.c_str(), true)) {
+            return {std::move(folder), std::move(*place), path.substr(slash + 1)};
+        }
+        end = slash;
+    }
+    return {".", look_up(".", true).value_or(Place{}), path};
+}
+
+// In /proc and /sys, the kernel says that it does not know what it has to look
+// at more closely. There this is safe, as long as the path does not leave.
+Reach walk_in_memory(const Obstacle &found, bool follow) {
+    Fd folder(open(found.folder.c_str(), O_PATH | O_CLOEXEC));
+    std::string rest = found.rest;
+    for (int links = 0; !rest.empty();) {
+        const auto slash = std::min(rest.find('/'), rest.size());
+        const auto name = rest.substr(0, slash);
+        rest.erase(0, slash + 1);
+        if (name.empty()) {
+            continue;
+        }
+        Fd part(openat(folder.get(), name.c_str(), O_PATH | O_NOFOLLOW | O_CLOEXEC));
+        if (!part) {
+            return errno == ENOENT || errno == ENOTDIR ? Reach::nothing : Reach::away;
+        }
+        struct stat info{};
+        if (!place_of(part).in_memory || fstat(part.get(), &info) != 0) {
+            return Reach::away;
+        }
+        if (!S_ISLNK(info.st_mode) || (rest.empty() && !follow)) {
+            folder = std::move(part);
+            continue;
+        }
+        std::array<char, 256> target;
+        const auto size = readlinkat(part.get(), "", target.data(), target.size());
+        if (size <= 0 || static_cast<std::size_t>(size) == target.size() || target[0] == '/' ||
+            ++links > 8) {
+            return Reach::away;
+        }
+        rest.insert(0, std::string(target.data(), static_cast<std::size_t>(size)) + '/');
+    }
+    return Reach::ready;
+}
+
+// What keeps a path from being ready. Paths with the same obstacle wait for the
+// same drive.
+std::string obstacle(const std::string &path) {
+    if (const auto place = look_up(path.c_str(), true); place && !place->device.empty()) {
+        return place->device;
+    }
+    auto found = find_obstacle(path);
+    return found.place.local || found.place.device.empty()
+               ? found.folder + '/' + found.rest.substr(0, found.rest.find('/'))
+               : std::move(found.place.device);
+}
+
+// Every process that has not ended yet, also those that nobody waits for any more.
+struct Child {
+    pid_t pid;
+    std::string obstacle;
+    // Somebody waited for it in vain.
+    bool overdue = false;
+    // An errand looks after it.
+    bool owned = true;
+};
+
+std::vector<Child> children;
+
+void forget_ended() {
+    std::erase_if(children, [](const Child &child) {
+        return !child.owned && waitpid(child.pid, nullptr, WNOHANG) != 0;
+    });
+}
+
+bool known_to_hang(std::string_view obstacle) {
+    forget_ended();
+    return std::ranges::any_of(
+        children, [&](const Child &child) { return child.overdue && child.obstacle == obstacle; });
+}
+
+bool write_all(int fd, std::string_view data) {
+    while (!data.empty()) {
+        const auto size = write(fd, data.data(), data.size());
+        if (size > 0) {
+            data.remove_prefix(static_cast<std::size_t>(size));
+        } else if (errno != EINTR) {
+            return false;
+        }
+    }
+    return true;
+}
+
+[[noreturn]] void run_child(int pipe, const Errand::Options &options, pid_t parent) noexcept {
+    std::signal(SIGPIPE, SIG_IGN);
+    std::signal(SIGALRM, SIG_DFL);
+    for (const int signal : {SIGTERM, SIGINT, SIGHUP}) {
+        std::signal(signal, options.must_finish ? SIG_IGN : SIG_DFL);
+    }
+    if (!options.must_finish) {
+        prctl(PR_SET_PDEATHSIG, SIGKILL);
+        if (getppid() != parent) {
+            _exit(0);
+        }
+    }
+    // Everything else must close when Minnow closes it, such as the connection
+    // to the compositor.
+    const auto [low, high] = std::minmax(pipe, options.keep);
+    if (low > STDERR_FILENO + 1) {
+        close_range(STDERR_FILENO + 1, static_cast<unsigned>(low) - 1, 0);
+    } else if (low < 0 && high > STDERR_FILENO + 1) {
+        close_range(STDERR_FILENO + 1, static_cast<unsigned>(high) - 1, 0);
+    }
+    if (low >= 0 && high > low + 1) {
+        close_range(static_cast<unsigned>(low) + 1, static_cast<unsigned>(high) - 1, 0);
+    }
+    close_range(static_cast<unsigned>(high) + 1, ~0U, 0);
+    try {
+        options.work([&](std::string_view message) {
+            const auto size = static_cast<std::uint32_t>(message.size());
+            std::array<char, sizeof(size)> start;
+            std::memcpy(start.data(), &size, sizeof(size));
+            if ((!write_all(pipe, {start.data(), start.size()}) || !write_all(pipe, message)) &&
+                !options.must_finish) {
+                _exit(0);
+            }
+        });
+    } catch (...) {
+        _exit(1);
+    }
+    _exit(0);
+}
+
+struct Started {
+    pid_t pid;
+    Fd pipe;
+};
+
+std::optional<Started> start_child(const Errand::Options &options, std::string obstacle) {
+    std::array<int, 2> ends;
+    if (pipe2(ends.data(), O_CLOEXEC) != 0) {
+        return std::nullopt;
+    }
+    Fd ours(ends[0]);
+    const Fd theirs(ends[1]);
+    fcntl(ours.get(), F_SETFL, O_NONBLOCK);
+    const pid_t parent = getpid();
+    const pid_t pid = fork();
+    if (pid == 0) {
+        run_child(theirs.get(), options, parent);
+    }
+    if (pid < 0) {
+        return std::nullopt;
+    }
+    children.push_back({.pid = pid, .obstacle = std::move(obstacle)});
+    return Started{pid, std::move(ours)};
+}
+
+Child &child_of(pid_t pid) {
+    return *std::ranges::find(children, pid, &Child::pid);
+}
+
+// Nobody reads its pipe any more.
+void let_go(pid_t pid) {
+    child_of(pid).owned = false;
+    forget_ended();
+}
+
+// Its pipe is closed, so it ends in this moment, unless closing its files hangs.
+void reap(pid_t pid) {
+    if (const Fd ended(pidfd_open(pid, 0)); ended) {
+        pollfd item{.fd = ended.get(), .events = POLLIN, .revents = 0};
+        poll(&item, 1, 10);
+    }
+    let_go(pid);
+}
+
+// Takes what is there. Returns false after the end.
+bool read_some(int fd, std::string &into) {
+    std::array<char, 16384> buffer;
+    while (true) {
+        const auto size = read(fd, buffer.data(), buffer.size());
+        if (size > 0) {
+            into.append(buffer.data(), static_cast<std::size_t>(size));
+        } else if (size == 0 || (errno != EINTR && errno != EAGAIN)) {
+            return false;
+        } else if (errno == EAGAIN) {
+            return true;
+        }
+    }
+}
+
+std::vector<std::string> take_messages(std::string &data) {
+    std::vector<std::string> messages;
+    std::size_t at = 0;
+    std::uint32_t size = 0;
+    while (data.size() - at >= sizeof(size)) {
+        std::memcpy(&size, data.data() + at, sizeof(size));
+        if (data.size() - at - sizeof(size) < size) {
+            break;
+        }
+        messages.emplace_back(data, at + sizeof(size), size);
+        at += sizeof(size) + size;
+    }
+    data.erase(0, at);
+    return messages;
+}
+
+// Returns whether there is something to read, or false when the time is over.
+bool wait_for(int fd, Clock::time_point until) {
+    while (true) {
+        const auto left = std::chrono::ceil<std::chrono::milliseconds>(until - Clock::now());
+        pollfd item{.fd = fd, .events = POLLIN, .revents = 0};
+        const int ready = poll(&item, 1, static_cast<int>(std::max<std::int64_t>(left.count(), 0)));
+        if (ready > 0) {
+            return true;
+        }
+        if (ready == 0 || errno != EINTR) {
+            return false;
+        }
+    }
+}
+
+} // namespace
+
+Reach reach(const std::string &path, bool follow) {
+    const auto place = look_up(path.c_str(), follow);
+    if (place) {
+        return place->local ? Reach::ready : Reach::away;
+    }
+    switch (place.error()) {
+    case ENOENT:
+    case ENOTDIR:
+        return Reach::nothing;
+    // The kernel would refuse anybody who tries.
+    case EACCES:
+    case ELOOP:
+    case ENAMETOOLONG:
+        return Reach::ready;
+    default:
+        break;
+    }
+    const auto found = find_obstacle(path);
+    return found.place.in_memory ? walk_in_memory(found, follow) : Reach::away;
+}
+
+struct Errand::State : std::enable_shared_from_this<State> {
+    State(Loop &loop, Options &&options)
+        : loop(loop), options(std::move(options)), end_soon(loop, [this] { deliver(true); }) {}
+
+    void begin() {
+        auto started = start_child(options, obstacle);
+        if (started) {
+            pid = started->pid;
+            pipe = std::move(started->pipe);
+            if (auto result = loop.watch(pipe.get(), EPOLLIN, [this](auto) { ready(); })) {
+                watch = std::move(*result);
+                return;
+            }
+            stop();
+        }
+        if (options.must_finish) {
+            // Waiting for the disk is better than losing something.
+            options.work([this](std::string_view message) {
+                const auto size = static_cast<std::uint32_t>(message.size());
+                data.append(reinterpret_cast<const char *>(&size), sizeof(size));
+                data += message;
+            });
+        }
+        end_soon.start({});
+    }
+
+    void ready() {
+        if (read_some(pipe.get(), data)) {
+            deliver(false);
+            return;
+        }
+        watch = {};
+        pipe.reset();
+        reap(std::exchange(pid, -1));
+        deliver(true);
+    }
+
+    void deliver(bool end) {
+        if (!end && !options.early) {
+            return;
+        }
+        auto messages = take_messages(data);
+        if (!end && messages.empty()) {
+            return;
+        }
+        const auto self = shared_from_this();
+        ended = end;
+        if (const auto answer = options.answer) {
+            answer(std::move(messages), end);
+        }
+        if (end) {
+            begin_waiting();
+        }
+    }
+
+    void stop() noexcept {
+        watch = {};
+        end_soon.stop();
+        std::erase(waiting, this);
+        if (pid > 0) {
+            kill(pid, SIGKILL);
+            pipe.reset();
+            let_go(std::exchange(pid, -1));
+        }
+    }
+
+    static void begin_waiting() {
+        while (!waiting.empty() && children.size() < most_children) {
+            auto *next = waiting.front();
+            waiting.erase(waiting.begin());
+            next->begin();
+        }
+    }
+
+    Loop &loop;
+    Options options;
+    Loop::Timer end_soon;
+    std::string obstacle;
+    std::string data;
+    Fd pipe;
+    Loop::Watch watch;
+    pid_t pid = -1;
+    bool ended = false;
+
+    static std::vector<State *> waiting;
+};
+
+std::vector<Errand::State *> Errand::State::waiting;
+
+Errand::Errand(Loop &loop, Options options)
+    : state_(std::make_shared<State>(loop, std::move(options))) {
+    state_->obstacle = obstacle(state_->options.path);
+    forget_ended();
+    if (children.size() >= most_children && !state_->options.must_finish) {
+        State::waiting.push_back(state_.get());
+    } else {
+        state_->begin();
+    }
+}
+
+Errand &Errand::operator=(Errand &&other) noexcept {
+    if (this != &other) {
+        const Errand old(std::move(*this));
+        state_ = std::move(other.state_);
+    }
+    return *this;
+}
+
+Errand::~Errand() {
+    if (state_ && !state_->ended) {
+        state_->stop();
+        state_->options.answer = nullptr;
+        state_->ended = true;
+        State::begin_waiting();
+    }
+}
+
+bool Errand::running() const noexcept {
+    return state_ && !state_->ended;
+}
+
+void Errand::wait(Clock::time_point until) {
+    // The answer may destroy this.
+    const auto state = state_;
+    if (!state || state->ended) {
+        return;
+    }
+    if (state->end_soon.running()) {
+        state->end_soon.stop();
+        state->deliver(true);
+        return;
+    }
+    if (!state->options.must_finish && known_to_hang(state->obstacle)) {
+        return;
+    }
+    while (!state->ended && state->pid > 0) {
+        if (!wait_for(state->pipe.get(), until)) {
+            child_of(state->pid).overdue = true;
+            return;
+        }
+        state->ready();
+    }
+}
+
+Result<std::string> Errand::ask(const std::string &path, const std::function<std::string()> &work) {
+    const auto no_answer = [&] {
+        return failure("The drive with " + path + " does not answer", ETIMEDOUT);
+    };
+    auto what = obstacle(path);
+    if (known_to_hang(what) || children.size() >= most_children) {
+        return no_answer();
+    }
+    auto child = start_child({.path = path, .work = [&](const Send &send) { send(work()); }},
+                             std::move(what));
+    if (!child) {
+        return no_answer();
+    }
+    const auto until = Clock::now() + drive_patience;
+    std::string data;
+    while (true) {
+        if (!wait_for(child->pipe.get(), until)) {
+            // It stays, so that everybody knows about this drive until it answers.
+            child_of(child->pid).overdue = true;
+            let_go(child->pid);
+            return no_answer();
+        }
+        if (!read_some(child->pipe.get(), data)) {
+            break;
+        }
+    }
+    child->pipe.reset();
+    reap(child->pid);
+    auto messages = take_messages(data);
+    if (messages.empty()) {
+        return no_answer();
+    }
+    return std::move(messages.front());
+}
+
+} // namespace minnow

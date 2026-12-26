@@ -1,0 +1,225 @@
+#include "base/errand.hpp"
+
+#include "../support/loop_fixture.hpp"
+#include "base/pack.hpp"
+#include "support/drives.hpp"
+
+#include <cerrno>
+#include <csignal>
+#include <fcntl.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+namespace minnow {
+namespace {
+
+using namespace std::chrono_literals;
+
+class ErrandTest : public testing::LoopFixture {
+  protected:
+    ErrandTest() { drive_patience = 20s; }
+    ~ErrandTest() override { drive_patience = 100ms; }
+
+    // Collects what arrives, and a dot for the end.
+    Errand::Answer collect() {
+        return [this](const std::vector<std::string> &messages, bool ended) {
+            for (const auto &message : messages) {
+                got += message;
+            }
+            got += ended ? "." : "";
+        };
+    }
+    std::string got;
+};
+
+TEST_F(ErrandTest, KnowsWhatIsNear) {
+    const auto file = put("a", "1");
+    symlink("a", path("link").c_str());
+    symlink("nowhere", path("broken").c_str());
+    EXPECT_EQ(reach(file), Reach::ready);
+    EXPECT_EQ(reach(folder), Reach::ready);
+    EXPECT_EQ(reach(path("link")), Reach::ready);
+    EXPECT_EQ(reach("/proc/uptime"), Reach::ready);
+    EXPECT_EQ(reach("/proc/self/stat"), Reach::ready);
+    EXPECT_EQ(reach("/proc/net/dev"), Reach::ready);
+    EXPECT_EQ(reach("/proc/nothing"), Reach::nothing);
+    EXPECT_EQ(reach("/proc/self", false), Reach::ready);
+    EXPECT_EQ(reach("/proc/nothing", false), Reach::nothing);
+    // The kernel remembers that they are missing once somebody has looked.
+    static_cast<void>(access(path("b").c_str(), F_OK));
+    static_cast<void>(access(path("broken").c_str(), F_OK));
+    EXPECT_EQ(reach(path("b")), Reach::nothing);
+    EXPECT_EQ(reach(path("broken"), false), Reach::ready);
+    EXPECT_EQ(reach(file + "/c"), Reach::nothing);
+    // The kernel does not follow this without some work.
+    EXPECT_EQ(reach("/proc/self/root" + file), Reach::away);
+}
+
+TEST_F(ErrandTest, BringsAnswers) {
+    const auto big = std::string(1000000, 'x');
+    Errand errand(*loop, {.path = folder,
+                          .work =
+                              [&](const auto &send) {
+                                  send("one ");
+                                  send("");
+                                  send(big);
+                              },
+                          .answer = collect()});
+    EXPECT_TRUE(errand.running());
+    EXPECT_EQ(got, "") << "never while it starts";
+    ASSERT_TRUE(until([&] { return !errand.running(); }));
+    EXPECT_EQ(got, "one " + big + ".");
+
+    got.clear();
+    Errand waited(
+        *loop,
+        {.path = folder, .work = [](const auto &send) { send("two"); }, .answer = collect()});
+    waited.wait();
+    EXPECT_EQ(got, "two.");
+    EXPECT_EQ(Errand::ask(folder, [&] { return big; }), big);
+    EXPECT_EQ(waitpid(-1, nullptr, WNOHANG), -1) << "no process is left";
+}
+
+TEST_F(ErrandTest, BringsEarlyAnswers) {
+    std::array<int, 2> ends;
+    ASSERT_EQ(pipe(ends.data()), 0);
+    Fd stay(ends[0]), go(ends[1]);
+    Errand errand(*loop, {.path = folder,
+                          .work =
+                              [&](const auto &send) {
+                                  send("early");
+                                  char byte = 0;
+                                  static_cast<void>(!read(stay.get(), &byte, 1));
+                                  send(" late");
+                              },
+                          .answer = collect(),
+                          .early = true,
+                          .keep = stay.get()});
+    ASSERT_TRUE(until([&] { return got == "early"; }));
+    EXPECT_TRUE(errand.running());
+    go.reset();
+    ASSERT_TRUE(until([&] { return !errand.running(); }));
+    EXPECT_EQ(got, "early late.");
+}
+
+TEST_F(ErrandTest, SaysWhenAProcessDies) {
+    for (const auto &work : std::initializer_list<Errand::Work>{
+             [](const auto &) { std::raise(SIGKILL); }, [](const auto &) { throw 1; }}) {
+        got.clear();
+        const Errand errand(*loop, {.path = folder, .work = work, .answer = collect()});
+        ASSERT_TRUE(until([&] { return !got.empty(); }));
+        EXPECT_EQ(got, ".");
+    }
+    EXPECT_FALSE(Errand::ask(folder, []() -> std::string { throw 1; }));
+}
+
+TEST_F(ErrandTest, StopsWhenNobodyCares) {
+    {
+        const Errand errand(
+            *loop, {.path = folder, .work = [](const auto &) { pause(); }, .answer = collect()});
+        loop->turn(10ms);
+    }
+    // The next one cleans up.
+    ASSERT_TRUE(until([&] {
+        static_cast<void>(Errand::ask(folder, [] { return ""; }));
+        return waitpid(-1, nullptr, WNOHANG) == -1;
+    }));
+    EXPECT_EQ(got, "");
+}
+
+TEST_F(ErrandTest, TheAnswerMayDestroyIt) {
+    std::optional<Errand> errand;
+    const auto destroy = [&](const auto &, bool) { errand.reset(); };
+    errand.emplace(*loop, Errand::Options{.path = folder,
+                                          .work = [](const auto &send) { send("x"); },
+                                          .answer = destroy});
+    ASSERT_TRUE(until([&] { return !errand; }));
+    errand.emplace(*loop, Errand::Options{.path = folder,
+                                          .work =
+                                              [](const auto &send) {
+                                                  send("x");
+                                                  pause();
+                                              },
+                                          .answer = destroy,
+                                          .early = true});
+    errand->wait();
+    EXPECT_FALSE(errand);
+}
+
+TEST_F(ErrandTest, ManyWaitForTheirTurn) {
+    std::vector<Errand> errands;
+    for (int i = 0; i < 70; ++i) {
+        errands.emplace_back(
+            *loop, Errand::Options{.path = folder, .work = [](const auto &) { pause(); }});
+    }
+    errands.emplace_back(*loop, Errand::Options{.path = folder,
+                                                .work = [](const auto &send) { send("x"); },
+                                                .answer = collect()});
+    run_for(100ms);
+    EXPECT_EQ(got, "");
+    errands.erase(errands.begin(), errands.begin() + 10);
+    ASSERT_TRUE(until([&] {
+        static_cast<void>(Errand::ask(folder, [] { return ""; }));
+        // Any end makes room for the next.
+        const Errand last(*loop, {.path = folder, .work = [](const auto &) {}});
+        return got == "x.";
+    }));
+}
+
+TEST_F(ErrandTest, WaitsForADeadDriveOnlyOnce) {
+    testing::with_drives(folder, [&](testing::Drives &drives) {
+        symlink((drives.dead + "/a").c_str(), path("link").c_str());
+        EXPECT_EQ(reach(drives.dead), Reach::away);
+        EXPECT_EQ(reach(drives.dead + "/a/b"), Reach::away);
+        EXPECT_EQ(reach(path("link")), Reach::away);
+        EXPECT_EQ(reach(path("link"), false), Reach::ready);
+        EXPECT_EQ(reach(drives.live), Reach::away);
+        const auto look = [&](const std::string &path) {
+            return Errand::ask(path, [&] { return access(path.c_str(), F_OK) == 0 ? "y" : "n"; });
+        };
+        drive_patience = 200ms;
+        const auto start = Loop::Clock::now();
+        const auto first = look(drives.dead + "/a");
+        EXPECT_GE(Loop::Clock::now() - start, 200ms);
+        ASSERT_FALSE(first);
+        EXPECT_EQ(first.error().code, ETIMEDOUT);
+
+        // Would take forever if it waited again.
+        drive_patience = 1h;
+        EXPECT_FALSE(look(drives.dead + "/other/file"));
+        Errand errand(*loop, {.path = drives.dead + "/third",
+                              .work = [&](const auto &send) { send(*look(drives.dead)); },
+                              .answer = collect()});
+        errand.wait();
+        EXPECT_TRUE(errand.running());
+        EXPECT_EQ(look(drives.live), "y") << "other drives are not affected";
+        EXPECT_EQ(look("/proc/self/root" + folder), "y");
+
+        drive_patience = 200ms;
+        EXPECT_FALSE(look(path("link")));
+        drive_patience = 1h;
+        EXPECT_FALSE(look(path("link")));
+
+        // It ends as soon as the drive says something.
+        drives.connection.reset();
+        ASSERT_TRUE(until([&] { return !errand.running(); }));
+        ASSERT_TRUE(until([&] { return look(drives.dead + "/a") == "n"; }));
+    });
+}
+
+TEST(PackTest, UnpacksWhatWasPacked) {
+    const auto data = Packer().add("text").add(-5).add("").add(true).take();
+    Unpacker from(data);
+    EXPECT_EQ(from.text(), "text");
+    EXPECT_EQ(from.number<int>(), -5);
+    EXPECT_EQ(from.text(), "");
+    EXPECT_TRUE(from.number<bool>());
+    EXPECT_TRUE(from.empty());
+    EXPECT_EQ(from.text(), "");
+    EXPECT_EQ(from.number<int>(), 0);
+    EXPECT_EQ(unpack_result(pack(Result<std::string>("x"))), "x");
+    EXPECT_EQ(unpack_result(pack(failure("no", 7))).error().code, 7);
+}
+
+} // namespace
+} // namespace minnow

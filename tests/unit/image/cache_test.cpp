@@ -1,23 +1,20 @@
-#include "base/fd.hpp"
 #include "base/picture.hpp"
 #include "files.hpp"
 #include "image/cache.hpp"
 #include "image/protocol.hpp"
+#include "support/drives.hpp"
 
 #include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
-#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <gtest/gtest.h>
 #include <map>
 #include <optional>
-#include <sched.h>
 #include <string>
-#include <sys/mount.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -28,7 +25,7 @@ namespace {
 
 using namespace std::chrono_literals;
 
-class CacheTest : public testing::Test {
+class CacheTest : public ::testing::Test {
   protected:
     CacheTest() {
         setenv("HOME", files.path().c_str(), 1);
@@ -375,46 +372,11 @@ TEST_F(CacheTest, FilesTheKernelIsUnsureAboutAreCheckedOutside) {
     until([&] { return middle(request(file)) == 0xff00ff00U; });
 }
 
-// Runs in a process of its own, where the folder is on a file system that never answers.
-template <typename Action> void with_dead_drive(const std::string &folder, const Action &action) {
-    std::filesystem::create_directories(folder);
-    constexpr int impossible = 77;
-    const pid_t child = fork();
-    if (child == 0) {
-        // Ends the process if even the shell waits for the drive.
-        alarm(50);
-        const auto user = "0 " + std::to_string(getuid()) + " 1";
-        const auto group = "0 " + std::to_string(getgid()) + " 1";
-        if (unshare(CLONE_NEWUSER | CLONE_NEWNS) != 0) {
-            _exit(impossible);
-        }
-        std::ofstream("/proc/self/uid_map") << user;
-        std::ofstream("/proc/self/setgroups") << "deny";
-        std::ofstream("/proc/self/gid_map") << group;
-        Fd drive(open("/dev/fuse", O_RDWR | O_CLOEXEC));
-        const auto how =
-            "fd=" + std::to_string(drive.get()) + ",rootmode=40000,user_id=0,group_id=0";
-        if (!drive ||
-            mount("none", folder.c_str(), "fuse", MS_NOSUID | MS_NODEV, how.c_str()) != 0) {
-            _exit(impossible);
-        }
-        action(drive);
-        _exit(testing::Test::HasFailure() ? 1 : 0);
-    }
-    int status = 0;
-    waitpid(child, &status, 0);
-    if (WIFEXITED(status) && WEXITSTATUS(status) == impossible) {
-        GTEST_SKIP() << "This needs user namespaces and FUSE";
-    }
-    EXPECT_TRUE(WIFEXITED(status)) << "it had to be stopped by signal " << WTERMSIG(status);
-    EXPECT_EQ(WEXITSTATUS(status), 0);
-}
-
 TEST_F(CacheTest, ADeadDriveHoldsUpNothingElse) {
     theme("hicolor");
     files.write("usr/icons/hicolor/s/mail.png", make_png(24, 24, 0xffff0000));
-    const auto dead = files.path() + "/dead";
-    with_dead_drive(dead, [&](Fd &drive) {
+    testing::with_drives(files.path(), [&](testing::Drives &drives) {
+        const auto &dead = drives.dead;
         const auto app = Picture::create({.icon = "chat", .folder = dead + "/icons"});
         std::vector<Handle> stuck;
         for (int i = 0; i < 10; ++i) {
@@ -436,7 +398,7 @@ TEST_F(CacheTest, ADeadDriveHoldsUpNothingElse) {
             EXPECT_EQ(handle.state(), State::loading);
         }
         // Once the drive is known to be gone, its pictures fail.
-        drive.reset();
+        drives.connection.reset();
         for (const auto &handle : stuck) {
             until_loaded(handle);
             EXPECT_NE(handle.state(), State::ready);
@@ -446,9 +408,8 @@ TEST_F(CacheTest, ADeadDriveHoldsUpNothingElse) {
 }
 
 TEST_F(CacheTest, PicturesOnADeadDriveFailInTheEnd) {
-    const auto dead = files.path() + "/dead";
-    with_dead_drive(dead, [&](Fd &) {
-        const auto cover = request(dead + "/cover.png");
+    testing::with_drives(files.path(), [&](testing::Drives &drives) {
+        const auto cover = request(drives.dead + "/cover.png");
         until_loaded(cover);
         EXPECT_EQ(cover.state(), State::failed);
         EXPECT_NE(cover.error().find("too long to load"), std::string::npos) << cover.error();
