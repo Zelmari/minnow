@@ -247,7 +247,8 @@ TEST_F(Ui, StopsWhatContainsItself) {
         update();
         EXPECT_TRUE(problem_lines().starts_with(expected)) << text << "\n" << problem_lines();
         EXPECT_EQ(problems.size(), 1U) << problem_lines();
-        EXPECT_LT(context.node_count(), 51000U) << text;
+        // It shows a few levels, but nothing of what is too much.
+        EXPECT_LT(context.node_count(), 100U) << text;
     }
 }
 

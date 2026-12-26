@@ -5,13 +5,13 @@
 #include "script/suggest.hpp"
 #include "script/types.hpp"
 #include "script/value.hpp"
+#include "script/watchdog.hpp"
 #include "script/window.hpp"
 
 #include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
-#include <ctime>
 #include <optional>
 #include <string>
 #include <utility>
@@ -456,6 +456,7 @@ class Step {
         }
         const bool deep = depth_ > max_depth;
         const bool many = ++work_->count > max_at_once;
+        work_->too_many = work_->too_many || many;
         if (deep || many) {
             const auto [step, times] = most_repeated();
             if (times >= 5) {
@@ -470,6 +471,7 @@ class Step {
                      " elements at once. For long lists, use ui.list");
             }
         } else if (elements_.context().node_count() > max_elements) {
+            work_->too_many = true;
             stop("there are more than " + std::to_string(max_elements) +
                  " elements in all windows together. For long lists, use ui.list");
         }
@@ -483,6 +485,8 @@ class Step {
         }
         return work_->stopped;
     }
+    // Then nothing of it is shown, because it would cost a lot and help nobody.
+    bool too_many() const noexcept { return work_->too_many; }
     void stop(const std::string &message) const {
         work_->stopped = true;
         if (!message.empty()) {
@@ -506,7 +510,7 @@ class Step {
     class Work {
       public:
         explicit Work(const Engine &engine)
-            : limit_(engine.options().time_limit * 4), begin_(processor_time()),
+            : limit_(engine.options().time_limit * 4), begin_(watchdog::processor_time()),
               look_at_(Clock::now() + limit_) {}
         bool too_long() {
             const auto now = Clock::now();
@@ -514,20 +518,15 @@ class Step {
                 return false;
             }
             // Other programs may have kept the processor busy.
-            const auto left = limit_ - (processor_time() - begin_);
+            const auto left = limit_ - (watchdog::processor_time() - begin_);
             look_at_ = now + left;
             return left <= left.zero();
         }
         std::size_t count = 0;
-        bool stopped = false;
+        bool stopped = false, too_many = false;
 
       private:
         using Clock = std::chrono::steady_clock;
-        static Clock::duration processor_time() {
-            timespec time{};
-            clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time);
-            return std::chrono::seconds(time.tv_sec) + std::chrono::nanoseconds(time.tv_nsec);
-        }
         Clock::duration limit_, begin_;
         Clock::time_point look_at_;
     };
@@ -670,6 +669,9 @@ class Piece final : public Effect {
         if (made) {
             show(state, lua_gettop(state), arguments >= 0);
         }
+        if (step.too_many()) {
+            remove_elements();
+        }
         lua_settop(state, top);
     }
     // called: a function gave the element that is at the index.
@@ -769,6 +771,10 @@ class Visibility final : public Effect {
         lua_getiuservalue(state, -1, 1);
         Builder(elements_).fill(node, lua_gettop(state), place_);
         lua_pop(state, 2);
+        if (step.too_many()) {
+            content_.clear();
+            node.remove_children();
+        }
     }
     void pause() noexcept override {
         Effect::pause();
@@ -994,6 +1000,11 @@ class Each final : public Group {
         const Step step(elements_, Step::Kind::group, Block::place(), "ui.each");
         if (step.allowed() && push_items(engine, items_, origin())) {
             update(state, lua_gettop(state), step);
+        }
+        if (step.too_many()) {
+            for (auto *piece : std::exchange(list_, {})) {
+                remove(piece);
+            }
         }
         lua_settop(state, top);
     }
