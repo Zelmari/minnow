@@ -422,5 +422,27 @@ TEST_F(PopupTest, ShowsATooltipAsTheConfigWants) {
     until([this] { return popups().empty(); });
 }
 
+TEST_F(PopupTest, TooltipsHaveShadows) {
+    start(R"(
+        local ui = require("minnow.ui")
+        ui.defaults { tooltip = { delay = 0.01, padding = 5, radius = 0, background = "#00ff00",
+                                  shadow = { y = 4, blur = 8, color = "#000000" } } }
+        ui.bar { id = "main", height = 30, content = function()
+          return ui.box { width = 100, height = 30, tooltip = function()
+            return ui.box { width = 40, height = 20 }
+          end }
+        end }
+    )");
+    seat().enter(window("minnow-main"), 50, 10);
+    until([this] { return popups().size() == 1; });
+    settle();
+    const auto &tooltip = *popups().front();
+    EXPECT_EQ(tooltip.pixels, (wayland::Size{50 + 2 * 13, 9 + 30 + 17}));
+    EXPECT_EQ(tooltip.geometry, (wayland::Area{13, 9, 50, 30}));
+    EXPECT_EQ(tooltip.positioner.place(), (wayland::Area{25, 34, 50, 30}));
+    EXPECT_EQ(tooltip.pixel(13, 9), green);
+    EXPECT_EQ(tooltip.input, std::vector<wayland::Area>{});
+}
+
 } // namespace
 } // namespace minnow::shell

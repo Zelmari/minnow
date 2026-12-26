@@ -46,9 +46,6 @@ class ConfigView : public View {
     ConfigView(Screen &screen, ConfigViewOwner &owner, script::Window &window, std::string monitor);
     void check(const Result<void> &result);
     Measure measure();
-    // before: the room it has so far.
-    wayland::Margins shadow_room(const std::optional<api::Edges> &given,
-                                 const wayland::Margins &before) const;
 
     bool wants_blur() const override;
     void gone(bool by_compositor) override { owner_->view_gone(*this, by_compositor); }

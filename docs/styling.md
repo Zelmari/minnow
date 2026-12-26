@@ -29,7 +29,7 @@ ui.column {
 }
 ```
 
-Bars, panels and popups can have a shadow too. They get as much room around them as it needs. Clicks go through this room, and other windows do not leave place for it. A shadow at the edge of the monitor cannot be seen, so give the window a `margin` as well.
+Bars, panels, popups and tooltips can have a shadow too. They get as much room around them as it needs. Clicks go through this room, and other windows do not leave place for it. A shadow at the edge of the monitor cannot be seen, so give the window a `margin` as well.
 
 The room costs memory: on a monitor that is 1920 pixels wide, a bar with `blur = 20` needs 300 KiB more than without a shadow. Set the room yourself with `shadow_room` to save some of it. A shadow that needs more is cut off there. `shadow_room = 12` halves the cost of this bar, and `shadow_room = 0` turns it off together with the shadow. It takes sides like `margin` does:
 

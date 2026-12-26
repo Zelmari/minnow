@@ -83,6 +83,7 @@ bool Tooltip::arrange() {
     const auto size = content_size(*scene(), room());
     const auto before = popup_->options();
     auto options = popup_beside(place_, side_, distance_, size);
+    options.around = shadow_room({}, before.around);
     if (options == before) {
         return false;
     }

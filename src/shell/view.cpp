@@ -221,6 +221,19 @@ void View::fit() {
                           {pixels(top), pixels(right), pixels(bottom), pixels(left)});
 }
 
+wayland::Margins View::shadow_room(const std::optional<api::Edges> &given,
+                                   const wayland::Margins &before) const {
+    auto room = shell::shadow_room(given, scene()->tree());
+    if (!given && window().visible()) {
+        // A shadow that fades out needs its room until the end.
+        room = {.top = std::max(room.top, before.top),
+                .right = std::max(room.right, before.right),
+                .bottom = std::max(room.bottom, before.bottom),
+                .left = std::max(room.left, before.left)};
+    }
+    return room;
+}
+
 void View::begin() {
     auto &tree = scene_->tree();
     tree.show();

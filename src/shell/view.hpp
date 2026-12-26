@@ -120,6 +120,9 @@ class View : public wayland::WindowOwner {
     // Tells the compositor about a new size or place. Returns whether it has to
     // answer before the next frame makes sense.
     virtual bool arrange() = 0;
+    // given: what the config says about it. before: the room it has so far.
+    wayland::Margins shadow_room(const std::optional<api::Edges> &given,
+                                 const wayland::Margins &before) const;
     // The user wants it to go away: with Escape, or with a click elsewhere.
     virtual void escaped() {}
     virtual void clicked_outside(View & /*where*/, const ui::Node * /*element*/) {}

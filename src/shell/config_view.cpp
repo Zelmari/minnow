@@ -233,19 +233,6 @@ Measure ConfigView::measure() {
     return [this](Size room) { return content_size(*scene(), room); };
 }
 
-wayland::Margins ConfigView::shadow_room(const std::optional<api::Edges> &given,
-                                         const wayland::Margins &before) const {
-    auto room = shell::shadow_room(given, scene()->tree());
-    if (!given && window().visible()) {
-        // A shadow that fades out needs its room until the end.
-        room = {.top = std::max(room.top, before.top),
-                .right = std::max(room.right, before.right),
-                .bottom = std::max(room.bottom, before.bottom),
-                .left = std::max(room.left, before.left)};
-    }
-    return room;
-}
-
 bool ConfigView::wants_blur() const {
     return described_ &&
            std::visit([](const auto &options) { return options.blur; }, described_->options());
