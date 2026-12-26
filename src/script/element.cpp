@@ -1270,11 +1270,11 @@ void Piece::show(lua_State *state, int index, bool called) {
     auto node = Builder(elements_).element(index);
     if (auto *parent = elements_.context().find(block_.parent())) {
         node_ = node->handle();
-        if (block_.is_window() && node->get(Prop::grow).number() == 0 &&
-            node->get(Prop::height).kind() == ui::Value::Kind::automatic) {
-            node->set(Prop::grow, ui::Value::number(1)); // as large as the window
+        auto *made = parent->insert(std::move(node), block_.index_of(*this));
+        if (made && block_.is_window() && !made->is_set(Prop::grow) &&
+            made->get(Prop::height).kind() == ui::Value::Kind::automatic) {
+            made->set(Prop::grow, ui::Value::number(1)); // as large as the window
         }
-        parent->insert(std::move(node), block_.index_of(*this));
     }
 }
 

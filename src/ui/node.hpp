@@ -96,6 +96,10 @@ class Node {
         return (states_ >> static_cast<unsigned>(state) & 1U) != 0;
     }
 
+    // Whether anybody said what this property is: the element or a default of the
+    // config. Then Minnow must not choose anything itself.
+    bool is_set(Prop prop) const noexcept { return configured(prop, states_) != nullptr; }
+
     // Shows where the focus is, unless the user used the pointer last.
     void focus();
     // Scrolls the areas around it until it can be seen.
