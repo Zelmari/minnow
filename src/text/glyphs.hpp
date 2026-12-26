@@ -21,6 +21,12 @@ struct Glyph {
     std::unique_ptr<std::uint8_t[]> pixels;
 };
 
+// No glyph is wider or higher than this. Larger ones come from broken fonts and are
+// left out.
+constexpr float largest_glyph(const Font &font) {
+    return 64 + 16 * font.size();
+}
+
 class GlyphCache {
   public:
     static constexpr std::size_t most_bytes = std::size_t{768} << 10;

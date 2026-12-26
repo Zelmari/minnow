@@ -104,6 +104,9 @@ class Canvas {
     // Everything until the matching pop() is drawn together, then faded.
     virtual void push_opacity(const Rect &bounds, float opacity) = 0;
     virtual void pop() = 0;
+    // What is drawn outside of this has no effect, so that long texts and lists can
+    // leave it out. It is everything unless the canvas knows better.
+    virtual Area visible() const { return {-(1 << 29), -(1 << 29), 1 << 30, 1 << 30}; }
 
     // Replaces pixels instead of blending over them. For clearing.
     virtual void clear(const Area &area, Color color) = 0;

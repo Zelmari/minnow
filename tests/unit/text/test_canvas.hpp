@@ -29,7 +29,9 @@ class TestCanvas final : public minnow::paint::Canvas {
     std::vector<std::uint32_t> pixels; // premultiplied ARGB
     std::vector<Drawn> drawn;
     std::vector<Box> boxes;
+    minnow::paint::Area seen = Canvas::visible();
 
+    minnow::paint::Area visible() const override { return seen; }
     void glyphs(std::span<const minnow::paint::PlacedGlyph> glyphs,
                 minnow::paint::Color color) override {
         for (const auto &[image, left, top] : glyphs) {

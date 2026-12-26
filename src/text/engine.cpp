@@ -276,6 +276,10 @@ std::unique_ptr<Layout> TextEngine::layout(std::string_view text, const Style &s
     result->pieces_.assign(std::make_move_iterator(pieces_.begin()),
                            std::make_move_iterator(pieces_.end()));
     result->lines_ = lines_;
+    for (const auto &piece : result->pieces_)
+        if (piece.run)
+            result->reach_ =
+                std::max(result->reach_, largest_glyph(*piece.run->font) + piece.run->reach);
     pieces_.clear();
     items_.clear();
     segments_.clear();

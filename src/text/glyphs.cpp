@@ -34,7 +34,7 @@ constexpr int largest_bitmap = 4096; // each side of the pictures in a font
 // times their size, more comes from broken fonts and would only waste memory.
 bool fits(const Font &font, float width, float height) {
     constexpr float most_area = 4 << 20;
-    const float most = 64 + 16 * font.size();
+    const float most = largest_glyph(font);
     return width <= most && height <= most && width * height <= most_area;
 }
 

@@ -589,6 +589,34 @@ TEST_F(LayoutTest, DrawsTheSameAfterCachesWereDropped) {
     EXPECT_EQ(drawn(*lay("Clock 10:31 שלום \U0001F600")).pixels, first.pixels);
 }
 
+TEST_F(LayoutTest, DrawsOnlyWhatCanBeSeen) {
+    std::string text;
+    for (int i = 0; i < 400; ++i)
+        text += "Words, שלום 漢字 😀 z̀́̂̃̄̅̆̇ ";
+    const std::vector<Span> spans{{100, 4000, {.size = 20, .underline = true}, red, true}};
+    struct Case {
+        std::unique_ptr<Layout> layout;
+        paint::Point place;
+    };
+    std::array cases{
+        Case{lay(text, {.max_width = 300, .wrap = Wrap::word}, {}, spans), {5, -2000}},
+        Case{lay(text, {}, {}, spans), {-9000, 20}},
+    };
+    for (auto &[layout, place] : cases) {
+        TestCanvas all(320, 200), part(320, 200);
+        part.seen = {100, 60, 90, 40};
+        layout->draw(all, place, white);
+        layout->draw(part, place, white);
+        ASSERT_FALSE(part.drawn.empty());
+        EXPECT_LT(part.drawn.size(), all.drawn.size() / 4);
+        for (int y = part.seen.y; y < part.seen.y + part.seen.height; ++y)
+            for (int x = part.seen.x; x < part.seen.x + part.seen.width; ++x) {
+                const auto at = static_cast<std::size_t>(y * 320 + x);
+                ASSERT_EQ(part.pixels[at], all.pixels[at]) << x << ' ' << y;
+            }
+    }
+}
+
 TEST_F(LayoutTest, MovesByQuartersOfAPixel) {
     const auto layout = lay("l", {}, {.size = 20});
     std::set<std::vector<std::uint32_t>> pictures;
