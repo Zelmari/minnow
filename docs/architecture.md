@@ -10,7 +10,7 @@ Each folder in `src/` is a library with a narrow job. A part may use only the pa
 
 | Folder | Job | May use |
 |---|---|---|
-| `base` | Event loop, timers, commands, files, logging, limits, UTF-8 | nothing |
+| `base` | Event loop, timers, reactive values, commands, files, logging, limits, UTF-8 | nothing |
 | `paint` | Fills a block of memory with shapes, images and glyphs (`Canvas`, `Raster`) | `base` |
 | `text` | Fonts, shaping, right-to-left order, wrapping, glyph cache | `base`, `paint` |
 | `image` | Asks `minnow-image` for icons and pictures and caches the pixels | `base`, `paint` |
@@ -18,7 +18,8 @@ Each folder in `src/` is a library with a narrow job. A part may use only the pa
 | `wayland` | Connection, monitors, windows, buffers, keyboard and pointer | `base` |
 | `desktop` | Open windows and workspaces, from protocols or a compositor's own socket | `base`, `wayland` |
 | `service` | Battery, sound, network and so on, each started by its first user | `base` |
-| `script` | Lua, reactive values, the bindings generated from `api/` | all of the above |
+| `api` | C++ interfaces of the modules, generated from `api/`. `service` and `desktop` implement them, see [Adding a module](adding-a-module.md) | `base` |
+| `script` | Lua and the bindings generated from `api/` | all of the above |
 | `shell` | `minnow` itself: puts the parts together, reloads, answers `minnowctl` | all of the above |
 | `gpu` | OpenGL ES drawing in a module that is loaded when needed | `base`, `paint` |
 | `lock`, `auth`, `ctl` | The other programs | what they need |
@@ -110,7 +111,32 @@ Installing or changing icons goes unnoticed until somebody calls `refresh()`, be
 
 ## Elements
 
-`ui::Node` is one element. It knows nothing about Lua. Properties are set by a number generated from `api/` (`Prop::background`), with a small `Value` type. The tree marks what a change affects: paint only, or layout as well. Nothing is measured, laid out or painted until the window is about to draw a frame, and hidden trees do nothing at all.
+`ui::Node` in `src/ui/node.hpp` is one element, and `ui::Tree` in `src/ui/tree.hpp` holds the elements of one window. They know nothing about Lua or Wayland: a `Host` asks for frames, passes on input and gets the events. `ui::Handle` remembers an element without keeping it alive.
+
+**Properties** are all in one table, `src/ui/props.def`: name, kinds of value, range, first value, which elements have it, and what a change affects. The script part reads the same table for its checks. Setting a property only marks what has to be done. Nothing is measured, arranged or painted until the window is about to draw a frame, and a hidden tree does nothing at all.
+
+**States** such as `hover` and `pressed` are partial sets of properties. If several apply, the last in this list wins: normal, `hover`, `focused`, `pressed`, `disabled`, `enter`, `leave`. Handlers and properties that change how an element reacts, such as `focusable`, have no states. Otherwise an element could switch itself on and off forever.
+
+| File | Job |
+|---|---|
+| `node`, `props`, `value` | Elements and their properties |
+| `tree` | Frames, focus, what has to be drawn again |
+| `layout` | Yoga, sizes of texts, whole pixels |
+| `paint` | Draws elements on a `Canvas` |
+| `input`, `scroll`, `animate` | Pointer, touch and keys, scroll areas and lists, transitions |
+| `edit`, `edit_buffer`, `secret` | Text entries, their history, and passwords |
+| `dump` | The tree as JSON for `minnow tree --json` |
+
+Good to know before changing something:
+
+- **Edges are rounded, not sizes.** Neighbours share an edge, so there is never a gap between them, at any scale. Borders and separators are whole pixels and at least one.
+- **What is drawn depends only on whole pixels.** An element that keeps its box does not have to be drawn again. `tests/unit/ui/tree_test.cpp` changes elements at random and compares every partial redraw with a full one.
+- **A list only has the rows that can be seen,** and a few more. It guesses the height of the others.
+- **A password** exists once, in memory that is never swapped out and is wiped after use. `text()` is empty and events do not contain it.
+- **Elements can be nested 256 deep.**
+- **Yoga differs from browsers in one case:** with `aspect_ratio` and `min_width`, it computes the height before `min_width` applies.
+
+A button with its own style and a label takes about 900 bytes on screen and 300 in a hidden window. The largest part is Yoga's node with 416 bytes. That is after our patch in `subprojects/packagefiles/yoga`, which gives a node room for only the sizes it has measured. Another 100 bytes could be saved there by leaving out edges and callbacks that Minnow does not use, but the patch would be harder to carry to a new version. `tests/bench/ui_bench.cpp` measures memory and speed.
 
 ## Reactive values
 
@@ -122,7 +148,11 @@ ui.text { function() return battery.percent .. "%" end }
 
 Minnow runs the function once and remembers what it read. When `battery.percent` changes, it runs that function again and updates that one property. It never rebuilds the whole tree.
 
-In C++, everything that can be read this way is a `Source` with numbered fields. Services call `changed(field)` when a field got a new value. Functions that read are `Effect`s. Changes are collected, and each effect runs once per loop turn, before drawing.
+In C++, everything that can be read this way is a `Source` with numbered fields, from `src/base/reactive.hpp`. Services call `changed(field)` when a field got a new value. Functions that read are `Effect`s. Changes are collected, and each effect runs once per loop turn, before drawing.
+
+- A `Service` is a source that starts when its first reader comes and stops five seconds after the last one has gone.
+- A `Computed` is worked out when someone asks for it. Its readers run only if the result is different.
+- A `Scope` owns effects, timers and other scopes. When a popup or a list row goes away, its scope ends everything in it. A paused scope reads nothing, which is what happens inside elements that are not visible.
 
 ## Descriptions in `api/`
 
@@ -130,9 +160,11 @@ Every function, element, property, field and event a config can use is described
 
 - the table the script engine checks every call against, including "did you mean" suggestions,
 - the enums and names the C++ code uses,
-- type hints for editors (`minnow.lua` for the Lua language server),
-- the reference in `docs/reference/` and the single-file version for AI agents,
-- a test that runs every example.
+- type hints for the Lua language server in `share/minnow/library`,
+- the reference in `docs/reference/`, and in one file in `share/minnow/reference.md`, which `minnow doc` reads,
+- a test that checks every piece of Lua code in the docs.
+
+`tools/generate-api --docs` writes the reference and the hints. Run it after every change in `api/`, and after a merge that touches it: conflicts in generated files never have to be solved by hand.
 
 A description without an implementation, or an implementation without a description, fails the build or a test. Never write reference docs by hand.
 
@@ -196,6 +228,16 @@ ui.bar {
 | `minnow.process`, `files`, `settings`, `apps`, `clipboard`, `notifications`, `idle`, `lock` | Building blocks |
 
 `require` starts nothing. A service starts when one of its fields is first read inside something visible.
+
+## Running a config
+
+`script::Engine` runs the files of a config and reports everything that is wrong as a `Problem`, with file, line, column and a suggestion. It never throws, and a mistake in one function stops nothing else. Code that runs for more than half a second of processor time is stopped.
+
+- `Modules` holds what `require("minnow...")` finds. It outlives the engine, so that a reload keeps services running.
+- `Elements` turns the tables of the config into elements. Give it to `ui::Host`: `handle()` and `fill_row()` run the right function of the config.
+- `WindowHost` is implemented by the shell. It hears about every window that the config describes, and about changes once per loop turn. `Window::fill()` puts the content into a tree and keeps it up to date until the returned `Content` is destroyed.
+
+`script::check_file()` is `minnow check`. It runs the config with the sample values from `api/`, fills every window, and tries both sides of each condition and every handler. Nothing outside of Minnow changes. Then it does the same as if there was no battery, no network and so on, and warns about what fails then. `script::find_doc()` and `script::init_config()` are `minnow doc` and `minnow init`.
 
 ## Tests
 

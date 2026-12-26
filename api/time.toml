@@ -1,0 +1,127 @@
+name = "minnow.time"
+summary = "The time and date, updated by one clock for the whole shell."
+description = """
+Everything that shows the time updates by itself, also after the computer slept or the clock was changed. Minnow wakes up only as often as needed: once a minute for `%H:%M`, and once a second only while seconds are on screen.
+
+Use this instead of `os.date` for the current time, because `os.date` does not update what is shown.
+"""
+always_real = true
+example = '''
+local ui = require("minnow.ui")
+local time = require("minnow.time")
+
+ui.bar {
+  id = "clock",
+  content = function()
+    return ui.row {
+      gap = 12,
+      ui.text { function() return time.format("%a %d %b  %H:%M") end },
+      ui.text { function() return "Tokyo " .. time.format("%H:%M", "Asia/Tokyo") end },
+      ui.text {
+        visible = function() return time.hour >= 23 or time.hour < 6 end,
+        "It is late",
+      },
+    }
+  end,
+}
+'''
+
+[[field]]
+name = "year"
+type = "integer"
+summary = "The year, such as 2026."
+
+[[field]]
+name = "month"
+type = "integer"
+summary = "The month, from 1 to 12."
+
+[[field]]
+name = "day"
+type = "integer"
+summary = "The day of the month, from 1 to 31."
+
+[[field]]
+name = "weekday"
+type = "integer"
+summary = "The day of the week, from 1 for Monday to 7 for Sunday."
+example = '''
+local minnow = require("minnow")
+local time = require("minnow.time")
+local names = { "Mo", "Di", "Mi", "Do", "Fr", "Sa", "So" }
+
+minnow.watch(function()
+  print(names[time.weekday], time.day .. "." .. time.month .. "." .. time.year)
+end)
+'''
+
+[[field]]
+name = "hour"
+type = "integer"
+summary = "The hour, from 0 to 23."
+
+[[field]]
+name = "minute"
+type = "integer"
+summary = "The minute, from 0 to 59."
+
+[[field]]
+name = "second"
+type = "integer"
+summary = "The second, from 0 to 59. Showing it wakes the computer every second."
+synonyms = ["seconds"]
+example = '''
+local ui = require("minnow.ui")
+local time = require("minnow.time")
+
+ui.bar {
+  id = "clock",
+  content = function()
+    return ui.progress { value = function() return time.minute * 60 + time.second end, max = 3600 }
+  end,
+}
+'''
+
+[[function]]
+name = "format"
+summary = "Writes the current time or date as you like."
+description = """
+| Part | Meaning | Example |
+|---|---|---|
+| `%H` `%M` `%S` | Hour, minute, second | `09` `05` `30` |
+| `%I` `%p` | Hour from 1 to 12, AM or PM | `09` `AM` |
+| `%a` `%A` | Day of the week | `Fri` `Friday` |
+| `%d` `%m` `%Y` `%y` | Day, month, year | `05` `06` `2026` `26` |
+| `%b` `%B` | Name of the month | `Jun` `June` |
+| `%V` `%j` | Week, day of the year | `23` `156` |
+| `%Z` `%z` | Time zone | `CEST` `+0200` |
+| `%F` `%T` `%R` | Short for `%Y-%m-%d`, `%H:%M:%S`, `%H:%M` | |
+| `%s` | Seconds since 1970 | `1780643130` |
+| `%%` | A percent sign | `%` |
+
+A `-` after the percent sign leaves out the zero in front: `%-d` gives `5`. Names are in the language of the system.
+"""
+parameters = [
+  { name = "format", type = "string", summary = "Any text with the parts from the table." },
+  { name = "zone", type = "string?", summary = "A time zone such as `Asia/Tokyo`. Without it, the zone of this computer." },
+]
+returns = "string"
+returns_summary = "The text."
+errors = "The format has an unknown part, or there is no such time zone."
+example = '''
+local time = require("minnow.time")
+print(time.format("%A, %-d %B %Y"))
+print(time.format("%H:%M", "America/New_York"))
+'''
+
+[[function]]
+name = "now"
+summary = "Seconds since 1970, with fractions, for measuring how long something takes."
+description = "It does not update what is shown. To show the time, use `time.format` or the fields."
+returns = "number"
+returns_summary = "Seconds since 1970."
+example = '''
+local time = require("minnow.time")
+local start = time.now()
+print(("It took %.3f seconds"):format(time.now() - start))
+'''
