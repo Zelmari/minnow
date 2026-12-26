@@ -137,6 +137,19 @@ TEST_F(ComputerTest, StopsProgramsWithTheirConfig) {
     kill(stays, SIGKILL);
 }
 
+TEST_F(ComputerTest, StopsWhatAShellLeftBehind) {
+    start("local process = require('minnow.process')\n"
+          "process.run { shell = 'sleep 1000 > /dev/null & echo $!', on_line = print,\n"
+          "  on_exit = function() print('ended') end }\n");
+    wait_for([&] { return printed.contains("ended"); });
+    const int left = std::stoi(printed);
+    engine->collect_garbage();
+    loop->turn(std::chrono::milliseconds(1));
+    EXPECT_TRUE(alive(left)) << "it stays as long as the config";
+    restart();
+    wait_for([&] { return !alive(left); });
+}
+
 TEST_F(ComputerTest, ForgetsProgramsThatEnded) {
     // Not only when the config is loaded again.
     start("local process = require('minnow.process')\n"

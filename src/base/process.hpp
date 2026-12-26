@@ -43,7 +43,8 @@ struct Exit {
 };
 
 // A program that belongs to Minnow. Destroying this stops the program and
-// everything it started.
+// everything it started, also what it left in the background when it ended.
+// Before Linux 6.9, that part stays.
 class Process {
   public:
     using Line = std::function<void(std::string_view line)>;
@@ -73,6 +74,8 @@ class Process {
 
     explicit operator bool() const noexcept { return child_ != nullptr; }
     bool running() const noexcept;
+    // Whether it has ended, but something it started has not.
+    bool left_others() const noexcept;
     pid_t pid() const noexcept;
 
     // Queues text for the program. Fails if it ended, or reads too slowly.

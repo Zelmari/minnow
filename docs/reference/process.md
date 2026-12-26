@@ -4,7 +4,7 @@
 
 Run programs, read what they print, and start others that stay.
 
-A program that you `run` belongs to the part of the config that started it: it is stopped, together with everything it started, when that part goes away or the config is loaded again. Use `launch` for programs that should stay.
+A program that you `run` belongs to the part of the config that started it: it is stopped, together with everything it started, when that part goes away or the config is loaded again. That includes what a shell left in the background, as in `shell = "wayvnc &"`. Use `launch` for programs that should stay.
 
 A service of Minnow, such as `minnow.audio`, is always lighter than a program that you run again and again.
 

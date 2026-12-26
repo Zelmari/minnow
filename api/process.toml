@@ -1,7 +1,7 @@
 name = "minnow.process"
 summary = "Run programs, read what they print, and start others that stay."
 description = """
-A program that you `run` belongs to the part of the config that started it: it is stopped, together with everything it started, when that part goes away or the config is loaded again. Use `launch` for programs that should stay.
+A program that you `run` belongs to the part of the config that started it: it is stopped, together with everything it started, when that part goes away or the config is loaded again. That includes what a shell left in the background, as in `shell = "wayvnc &"`. Use `launch` for programs that should stay.
 
 A service of Minnow, such as `minnow.audio`, is always lighter than a program that you run again and again.
 """
@@ -102,7 +102,7 @@ options = [
   { name = "environment", type = "data?", summary = "Changes to its environment.", synonyms = ["env"] },
 ]
 errors = "The program does not exist or cannot be started."
-synonyms = ["detach", "spawn_detached"]
+synonyms = ["detach", "detached", "spawn_detached"]
 example = '''
 local process = require("minnow.process")
 process.launch { command = { "kitty", "--hold", "htop" } }
