@@ -332,12 +332,12 @@ TEST_F(Ui, ABrokenHandlerStopsNothing) {
     click("bad");
     click("bad");
     EXPECT_EQ(content(), "row[button#bad'bad' text'2']");
-    ASSERT_EQ(problems.size(), 2U);
+    // The same problem is not reported again so soon.
+    ASSERT_EQ(problems.size(), 1U);
     EXPECT_NE(problems[0].text().find("in on_click of ui.button"), std::string::npos)
         << problems[0].text();
 }
 
-TEST_F(Ui, ReportsWrongOptionsAndGoesOn) {
 TEST_F(Ui, EntriesCannotTakeTheFocusFromEachOtherForever) {
     show_content("local count = 0", R"(ui.column {
         ui.button { "go", id = "go", width = 50, height = 20,
@@ -356,6 +356,7 @@ TEST_F(Ui, EntriesCannotTakeTheFocusFromEachOtherForever) {
     EXPECT_EQ(printed.find("20"), std::string::npos) << printed;
 }
 
+TEST_F(Ui, ReportsWrongOptionsAndGoesOn) {
     show_content("", R"(ui.row {
         ui.text { "a", colour = "#ff0000" },
         ui.text { "b", color = "red", size = "large" },

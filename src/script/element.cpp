@@ -327,6 +327,7 @@ bool Handler::run(const ui::Event &event) const {
     const int arguments = push_event(state, event);
     auto origin = place_.origin(ui::info(prop_).name);
     origin.repeats = false;
+    origin.event = true;
     if (!engine.call(arguments, 1, origin)) {
         return false;
     }
@@ -1889,10 +1890,10 @@ class FoundElement final : public api::Element {
         (node->*function)(arguments...);
         return {};
     }
-    Elements &elements_;
     static Result<void> gone() {
         return failure("this element is no longer on screen. Call ui.find again");
     }
+    Elements &elements_;
     ui::Handle handle_;
 };
 
