@@ -182,7 +182,7 @@ const Value &initial_value(Type type, Prop prop) noexcept {
             return one;
         }
     case Prop::align:
-        return type == Type::button ? centered : stretched;
+        return type == Type::button || type == Type::row ? centered : stretched;
     case Prop::justify:
         return type == Type::button ? middle : begin;
     case Prop::size:

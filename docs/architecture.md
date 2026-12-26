@@ -230,7 +230,7 @@ ui.bar {
   background = "#181820e6",
   content = function(monitor)
     return ui.row {
-      padding = { 0, 12 }, gap = 8, align = "center",
+      padding = { 0, 12 }, gap = 8,
       ui.each {
         items = function() return workspaces.on(monitor.name) end,
         key = "id",

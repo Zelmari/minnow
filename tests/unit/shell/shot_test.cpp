@@ -1,6 +1,7 @@
 #include "base/picture.hpp"
 #include "shell/shot.hpp"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
@@ -143,6 +144,33 @@ TEST_F(ShotTest, ShowsPicturesFromOtherPrograms) {
     EXPECT_EQ(at(shot, 20, 4), blue);
     EXPECT_EQ(at(shot, 28, 4), green);
     EXPECT_TRUE(shot.problems.empty()) << "a program may leave at any time";
+}
+
+TEST_F(ShotTest, StarterConfigHasItsTextInTheMiddle) {
+    ShotOptions options{.monitor = {800, 600}};
+    options.config = {.folder = MINNOW_STARTER};
+    const auto shot = take_shot(*loop, options);
+    ASSERT_TRUE(shot) << shot.error().message;
+    EXPECT_TRUE(shot->problems.empty());
+    constexpr int height = 32;
+    const auto back = at(*shot, 1, 1);
+    EXPECT_EQ(at(*shot, 798, height - 1), back);
+    // The name on the left and the time on the right.
+    for (const auto &[from, to] : {std::pair(0, 400), std::pair(400, 800)}) {
+        int first = height;
+        int last = -1;
+        for (int y = 0; y < height; ++y) {
+            for (int x = from; x < to; ++x) {
+                if (at(*shot, x, y) != back) {
+                    first = std::min(first, y);
+                    last = y;
+                }
+            }
+        }
+        ASSERT_LT(first, last);
+        // Letters are not quite in the middle of their line.
+        EXPECT_NEAR((first + last + 1) / 2.0, height / 2.0, 3);
+    }
 }
 
 TEST_F(ShotTest, WritesPngFiles) {
