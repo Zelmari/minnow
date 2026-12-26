@@ -285,8 +285,10 @@ class Bus {
     std::function<void(const Error &)> on_problem;
 
     // More calls than this wait until others are answered, and too many of those
-    // fail. dbus-daemon allows 128 at a time.
+    // fail. dbus-daemon allows 128 at a time. One service gets a small part, so
+    // that nobody has to wait for a program that never answers.
     static constexpr std::size_t max_calls = 120;
+    static constexpr std::size_t max_calls_to_one = 16;
     static constexpr std::size_t max_waiting = 4096;
     // How long to wait for data, and for the effect of a click.
     static constexpr Duration patient = std::chrono::seconds(25);

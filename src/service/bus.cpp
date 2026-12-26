@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
+#include <map>
 #include <poll.h>
 #include <sys/epoll.h>
 #include <utility>
@@ -395,10 +396,13 @@ struct Bus::Call final : Entry {
     int problem = 0;
     // Set until it is sent.
     Message message;
-    // The bus answers its own calls at once, so they do not count.
-    bool counts = true;
+    // The name that was called.
+    std::string service;
     Loop::Clock::time_point deadline;
     std::function<void(Reply)> callback;
+
+    // The bus answers its own calls at once, so they do not count.
+    bool counts() const { return service != daemon_name; }
 };
 
 struct Bus::Match final : Entry {
@@ -816,8 +820,9 @@ Bus::Handle Bus::call(Message message, Duration limit, std::function<void(Reply)
     } else if (!message) {
         call->problem = EINVAL;
     } else {
-        const char *service = sd_bus_message_get_destination(message.get());
-        call->counts = !service || std::string_view(service) != daemon_name;
+        if (const char *service = sd_bus_message_get_destination(message.get())) {
+            call->service = service;
+        }
         call->message = std::move(message);
     }
     auto handle = keep(std::move(call));
@@ -838,19 +843,24 @@ void Bus::send_waiting() {
         return;
     }
     std::size_t open = 0;
-    for_each<Call>([&](const Call &call) { open += call.counts && call.cookie != 0 ? 1 : 0; });
-    for_each<Call>([&](Call &call) {
-        if (!call.message) {
-            return;
+    std::map<std::string_view, std::size_t> open_to;
+    const auto count = [&](const Call &call) {
+        if (call.counts() && call.cookie != 0) {
+            ++open;
+            ++open_to[call.service];
         }
-        if (call.counts && open >= max_calls) {
+    };
+    for_each<Call>(count);
+    for_each<Call>([&](Call &call) {
+        if (!call.message ||
+            (call.counts() && (open >= max_calls || open_to[call.service] >= max_calls_to_one))) {
             return;
         }
         const auto message = std::exchange(call.message, {});
         if (sd_bus_send(bus_, message.get(), &call.cookie) < 0) {
             call.problem = EINVAL;
         }
-        open += call.counts ? 1 : 0;
+        count(call);
     });
 }
 

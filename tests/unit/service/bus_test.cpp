@@ -185,33 +185,65 @@ TEST_F(BusCallTest, SendsManyCallsLittleByLittle) {
     };
     int answers = 0;
     int failures = 0;
-    const std::size_t count = 2 * Bus::max_calls + 5;
+    const std::size_t count = 2 * Bus::max_calls_to_one + 5;
     for (std::size_t i = 0; i < count; ++i) {
         bus.call(method("Work"), 20s,
                  [&](const Bus::Reply &reply) { ++(reply ? answers : failures); })
             .detach();
     }
     settle();
-    EXPECT_EQ(held.size(), Bus::max_calls);
+    EXPECT_EQ(held.size(), Bus::max_calls_to_one);
     // Each answer makes room for the next one.
     peer.answer(held.back());
-    until([&] { return held.size() == Bus::max_calls + 1; });
+    until([&] { return held.size() == Bus::max_calls_to_one + 1; });
     settle();
-    EXPECT_EQ(held.size(), Bus::max_calls + 1);
+    EXPECT_EQ(held.size(), Bus::max_calls_to_one + 1);
     held.erase(held.end() - 2);
     peer.on_call = nullptr;
     for (const auto &call : held) {
         peer.answer(call);
     }
     until([&] { return answers + failures == static_cast<int>(count); });
-    EXPECT_EQ(answers, static_cast<int>(Bus::max_calls) + 1);
+    EXPECT_EQ(answers, static_cast<int>(Bus::max_calls_to_one) + 1);
+}
+
+TEST_F(BusCallTest, ASilentProgramDelaysNobodyElse) {
+    Peer silent(*loop, daemon.address(), {thing});
+    silent.on_call = [](const Message &) { return true; };
+    int answers = 0;
+    std::vector<Bus::Handle> open;
+    for (std::size_t i = 0; i < 2 * Bus::max_calls; ++i) {
+        open.push_back(bus.call(method("Sleep"), 100s, [&](const Bus::Reply &) { ++answers; }));
+    }
+    settle();
+    Peer other(*loop, daemon.address());
+    ask(bus.method(other.name(), thing_path, thing, "Work"), 100s);
+    EXPECT_EQ(other.calls.size(), 1U);
+    EXPECT_EQ(answers, 0);
+
+    // All services together have a limit too.
+    std::vector<std::unique_ptr<Peer>> more;
+    std::size_t received = 0;
+    for (std::size_t i = 0; i < Bus::max_calls / Bus::max_calls_to_one + 1; ++i) {
+        auto &peer = *more.emplace_back(std::make_unique<Peer>(*loop, daemon.address()));
+        peer.on_call = [&](const Message &) {
+            ++received;
+            return true;
+        };
+        for (std::size_t call = 0; call < Bus::max_calls_to_one; ++call) {
+            open.push_back(bus.call(bus.method(peer.name(), thing_path, thing, "Sleep"), 100s,
+                                    [&](const Bus::Reply &) { ++answers; }));
+        }
+    }
+    settle();
+    EXPECT_EQ(received, Bus::max_calls - Bus::max_calls_to_one);
 }
 
 TEST_F(BusCallTest, TurnsDownTooManyCalls) {
     Peer peer(*loop, daemon.address(), {thing});
     int busy = 0;
     int answers = 0;
-    const std::size_t count = Bus::max_calls + Bus::max_waiting + 5;
+    const std::size_t count = Bus::max_calls_to_one + Bus::max_waiting + 5;
     for (std::size_t i = 0; i < count; ++i) {
         bus.call(method("Work"), 20s,
                  [&](const Bus::Reply &reply) {
