@@ -127,7 +127,7 @@ const sd_bus_vtable menu_table[]{
 int main() {
     const auto loop = Loop::create();
     auto connection =
-        loop ? wayland::Connection::connect(**loop) : std::unexpected(std::move(loop.error()));
+        loop ? wayland::Connection::connect(**loop) : std::unexpected(loop.error());
     sd_bus *bus = nullptr;
     if (!connection || sd_bus_open_user(&bus) < 0) {
         std::fputs("tray-app: no compositor or no session bus\n", stderr);
