@@ -54,16 +54,29 @@ ui.lock_screen {
 }
 ```
 
-Try it out with `minnow check ~/.config/minnow/lock.lua` before you lock the screen. If the file has a mistake, also one that only shows up later, Minnow goes back to the plain lock screen and you can still type.
+Try it out before you lock the screen. The first command finds mistakes, the second draws a picture of it:
+
+```sh
+minnow check ~/.config/minnow/lock.lua
+minnow shot --config ~/.config/minnow/lock.lua lock.png
+```
+
+If the file has a mistake, also one that only shows up later, Minnow goes back to the plain lock screen and you can still type. The plain one uses nothing from your config and no defaults that you have changed, so it works when everything else is broken.
 
 - [minnow.lock_screen](reference/lock_screen.md) lists everything it can show.
 - `ui.entry` shows a dot for each letter. Your config never gets the password.
+- The desktop is always hidden. Where your colors are see-through, there is black behind them.
 - Nothing can be clicked, so buttons and handlers do nothing here.
 - Only `minnow`, `minnow.ui`, `minnow.time` and `minnow.lock_screen` exist in this file.
 
 ## How passwords are checked
 
 `minnow-auth` asks PAM, the part of Linux that also checks your login. The rules are in `/etc/pam.d/minnow-lock`, which says that everything is as for a normal login. Fingerprint readers and security keys work if they are set up there.
+
+Two times are fixed, because they decide when you can type again, and a mistake in a config must not take that away:
+
+- After 8 seconds without an answer, the lock screen says that the check takes long.
+- After 2 minutes it stops the check, and you can try again. You can stop it earlier with Escape.
 
 `minnow-lock` does not lock the screen if `minnow-auth` is missing, because nothing could unlock it again.
 
