@@ -46,6 +46,8 @@ class Shell {
     // Answers minnowctl.
     void handle(Control::Request request);
 
+    // Tests provide modules of their own here, before the config runs.
+    script::Modules &modules() const noexcept { return *modules_; }
     // Null before the first config has worked.
     Config *config() const noexcept { return config_.get(); }
     // How many attempts to reload have ended.

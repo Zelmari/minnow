@@ -51,18 +51,20 @@ end)
 
 - `available`: true or false. Whether notifications arrive here. It is false for a moment at the start, and while another program receives them.
 - `blocked_by`: string or `nil`. The program that receives notifications instead, such as `mako`. Stop it, and Minnow takes over. Empty if it does not say its name. `nil`: No other program receives them.
-- `popups`: list of [notification](#notification). What to show on the screen now, newest first. A changed notification keeps its place.
-- `all`: list of [notification](#notification). Everything that was not removed yet, newest first. This includes `popups`.
+- `popups`: list of [notification](#notification). What to show on the screen now, newest first, at most `popup_limit`. A changed notification keeps its place.
+- `all`: list of [notification](#notification). Everything that was not removed yet, newest first. This includes `popups` and those that wait for room. Programs can still change them and hear of clicks, so `notify-send --wait` without a time also waits until its notification leaves this list. With `history_limit = 0`, that is when its popup goes.
 - `groups`: list of [notification_group](#notification_group). The same notifications, but those of one app together. The app with the newest one comes first.
-- `do_not_disturb`: true or false. Set it to true to keep new notifications off the screen. They still arrive in `all`. Critical ones are shown anyway. **Can be set.**
-- `paused`: true or false. Set it to true to stop the time limits of all popups, for example while the user is away. To pause a single one, use its own `paused`. **Can be set.**
-- `timeout`: number, 0 to 86400, seconds. How long a popup stays if its program does not say. 0 means until the user removes it. Critical ones always stay, unless their program sets a time. To decide it for each one, set its `timeout` in `on_added`. **Can be set.**
-- `resume_timeout`: number, 0 to 86400, seconds. How long a popup stays at least after a pause, so that it does not vanish right when the pointer leaves it. **Can be set.**
-- `history_limit`: whole number, 0 to 500. How many notifications to keep after their popup has gone. The oldest unimportant ones go first. With 0, a notification ends together with its popup. **Can be set.**
-- `image_size`: whole number, 16 to 1024, pixels. Programs can send pictures of any size. They are kept with at most this many real pixels on the longer side, so think of the scale of your monitor. A picture of 128 x 128 takes 64 KiB. **Can be set.**
-- `shows_links`: true or false. Set it to true if your popups let the user open links. Programs are told, and some then send links. **Can be set.**
-- `takes_replies`: true or false. Set it to true if your popups have a place to type an answer. Programs are told, and chat programs then offer it. **Can be set.**
-- `plays_sounds`: true or false. Set it to true if your config plays the sound of a notification. Programs are told, and some then stop playing their own. **Can be set.**
+- `do_not_disturb`: true or false. Set it to true to keep new notifications off the screen. They still arrive in `all`. Critical ones are shown anyway. This is up to the user, so it stays as it is after a reload, unless your config sets it. **Can be set.**
+- `paused`: true or false. Set it to true to stop the time limits of all popups, for example while the user is away. To pause a single one, use its own `paused`. **Can be set.** Default: `false`.
+- `popup_limit`: whole number, 1 to 100. How many popups to show at once. The others wait, and their time only starts when they get into `popups`. Critical ones come first, then the oldest. A popup that you have `paused` keeps its place. **Can be set.** Default: `100`.
+- `waiting`: whole number. How many popups wait because there are `popup_limit` already.
+- `timeout`: number, 0 to 86400, seconds. How long a popup stays if its program does not say. 0 means until the user removes it. Critical ones always stay, unless their program sets a time. To decide it for each one, set its `timeout` in `on_added`. **Can be set.** Default: `6`.
+- `resume_timeout`: number, 0 to 86400, seconds. How long a popup stays at least after a pause, so that it does not vanish right when the pointer leaves it. **Can be set.** Default: `1`.
+- `history_limit`: whole number, 0 to 500. How many notifications to keep after their popup has gone. The oldest unimportant ones go first. With 0, a notification ends together with its popup, and its program is told so. **Can be set.** Default: `100`.
+- `image_size`: whole number, 16 to 1024, pixels. Programs can send pictures of any size. They are kept with at most this many real pixels on the longer side, so think of the scale of your monitor. A picture of 128 x 128 takes 64 KiB. **Can be set.** Default: `128`.
+- `shows_links`: true or false. Set it to true if your popups let the user open links. Programs are told, and some then send links. **Can be set.** Default: `false`.
+- `takes_replies`: true or false. Set it to true if your popups have a place to type an answer. Programs are told, and chat programs then offer it. **Can be set.** Default: `false`.
+- `plays_sounds`: true or false. Set it to true if your config plays the sound of a notification. Programs are told, and some then stop playing their own. **Can be set.** Default: `false`.
 
 `notifications.blocked_by`:
 
@@ -151,6 +153,24 @@ minnow.command("away", function() notifications.paused = true end)
 minnow.command("back", function() notifications.paused = false end)
 ```
 
+`notifications.popup_limit`:
+
+```lua
+local ui = require("minnow.ui")
+local notifications = require("minnow.notifications")
+
+notifications.popup_limit = 3
+
+ui.bar {
+  content = function()
+    return ui.text {
+      visible = function() return notifications.waiting > 0 end,
+      function() return notifications.waiting .. " more" end,
+    }
+  end,
+}
+```
+
 `notifications.history_limit`:
 
 ```lua
@@ -193,7 +213,8 @@ notifications.on_added(function(n)
   -- Only keep this one in the list.
   if n.app_id == "spotify" or n.category == "device.added" then n.popup = false end
   if n.popup and n.sound and not notifications.do_not_disturb then
-    process.launch { command = { "canberra-gtk-play", "-i", n.sound } }
+    local is_file = n.sound:sub(1, 1) == "/"
+    process.launch { command = { "canberra-gtk-play", is_file and "-f" or "-i", n.sound } }
   end
 end)
 ```
@@ -234,15 +255,15 @@ A message from a program. Its text and pictures can change at any time.
 - `image`: string. A picture that belongs to this message, such as a face or an album cover. Use it like the name of an icon. Empty if there is none.
 - `title`: string. What it is about, on one line.
 - `body`: string. The message, without any markup. It can have several lines, and it can be empty.
-- `body_parts`: list of [notification_text](#notification_text). The same message in pieces, each with its own style. Together they are exactly `body`.
-- `links`: list of string. The addresses of all links in the message. They are web pages or mail addresses, never files. Only open one when the user asks for it.
+- `body_parts`: list of [notification_text](#notification_text). The same message in pieces, each with its own style. Together they are exactly `body`. The names of the styles are those of `ui.text`.
+- `links`: list of string. The addresses of all links in the message. They are web pages or mail addresses, never files. Characters that are not seen or turn text around are written as `%E2%80%AE`, and so are foreign letters in the name of the site, because they can make it look like another one. Only open one when the user asks for it.
 - `urgency`: one of `"low"`, `"normal"`, `"critical"`. How important it is.
 - `category`: string. What kind of message it is, such as `im.received` or `device.added`. Often empty.
 - `percent`: number, 0 to 100 or `nil`. How far something is, or how loud. Show it as a progress bar. `nil`: It is not about progress or a level.
 - `time`: whole number, seconds. When it arrived or was last changed, as in Lua's `os.time()`.
 - `timeout`: number, 0 to 86400, seconds or `nil`. How long the popup is shown. A new value starts the time again, and 0 means until the user removes it. When a program changes its notification, the time is what the program or `notifications.timeout` says, so set it in `on_changed` too. `nil`: It stays until somebody removes it. **Can be set.**
-- `popup`: true or false. Whether it is in `popups`. Set it to false to take it off the screen and keep it in `all`, or to true to show it again. **Can be set.**
-- `paused`: true or false. Set it to true to stop its time limit, for example while the pointer is over it. After that it stays for at least one more second. **Can be set.**
+- `popup`: true or false. Whether it is in `popups`, or waits until there is room. Set it to false to take it off the screen and keep it in `all`, or to true to show it again. **Can be set.**
+- `paused`: true or false. Set it to true to stop its time limit, for example while the pointer is over it. After that it stays for at least `resume_timeout`. After a reload it is false again, unless the new config sets it. **Can be set.** Default: `false`.
 - `actions`: list of [notification_action](#notification_action). What the user can choose, to show as buttons. The list becomes empty when the program ends, because nobody would answer.
 - `can_activate`: true or false. Whether a click on it does something in the program.
 - `can_reply`: true or false. Whether the user can type an answer. Call `reply` with it.
@@ -298,7 +319,7 @@ ui.bar {
 local notifications = require("minnow.notifications")
 notifications.on_added(function(n)
   for _, part in ipairs(n.body_parts) do
-    if part.bold or part.italic or part.underline then print("*" .. part.text .. "*") end
+    if part.weight or part.italic or part.underline then print("*" .. part.text .. "*") end
     if part.link then print(part.text .. " leads to " .. part.link) end
   end
 end)
@@ -475,9 +496,9 @@ Something the user can choose in a notification.
 A piece of a message.
 
 - `text`: string. The text to show.
-- `bold`: true or false. Whether to show it in bold.
-- `italic`: true or false. Whether to show it in italics.
-- `underline`: true or false. Whether to underline it.
+- `weight`: whole number. 700 if it is bold.
+- `italic`: true or false. True if it is in italics.
+- `underline`: true or false. True if it is underlined.
 - `link`: string. Where a click on it leads.
 
 ## notification_group

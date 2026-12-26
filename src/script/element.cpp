@@ -476,6 +476,8 @@ class Step {
     // Whether nothing else may be made, because there is too much already.
     bool over() const {
         if (!work_->stopped && work_->too_long()) {
+            // On a fast computer, this would have reached the limit for elements.
+            work_->too_many = repeats(most_repeated().second);
             stop_this("making this took too long, so Minnow stopped it. Look for work that is "
                       "repeated for each element");
         }
@@ -529,7 +531,7 @@ class Step {
     // Or stops the step that is around it again and again, which is the likely cause.
     void stop_this(const std::string &message) const {
         const auto [step, times] = most_repeated();
-        if (times < 10) {
+        if (!repeats(times)) {
             stop(message);
             return;
         }
@@ -538,6 +540,7 @@ class Step {
                    "end, such as an empty list");
     }
     bool counts() const noexcept { return kind_ < Kind::part; }
+    static bool repeats(int times) noexcept { return times >= 10; }
     bool is_at(const Place &place, std::string_view name) const noexcept {
         return place_.line == place.line && place_.file == place.file && name_ == name;
     }

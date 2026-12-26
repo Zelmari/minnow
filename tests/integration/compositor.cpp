@@ -1,8 +1,11 @@
 #include "integration/compositor.hpp"
 
+#include <cerrno>
 #include <chrono>
 #include <csignal>
+#include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fcntl.h>
 #include <filesystem>
 #include <fstream>
@@ -89,6 +92,7 @@ pid_t RealCompositor::spawn(const std::vector<std::string> &command,
         const int log = open(output.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
         if (log >= 0 && dup2(log, STDOUT_FILENO) >= 0 && dup2(log, STDERR_FILENO) >= 0) {
             execvpe(arguments.front(), arguments.data(), pointers.data());
+            dprintf(STDERR_FILENO, "%s: %s\n", arguments.front(), std::strerror(errno));
         }
         _exit(127);
     }
@@ -137,9 +141,12 @@ bool RealCompositor::start_sway(const std::string &config) {
     }
     // Without the lock file, which ends in ".lock".
     socket_ = wait_for("wayland-", "1");
+    if (socket_.empty()) {
+        return false;
+    }
     variables["SWAYSOCK"] = wait_for("sway-ipc.", ".sock");
     variables["WAYLAND_DISPLAY"] = std::filesystem::path(socket_).filename();
-    return !socket_.empty() && !variables["SWAYSOCK"].empty();
+    return !variables["SWAYSOCK"].empty();
 }
 
 bool RealCompositor::start_labwc(const std::string &config) {

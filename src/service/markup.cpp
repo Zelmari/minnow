@@ -32,6 +32,15 @@ bool same_word(std::string_view one, std::string_view other) noexcept {
     return std::ranges::equal(one, other, {}, lower, lower);
 }
 
+// With all of its bytes. The text is valid UTF-8 and not empty.
+std::string_view first_character(std::string_view text) noexcept {
+    std::size_t size = 1;
+    while (size < text.size() && (static_cast<unsigned char>(text[size]) & 0xc0) == 0x80) {
+        ++size;
+    }
+    return text.substr(0, size);
+}
+
 void append_character(std::string &text, std::uint32_t code) {
     if (code < 0x80) {
         text += static_cast<char>(code);
@@ -193,10 +202,68 @@ std::string attribute(std::string_view attributes, std::string_view wanted) {
 bool may_open(std::string_view link) {
     // Not files: what a chat message says must not start anything on this computer.
     constexpr std::array<std::string_view, 3> kinds = {"https:", "http:", "mailto:"};
-    return link.size() <= MarkedText::max_link &&
-           std::ranges::any_of(kinds, [&](std::string_view kind) {
-               return same_word(link.substr(0, kind.size()), kind);
-           });
+    return std::ranges::any_of(
+        kinds, [&](std::string_view kind) { return same_word(link.substr(0, kind.size()), kind); });
+}
+
+// Characters that nobody sees, or that change the order of the others.
+bool is_hidden(std::uint32_t code) noexcept {
+    constexpr std::array<std::pair<std::uint32_t, std::uint32_t>, 17> ranges = {
+        {{0x80, 0xa0},
+         {0xad, 0xad},
+         {0x34f, 0x34f},
+         {0x61c, 0x61c},
+         {0x115f, 0x1160},
+         {0x17b4, 0x17b5},
+         {0x180b, 0x180f},
+         {0x2000, 0x200f},
+         {0x2028, 0x202f},
+         {0x205f, 0x206f},
+         {0x3000, 0x3000},
+         {0x3164, 0x3164},
+         {0xfe00, 0xfe0f},
+         {0xfeff, 0xfeff},
+         {0xffa0, 0xffa0},
+         {0xfff0, 0xfffb},
+         {0xe0000, 0xe0fff}}};
+    return std::ranges::any_of(
+        ranges, [&](const auto &range) { return code >= range.first && code <= range.second; });
+}
+
+std::uint32_t code_of(std::string_view character) noexcept {
+    const auto lead = static_cast<unsigned char>(character.front());
+    std::uint32_t code = character.size() == 1 ? lead : lead & (0x7fU >> character.size());
+    for (const char next : character.substr(1)) {
+        code = code << 6 | (static_cast<unsigned char>(next) & 0x3f);
+    }
+    return code;
+}
+
+// Writes a link so that whoever reads it sees where it leads. A browser opens the
+// same page, because it would write these characters as %E2%80%AE itself.
+std::string readable_link(std::string_view link) {
+    constexpr std::string_view digits = "0123456789ABCDEF";
+    // Browsers ignore how many of these come before the name of the site.
+    const auto site = link.find_first_not_of("/\\", link.find(':') + 1);
+    const auto end =
+        link.find_first_of(same_word(link.substr(0, 7), "mailto:") ? "?" : "/\\?#", site);
+    std::string result;
+    for (std::size_t i = 0; i < link.size();) {
+        const auto character = first_character(link.substr(i));
+        const auto code = code_of(character);
+        // Letters of another alphabet can look like those of a well-known site.
+        const bool in_site = i >= site && i < end;
+        if (is_hidden(code) || (in_site && (code <= ' ' || code > '~'))) {
+            for (const char byte : character) {
+                const auto value = static_cast<unsigned char>(byte);
+                result += {'%', digits[value >> 4], digits[value & 0xf]};
+            }
+        } else {
+            result += character;
+        }
+        i += character.size();
+    }
+    return result;
 }
 
 class Writer {
@@ -271,9 +338,13 @@ class Writer {
     }
 
   private:
-    void open_link(std::string address) {
+    void open_link(std::string_view wanted) {
         auto &links = result_.links;
-        if (!may_open(address)) {
+        if (wanted.size() > MarkedText::max_link || !may_open(wanted)) {
+            return;
+        }
+        auto address = readable_link(clean_line(wanted, wanted.size()));
+        if (address.size() > MarkedText::max_link) {
             return;
         }
         auto found = std::ranges::find(links, address);
@@ -281,7 +352,7 @@ class Writer {
             if (links.size() == MarkedText::max_marks) {
                 return;
             }
-            links.push_back(clean_line(address, address.size()));
+            links.push_back(std::move(address));
             found = links.end() - 1;
         }
         link_ = static_cast<std::uint8_t>(found - links.begin() + 1);
@@ -313,13 +384,9 @@ MarkedText read_markup(std::string_view markup, std::size_t limit) {
                 continue;
             }
         }
-        // One character, with all of its bytes.
-        std::size_t size = 1;
-        while (size < rest.size() && (static_cast<unsigned char>(rest[size]) & 0xc0) == 0x80) {
-            ++size;
-        }
-        room = writer.add(rest.substr(0, size));
-        rest.remove_prefix(size);
+        const auto character = first_character(rest);
+        room = writer.add(character);
+        rest.remove_prefix(character.size());
     }
     return writer.finish();
 }

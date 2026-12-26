@@ -66,7 +66,7 @@ class ClipboardHistory final : public api::Clipboard {
     std::vector<std::unique_ptr<Entry>> entries_; // newest first
     Entry *current_ = nullptr;
     std::int64_t last_id_ = 0;
-    std::size_t limit_ = 50;
+    std::size_t limit_ = limit_default;
     bool running_ = false;
     bool available_ = false;
     // What is on the clipboard now is not known yet. The current entry is the

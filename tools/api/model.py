@@ -116,6 +116,12 @@ class Member:
             if self.type.optional != ("absent" in table) and self.type.kind != "object":
                 raise Mistake(f"{self.where}: a type ends with '?' if and only if 'absent' says "
                               "when there is no value")
+            if "default" in table and not (
+                    table.get("writable") and not self.type.optional and
+                    (self.type.kind == "enum" or
+                     self.type.base in ("number", "integer", "boolean"))):
+                raise Mistake(f"{self.where}: only a number, a boolean or a word that can be "
+                              "written has a default")
             return
         if "options" in table and "parameters" in table:
             raise Mistake(f"{self.where}: use either parameters or options")
