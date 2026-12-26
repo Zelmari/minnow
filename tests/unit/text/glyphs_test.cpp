@@ -127,6 +127,18 @@ TEST_F(GlyphTest, EvenAFullScreenHasALimit) {
     }
 }
 
+TEST_F(GlyphTest, ShrinkFreesAFullScreenAtOnce) {
+    const auto large = book.primary(book.family("sans-serif", 400, false), 200);
+    for (char32_t c = '!'; c <= '~'; ++c) {
+        cache.find(large, glyph_of(*large, c), 0, red);
+        cache.finish_drawing(1);
+    }
+    ASSERT_GT(cache.bytes(), GlyphCache::most_bytes);
+    cache.shrink(); // the only call if nothing is drawn afterwards
+    EXPECT_LE(cache.bytes(), GlyphCache::most_bytes);
+    EXPECT_GT(cache.bytes(), 0U);
+}
+
 TEST_F(GlyphTest, ShrinkKeepsWhatIsInUse) {
     const auto a = glyph_of(*font, 'a'), b = glyph_of(*font, 'b');
     const auto id = cache.find(font, a, 0, red)->image.id;

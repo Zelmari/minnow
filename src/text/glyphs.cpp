@@ -538,6 +538,8 @@ void GlyphCache::release() noexcept {
 
 void GlyphCache::shrink() noexcept {
     drop([&](const Glyph &glyph) { return glyph.used < last_shrink_; });
+    if (bytes_ > most_bytes)
+        drop_oldest(clock_);
     last_shrink_ = clock_;
     release();
 }

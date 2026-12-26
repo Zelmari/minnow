@@ -48,7 +48,8 @@ class GlyphCache {
     // Drops the glyphs used least recently if there are too many, and closes
     // fonts that take much memory in FreeType. Needs the time in milliseconds.
     void finish_drawing(std::uint64_t now) noexcept;
-    // Drops glyphs that were not drawn since the last call, and FreeType itself.
+    // Drops glyphs that were not drawn since the last call, and FreeType itself. Also
+    // recent ones if there are too many, because there may never be another call.
     void shrink() noexcept;
     void clear() noexcept;
     std::size_t bytes() const noexcept { return bytes_; }
