@@ -325,6 +325,8 @@ void Tree::invalidate(Node &node, Prop prop, const Value &before) {
             for (const NodePtr &child : node.children_) {
                 add_damage(intersection(extent(*child), clip_around(node)));
             }
+            // Lists inside make the rows that can be seen now.
+            mark(node, flag::moved, flag::moved_inside);
         }
         if (prop == Prop::placeholder) {
             node.part<EditPart>().stale = true;

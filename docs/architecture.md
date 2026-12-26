@@ -114,7 +114,7 @@ Good to know before changing something:
 - **Edges are rounded, not sizes.** Neighbours share an edge, so there is never a gap between them, at any scale. Borders and separators are whole pixels and at least one.
 - **Elements can go away while they are in use.** Hiding, removing or disabling one ends its presses and drags at once, and the first two also take the focus away. The handlers for that run with the next frame, because they can change anything and must not do so in the middle of another change.
 - **What is drawn depends only on whole pixels.** An element that keeps its box does not have to be drawn again. `tests/unit/ui/tree_test.cpp` changes elements at random and compares every partial redraw with a full one.
-- **A list only has the rows that can be seen,** and a few more. It guesses the height of the others.
+- **A list only has the rows that can be seen,** and a few more. It guesses the height of the others. That also counts for a list inside of scroll areas, which is as high as all of its rows. `limits::list_rows` is the most that exist at once.
 - **A password** exists once, in memory that is never swapped out and is wiped after use. `text()` is empty and events do not contain it.
 - **Elements can be nested 256 deep.**
 - **Yoga differs from browsers in one case:** with `aspect_ratio` and `min_width`, it computes the height before `min_width` applies.

@@ -8,6 +8,7 @@
 
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <memory>
 #include <string>
 #include <vector>
@@ -106,11 +107,18 @@ struct ListPart : ScrollPart {
     };
     std::vector<Row> rows;
     std::size_t first = 0;
-    double average = 0; // the height of the rows that have been seen, with the gap
+    double average = 0; // the height of the rows that have been seen
     std::size_t seen = 0;
+    // The height that the last layout was asked for, in real pixels.
+    float natural = std::numeric_limits<float>::infinity();
     std::ptrdiff_t wanted = -1; // scroll here after the next layout
     int tries = 0;
     bool refill = false;
+
+    // From one row to the next. Never 0, or there would be no end to them.
+    double pitch(const Node &node) const noexcept;
+    // The height of all rows, as far as it is known.
+    double length(const Node &node) const noexcept;
 };
 
 struct EditPart : Part {
@@ -126,6 +134,10 @@ struct EditPart : Part {
 // In a button, `justify` places the text as it would place an element.
 text::Align text_alignment(const Node &node) noexcept;
 
+// Moves numbers into the range of the property. Returns false for values that
+// make no sense, such as NaN.
+bool tidy(const PropInfo &row, Value &value);
+
 inline bool is_scroller(Type type) noexcept {
     return type == Type::scroll || type == Type::list;
 }
@@ -134,10 +146,6 @@ inline bool holds_children(Type type) noexcept {
 }
 
 // Whether a node is the other one, or somewhere inside of it.
-// Moves numbers into the range of the property. Returns false for values that
-// make no sense, such as NaN.
-bool tidy(const PropInfo &row, Value &value);
-
 inline bool is_part_of(const Node *node, const Node &outer) noexcept {
     while (node != nullptr && node != &outer) {
         node = node->parent();

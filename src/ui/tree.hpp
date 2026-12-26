@@ -387,7 +387,7 @@ class Tree {
     void limit_scroll(Node &node, double content);
     void damage_thumb(const Node &node);
     void sync_rows(Node &list);
-    void arrange_rows(Node &list);
+    void arrange_rows(Node &list, double top, const paint::Area &clip);
     NodePtr make_row(Node &list, std::size_t index);
     void advance_scrolling(Time now);
     void end_scrolling(const Node &around);
