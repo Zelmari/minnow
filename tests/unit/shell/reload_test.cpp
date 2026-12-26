@@ -130,6 +130,58 @@ TEST_F(ReloadTest, ABrokenConfigChangesNothing) {
     EXPECT_EQ(compositor->window_count(), 0U);
 }
 
+// A program that takes the place of "minnow check".
+class FakeCheckTest : public ReloadTest {
+  protected:
+    void check_with(std::string_view script) {
+        const auto path = folder / "check";
+        std::ofstream(path) << "#!/bin/sh\n" << script << "\n";
+        std::filesystem::permissions(path, std::filesystem::perms::owner_all);
+        program = path;
+    }
+    // Reloads a config that is fine itself.
+    void expect_refusal(std::string_view script, std::string_view reason) {
+        check_with(script);
+        start(bar("#ff0000"));
+        seen = shell->reloads();
+        auto &before = window("minnow-main");
+        write(bar("#00ff00"));
+        EXPECT_FALSE(reload());
+        EXPECT_EQ(before.pixel(5, 5), red);
+        ASSERT_EQ(shell->problems().size(), 1U);
+        const auto &problem = shell->problems().front();
+        EXPECT_TRUE(problem.message.contains(reason)) << problem.message;
+        EXPECT_EQ(problem.file, "init.lua");
+        EXPECT_EQ(windows("minnow-message").size(), 1U);
+    }
+};
+
+TEST_F(FakeCheckTest, ThatHangsKeepsTheOldConfig) {
+    expect_refusal("exec sleep 60", "took too long");
+    const auto lines = take_messages();
+    ASSERT_EQ(lines.size(), 2U);
+    EXPECT_TRUE(lines.front().contains("longer than usual")) << lines.front();
+}
+
+TEST_F(FakeCheckTest, ThatCrashesKeepsTheOldConfig) {
+    expect_refusal("kill -SEGV $$", "crashed");
+    take_messages();
+}
+
+TEST_F(FakeCheckTest, ThatMakesNoSenseKeepsTheOldConfig) {
+    expect_refusal("echo nonsense; echo 'no memory left' >&2; exit 3", "no memory left");
+    take_messages();
+}
+
+TEST_F(FakeCheckTest, ThatCannotStartIsLeftOut) {
+    program = folder / "nothing";
+    start(bar("#ff0000"));
+    write(bar("#00ff00"));
+    EXPECT_TRUE(reload());
+    EXPECT_EQ(window("minnow-main").pixel(5, 5), green);
+    EXPECT_EQ(take_messages().size(), 1U);
+}
+
 TEST_F(ReloadTest, WaitsForAFixAtTheStart) {
     start("local ui = require('missing')");
     seen = shell->reloads();

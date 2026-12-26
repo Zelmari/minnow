@@ -249,6 +249,26 @@ TEST_F(Ui, InvisibleElementsCostNothing) {
     EXPECT_EQ(content(), "row[column#c[text'5']]");
 }
 
+TEST_F(Ui, StatesCannotHideTheirElement) {
+    show_content("", R"(ui.column {
+        ui.text { "a", leave = { visible = true } },
+        ui.text { "b", enter = { visible = false } },
+        ui.text { "c", hover = { visible = function() return false end } },
+        ui.text { "d", pressed = { focusable = true } },
+        ui.text { "e", id = "e", enabled = false, disabled = { visible = false } },
+    })");
+    EXPECT_FALSE(node("e").get(ui::Prop::visible).boolean());
+    const auto problems = all_problems();
+    for (const auto *part :
+         {"'leave' cannot change 'visible'. An element stays on screen by itself until its leave "
+          "animation has ended",
+          "'enter' cannot change 'visible'. It says where an animation begins",
+          "'hover' cannot change 'visible'. Hiding the element would also end 'hover'",
+          "'focusable' cannot be different in a state"}) {
+        EXPECT_NE(problems.find(part), std::string::npos) << part << "\n" << problems;
+    }
+}
+
 TEST_F(Ui, SidesCanHaveNames) {
     show_content("", R"(ui.row {
         ui.text { "a", id = "a", padding = { x = 12, y = 4 } },

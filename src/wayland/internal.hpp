@@ -52,6 +52,7 @@ struct Connection::Internal {
     struct Manager {
         wl_proxy *proxy = nullptr;
         std::uint32_t name = 0, version = 0;
+        bool former = false; // under its former name
     };
     struct Sync {
         Internal &internal;

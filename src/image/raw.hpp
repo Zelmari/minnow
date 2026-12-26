@@ -1,5 +1,6 @@
 #pragma once
 
+#include "base/picture.hpp"
 #include "image/pixels.hpp"
 
 #include <cstdint>
@@ -25,5 +26,7 @@ struct RawImage {
 
 // Checks the sizes against the data, converts and shrinks to the target.
 Result<Pixels> from_raw(const RawImage &raw, const Target &target);
+// The same for pixels that a service has converted already.
+Result<Pixels> from_memory(const minnow::Pixels &source, const Target &target);
 
 } // namespace minnow::image

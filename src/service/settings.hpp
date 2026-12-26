@@ -1,0 +1,77 @@
+#pragma once
+
+#include "base/files.hpp"
+#include "base/reactive.hpp"
+
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace minnow {
+
+// Values a config wants to keep, such as the chosen theme. They live in one
+// JSON file that people may edit. It is read when a value is first needed,
+// written a second after a change and at the end.
+//
+// Values are JSON text, for example `"dark"` or `[1,2]`. Changes to the file
+// show up at once. If somebody else changes the file at the same time, only the
+// values that were changed here are written over.
+class Settings : public Source {
+  public:
+    // The writer and the watcher must outlive this.
+    Settings(Loop &loop, FileWriter &writer, FileWatcher &watcher, std::string path);
+    // Hands unsaved values to the writer.
+    ~Settings() override;
+
+    // Valid until the next change.
+    std::optional<std::string_view> get(std::string_view name);
+    // Fails if the value is not JSON, or if everything together gets too large.
+    Result<void> set(std::string_view name, std::string_view json);
+    void remove(std::string_view name);
+    std::vector<std::string> names();
+
+    // Hears about a file that cannot be read or written. A file with a mistake
+    // is never lost: the values in it are ignored, and before Minnow writes the
+    // file it keeps a copy that ends in ".broken". A file without any text says
+    // nothing about the values, because editors and full disks leave one behind.
+    // Only a file that is gone means that all values are.
+    std::function<void(const Error &)> on_problem;
+
+  private:
+    struct Entry {
+        std::string name;
+        std::string json;      // empty: removed, but the file does not know yet
+        std::uint32_t unsaved; // number of the change, or 0
+    };
+    using Entries = std::vector<Entry>;
+    static Field field(std::string_view name) noexcept;
+    static Result<Entries> entries_in(const std::string &path, std::string_view text);
+    static void add_unsaved(Entries &file, const Entries &ours);
+    static Result<std::string> new_text(const std::string &path, const Entries &ours,
+                                        Result<std::string> old);
+    Entry *find(std::string_view name) noexcept;
+    void load();
+    void put(Entry &entry, std::string json);
+    void take(Entries file);
+    void read_again();
+    void save();
+    void saved(std::uint32_t change, const Result<void> &result);
+    void report(const Error &error) const;
+
+    static constexpr Field names_field = 0x7fffffff;
+    FileWriter &writer_;
+    FileWatcher &watcher_;
+    FileWatcher::Watch watch_;
+    Loop::Timer timer_;
+    std::string path_;
+    std::vector<Entry> entries_;
+    std::uint32_t last_change_ = 0;
+    std::shared_ptr<Settings *> self_; // lets the writer notice that this is gone
+    bool loaded_ = false;
+};
+
+} // namespace minnow

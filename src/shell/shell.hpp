@@ -2,6 +2,7 @@
 
 #include "base/error.hpp"
 #include "base/loop.hpp"
+#include "desktop/backend.hpp"
 #include "script/binding.hpp"
 #include "script/problem.hpp"
 #include "shell/config.hpp"
@@ -57,10 +58,14 @@ class Shell {
     Result<void> start();
     void ready();
     void load();
+    desktop::Desktop &desktop();
+    // For modules that tell programs about clicks.
+    std::function<std::string()> activation_tokens();
     void finish_reload(bool worked);
     void log(script::Engine::Level level, std::string_view text) const;
     void add_problem(const script::Problem &problem);
     void show_problems();
+    void show_message(std::string_view title, std::string_view text);
     void describe(yyjson_mut_doc *doc, yyjson_mut_val *result) const;
     static void describe(yyjson_mut_doc *doc, yyjson_mut_val *result, const Windows::Shown &shown);
     std::string problem_text() const;
@@ -70,6 +75,9 @@ class Shell {
     std::unique_ptr<wayland::Connection> connection_;
     // After the connection, so that windows change before their requests are sent.
     Reactor reactor_;
+    // The open windows and the workspaces. Null until a config asks for them.
+    std::unique_ptr<desktop::Desktop> desktop_;
+    std::unique_ptr<desktop::WaylandBackend> desktop_backend_;
     std::unique_ptr<script::Modules> modules_;
     std::unique_ptr<text::Engine> text_;
     std::unique_ptr<Toolkit> toolkit_;
@@ -80,6 +88,7 @@ class Shell {
     ConfigWatcher watcher_;
     Checker checker_;
     Loop::Timer reload_;
+    Loop::Timer slow_; // says that a check takes long
     int reloads_ = 0;
     std::vector<std::function<void(bool)>> waiting_; // for the end of the reload
     Signal<>::Listener ready_;

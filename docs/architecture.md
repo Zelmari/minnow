@@ -16,7 +16,7 @@ Each folder in `src/` is a library with a narrow job. A part may use only the pa
 | `image` | Asks `minnow-image` for icons and pictures and caches the pixels | `base`, `paint` |
 | `ui` | Element tree, layout with Yoga, styles, input, animation | `base`, `paint`, `text`, `image` |
 | `wayland` | Connection, monitors, windows, buffers, keyboard and pointer | `base` |
-| `desktop` | Open windows and workspaces, from protocols or a compositor's own socket | `base`, `wayland`, `api` |
+| `desktop` | Open windows and workspaces, from protocols or a compositor's own socket. Also the history of the clipboard | `base`, `wayland`, `api` |
 | `service` | Battery, sound, network and so on, each started by its first user | `base` |
 | `api` | C++ interfaces of the modules, generated from `api/`. `service` and `desktop` implement them, see [Adding a module](adding-a-module.md) | `base` |
 | `script` | Lua and the bindings generated from `api/` | all of the above |
@@ -28,7 +28,7 @@ Each folder in `src/` is a library with a narrow job. A part may use only the pa
 
 ## Rules for every part
 
-- **One thread.** A library that insists on its own thread, such as PipeWire, hands results over through the event loop.
+- **One thread.** A library that insists on its own thread hands results over through the event loop. PipeWire does not: its loop is a file descriptor in ours. The only thread of our own is in `FileWriter`, which waits for the disk and ends when everything is saved.
 - **Nothing starts by itself.** A service starts when a config first reads it and stops after its last reader is gone. No timers run for something nobody shows.
 - **No polling.** Use the event that exists: D-Bus signals, `inotify`, `poll` on `/proc/pressure`, udev or netlink. If there is truly none, such as processor load, sample only while it is visible, and only as often as the config asks.
 - **Errors are values.** Functions that can fail return `std::expected<T, Error>`. An `Error` has a message a user can act on. No exceptions leave a part, and none cross a C callback.
@@ -135,13 +135,19 @@ Two things may look odd, and both save memory:
 | `windows` | The `WindowHost` of the scripts. Decides which window is on which monitor |
 | `scene` | The elements of one window. Exists without a window, so a new config can be tried |
 | `view` | A window that shows a scene: passes on input, draws, and lets the user close it |
-| `config_view` | Views for bars and panels, popups and normal windows, with their size and place |
+| `config_view` | Views for bars and panels, popups and normal windows |
+| `placement` | The size and place of each kind of window, for `config_view` and `shot` |
 | `notice` | The message about a broken config. It uses no Lua, so it always works |
 | `control` | The socket for `minnowctl` |
+| `ending` | SIGTERM ends Minnow, by force if something hangs |
+| `activation` | Tokens that let a program bring its window to the front after a click |
+| `shot` | `minnow shot`: draws a config into a file, with the sample values from `api/` |
+
+**Modules** that need more than the event loop, such as the open windows, are handed to the scripts in `Shell::start()`. They are made when a config requires them for the first time. See [adding a module](adding-a-module.md#a-module-that-needs-more-than-a-loop).
 
 **A reload** happens when a file that the config has loaded changes, or with `minnowctl reload`:
 
-1. `minnow check` runs on the new config, in another process. It also finds mistakes in windows that are closed. Its memory is gone when it ends.
+1. `minnow check` runs on the new config, in another process. It also finds mistakes in windows that are closed. Its memory is gone when it ends. A config that makes it crash or run for more than five seconds is not loaded.
 2. The new config runs next to the old one and fills its windows, but shows nothing.
 3. If both went well, the windows of the new config take over those of the old one with the same `id`, kind and monitor. They keep their place on the screen and draw once. Panels that the user has opened stay open.
 
@@ -157,6 +163,8 @@ If anything goes wrong before the third step, the old config stays as it is, and
 
 The methods are `reload`, `quit`, `status`, `tree` and `call`. Only the same user can open the socket. A second Minnow on the same display finds it in use and ends.
 
+To run `minnow` from a build folder, set `MINNOW_IMAGE` to `build/src/image/program/minnow-image`, which loads pictures, and `MINNOW_DATA` to `share/minnow`, which `minnow init` copies from.
+
 ## Icons and pictures
 
 The shell never decodes a file. `image::Cache` sends requests to `minnow-image`, which finds icons in the theme, starts one process for each file and returns the pixels in sealed memory files. It exits 200 ms after the last answer.
@@ -165,6 +173,7 @@ The shell never decodes a file. `image::Cache` sends requests to `minnow-image`,
 - **librsvg gets no address** for the drawing, so it refuses references to other files.
 - **Drawn icons are kept** in `~/.cache/minnow/images`, at most 16 MiB. Then even librsvg is not needed.
 - **Raw pixels** from tray icons and notifications need no decoder. `image::from_raw` checks them inside the shell.
+- **Pictures from other programs** have names such as `memory:5`, see `src/base/picture.hpp`. A config uses them like any other icon or picture, and never sees the pixels. If one comes as a file, it goes to `minnow-image` in a memory file and is not kept on disk.
 
 Installing or changing icons goes unnoticed until somebody calls `refresh()`, because watching every icon folder would cost more than it is worth.
 
@@ -174,7 +183,7 @@ Installing or changing icons goes unnoticed until somebody calls `refresh()`, be
 
 **Properties** are all in one table, `src/ui/props.def`: name, kinds of value, range, first value, which elements have it, and what a change affects. The script part reads the same table for its checks. Setting a property only marks what has to be done. Nothing is measured, arranged or painted until the window is about to draw a frame, and a hidden tree does nothing at all.
 
-**States** such as `hover` and `pressed` are partial sets of properties. If several apply, the last in this list wins: normal, `hover`, `focused`, `pressed`, `disabled`, `enter`, `leave`. Handlers and properties that change how an element reacts, such as `focusable`, have no states. Otherwise an element could switch itself on and off forever.
+**States** such as `hover` and `pressed` are partial sets of properties. If several apply, the last in this list wins: normal, `hover`, `focused`, `pressed`, `disabled`, `enter`, `leave`. Handlers and properties that change how an element reacts, such as `focusable`, have no states, and only `disabled` can change `visible`. Otherwise an element could switch itself on and off forever.
 
 | File | Job |
 |---|---|
@@ -189,8 +198,9 @@ Installing or changing icons goes unnoticed until somebody calls `refresh()`, be
 Good to know before changing something:
 
 - **Edges are rounded, not sizes.** Neighbours share an edge, so there is never a gap between them, at any scale. Borders and separators are whole pixels and at least one.
+- **Elements can go away while they are in use.** Hiding, removing or disabling one ends its presses and drags at once, and the first two also take the focus away. The handlers for that run with the next frame, because they can change anything and must not do so in the middle of another change.
 - **What is drawn depends only on whole pixels.** An element that keeps its box does not have to be drawn again. `tests/unit/ui/tree_test.cpp` changes elements at random and compares every partial redraw with a full one.
-- **A list only has the rows that can be seen,** and a few more. It guesses the height of the others.
+- **A list only has the rows that can be seen,** and a few more. It guesses the height of the others. That also counts for a list inside of scroll areas, which is as high as all of its rows. `limits::list_rows` is the most that exist at once.
 - **A password** exists once, in memory that is never swapped out and is wiped after use. `text()` is empty and events do not contain it.
 - **Elements can be nested 256 deep.**
 - **Yoga differs from browsers in one case:** with `aspect_ratio` and `min_width`, it computes the height before `min_width` applies.
@@ -202,7 +212,7 @@ A button with its own style and a label takes about 900 bytes on screen and 300 
 A property in a config can be a value or a function:
 
 ```lua
-ui.text { function() return battery.percent .. "%" end }
+ui.text { function() return (battery.percent or 0) .. "%" end }
 ```
 
 Minnow runs the function once and remembers what it read. When `battery.percent` changes, it runs that function again and updates that one property. It never rebuilds the whole tree.
@@ -212,6 +222,16 @@ In C++, everything that can be read this way is a `Source` with numbered fields,
 - A `Service` is a source that starts when its first reader comes and stops five seconds after the last one has gone.
 - A `Computed` is worked out when someone asks for it. Its readers run only if the result is different.
 - A `Scope` owns effects, timers and other scopes. When a popup or a list row goes away, its scope ends everything in it. A paused scope reads nothing, which is what happens inside elements that are not visible.
+
+## Services
+
+A service in `src/service/` knows nothing about Lua. `NAME_module.cpp` connects it to the description in `api/NAME.toml`.
+
+- **Load and temperatures** have no event to wait for. `System` measures each value only while someone reads it, and as slowly as its readers allow. It opens only the files it needs, and keeps them open.
+- **Sound**: `libpipewire` is loaded when a config first reads the volume, and unloaded afterwards. Programs that play are followed only while something reads the list of them.
+- **Apps** are read when a launcher opens and forgotten when it closes. This is faster than it sounds: 300 apps take 4 ms.
+- **Brightness** writes to `/sys` if it may, and otherwise asks logind.
+- **Programs** that a config starts end with the scope they were started in, together with everything they started. An `Object` learns its scope through `belong_to()`. Apps from `apps.launch` are on their own.
 
 ## Descriptions in `api/`
 
@@ -254,7 +274,7 @@ ui.bar {
   background = "#181820e6",
   content = function(monitor)
     return ui.row {
-      padding = { 0, 12 }, gap = 8, align = "center",
+      padding = { 0, 12 }, gap = 8,
       ui.each {
         items = function() return workspaces.on(monitor.name) end,
         key = "id",
@@ -271,7 +291,7 @@ ui.bar {
       ui.spacer(),
       ui.text {
         visible = function() return battery.available end,
-        function() return battery.percent .. "%" end,
+        function() return (battery.percent or 0) .. "%" end,
       },
     }
   end,

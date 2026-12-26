@@ -1,6 +1,6 @@
 #include "wayland/clipboard.hpp"
 
-#include "base/limits.hpp"
+#include "base/memory.hpp"
 #include "wayland/internal.hpp"
 #include "wayland/seat.hpp"
 
@@ -48,14 +48,20 @@ ssize_t write_quietly(int fd, std::string_view data) {
 } // namespace
 
 struct Clipboard::Reading {
-    Reading(Clipboard &owner, Read callback)
-        : done(std::move(callback)), timeout(owner.connection_.loop(), [&owner, this] {
+    Reading(Clipboard &owner, Read callback, std::size_t most)
+        : done(std::move(callback)), limit(most), timeout(owner.connection_.loop(), [&owner, this] {
               owner.finish(fd ? failure("The program that owns the clipboard does not answer")
                               : failure("The clipboard does not have this kind of data"));
           }) {}
+    ~Reading() {
+        const auto size = data.capacity();
+        std::string().swap(data); // really frees it
+        return_memory(size);
+    }
 
     Fd fd;
     Read done;
+    std::size_t limit;
     Loop::Timer timeout;
     std::string data;
     Loop::Watch watch;
@@ -63,16 +69,16 @@ struct Clipboard::Reading {
 
 struct Clipboard::Sending {
     Sending(Clipboard &owner, Fd pipe)
-        : owner(owner), fd(std::move(pipe)), text(owner.text_),
+        : owner(owner), fd(std::move(pipe)), content(owner.content_),
           timeout(owner.connection_.loop(), [this] { end(); }) {}
 
     void write() {
-        const auto count = write_quietly(fd.get(), std::string_view(*text).substr(sent));
+        const auto count = write_quietly(fd.get(), content.data.substr(sent));
         if (count < 0 && (errno == EAGAIN || errno == EINTR)) {
             return;
         }
         sent += static_cast<std::size_t>(std::max<ssize_t>(count, 0));
-        if (count < 0 || sent == text->size()) {
+        if (count < 0 || sent == content.data.size()) {
             return end();
         }
         timeout.start(patience);
@@ -84,7 +90,7 @@ struct Clipboard::Sending {
 
     Clipboard &owner;
     Fd fd;
-    std::shared_ptr<const std::string> text;
+    Content content;
     std::size_t sent = 0;
     Loop::Timer timeout;
     Loop::Watch watch;
@@ -127,10 +133,7 @@ struct Clipboard::Events {
     }
 
     static void send(Clipboard &self, const char *, std::int32_t fd) { self.send(Fd(fd)); }
-    static void cancelled(Clipboard &self) {
-        self.source_.reset();
-        self.text_.reset();
-    }
+    static void cancelled(Clipboard &self) { self.forget_content(); }
 
     static constexpr ext_data_control_device_v1_listener device{
         .data_offer = Callback<introduce>::call,
@@ -176,8 +179,8 @@ std::string_view Clipboard::text_type() const noexcept {
     return {};
 }
 
-void Clipboard::read(const std::string &type, Read done) {
-    reading_ = std::make_unique<Reading>(*this, std::move(done));
+void Clipboard::read(const std::string &type, Read done, std::size_t limit) {
+    reading_ = std::make_unique<Reading>(*this, std::move(done), limit);
     std::array<int, 2> ends{-1, -1};
     if (offer_ == nullptr || !std::ranges::contains(types_, type) ||
         pipe2(ends.data(), O_CLOEXEC | O_NONBLOCK) != 0) {
@@ -199,12 +202,16 @@ void Clipboard::read(const std::string &type, Read done) {
     ext_data_control_offer_v1_receive(offer_.get(), type.c_str(), theirs.get());
 }
 
+void Clipboard::cancel_read() noexcept {
+    reading_.reset();
+}
+
 void Clipboard::receive() {
     std::array<char, 16384> part;
     const auto count = ::read(reading_->fd.get(), part.data(), part.size());
     if (count > 0) {
         reading_->data.append(part.data(), static_cast<std::size_t>(count));
-        if (reading_->data.size() > limits::clipboard) {
+        if (reading_->data.size() > reading_->limit) {
             finish(failure("There is too much data on the clipboard"));
         } else {
             reading_->timeout.start(patience);
@@ -219,10 +226,17 @@ void Clipboard::receive() {
 void Clipboard::finish(Result<std::string> data) {
     // The callback may read again or destroy this.
     const auto reading = std::move(reading_);
+    const auto size = data ? data->size() : 0;
     reading->done(std::move(data));
+    return_memory(size);
 }
 
-void Clipboard::write_text(std::string text) {
+void Clipboard::write_text(std::shared_ptr<const std::string> text) {
+    const std::string_view data = *text;
+    write({{text_types.begin(), text_types.end()}, data, std::move(text)});
+}
+
+void Clipboard::write(Content content) {
     auto *manager = connection_.internal().manager<ext_data_control_manager_v1>();
     if (manager == nullptr || device_ == nullptr) {
         return;
@@ -230,24 +244,30 @@ void Clipboard::write_text(std::string text) {
     Owned<ext_data_control_source_v1> source(
         ext_data_control_manager_v1_create_data_source(manager));
     ext_data_control_source_v1_add_listener(source.get(), &Events::source, this);
-    for (const auto *type : text_types) {
-        ext_data_control_source_v1_offer(source.get(), type);
+    for (const auto &type : content.types) {
+        ext_data_control_source_v1_offer(source.get(), type.c_str());
     }
     ext_data_control_device_v1_set_selection(device_.get(), source.get());
-    text_ = std::make_shared<const std::string>(std::move(text));
+    content_ = std::move(content);
     source_ = std::move(source);
 }
 
 void Clipboard::clear() {
     if (device_ != nullptr) {
         ext_data_control_device_v1_set_selection(device_.get(), nullptr);
-        source_.reset();
-        text_.reset();
+        forget_content();
     }
 }
 
+void Clipboard::forget_content() noexcept {
+    const auto size = content_.data.size();
+    source_.reset();
+    content_ = {};
+    return_memory(size);
+}
+
 void Clipboard::send(Fd fd) {
-    if (text_ == nullptr || sending_.size() >= most_pastes ||
+    if (source_ == nullptr || sending_.size() >= most_pastes ||
         fcntl(fd.get(), F_SETFL, O_NONBLOCK) != 0) {
         return;
     }

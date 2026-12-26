@@ -8,13 +8,14 @@
 // What the shell and minnow-image say to each other over a SOCK_SEQPACKET
 // socket. The shell sends one Request for each picture, followed by its texts.
 // The helper answers each with one Reply, in any order, followed by the error
-// text if there is one. The pixels come as a sealed memory file next to it. The
+// text if there is one. The pixels come as a sealed memory file next to it. A
+// file that only exists in the shell's memory goes to the helper the same way. The
 // helper exits when the shell closes the socket.
 namespace minnow::image::wire {
 
 // Change it whenever something below changes. An update can replace the helper
 // while an older shell is running.
-inline constexpr std::uint32_t version = 0x6d6e6901;
+inline constexpr std::uint32_t version = 0x6d6e6902;
 
 inline constexpr std::size_t path_limit = 4096;
 inline constexpr std::size_t message_limit = 256;
@@ -22,6 +23,8 @@ inline constexpr std::size_t message_limit = 256;
 struct Request {
     static constexpr std::uint8_t with_color = 1;
     static constexpr std::uint8_t generic_names = 2;
+    // The file comes with the request, which has no source then.
+    static constexpr std::uint8_t attached = 4;
 
     std::uint32_t version = wire::version;
     std::uint32_t id = 0;

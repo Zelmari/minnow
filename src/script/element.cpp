@@ -144,6 +144,24 @@ constexpr std::array state_names{
     StateName{Prop::enter, ui::State::enter},     StateName{Prop::leave, ui::State::leave},
 };
 
+// Why an option cannot have another value in a state.
+std::string refusal(Prop prop, ui::State state) {
+    const std::string name(ui::info(prop).name);
+    if (prop != Prop::visible) {
+        return "'" + name + "' cannot be different in a state";
+    }
+    const auto found = std::ranges::find(state_names, state, &StateName::state);
+    const std::string during(found != state_names.end() ? ui::info(found->prop).name : "");
+    const std::string begin = "'" + during + "' cannot change 'visible'. ";
+    if (state == ui::State::leave) {
+        return begin + "An element stays on screen by itself until its leave animation has ended";
+    }
+    if (state == ui::State::enter) {
+        return begin + "It says where an animation begins, such as { opacity = 0 }";
+    }
+    return begin + "Hiding the element would also end '" + during + "' and show it again";
+}
+
 // Remembers the place of something in a config. Small, because there are many.
 struct Place {
     std::uint32_t line = 0;
@@ -1480,12 +1498,13 @@ void Builder::apply(ui::Node &node, Prop prop, ui::State state, int value, const
     }
     const auto &info = ui::info(prop);
     const std::string name(info.name);
+    if (!ui::allowed_in(prop, state)) {
+        return complain(engine_, place, refusal(prop, state), name);
+    }
     if (info.accepts(ui::Value::Kind::callback)) {
-        if (!lua_isfunction(state_, value) || state != ui::State::normal) {
+        if (!lua_isfunction(state_, value)) {
             return complain(engine_, place,
-                            state == ui::State::normal
-                                ? "'" + name + "' must be a function, got " + kind_of(state_, value)
-                                : "'" + name + "' cannot be different in a state",
+                            "'" + name + "' must be a function, got " + kind_of(state_, value),
                             name);
         }
         lua_pushvalue(state_, value);
