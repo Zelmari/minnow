@@ -164,16 +164,24 @@ Reach walk_in_memory(const Obstacle &found, bool follow) {
     return Reach::ready;
 }
 
-// What keeps a path from being ready. Paths with the same obstacle wait for the
-// same drive.
-std::string obstacle(const std::string &path) {
+struct Hurdle {
+    // Paths with the same name here wait for the same drive.
+    std::string name;
+    // It seems to be on a disk of this computer. Only a link could lead away.
+    bool near = false;
+};
+
+// What keeps a path from being ready.
+Hurdle hurdle(const std::string &path) {
     if (const auto place = look_up(path.c_str(), true); place && !place->device.empty()) {
-        return place->device;
+        return {.name = place->device, .near = place->local};
     }
     auto found = find_obstacle(path);
-    return found.place.local || found.place.device.empty()
-               ? found.folder + '/' + found.rest.substr(0, found.rest.find('/'))
-               : std::move(found.place.device);
+    if (found.place.local || found.place.device.empty()) {
+        return {.name = found.folder + '/' + found.rest.substr(0, found.rest.find('/')),
+                .near = found.place.local};
+    }
+    return {.name = std::move(found.place.device)};
 }
 
 // Every process that has not ended yet, also those that nobody waits for any more.
@@ -454,7 +462,7 @@ std::vector<Errand::State *> Errand::State::waiting;
 
 Errand::Errand(Loop &loop, Options options)
     : state_(std::make_shared<State>(loop, std::move(options))) {
-    state_->obstacle = obstacle(state_->options.path);
+    state_->obstacle = hurdle(state_->options.path).name;
     forget_ended();
     if (children.size() >= most_children && !state_->options.must_finish) {
         State::waiting.push_back(state_.get());
@@ -511,16 +519,17 @@ Result<std::string> Errand::ask(const std::string &path, const std::function<std
     const auto no_answer = [&] {
         return failure("The drive with " + path + " does not answer", ETIMEDOUT);
     };
-    auto what = obstacle(path);
-    if (known_to_hang(what) || children.size() >= most_children) {
+    auto what = hurdle(path);
+    if (known_to_hang(what.name) || children.size() >= most_children) {
         return no_answer();
     }
     auto child = start_child({.path = path, .work = [&](const Send &send) { send(work()); }},
-                             std::move(what));
+                             std::move(what.name));
     if (!child) {
         return no_answer();
     }
-    const auto until = Clock::now() + drive_patience;
+    const auto until =
+        Clock::now() + (what.near ? std::max(drive_patience, disk_patience) : drive_patience);
     std::string data;
     while (true) {
         if (!wait_for(child->pipe.get(), until)) {

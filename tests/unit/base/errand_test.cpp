@@ -204,6 +204,22 @@ TEST_F(ErrandTest, LooksHereIfNothingIsAway) {
     EXPECT_EQ(got, "here.in an errand.");
 }
 
+TEST_F(ErrandTest, HasMorePatienceWithDisksOfThisComputer) {
+    drive_patience = 0ms;
+    disk_patience = 20s;
+    EXPECT_EQ(Errand::ask("/proc/self/root" + folder,
+                          [] {
+                              std::this_thread::sleep_for(50ms);
+                              return "x";
+                          }),
+              "x");
+    testing::with_drives(folder, [&](testing::Drives &drives) {
+        disk_patience = 1h;
+        EXPECT_FALSE(Errand::ask(drives.dead + "/a", [&] { return text_of(drives.dead + "/a"); }));
+    });
+    disk_patience = 1s;
+}
+
 TEST_F(ErrandTest, LooksAgainAfterASlowAnswer) {
     testing::with_drives(folder, [&](testing::Drives &drives) {
         const auto file = drives.live + "/a";

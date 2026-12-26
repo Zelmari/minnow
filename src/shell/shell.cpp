@@ -168,7 +168,7 @@ void Shell::reload(std::function<void(bool)> done) {
 
 void Shell::load() {
     watcher_.add_folder(options_.config.folder);
-    const auto patience = std::exchange(drive_patience, config_ ? drive_patience : start_patience);
+    const auto patience = std::exchange(drive_patience, config_ ? drive_patience : disk_patience);
     auto loaded = Config::load(
         *screen_, *modules_, options_.config,
         {
