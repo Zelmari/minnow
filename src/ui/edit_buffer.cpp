@@ -297,7 +297,17 @@ bool EditBuffer::insert(std::string_view text, bool typed) {
 bool EditBuffer::erase(std::size_t begin, std::size_t end) {
     begin = std::min(begin, size());
     end = std::min(end, size());
-    return begin < end && replace(begin, end, {}, false);
+    if (begin >= end) {
+        return false;
+    }
+    const std::string_view text = content();
+    while (begin != 0 && !starts_character(text[begin])) {
+        --begin;
+    }
+    while (end != text.size() && !starts_character(text[end])) {
+        ++end;
+    }
+    return replace(begin, end, {}, false);
 }
 
 bool EditBuffer::set(std::string_view text) {

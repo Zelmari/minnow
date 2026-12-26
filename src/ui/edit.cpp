@@ -18,6 +18,15 @@ bool starts_character(char byte) noexcept {
     return (static_cast<unsigned char>(byte) & 0xc0) != 0x80;
 }
 
+// The start of the character that a position is in.
+std::size_t character_start(std::string_view text, std::size_t at) noexcept {
+    at = std::min(at, text.size());
+    while (at != 0 && at < text.size() && !starts_character(text[at])) {
+        --at;
+    }
+    return at;
+}
+
 } // namespace
 
 text::Layout &Tree::edit_layout(Node &node) {
@@ -309,12 +318,12 @@ void Tree::compose(std::string_view text, std::size_t cursor) {
     if (edit.buffer.secret() != nullptr || node->get(Prop::read_only).boolean()) {
         return;
     }
-    if (!text.empty() && edit.buffer.selected()) {
-        edit.buffer.erase(edit.buffer.begin(), edit.buffer.end());
-    }
-    edit.composition = text.substr(0, surrounding_limit);
-    edit.composition_cursor = std::min(cursor, edit.composition.size());
-    edit_changed(*node, false);
+    // Letters that are being composed take the place of the selection.
+    const bool erased = !text.empty() && edit.buffer.selected() &&
+                        edit.buffer.erase(edit.buffer.begin(), edit.buffer.end());
+    edit.composition = text.substr(0, character_start(text, surrounding_limit));
+    edit.composition_cursor = character_start(edit.composition, cursor);
+    edit_changed(*node, erased);
 }
 
 void Tree::commit(std::string_view text) {
@@ -373,10 +382,7 @@ void Tree::refresh_text_input() {
         while (begin < text.size() && !starts_character(text[begin])) {
             ++begin;
         }
-        std::size_t end = std::min(begin + surrounding_limit, text.size());
-        while (end < text.size() && !starts_character(text[end])) {
-            --end;
-        }
+        const std::size_t end = character_start(text, begin + surrounding_limit);
         state.text = text.substr(begin, end - begin);
         state.cursor = std::min(edit.buffer.caret(), end) - begin;
         state.anchor = std::min(edit.buffer.anchor(), end) - begin;
