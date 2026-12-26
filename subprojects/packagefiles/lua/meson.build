@@ -3,11 +3,12 @@ project('lua', 'cpp', version: '5.5.1', license: 'MIT', license_files: 'LICENSE'
 
 # Built as C++, so that Lua errors run destructors on their way out.
 lua_arguments = ['-DLUA_USE_POSIX', '-DLUAI_MAXSTACK=200000']
+small = get_option('optimization') == '3' ? ['-Os'] : []
 lua_dep = declare_dependency(
   include_directories: include_directories('.', 'src', is_system: true),
   compile_args: lua_arguments,
   # With link-time optimization, GCC warns about sizes that Lua never passes on.
-  link_with: static_library('lua', 'lua.cpp', cpp_args: lua_arguments,
+  link_with: static_library('lua', 'lua.cpp', cpp_args: lua_arguments + small,
     include_directories: include_directories('.', 'src'),
     override_options: ['b_lto=false']),
 )

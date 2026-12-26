@@ -5,3 +5,4 @@ test('desktop', executable('test-integration-desktop', 'compositor.cpp', 'deskto
   suite: 'integration', timeout: 300, is_parallel: false,
 )
 subdir('wayland')
+subdir('shell')

@@ -1,0 +1,285 @@
+#include "fixture.hpp"
+
+namespace minnow::shell {
+namespace {
+
+using test::Surface;
+using Role = Surface::Role;
+
+class PopupTest : public ShellTest {
+  protected:
+    std::vector<Surface *> with_role(Role role) const {
+        std::vector<Surface *> found;
+        for (std::size_t i = 0; i < compositor->window_count(); ++i) {
+            if (auto *window = compositor->window(i); window->role == role) {
+                found.push_back(window);
+            }
+        }
+        return found;
+    }
+    std::vector<Surface *> popups() const { return with_role(Role::popup); }
+};
+
+// A bar with a button that opens a menu, which has a button that opens another.
+std::string menu(std::string_view position = "top", std::string_view options = "") {
+    return R"(
+        local minnow = require("minnow")
+        local ui = require("minnow.ui")
+        local state = minnow.state { closed = 0, clicked = 0, left = 100 }
+        local more = ui.popup { id = "more", attach_to = "item", side = "right", width = 80, height = 60,
+          background = "#0000ff", content = function() return ui.row {} end }
+        local menu = ui.popup { id = "menu", attach_to = "button", background = "#00ff00", )" +
+           std::string(options) + R"(
+          on_close = function() state.closed = state.closed + 1 end,
+          content = function()
+            return ui.column { width = 200, height = 100,
+              ui.button { id = "item", width = 200, height = 20,
+                          on_click = function() more:toggle() end },
+              ui.entry { height = 30, autofocus = true, id = "entry",
+                         on_change = function(text) state.text = text end },
+            }
+          end }
+        ui.bar { id = "main", position = ")" +
+           std::string(position) + R"(", height = 30, width = 30, background = "#ff0000",
+          content = function()
+            return ui.row {
+              ui.button { id = "button", width = 40, height = 30,
+                          margin_left = function() return state.left end,
+                          on_click = function() menu:toggle() end },
+              ui.button { width = 40, height = 30,
+                          on_click = function() state.clicked = state.clicked + 1 end },
+            }
+          end }
+        minnow.command("toggle", function() menu:toggle() end)
+        minnow.command("closed", function() return tostring(state.closed) end)
+        minnow.command("clicked", function() return tostring(state.clicked) end)
+        minnow.command("text", function() return state.text end)
+        minnow.command("move", function() state.left = 300 end)
+    )";
+}
+
+TEST_F(PopupTest, OpensBesideItsElement) {
+    start(menu());
+    click(window("minnow-main"), 120, 10);
+    ASSERT_EQ(popups().size(), 1U);
+    const auto *popup = popups().front();
+    EXPECT_EQ(popup->parent, &window("minnow-main"));
+    EXPECT_EQ(popup->pixels, (wayland::Size{200, 100}));
+    EXPECT_EQ(popup->pixel(5, 90), green);
+    // Centered below the button, with the usual distance.
+    EXPECT_EQ(popup->positioner.place(), (wayland::Area{100 + 20 - 100, 34, 200, 100}));
+    EXPECT_TRUE(popup->grab) << "it was opened by a click";
+
+    // The button closes it as well.
+    click(window("minnow-main"), 120, 10);
+    EXPECT_EQ(popups().size(), 0U);
+    EXPECT_EQ(command("closed"), "1");
+}
+
+TEST_F(PopupTest, OpensAwayFromTheEdge) {
+    start(menu("bottom"));
+    command("toggle");
+    ASSERT_EQ(popups().size(), 1U);
+    EXPECT_FALSE(popups().front()->grab);
+    EXPECT_EQ(popups().front()->positioner.place().y, -104);
+}
+
+TEST_F(PopupTest, ClosesWithAClickElsewhere) {
+    start(menu());
+    auto &bar = window("minnow-main");
+    // In another program: the compositor ends the grab.
+    click(bar, 120, 10);
+    popups().at(0)->close();
+    settle();
+    EXPECT_EQ(popups().size(), 0U);
+    EXPECT_EQ(command("closed"), "1");
+    // In a window of the config, where the click still counts.
+    click(bar, 120, 10);
+    ASSERT_EQ(popups().size(), 1U);
+    click(bar, 160, 10);
+    EXPECT_EQ(popups().size(), 0U);
+    EXPECT_EQ(command("closed"), "2");
+    EXPECT_EQ(command("clicked"), "1");
+    // Inside, it stays.
+    click(bar, 120, 10);
+    click(*popups().at(0), 100, 80);
+    EXPECT_EQ(popups().size(), 1U);
+}
+
+TEST_F(PopupTest, MenusHaveMenus) {
+    start(menu());
+    auto &bar = window("minnow-main");
+    click(bar, 120, 10);
+    click(*popups().at(0), 50, 10);
+    ASSERT_EQ(popups().size(), 2U);
+    auto &second = *popups().at(1);
+    EXPECT_EQ(second.parent, popups().at(0));
+    EXPECT_EQ(second.positioner.place().x, 204);
+    click(second, 10, 10);
+    EXPECT_EQ(popups().size(), 2U) << "a click in the second one is not outside of the first";
+    click(*popups().at(0), 100, 80);
+    EXPECT_EQ(popups().size(), 1U) << "but the other way round it is";
+    click(*popups().at(0), 50, 10);
+    EXPECT_EQ(popups().size(), 2U);
+    click(bar, 160, 10);
+    EXPECT_EQ(popups().size(), 0U);
+}
+
+TEST_F(PopupTest, HearsTheKeyboard) {
+    start(menu());
+    click(window("minnow-main"), 120, 10);
+    seat().focus(*popups().at(0));
+    settle();
+    tap_key(KEY_H);
+    tap_key(KEY_I);
+    EXPECT_EQ(command("text"), "hi");
+    tap_key(KEY_ESC);
+    EXPECT_EQ(popups().size(), 0U);
+    EXPECT_EQ(command("closed"), "1");
+}
+
+TEST_F(PopupTest, FollowsItsElement) {
+    start(menu());
+    command("toggle");
+    const int before = popups().at(0)->positioner.place().x;
+    command("move");
+    EXPECT_EQ(popups().at(0)->positioner.place().x, before + 200);
+    EXPECT_EQ(popups().size(), 1U);
+}
+
+TEST_F(PopupTest, ClosesWithItsWindow) {
+    start(menu());
+    for (int i = 0; i < 3; ++i) {
+        click(window("minnow-main"), 120, 10);
+        click(*popups().at(0), 50, 10);
+        EXPECT_EQ(popups().size(), 2U);
+        compositor->remove_output(*compositor->outputs.front(), i % 2 == 0);
+        until([this] { return compositor->window_count() == 0; });
+        settle();
+        compositor->add_output({.compositor = *compositor, .name = "NEXT"});
+        until([this] { return windows("minnow-main").size() == 1; });
+        settle();
+        EXPECT_EQ(popups().size(), 0U);
+    }
+    EXPECT_EQ(command("closed"), "3");
+}
+
+TEST_F(PopupTest, AReloadClosesThem) {
+    start(menu());
+    click(window("minnow-main"), 120, 10);
+    click(*popups().at(0), 50, 10);
+    std::optional<bool> done;
+    shell->reload([&](bool worked) { done = worked; });
+    until([&] { return done.has_value(); });
+    settle();
+    EXPECT_TRUE(*done);
+    EXPECT_EQ(popups().size(), 0U);
+    click(window("minnow-main"), 120, 10);
+    EXPECT_EQ(popups().size(), 1U);
+}
+
+TEST_F(PopupTest, NeedsAnElementOnTheScreen) {
+    start(R"(
+        local minnow = require("minnow")
+        local ui = require("minnow.ui")
+        local popup = ui.popup { id = "lost", attach_to = "nothing",
+                                 content = function() return ui.row {} end }
+        minnow.command("open", function() popup:open() end)
+    )");
+    command("open");
+    EXPECT_EQ(popups().size(), 0U);
+    ASSERT_EQ(messages.size(), 1U);
+    EXPECT_TRUE(messages.front().contains("'nothing'")) << messages.front();
+    expected = messages;
+}
+
+TEST_F(PopupTest, PanelsCloseLikeMenus) {
+    start(R"(
+        local minnow = require("minnow")
+        local ui = require("minnow.ui")
+        local function panel(id, options)
+          options.id, options.width, options.height = id, 100, 100
+          options.keyboard, options.open = "always", true
+          options.content = function() return ui.row {} end
+          return ui.panel(options)
+        end
+        local launcher = panel("launcher", { close_on_click_outside = true })
+        local pinned = panel("pinned", { close_on_escape = false })
+        minnow.command("open", function() launcher:open() end)
+    )");
+    seat().focus(window("minnow-launcher"));
+    settle();
+    tap_key(KEY_ESC);
+    EXPECT_EQ(windows("minnow-launcher").size(), 0U);
+    seat().focus(window("minnow-pinned"));
+    settle();
+    tap_key(KEY_ESC);
+    EXPECT_EQ(windows("minnow-pinned").size(), 1U);
+    seat().unfocus(window("minnow-pinned"));
+    settle();
+    EXPECT_EQ(windows("minnow-pinned").size(), 1U);
+
+    // A click in another program takes the keyboard away.
+    command("open");
+    seat().focus(window("minnow-launcher"));
+    settle();
+    seat().unfocus(window("minnow-launcher"));
+    settle();
+    EXPECT_EQ(windows("minnow-launcher").size(), 0U);
+    // And one in a window of the config.
+    command("open");
+    EXPECT_EQ(windows("minnow-launcher").size(), 1U);
+    click(window("minnow-pinned"), 5, 5);
+    EXPECT_EQ(windows("minnow-launcher").size(), 0U);
+}
+
+TEST_F(PopupTest, NormalWindowsBelongToTheUser) {
+    start(R"(
+        local minnow = require("minnow")
+        local ui = require("minnow.ui")
+        local settings = ui.window { id = "settings", title = "Settings", width = 300, height = 200,
+          resizable = false, open = true, background = "#ff0000",
+          content = function() return ui.row {} end }
+        minnow.command("open", function() return tostring(settings.is_open) end)
+    )");
+    const auto toplevels = with_role(Role::toplevel);
+    ASSERT_EQ(toplevels.size(), 1U);
+    auto &window = *toplevels.front();
+    EXPECT_EQ(window.title, "Settings");
+    EXPECT_EQ(window.app_id, "minnow");
+    EXPECT_EQ(window.pixels, (wayland::Size{300, 200}));
+    window.configure({500, 400});
+    settle();
+    EXPECT_EQ(window.pixels, (wayland::Size{500, 400})) << "tiled";
+    EXPECT_EQ(window.pixel(450, 350), red);
+    window.close();
+    settle();
+    EXPECT_EQ(with_role(Role::toplevel).size(), 0U);
+}
+
+TEST_F(PopupTest, ShowsATooltip) {
+    start(R"(
+        local ui = require("minnow.ui")
+        ui.bar { id = "main", height = 30, content = function()
+          return ui.row { ui.box { width = 50, height = 30, tooltip = "Explains it" },
+                          ui.box { width = 50, height = 30 } }
+        end }
+    )");
+    auto &bar = window("minnow-main");
+    seat().enter(bar, 10, 10);
+    until([this] { return popups().size() == 1; });
+    settle();
+    EXPECT_GT(popups().front()->pixels.width, 40);
+    EXPECT_EQ(popups().front()->input, std::vector<wayland::Area>{}) << "clicks go through";
+    seat().motion(80, 10);
+    until([this] { return popups().empty(); });
+    // It goes away with its window as well.
+    seat().motion(10, 10);
+    until([this] { return popups().size() == 1; });
+    bar.close();
+    until([this] { return popups().empty(); });
+    until([this] { return windows("minnow-main").size() == 1; });
+}
+
+} // namespace
+} // namespace minnow::shell

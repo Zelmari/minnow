@@ -98,6 +98,39 @@ Two things may look odd, and both save memory:
 
 `tests/budget/text_memory.cpp` holds the accepted memory of each step, from a Latin bar to Chinese and Arabic.
 
+## The shell
+
+`src/shell` is `minnow` itself. It adds no features of its own, it connects the other parts.
+
+| File | Job |
+|---|---|
+| `shell` | Owns everything, reloads the config, answers `minnowctl` |
+| `config` | One config: its Lua state and its windows. During a reload there are two |
+| `windows` | The `WindowHost` of the scripts. Decides which window is on which monitor |
+| `scene` | The elements of one window. Exists without a window, so a new config can be tried |
+| `view` | A window that shows a scene: passes on input, draws, and lets the user close it |
+| `config_view` | Views for bars and panels, popups and normal windows, with their size and place |
+| `notice` | The message about a broken config. It uses no Lua, so it always works |
+| `control` | The socket for `minnowctl` |
+
+**A reload** happens when a file that the config has loaded changes, or with `minnowctl reload`:
+
+1. `minnow check` runs on the new config, in another process. It also finds mistakes in windows that are closed. Its memory is gone when it ends.
+2. The new config runs next to the old one and fills its windows, but shows nothing.
+3. If both went well, the windows of the new config take over those of the old one with the same `id`, kind and monitor. They keep their place on the screen and draw once. Panels that the user has opened stay open.
+
+If anything goes wrong before the third step, the old config stays as it is, and a message says what to fix. Only at the start, a config with a small mistake is shown anyway.
+
+**`minnowctl`** writes a line of JSON to `$XDG_RUNTIME_DIR/minnow/$WAYLAND_DISPLAY.sock` and reads one back:
+
+```json
+{"v":1,"id":1,"method":"call","params":{"name":"toggle-menu","arguments":[]}}
+{"v":1,"id":1,"ok":true,"result":{"text":""}}
+{"v":1,"id":2,"ok":false,"error":{"code":"unknown-method","message":"There is no method 'x'"}}
+```
+
+The methods are `reload`, `quit`, `status`, `tree` and `call`. Only the same user can open the socket. A second Minnow on the same display finds it in use and ends.
+
 ## Icons and pictures
 
 The shell never decodes a file. `image::Cache` sends requests to `minnow-image`, which finds icons in the theme, starts one process for each file and returns the pixels in sealed memory files. It exits 200 ms after the last answer.
