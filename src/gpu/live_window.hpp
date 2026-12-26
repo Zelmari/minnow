@@ -1,5 +1,6 @@
 #pragma once
 
+#include "base/loop.hpp"
 #include "gpu/gpu.hpp"
 #include "gpu/window.hpp"
 #include "wayland/connection.hpp"
@@ -68,8 +69,8 @@ class LiveWindow {
     Sharing &sharing_;
     std::string identifier_;
     Reason reason_;
-    std::function<void()> changed_;
-    Gpu::Use use_; // destroyed after everything from its device
+    Loop::Timer changed_; // tells the owner from the loop
+    Gpu::Use use_;        // destroyed after everything from its device
     State state_ = State::idle;
     bool asked_ = false; // for a new picture
 

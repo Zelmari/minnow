@@ -97,9 +97,7 @@ struct LiveWindow::Events {
     static void ready(LiveWindow &self) {
         self.frame_.reset();
         self.newest_ = std::exchange(self.filling_, nullptr);
-        // This may destroy the object.
-        const auto changed = self.changed_;
-        changed();
+        self.changed_.start({});
     }
     static void failed(LiveWindow &self, std::uint32_t reason) {
         self.frame_.reset();
@@ -126,7 +124,7 @@ struct LiveWindow::Events {
 LiveWindow::LiveWindow(Sharing &sharing, std::string identifier, Reason reason,
                        std::function<void()> changed)
     : sharing_(sharing), identifier_(std::move(identifier)), reason_(std::move(reason)),
-      changed_(std::move(changed)), use_(sharing.gpu().use(reason_)),
+      changed_(sharing.connection().loop(), std::move(changed)), use_(sharing.gpu().use(reason_)),
       on_lost_(sharing.gpu().on_lost.listen([this](const Error &) {
           frame_.reset();
           newest_ = filling_ = nullptr;
@@ -273,16 +271,15 @@ void LiveWindow::end(const char *problem) {
     session_.reset();
     source_.reset();
     stop_search();
-    const auto changed = newest_ != nullptr ? changed_ : nullptr;
-    newest_ = filling_ = nullptr;
+    if (std::exchange(newest_, nullptr) != nullptr) {
+        changed_.start({});
+    }
+    filling_ = nullptr;
     buffers_.clear();
     use_ = {};
     if (problem != nullptr) {
-        sharing_.connection().on_problem.emit(
+        sharing_.connection().report(
             Error{"Minnow leaves out " + explain({&reason_, 1}) + ": " + problem});
-    }
-    if (changed) {
-        changed();
     }
 }
 

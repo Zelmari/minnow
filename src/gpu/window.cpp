@@ -398,16 +398,15 @@ void WindowBuffers::go_on_without(const Error &problem) {
     }
     let_go();
     mode_ = Mode::cpu;
-    sharing_.connection().on_problem.emit(
+    sharing_.connection().report(
         Error{"Minnow leaves out " + explain({&reason_, 1}) + ": " + problem.message});
 }
 
 void WindowBuffers::use_copies(const Error &problem) {
     drop_pictures();
     mode_ = Mode::copied;
-    sharing_.connection().on_problem.emit(Error{problem.message + ", so a window with " +
-                                                explain({&reason_, 1}) +
-                                                " is slower than it could be"});
+    sharing_.connection().report(Error{problem.message + ", so a window with " +
+                                       explain({&reason_, 1}) + " is slower than it could be"});
 }
 
 bool WindowBuffers::has_spare() const noexcept {
