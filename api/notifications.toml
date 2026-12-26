@@ -409,12 +409,12 @@ samples = ["Are you coming tonight? https://example.org", "20 minutes left"]
 [[object.field]]
 name = "body_parts"
 type = "notification_text[]"
-summary = "The same message in pieces, each with its own style. Together they are exactly `body`."
+summary = "The same message in pieces, each with its own style. Together they are exactly `body`. The names of the styles are those of `ui.text`."
 example = '''
 local notifications = require("minnow.notifications")
 notifications.on_added(function(n)
   for _, part in ipairs(n.body_parts) do
-    if part.bold or part.italic or part.underline then print("*" .. part.text .. "*") end
+    if part.weight or part.italic or part.underline then print("*" .. part.text .. "*") end
     if part.link then print(part.text .. " leads to " .. part.link) end
   end
 end)
@@ -698,9 +698,9 @@ name = "notification_text"
 summary = "A piece of a message."
 field = [
   { name = "text", type = "string", summary = "The text to show.", sample = "Are you coming tonight?" },
-  { name = "bold", type = "boolean", summary = "Whether to show it in bold.", sample = false },
-  { name = "italic", type = "boolean", summary = "Whether to show it in italics.", sample = false },
-  { name = "underline", type = "boolean", summary = "Whether to underline it.", sample = false },
+  { name = "weight", type = "integer?", absent = "It is not bold.", summary = "700 if it is bold.", sample = 700 },
+  { name = "italic", type = "boolean?", absent = "It is not in italics.", summary = "True if it is in italics.", sample = true },
+  { name = "underline", type = "boolean?", absent = "It is not underlined.", summary = "True if it is underlined.", sample = true },
   { name = "link", type = "string?", absent = "It is not a link.", summary = "Where a click on it leads.", sample = "https://example.org" },
 ]
 

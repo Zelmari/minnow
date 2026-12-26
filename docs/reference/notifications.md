@@ -255,7 +255,7 @@ A message from a program. Its text and pictures can change at any time.
 - `image`: string. A picture that belongs to this message, such as a face or an album cover. Use it like the name of an icon. Empty if there is none.
 - `title`: string. What it is about, on one line.
 - `body`: string. The message, without any markup. It can have several lines, and it can be empty.
-- `body_parts`: list of [notification_text](#notification_text). The same message in pieces, each with its own style. Together they are exactly `body`.
+- `body_parts`: list of [notification_text](#notification_text). The same message in pieces, each with its own style. Together they are exactly `body`. The names of the styles are those of `ui.text`.
 - `links`: list of string. The addresses of all links in the message. They are web pages or mail addresses, never files. Characters that are not seen or turn text around are written as `%E2%80%AE`, and so are foreign letters in the name of the site, because they can make it look like another one. Only open one when the user asks for it.
 - `urgency`: one of `"low"`, `"normal"`, `"critical"`. How important it is.
 - `category`: string. What kind of message it is, such as `im.received` or `device.added`. Often empty.
@@ -319,7 +319,7 @@ ui.bar {
 local notifications = require("minnow.notifications")
 notifications.on_added(function(n)
   for _, part in ipairs(n.body_parts) do
-    if part.bold or part.italic or part.underline then print("*" .. part.text .. "*") end
+    if part.weight or part.italic or part.underline then print("*" .. part.text .. "*") end
     if part.link then print(part.text .. " leads to " .. part.link) end
   end
 end)
@@ -496,9 +496,9 @@ Something the user can choose in a notification.
 A piece of a message.
 
 - `text`: string. The text to show.
-- `bold`: true or false. Whether to show it in bold.
-- `italic`: true or false. Whether to show it in italics.
-- `underline`: true or false. Whether to underline it.
+- `weight`: whole number. 700 if it is bold.
+- `italic`: true or false. True if it is in italics.
+- `underline`: true or false. True if it is underlined.
 - `link`: string. Where a click on it leads.
 
 ## notification_group

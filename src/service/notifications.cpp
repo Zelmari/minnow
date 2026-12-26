@@ -447,9 +447,11 @@ std::vector<api::NotificationText> Notifications::Item::body_parts() {
     };
     for (const auto &mark : marks) {
         add_plain(mark.begin);
-        const auto has = [&](MarkedText::Style style) { return (mark.style & style) != 0; };
+        const auto has = [&](MarkedText::Style style) {
+            return (mark.style & style) != 0 ? std::optional(true) : std::nullopt;
+        };
         parts.push_back({.text = text.substr(mark.begin, mark.end - std::size_t{mark.begin}),
-                         .bold = has(MarkedText::bold),
+                         .weight = has(MarkedText::bold) ? std::optional(700) : std::nullopt,
                          .italic = has(MarkedText::italic),
                          .underline = has(MarkedText::underline),
                          .link = mark.link == 0

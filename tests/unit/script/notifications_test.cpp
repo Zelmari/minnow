@@ -164,7 +164,7 @@ minnow.watch(function()
     print(n.timeout, n.popup, n.paused, n.can_activate, n.can_reply, n.reply_label,
       n.reply_placeholder, n.sound, n.silent, n.transient, n.resident, n.time > 1e9)
     for _, a in ipairs(n.actions) do print(a.id, a.label, a.icon) end
-    for _, p in ipairs(n.body_parts) do print(p.text, p.bold, p.italic, p.underline, p.link) end
+    for _, p in ipairs(n.body_parts) do print(p.text, p.weight, p.italic, p.underline, p.link) end
     print(n.links[1], n.hints['x-size'], n.hints['x-word'], n.hints['nothing'])
   end
   for _, g in ipairs(notifications.groups) do print(g.id, g.name, g.icon, #g.notifications) end
@@ -176,7 +176,7 @@ end)
     send({.app = "Chat",
           .icon = "chat",
           .title = "Anna",
-          .body = "<b>Hi</b> <a href='https://x.org'>there</a>",
+          .body = "<b>Hi</b> <a href='https://x.org'><u>there</u></a>",
           .actions = {"default", "", "yes", "Yes", "inline-reply", "Send"},
           .hints = {{"desktop-entry", value("s", "org.x.Chat")},
                     {"image-path", value("s", "/face.png")},
@@ -191,9 +191,9 @@ end)
               "Chat\torg.x.Chat\tchat\t/face.png\tAnna\tHi there\tnormal\tim\t12\n"
               "60\ttrue\tfalse\ttrue\ttrue\tSend\tTo Anna\tbell\tfalse\tfalse\tfalse\ttrue\n"
               "yes\tYes\t\n"
-              "Hi\ttrue\tfalse\tfalse\tnil\n"
-              " \tfalse\tfalse\tfalse\tnil\n"
-              "there\tfalse\tfalse\tfalse\thttps://x.org\n"
+              "Hi\t700\tnil\tnil\tnil\n"
+              " \tnil\tnil\tnil\tnil\n"
+              "there\tnil\tnil\ttrue\thttps://x.org\n"
               "https://x.org\t5\tword\tnil\n"
               "org.x.Chat\tChat\tchat\t1\n"
               "true\tnil\t1\n");

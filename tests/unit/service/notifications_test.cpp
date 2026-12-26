@@ -132,23 +132,24 @@ TEST_F(NotificationsTest, SaysWhatItIsAndCanDo) {
 
 TEST_F(NotificationsTest, ReadsEverything) {
     const auto before = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
-    auto *item = send({.app = "Chat",
-                       .icon = "chat-icon",
-                       .title = "Anna\nhas <b>news</b>",
-                       .body = "Look: <b>new</b> <a href=\"https://x.org\">page</a>",
-                       .actions = {"default", "Open", "yes", "Accept", "no", "Decline"},
-                       .hints = {{"urgency", value("y", 0)},
-                                 {"category", value("s", "im.received")},
-                                 {"desktop-entry", value("s", "org.example.Chat")},
-                                 {"value", value("i", 40)},
-                                 {"sound-name", value("s", "message")},
-                                 {"resident", value("b", 1)},
-                                 {"image-path", value("s", "/tmp/face.png")},
-                                 {"sender-pid", value("x", 1234L)},
-                                 {"x-note", value("s", "hello")},
-                                 {"x-size", value("d", 0.5)},
-                                 {"x-on", value("b", 1)}},
-                       .timeout = 2500});
+    auto *item =
+        send({.app = "Chat",
+              .icon = "chat-icon",
+              .title = "Anna\nhas <b>news</b>",
+              .body = "Look: <b>new</b> <i>and</i> <u>good</u> <a href=\"https://x.org\">page</a>",
+              .actions = {"default", "Open", "yes", "Accept", "no", "Decline"},
+              .hints = {{"urgency", value("y", 0)},
+                        {"category", value("s", "im.received")},
+                        {"desktop-entry", value("s", "org.example.Chat")},
+                        {"value", value("i", 40)},
+                        {"sound-name", value("s", "message")},
+                        {"resident", value("b", 1)},
+                        {"image-path", value("s", "/tmp/face.png")},
+                        {"sender-pid", value("x", 1234L)},
+                        {"x-note", value("s", "hello")},
+                        {"x-size", value("d", 0.5)},
+                        {"x-on", value("b", 1)}},
+              .timeout = 2500});
     ASSERT_NE(item, nullptr);
     EXPECT_EQ(item->app_name(), "Chat");
     EXPECT_EQ(item->app_id(), "org.example.Chat");
@@ -156,14 +157,15 @@ TEST_F(NotificationsTest, ReadsEverything) {
     EXPECT_EQ(item->image(), "/tmp/face.png");
     // The title never has markup.
     EXPECT_EQ(item->title(), "Anna has <b>news</b>");
-    EXPECT_EQ(item->body(), "Look: new page");
+    EXPECT_EQ(item->body(), "Look: new and good page");
     EXPECT_EQ(item->links(), std::vector<std::string>{"https://x.org"});
     std::string parts;
     for (const auto &part : item->body_parts()) {
-        parts += "[" + part.text + (part.bold ? "|bold" : "") +
+        parts += "[" + part.text + (part.weight ? "|" + std::to_string(*part.weight) : "") +
+                 (part.italic ? "|italic" : "") + (part.underline ? "|underline" : "") +
                  (part.link ? "|" + *part.link : "") + "]";
     }
-    EXPECT_EQ(parts, "[Look: ][new|bold][ ][page|https://x.org]");
+    EXPECT_EQ(parts, "[Look: ][new|700][ ][and|italic][ ][good|underline][ ][page|https://x.org]");
     EXPECT_EQ(item->urgency(), Urgency::low);
     EXPECT_EQ(item->category(), "im.received");
     EXPECT_EQ(item->percent(), 40);
