@@ -396,9 +396,13 @@ TEST_F(NotificationsTest, WithoutHistoryTheyEndWithTheirPopup) {
 
 TEST_F(NotificationsTest, DropsTheOldestUnimportantFirst) {
     EXPECT_TRUE(notifications.set_history_limit(3));
+    std::vector<std::unique_ptr<App>> programs;
     const auto keep = [&](const std::string &title, int urgency, const std::string &from) {
+        // Scripts have a new connection for each of them.
+        auto &sender = *programs.emplace_back(program());
         if (auto *item =
-                send({.app = from, .title = title, .hints = {{"urgency", value("y", urgency)}}})) {
+                send(sender,
+                     {.app = from, .title = title, .hints = {{"urgency", value("y", urgency)}}})) {
             EXPECT_TRUE(item->set_popup(false));
         }
     };
@@ -416,6 +420,27 @@ TEST_F(NotificationsTest, DropsTheOldestUnimportantFirst) {
     EXPECT_EQ(all(), "flood2 flood1 critical ");
     keep("flood3", 2, "e");
     EXPECT_EQ(all(), "flood3 flood2 critical ");
+    notifications.dismiss_all();
+}
+
+TEST_F(NotificationsTest, ProgramsCannotHideBehindManyNames) {
+    EXPECT_TRUE(notifications.set_history_limit(4));
+    const auto friendly = program();
+    EXPECT_TRUE(send(*friendly, {.app = "Friend", .title = "hello"})->set_popup(false));
+    const Properties critical = {{"urgency", value("y", 2)}};
+    for (int i = 0; i < 20; ++i) {
+        const auto name = std::to_string(i);
+        EXPECT_TRUE(
+            send({.app = "App " + name, .title = name, .hints = critical})->set_popup(false));
+    }
+    EXPECT_EQ(all(), "19 18 17 hello ");
+    // The same for what is on the screen.
+    send(*friendly, {.app = "Friend", .title = "popup"});
+    for (std::size_t i = 0; i < Notifications::max_popups + 20; ++i) {
+        send({.app = "App " + std::to_string(i), .hints = critical});
+    }
+    EXPECT_EQ(notifications.popups().size(), Notifications::max_popups);
+    EXPECT_TRUE(popups().ends_with(" popup "));
     notifications.dismiss_all();
 }
 

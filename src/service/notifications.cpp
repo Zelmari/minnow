@@ -795,11 +795,6 @@ void Notifications::close(Item &item, api::NotificationEnd reason, std::uint32_t
 }
 
 Notifications::Item *Notifications::least_important(bool popups) const {
-    // One program that sends far too much must not push out all the others. So
-    // if more than half are from one app, one of those goes.
-    const std::string *app = nullptr;
-    std::size_t votes = 0;
-    std::size_t count = 0;
     const auto each = [&](const auto &use) {
         for (const auto &item : items_) {
             if (item->shown == popups) {
@@ -807,18 +802,33 @@ Notifications::Item *Notifications::least_important(bool popups) const {
             }
         }
     };
-    each([&](const Item &item) {
-        if (votes == 0) {
-            app = &item.content.app();
-        }
-        votes = *app == item.content.app() ? votes + 1 : votes - 1;
-        ++count;
-    });
-    std::size_t same = 0;
-    each([&](const Item &item) { same += item.content.app() == *app ? 1 : 0; });
+    // What more than half of them have in common, if anything.
+    const auto majority = [&](const auto &key) {
+        const std::string *candidate = nullptr;
+        std::size_t votes = 0;
+        std::size_t count = 0;
+        each([&](const Item &item) {
+            if (votes == 0) {
+                candidate = &key(item);
+            }
+            votes = *candidate == key(item) ? votes + 1 : votes - 1;
+            ++count;
+        });
+        std::size_t same = 0;
+        each([&](const Item &item) { same += key(item) == *candidate ? 1 : 0; });
+        return same * 2 > count ? candidate : nullptr;
+    };
+    const auto by_sender = [](const Item &item) -> const std::string & { return item.sender; };
+    const auto by_app = [](const Item &item) -> const std::string & { return item.content.app(); };
+    // One program that sends far too much must not push out all the others, so
+    // then one of its own goes. It may use a new name or a new connection each
+    // time, and many apps may share a connection. Two majorities always have
+    // something in common.
+    const auto *sender = majority(by_sender);
+    const auto *app = majority(by_app);
     Item *least = nullptr;
     each([&](Item &item) {
-        if ((same * 2 <= count || item.content.app() == *app) &&
+        if ((!sender || by_sender(item) == *sender) && (!app || by_app(item) == *app) &&
             (!least || item.content.urgency < least->content.urgency)) {
             least = &item;
         }
