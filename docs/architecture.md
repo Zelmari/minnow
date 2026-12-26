@@ -111,7 +111,7 @@ Two things may look odd, and both save memory:
 | `view` | A window that shows a scene: passes on input, draws, and lets the user close it |
 | `config_view` | Views for bars and panels, popups and normal windows |
 | `placement` | The size and place of each kind of window, for `config_view` and `shot` |
-| `notice` | The message about a broken config. It uses no Lua, so it always works |
+| `notice` | The message about a broken config. It looks as the last config that worked wants it. If there is none, or if its content fails, it uses no Lua |
 | `control` | The socket for `minnowctl` |
 | `ending` | SIGTERM ends Minnow, by force if something hangs |
 | `activation` | Tokens that let a program bring its window to the front after a click |

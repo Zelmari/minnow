@@ -11,11 +11,15 @@
 namespace minnow::shell {
 
 // What a window from a config shows on one monitor.
-class ConfigScene final : public Scene {
+class ConfigScene : public Scene {
   public:
     // Runs the content function of the window, which gets the monitor.
     ConfigScene(Toolkit &toolkit, script::Engine &engine, const script::Window &window,
                 const wayland::Monitor &monitor);
+
+    // The content of something else that belongs to a config. engine: null if
+    // there is no config.
+    ConfigScene(Toolkit &toolkit, script::Engine *engine) : Scene(toolkit), engine_(engine) {}
 
     // Ends everything that updates the elements. They stay as they are.
     void stop() noexcept { content_.reset(); }
@@ -25,8 +29,8 @@ class ConfigScene final : public Scene {
                   ui::Node &row) override;
     std::shared_ptr<void> fill_tooltip(std::uint32_t callback, ui::Node &box) override;
 
-  private:
-    script::Engine &engine_;
+  protected:
+    script::Engine *engine_;
     std::unique_ptr<script::Content> content_; // goes before the tree
 };
 

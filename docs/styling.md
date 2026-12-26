@@ -182,6 +182,38 @@ ui.defaults {
 }
 ```
 
+## Mistakes in the config
+
+When a config has a mistake, Minnow shows a message and goes on with the last one that worked. That one decides how the message looks, with the table `mistakes` of `ui.defaults`:
+
+```lua
+ui.defaults {
+  mistakes = { position = "bottom_right", timeout = 20, background = "#1e1e2e", border_color = "#f38ba8" },
+}
+```
+
+`visible = false` shows nothing. Then look for mistakes in the log or with `minnowctl status`. For your own words, `content` returns any element:
+
+```lua
+ui.defaults {
+  mistakes = {
+    content = function(message)
+      if message.kind == "slow" then return ui.text { "Still checking ..." } end
+      return ui.column {
+        gap = 4,
+        ui.text { "Oops, " .. #message.mistakes .. " to fix", weight = 700 },
+        ui.each {
+          items = function() return message.mistakes end,
+          function(mistake) return ui.text { mistake.text, wrap = true } end,
+        },
+      }
+    end,
+  },
+}
+```
+
+[All its options](reference/ui.md#mistakes-in-uidefaults) are in the reference.
+
 ## Themes that can be changed
 
 Put the colors into a state, and read them in functions. Then changing one value changes the whole shell:

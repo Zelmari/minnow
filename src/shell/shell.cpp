@@ -37,6 +37,10 @@ const char *name(script::WindowKind kind) {
     return "window";
 }
 
+Loop::Clock::duration seconds(double time) {
+    return std::chrono::duration_cast<Loop::Clock::duration>(std::chrono::duration<double>(time));
+}
+
 void add_text(yyjson_mut_doc *doc, yyjson_mut_val *object, const char *key, std::string_view text) {
     yyjson_mut_obj_add_strncpy(doc, object, key, text.data(), text.size());
 }
@@ -46,11 +50,17 @@ void add_text(yyjson_mut_doc *doc, yyjson_mut_val *object, const char *key, std:
 Shell::Shell(Loop &loop, std::unique_ptr<wayland::Connection> connection, Options options)
     : loop_(loop), options_(std::move(options)), connection_(std::move(connection)), reactor_(loop),
       watcher_(loop, [this] { reload(); }), checker_(loop, options_.program),
-      reload_(loop, [this] { reload(); }), slow_(loop, [this] {
-          log(Level::warning, "Checking the config takes longer than usual");
-          show_message("Checking the config", "This takes longer than usual. Until it is done, "
-                                              "Minnow goes on with the old one.");
-      }) {}
+      reload_(loop, [this] { reload(); }),
+      slow_(loop,
+            [this] {
+                log(Level::warning, "Checking the config takes longer than usual");
+                show_message({.kind = script::Message::Kind::slow,
+                              .title = "Checking the config",
+                              .text =
+                                  "This takes longer than usual. Until it is done, Minnow goes on "
+                                  "with the old one."});
+            }),
+      tell_(loop, [this] { show_problems(); }), end_(loop, [this] { close_message(); }) {}
 
 Result<std::unique_ptr<Shell>>
 Shell::create(Loop &loop, std::unique_ptr<wayland::Connection> connection, Options options) {
@@ -62,8 +72,8 @@ Shell::create(Loop &loop, std::unique_ptr<wayland::Connection> connection, Optio
 }
 
 Shell::~Shell() {
+    notices_.clear(); // their content belongs to the config
     config_.reset();
-    notice_.reset();
     Reactor::stop_unused_services();
 }
 
@@ -137,7 +147,11 @@ void Shell::reload(std::function<void(bool)> done) {
     if (done) {
         waiting_.push_back(std::move(done));
     }
-    slow_.start(std::chrono::seconds(2));
+    if (const double time = message_options().check_time; time > 0) {
+        slow_.start(seconds(time));
+    } else {
+        slow_.stop();
+    }
     watcher_.add_folder(options_.config.folder);
     checker_.check(options_.config, [this](const auto &problems) {
         slow_.stop();
@@ -176,7 +190,10 @@ void Shell::load() {
             .problem =
                 [this](const script::Problem &problem) {
                     add_problem(problem);
-                    show_problems();
+                    // This can come from anywhere in Lua, but the message uses Lua too.
+                    if (!telling_) {
+                        tell_.start({});
+                    }
                 },
             .log = [this](Level level, std::string_view text) { log(level, text); },
             // They come from inside of the config, which must not end there.
@@ -199,7 +216,11 @@ void Shell::load() {
     // At the start, a config with a small mistake is better than none.
     if (config_ ? fine : next->usable()) {
         next->show(config_.get());
+        for (const auto &notice : notices_) {
+            notice->forget_config();
+        }
         config_ = std::move(next);
+        own_message_ = true;
     }
     if (fine) {
         watcher_.complete(files);
@@ -229,6 +250,7 @@ void Shell::log(Level level, std::string_view text) const {
 
 void Shell::add_problem(const script::Problem &problem) {
     log(Level::info, problem.text());
+    ++problem_count_;
     constexpr std::size_t most = 50;
     if (problems_.size() < most) {
         problems_.push_back(problem);
@@ -243,37 +265,112 @@ std::string Shell::problem_text() const {
     return text;
 }
 
-void Shell::show_problems() {
-    std::string first;
-    std::size_t errors = 0;
-    for (const auto &problem : problems_) {
-        if (problem.severity == Severity::error && errors++ == 0) {
-            first = problem.text();
-        }
+script::Message Shell::mistakes() const {
+    script::Message message{.title = "The config has a mistake"};
+    std::ranges::copy_if(problems_, std::back_inserter(message.mistakes),
+                         [](const auto &problem) { return problem.severity == Severity::error; });
+    if (!message.mistakes.empty()) {
+        message.text = message.mistakes.front().text();
     }
-    if (errors == 0) {
-        if (notice_) {
-            notice_->hide();
-            screen_->retire(std::move(notice_));
-        }
-        return;
+    if (const auto count = message.mistakes.size(); count > 1) {
+        message.text += "\n\nand " + std::to_string(count - 1) + " more";
     }
-    if (errors > 1) {
-        first += "\n\nand " + std::to_string(errors - 1) + " more";
-    }
-    show_message("The config has a mistake", first);
+    return message;
 }
 
-void Shell::show_message(std::string_view title, std::string_view text) {
-    if (!notice_) {
-        notice_ =
-            std::make_unique<Notice>(*screen_, [this] { screen_->retire(std::move(notice_)); });
-        if (const auto shown = notice_->show(); !shown) {
-            screen_->retire(std::move(notice_));
-            return;
+void Shell::show_problems() {
+    tell_.stop();
+    if (auto message = mistakes(); message.mistakes.empty()) {
+        close_message();
+    } else {
+        show_message(std::move(message));
+    }
+}
+
+api::MistakesOptions Shell::message_options() {
+    const bool before = std::exchange(telling_, true);
+    auto options = script::Window::defaults(config_ ? config_->engine().elements() : nullptr,
+                                            script::WindowKind::mistakes);
+    telling_ = before;
+    return std::get<api::MistakesOptions>(std::move(options));
+}
+
+void Shell::show_message(script::Message message) {
+    const auto options = message_options();
+    if (!options.visible) {
+        close_message();
+        return;
+    }
+    if (!fill_message(message, options, own_message_)) {
+        own_message_ = false;
+        // Also says what is wrong with the content.
+        if (message.kind == script::Message::Kind::mistakes) {
+            message = mistakes();
+        }
+        fill_message(message, options, false);
+    }
+    if (options.timeout > 0) {
+        end_.start(seconds(options.timeout));
+    } else {
+        end_.stop();
+    }
+}
+
+bool Shell::fill_message(const script::Message &message, const api::MistakesOptions &options,
+                         bool own_content) {
+    auto monitors = chosen_monitors(*connection_, options.monitor);
+    if (monitors.empty()) {
+        monitors.emplace_back();
+    }
+    for (std::size_t i = notices_.size(); i-- > 0;) {
+        if (!std::ranges::contains(monitors, notices_[i]->wanted_monitor())) {
+            notices_[i]->hide();
+            screen_->retire(std::move(notices_[i]));
+            notices_.erase(notices_.begin() + static_cast<std::ptrdiff_t>(i));
         }
     }
-    notice_->set(title, text);
+    const auto known = problem_count_;
+    telling_ = true;
+    for (const auto &monitor : monitors) {
+        auto found = std::ranges::find(notices_, monitor, &Notice::wanted_monitor);
+        if (found == notices_.end()) {
+            notices_.push_back(std::make_unique<Notice>(
+                *screen_, monitor,
+                Notice::Events{.clicked = [this] { close_message(); },
+                               .gone =
+                                   [this](Notice &gone) {
+                                       const auto place = std::ranges::find(
+                                           notices_, &gone, &std::unique_ptr<Notice>::get);
+                                       screen_->retire(std::move(*place));
+                                       notices_.erase(place);
+                                   }}));
+            found = std::prev(notices_.end());
+        }
+        (*found)->set(message, options, config_ ? &config_->engine() : nullptr, own_content);
+    }
+    Reactor::run_effects();
+    telling_ = false;
+    if (own_content && problem_count_ != known) {
+        return false;
+    }
+    for (std::size_t i = notices_.size(); i-- > 0;) {
+        if (!notices_[i]->show()) {
+            screen_->retire(std::move(notices_[i]));
+            notices_.erase(notices_.begin() + static_cast<std::ptrdiff_t>(i));
+        } else {
+            notices_[i]->rearrange();
+        }
+    }
+    return true;
+}
+
+void Shell::close_message() {
+    end_.stop();
+    std::vector<Notice *> all;
+    std::ranges::transform(notices_, std::back_inserter(all), &std::unique_ptr<Notice>::get);
+    for (auto *notice : all) {
+        notice->close(); // calls gone(), at once or when it has faded out
+    }
 }
 
 void Shell::handle(Control::Request request) {
