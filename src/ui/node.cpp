@@ -226,6 +226,14 @@ bool Node::inherits(Prop prop) const noexcept {
            parent_ == tree_->root_.get();
 }
 
+// Minnow's message and tooltips have a color that goes with their background. The
+// defaults for texts and for everything know neither of them, so they do not count
+// in there.
+bool Node::has_fixed_look(Prop prop) const noexcept {
+    return (prop == Prop::color || prop == Prop::background) &&
+           (tree_->surface_ == Surface::tooltip || tree_->surface_ == Surface::mistakes);
+}
+
 // First what elements say themselves, from here to the root. Then the defaults,
 // in the same order.
 const Value *Node::configured(Prop prop, unsigned states) const noexcept {
@@ -243,14 +251,15 @@ const Value *Node::configured(Prop prop, unsigned states) const noexcept {
     if (tree_ == nullptr || tree_->defaults_ == nullptr) {
         return nullptr;
     }
+    const bool fixed = has_fixed_look(prop);
     for (const Node *node = this; node != nullptr; node = passes ? node->parent_ : nullptr) {
-        if (const auto own = node->group()) {
+        if (const auto own = node->group(); own && !(fixed && *own == Type::text)) {
             if (const Value *value = tree_->defaults_->find(*own, prop, 1)) {
                 return value;
             }
         }
     }
-    return passes || (parent_ != nullptr && group())
+    return !fixed && (passes || (parent_ != nullptr && group()))
                ? tree_->defaults_->find(Defaults::Group::all(), prop, 1)
                : nullptr;
 }

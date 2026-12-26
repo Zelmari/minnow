@@ -72,6 +72,42 @@ TEST_F(WithDefaults, TheNearestOneCounts) {
     EXPECT_EQ(size(), 13);
 }
 
+TEST_F(WithDefaults, TooltipsAndTheMessageKeepColorsThatGoTogether) {
+    Node *text = window.add(Type::text);
+    Node *button = window.add(Type::button);
+    Node *inside = window.add(Type::text, button);
+    for (const Group group : {Group::all(), Group(Type::text)}) {
+        defaults.set(group, Prop::color, Value::color(red));
+        defaults.set(group, Prop::background, Value::color(red));
+        defaults.set(group, Prop::size, px(20));
+    }
+    defaults.set(Type::button, Prop::color, Value::color(blue));
+    for (const Surface surface : {Surface::tooltip, Surface::mistakes}) {
+        SCOPED_TRACE(name(surface));
+        use(surface);
+        const auto &root = window.tree.root();
+        EXPECT_EQ(root.get(Prop::background).color(),
+                  initial_value(surface, Prop::background).color());
+        EXPECT_EQ(text->get(Prop::color).color(), initial_value(surface, Prop::color).color());
+        EXPECT_FALSE(text->get(Prop::background));
+        EXPECT_FALSE(button->get(Prop::background));
+        EXPECT_EQ(inside->get(Prop::color).color(), blue);
+        EXPECT_EQ(text->get(Prop::size).number(), 20) << "only colors have to go together";
+        // Their own tables count, and so does what an element says.
+        const auto before = defaults;
+        defaults.set(surface, Prop::color, Value::color(green));
+        use(surface);
+        EXPECT_EQ(text->get(Prop::color).color(), green);
+        text->set(Prop::color, Value::color(blue));
+        EXPECT_EQ(text->get(Prop::color).color(), blue);
+        text->unset(Prop::color);
+        defaults = before;
+    }
+    use(Surface::bar);
+    EXPECT_EQ(text->get(Prop::color).color(), red);
+    EXPECT_EQ(text->get(Prop::background).color(), red);
+}
+
 TEST_F(WithDefaults, StatesCountAsIfTheElementSaidThem) {
     Node *button = window.add(Type::button);
     button->set(Prop::width, px(50));

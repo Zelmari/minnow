@@ -93,6 +93,8 @@ Every value can be a function, so a theme can change while Minnow runs. Call `ui
 
 So a `color` on your bar also counts for a text, whatever `ui.defaults` says. States such as `hover` in `ui.defaults` work as if they were written in each element.
 
+Tooltips and the message about mistakes in the config have a `color` and a `background` that go together. In there, these two do not come from `all` and `text`, so a dark text color for your light bar cannot make them unreadable. Change them in the tables `tooltip` and `mistakes`.
+
 `padding` and `padding_left` follow the same order: a `padding` in the element counts more than a `padding_left` in `ui.defaults`. If both are in the same place, the one for the side counts.
 
 ## Hover, pressed, focused and disabled

@@ -137,6 +137,7 @@ class Node {
     // Its own value.
     const Value *effective(Prop prop, unsigned states) const noexcept;
     bool inherits(Prop prop) const noexcept;
+    bool has_fixed_look(Prop prop) const noexcept;
     // Its own value, or the default of the config for one of these states.
     const Value *given(Prop prop, unsigned states) const noexcept;
     // Decides between two properties for the same thing: how near to the element

@@ -66,6 +66,16 @@ TEST_F(MistakesTest, LookLikeTheLastConfigThatWorked) {
     take_messages();
 }
 
+TEST_F(MistakesTest, CanBeReadWhateverTheColorOfOtherTextsIs) {
+    start("require('minnow.ui').defaults { all = { color = '#202020' }, text = { color = '#202020' "
+          "} }");
+    EXPECT_FALSE(reload(broken));
+    const auto &pixels = window(name).content;
+    EXPECT_TRUE(std::ranges::any_of(
+        pixels, [](std::uint32_t pixel) { return (pixel >> 8U & 0xffU) > 0xa0; }));
+    take_messages();
+}
+
 TEST_F(MistakesTest, NeedNotBeShown) {
     start_and_break("visible = false");
     EXPECT_TRUE(windows(name).empty());
