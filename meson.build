@@ -20,6 +20,11 @@ cpp = meson.get_compiler('cpp')
 # Unused code and symbols cost memory in every process.
 add_project_arguments('-fvisibility=hidden', '-ffunction-sections', '-fdata-sections',
   language: ['c', 'cpp'])
+# So does fast code that hardly ever runs. Only what draws is worth it, and asks
+# for it by itself.
+if get_option('optimization') == '3'
+  add_project_arguments('-Os', language: ['c', 'cpp'])
+endif
 add_project_link_arguments('-Wl,--gc-sections', '-Wl,-z,relro,-z,now', language: ['c', 'cpp'])
 
 include = include_directories('src')
