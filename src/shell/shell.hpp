@@ -59,8 +59,6 @@ class Shell {
     void ready();
     void load();
     desktop::Desktop &desktop();
-    // For modules that tell programs about clicks.
-    std::function<std::string()> activation_tokens();
     void finish_reload(bool worked);
     void log(script::Engine::Level level, std::string_view text) const;
     void add_problem(const script::Problem &problem);

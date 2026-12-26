@@ -2,7 +2,9 @@
 
 #include "desktop/clipboard.hpp"
 #include "desktop/modules.hpp"
+#include "service/apps_module.hpp"
 #include "service/notifications.hpp"
+#include "service/process_module.hpp"
 #include "service/tray.hpp"
 
 #include <algorithm>
@@ -80,16 +82,37 @@ Result<void> Shell::start() {
                       [this] { return desktop::make_workspaces(desktop()); });
     modules_->provide(script::Clipboard_type,
                       [this] { return std::make_unique<desktop::ClipboardHistory>(*connection_); });
-    modules_->provide(script::Tray_type, [this] {
-        auto tray = api::Tray::create(loop_);
-        static_cast<Tray &>(*tray).activation_token = activation_tokens();
-        return tray;
-    });
-    modules_->provide(script::Notifications_type, [this] {
-        auto notifications = api::Notifications::create(loop_);
-        static_cast<Notifications &>(*notifications).activation_token = activation_tokens();
-        return notifications;
-    });
+    // These tell programs about clicks. The token has to be asked for with the
+    // click, which may be what uses such a module for the first time.
+    const auto prepare_tokens = [this] { screen_->activation().enable(); };
+    const auto token = [this] { return screen_->activation().take(); };
+    modules_->provide(
+        script::Tray_type,
+        [this, token] {
+            auto tray = api::Tray::create(loop_);
+            static_cast<Tray &>(*tray).activation_token = token;
+            return tray;
+        },
+        prepare_tokens);
+    modules_->provide(
+        script::Notifications_type,
+        [this, token] {
+            auto notifications = api::Notifications::create(loop_);
+            static_cast<Notifications &>(*notifications).activation_token = token;
+            return notifications;
+        },
+        prepare_tokens);
+    modules_->provide(
+        script::Apps_type,
+        [this, token] {
+            auto apps = api::Apps::create(loop_);
+            static_cast<AppsModule &>(*apps).activation_token = token;
+            return apps;
+        },
+        prepare_tokens);
+    modules_->provide(
+        script::Process_type, [this, token] { return make_process_module(loop_, token); },
+        prepare_tokens);
     toolkit_ = std::make_unique<Toolkit>(
         loop_, *text_, options_.images,
         [this](const std::string &message) { log(Level::warning, message); });
@@ -116,11 +139,6 @@ desktop::Desktop &Shell::desktop() {
         desktop_backend_ = std::make_unique<desktop::WaylandBackend>(*desktop_, *connection_);
     }
     return *desktop_;
-}
-
-std::function<std::string()> Shell::activation_tokens() {
-    screen_->activation().enable();
-    return [this] { return screen_->activation().take(); };
 }
 
 void Shell::ready() {

@@ -28,6 +28,10 @@ struct Command {
     std::vector<Variable> environment{};
 
     static Command shell(std::string line);
+
+    // Gives the program a token with which its window may take the focus, unless
+    // the environment already has one. An empty token changes nothing.
+    void add_activation_token(const std::string &token);
 };
 
 // How a program ended.

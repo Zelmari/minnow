@@ -282,6 +282,15 @@ Command Command::shell(std::string line) {
     return {.arguments = {"/bin/sh", "-c", std::move(line)}};
 }
 
+void Command::add_activation_token(const std::string &token) {
+    // The second one is for programs that use X11.
+    for (const auto *name : {"XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"}) {
+        if (!token.empty() && !std::ranges::contains(environment, name, &Variable::name)) {
+            environment.push_back({name, token});
+        }
+    }
+}
+
 struct Process::Child : std::enable_shared_from_this<Child> {
     struct Stream {
         Fd fd;

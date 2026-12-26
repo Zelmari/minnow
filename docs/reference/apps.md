@@ -110,6 +110,8 @@ Starts an app. It keeps running when Minnow ends.
 
 Fails if: There is no such app, or it does not start.
 
+An app that starts with a click or a key may bring its window to the front.
+
 ```lua
 local minnow = require("minnow")
 local apps = require("minnow.apps")

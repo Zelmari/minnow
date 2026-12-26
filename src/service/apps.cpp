@@ -392,10 +392,7 @@ Result<void> Apps::launch(std::string_view id, const LaunchOptions &how) {
         Command command{.arguments = std::move(arguments),
                         .folder = entry.folder.empty() ? home() : entry.folder,
                         .environment = {}};
-        if (!how.token.empty()) {
-            command.environment = {{"XDG_ACTIVATION_TOKEN", how.token},
-                                   {"DESKTOP_STARTUP_ID", how.token}};
-        }
+        command.add_activation_token(how.token);
         if (auto started = commands_.launch(command); !started) {
             return fail(started.error());
         }

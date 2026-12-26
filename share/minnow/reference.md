@@ -1141,6 +1141,8 @@ Starts an app. It keeps running when Minnow ends.
 
 Fails if: There is no such app, or it does not start.
 
+An app that starts with a click or a key may bring its window to the front.
+
 ```lua
 minnow.command("browser", function()
   apps.launch { id = "firefox", action = "new-private-window", open = { "https://example.org" } }
@@ -2406,7 +2408,7 @@ Starts a program that keeps running when Minnow ends, such as an app.
 
 Fails if: The program does not exist or cannot be started.
 
-What it prints is thrown away. For installed apps, `minnow.apps` has a better `launch`.
+What it prints is thrown away. A program that starts with a click or a key may bring its window to the front. For installed apps, `minnow.apps` has a better `launch`.
 
 ```lua
 process.launch { command = { "kitty", "--hold", "htop" } }

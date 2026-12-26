@@ -102,6 +102,9 @@ if app then print(app.name, app.icon) end
 [[function]]
 name = "launch"
 summary = "Starts an app. It keeps running when Minnow ends."
+description = """
+An app that starts with a click or a key may bring its window to the front.
+"""
 options = [
   { name = "id", type = "string", required = true, summary = "The `id` of the app." },
   { name = "action", type = "string?", summary = "The `id` of one of its `actions`, such as a new private window." },

@@ -289,15 +289,25 @@ constexpr char objects_key = 0;
 Modules::Modules(Loop &loop, std::span<const Type *const> more) : loop_(loop) {
     for (const auto types : {all_modules(), more}) {
         for (const auto *type : types) {
-            entries_.push_back({type, {}, {}});
+            entries_.push_back({type, {}, {}, {}});
         }
     }
 }
 
 Modules::~Modules() = default;
 
-void Modules::provide(const Type &type, std::function<std::unique_ptr<Service>()> create) {
-    std::ranges::find(entries_, &type, &Entry::type)->create = std::move(create);
+void Modules::provide(const Type &type, std::function<std::unique_ptr<Service>()> create,
+                      std::function<void()> on_require) {
+    auto &entry = *std::ranges::find(entries_, &type, &Entry::type);
+    entry.create = std::move(create);
+    entry.on_require = std::move(on_require);
+}
+
+void Modules::required(const Type &type) const {
+    const auto &entry = *std::ranges::find(entries_, &type, &Entry::type);
+    if (entry.on_require) {
+        entry.on_require();
+    }
 }
 
 Service *Modules::get(const Type &type) {
