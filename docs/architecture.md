@@ -32,7 +32,7 @@ Each folder in `src/` is a library with a narrow job. A part may use only the pa
 - **Nothing starts by itself.** A service starts when a config first reads it and stops after its last reader is gone. No timers run for something nobody shows.
 - **No polling.** Use the event that exists: D-Bus signals, `inotify`, `poll` on `/proc/pressure`, udev or netlink. If there is truly none, such as processor load, sample only while it is visible, and only as often as the config asks.
 - **Errors are values.** Functions that can fail return `std::expected<T, Error>`. An `Error` has a message a user can act on. No exceptions leave a part, and none cross a C callback.
-- **Nothing blocks.** D-Bus, files on slow disks and helpers are all asynchronous. The only exceptions are reading the config and the font list. A network drive that is gone never answers, so ask `reach()` in `src/base/errand.hpp` before you touch a file that a person can choose. If it says `away`, an `Errand` does the work in a short-lived process.
+- **Nothing blocks.** D-Bus, files on slow disks and helpers are all asynchronous. The only exceptions are reading the config and the font list. A network drive that is gone never answers, so a file that a person can choose goes through `src/base/errand.hpp`. What the kernel remembers about it is read in the shell, and for everything else a process of its own asks the drive. Use `read_file_in_time()` or `Errand::find_out()` if the answer is needed at once: they fail after 0.1 seconds, or after one second while the first config loads. Use an `Inquiry` for what is on the screen: its answer may come later.
 - **Limits on everything from outside.** Titles, notification text, image sizes, reply sizes and list lengths all have a maximum in `base/limits.hpp`.
 - **Free what is hidden.** A hidden window has no buffers. Caches have a size limit and shrink when Minnow has been quiet for a while.
 
@@ -209,7 +209,7 @@ A service in `src/service/` knows nothing about Lua. `NAME_module.cpp` connects 
 
 - **Load and temperatures** have no event to wait for. `System` measures each value only while someone reads it, and as slowly as its readers allow. It opens only the files it needs, and keeps them open.
 - **Sound**: `libpipewire` is loaded when a config first reads the volume, and unloaded afterwards. Programs that play are followed only while something reads the list of them.
-- **Apps** are read when a launcher opens and forgotten when it closes. This is faster than it sounds: 300 apps take 4 ms.
+- **Apps** are read when a launcher opens and forgotten when it closes. This is faster than it sounds: 300 apps take 4 ms. Each folder is listed by itself, so that one on a dead drive only hides its own apps.
 - **Brightness** writes to `/sys` if it may, and otherwise asks logind.
 - **Programs** that a config starts end with the scope they were started in, together with everything they started. An `Object` learns its scope through `belong_to()`. Apps from `apps.launch` are on their own.
 
