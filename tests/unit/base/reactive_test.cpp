@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 #include <memory>
 #include <random>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -141,6 +142,33 @@ TEST(Reactive, StopsWithItsScope) {
     }
     Reactor::run_effects();
     EXPECT_EQ(runs, 1);
+}
+
+TEST(Reactive, ContinuesAfterAnException) {
+    const auto loop = Loop::create().value();
+    const Reactor reactor(*loop);
+    Values values;
+    Scope scope;
+    bool broken = false;
+    auto &work = scope.add<Work>([&](Work &) {
+        if (values.get(0) == 1 && broken) {
+            throw std::runtime_error("no memory");
+        }
+    });
+    broken = true;
+    const auto inner = [&] {
+        Scope other;
+        other.add<Work>([&](Work &) { throw std::runtime_error("no memory"); });
+    };
+    EXPECT_THROW(inner(), std::runtime_error);
+    EXPECT_FALSE(Reactor::current());
+    values.set(0, 2);
+    Reactor::run_effects();
+    EXPECT_EQ(work.runs, 2);
+    // What is read out here belongs to no effect.
+    const auto edges = Reactor::edges();
+    values.get(3);
+    EXPECT_EQ(Reactor::edges(), edges);
 }
 
 TEST(Reactive, SourceMayGoFirst) {

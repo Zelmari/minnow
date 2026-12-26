@@ -239,13 +239,29 @@ struct Graph {
             edges[id].seen = 0;
         }
         Run run{.effect = &effect};
-        auto *previous = std::exchange(current, &run);
-        ++depth;
-        effect.running_ = true;
-        effect.run();
-        effect.running_ = false;
-        --depth;
-        current = previous;
+        {
+            // Lua errors are exceptions that may come through here.
+            struct Running {
+                Running(Graph &its_graph, Effect &its_effect, Run &run)
+                    : graph(its_graph), effect(its_effect),
+                      previous(std::exchange(its_graph.current, &run)) {
+                    ++graph.depth;
+                    effect.running_ = true;
+                }
+                ~Running() {
+                    effect.running_ = false;
+                    --graph.depth;
+                    graph.current = previous;
+                }
+                Running(const Running &) = delete;
+                Running &operator=(const Running &) = delete;
+                Graph &graph;
+                Effect &effect;
+                Run *previous;
+            };
+            const Running running(*this, effect, run);
+            effect.run();
+        }
         if (effect.state_ >= Effect::State::paused) {
             drop_reads(effect);
         } else {

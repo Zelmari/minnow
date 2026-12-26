@@ -126,8 +126,15 @@ class Watch final : public Effect {
         // For a list from minnow.state, any change in it counts.
         const bool list = state::is_state(state, -1);
         if (list) {
-            state::push_contents(state, -1);
-            lua_pop(state, 1);
+            lua_pushcfunction(state, [](lua_State *from) {
+                state::push_contents(from, 1);
+                return 0;
+            });
+            lua_pushvalue(state, -2);
+            if (!engine_.call(1, 0, origin())) {
+                lua_pop(state, 1);
+                return;
+            }
         }
         value_.push(state);
         const bool same = !list && lua_rawequal(state, -1, -2) != 0;
