@@ -431,17 +431,41 @@ Starts after Part 1. **A feature is finished only when** it has a description, a
 | 10 | **Lock screen and idle** | Every lock test passes in the VM |
 | 11 | **More compositors and services:** Hyprland, niri and Sway IPC, Bluetooth pairing, admin password prompts, clipboard history, still window previews | **1.0** |
 
-**Where it stands**
-- **In `main`:** the event loop, the CPU painter, icons and pictures through `minnow-image`, the text layer, the elements with their layout, Wayland windows and input, and the Lua engine with its generated docs. Tests run on real compositors without a screen.
-- **Next:** the shell itself, which puts these together into the first real bar and completes steps 2, 3 and 4. After it the window list, the services, notifications, the GPU module and the lock screen. They are built at the same time, each on its own branch, and merged when their tests pass. Someone other than the author reviews every part, at the latest before the first release.
-- **Memory of their own:** the empty program needs about 0.2 MiB and a small Lua config without a window about 0.45 MiB.
+**Where it stands** (26 December 2026)
+- **In `main`:** steps 1 to 6 and most of 7 and 8. The shell runs a whole bar with workspaces, a taskbar, tray, clock, sound, network, media, clipboard history, a launcher and notifications, reloads on every save, and was tried on Seaside in a VM.
+- **From here on one part at a time,** in the order below. A part is finished when it is tested, reviewed by someone other than its author, merged and pushed. Then the next one starts. Building many parts at once was fast, but the last steps (review, fixes, merging) piled up.
+- **Memory of their own:** the empty program needs about 0.2 MiB, a small Lua config without a window about 0.45 MiB, and two bars on Seaside with a taskbar and tray 1.8 MiB. Nothing wakes up while nothing changes.
 - [`docs/architecture.md`](docs/architecture.md) says what each part of the code does and what it may use. Read it before changing Minnow.
-- **Still open:** the checks for every push are written but have never run, because nothing is pushed.
+
+**What is left, in this order**
+
+| | Part | State |
+|---|---|---|
+| | **Until 0.1** | |
+| 1 | **Seaside fixes:** menus of a bar stay open; unplugging a monitor never ends Seaside; no old pixels beside cut-off windows | Written, final tests missing |
+| 2 | **Everything configurable:** `ui.defaults`, and options for all that was fixed | Mostly written, has to be brought together with `main` |
+| 3 | **Notifications:** what the review found, such as popups that are never seen when many come at once | Decided, not written |
+| 4 | **Popups for volume and brightness** | Not started |
+| 5 | **Nothing from outside may freeze or end the shell:** pictures on a dead network drive, a font that is overwritten, very many emoji | Found by review, not started |
+| 6 | **The shell:** come back after a lost connection, shadows of bars and panels, start tokens, tests on Seaside | Partly done |
+| 7 | **Docs trial:** AI agents write configs from the docs alone, and the docs are fixed until that works | First round done |
+| | **Until 1.0** | |
+| 8 | **Text with bold, colored and clickable parts** | Form decided, base written |
+| 9 | **Less memory for modules that aren't used** | Measured, not started |
+| 10 | **Lock screen,** then locking and idle from Lua | Works on Seaside, Sway and labwc; 7 review points open, one of them serious |
+| 11 | **GPU module** used from Lua: shaders, blur inside a window, live previews | Module works; review half done, connection to Lua half done |
+| 12 | **Still pictures of windows** for switchers | Works, not finished |
+| 13 | **Administrator password prompts,** then Bluetooth pairing | Works with a stand-in; one serious point open |
+| 14 | **Hyprland and niri,** real computers, a long run of 24 hours | Not started |
 
 **What the reviews taught us**
 - **Test D-Bus code with dbus-broker as well as dbus-daemon.** Arch uses the broker. Bluetooth worked in every test and would never have updated on a real computer.
 - **Reading a value must not start a system service.** Showing the power profile would have stopped TLP. The one exception is UPower, on computers with a battery.
 - **A config can go wrong in more ways than errors:** a component that contains itself, or a loop inside of one of Lua's own functions. These need limits as well.
+- **A closed password prompt can count as a wrong password.** With the usual setup of Arch, three of them lock the account for 10 minutes. Start the check only when there is an answer.
+- **Lock first, then load the look.** A lock screen that reads its config first shows the desktop until that is done.
+- **Never throw away a Wayland object while the compositor may still send something new for it.** That ended the connection, and Minnow with it.
+- **Even asking for the size of a file can wait forever,** on a network drive that is gone. Only helpers may touch files that others name.
 - **Never call into a config or an owner in the middle of a change.** It may close the very window that is being changed. Tell it from the event loop.
 
 **Why this order**
@@ -788,18 +812,30 @@ We have reported nothing. The strongest candidates are the two lock-screen reloa
 - **Supported:** Hyprland, niri, Sway, labwc
 - **Not planned:** KDE and GNOME, which lack the standard protocols
 
-## Minnow's build order
-1. Project base, with memory and wakeup limits checked from day one (**done**)
-2. One bar drawn on the CPU (**parts done: painter, text, elements, windows**)
-3. Lua and its docs together (**engine and docs done**)
-4. Config reload (**being finished with the shell**)
-5. Windows and workspaces (**taskbar works**)
-6. Battery, volume, tray, network, media
-7. Popups, launcher, text entry
-8. Notifications and volume popups (**first release, 0.1**)
-9. GPU module
-10. Lock screen and idle
-11. More compositors and services (**1.0**)
+## Minnow: what is done
+- The base with its memory limits, bars drawn on the CPU, Lua with its docs, reload
+- Windows and workspaces, and all everyday services: sound, brightness, battery, tray, network, media, clipboard, apps, system stats
+- Menus, panels, a launcher, text entry, notifications
+
+## Minnow: what is left, one part at a time
+**Until 0.1**
+1. **Seaside fixes:** menus of a bar stay open, unplugging a monitor never ends Seaside (**only final tests left**)
+2. **Everything configurable,** also the defaults (**mostly written**)
+3. **Notifications:** fix what the review found
+4. **Popups for volume and brightness**
+5. **Nothing from outside may freeze or end the shell,** such as a picture on a dead network drive
+6. **The shell:** comes back by itself, shadows, more tests on Seaside
+7. **Docs trial:** AI agents write configs from the docs alone
+
+**Until 1.0**
+
+8. Text with bold, colored and clickable parts
+9. Less memory for modules that aren't used
+10. Lock screen, then locking and idle from Lua (**works, 7 review points open**)
+11. GPU effects from Lua (**module works, not connected yet**)
+12. Still pictures of windows
+13. Administrator password prompts, then Bluetooth pairing (**don't use before point 13 is done: a closed prompt can lock your account for 10 minutes**)
+14. Hyprland and niri, real computers, a run of 24 hours
 
 ## Everything comes from your Lua
 - **Nothing about looks is built in.** Alignment, colors, sizes, fonts, spacing, positions, animations, timings and text formats are all options

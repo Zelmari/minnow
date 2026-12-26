@@ -1,5 +1,6 @@
 #include "script/binding.hpp"
 
+#include "script/element.hpp"
 #include "script/suggest.hpp"
 
 #include <algorithm>
@@ -451,6 +452,19 @@ std::string number_text(double number) {
 }
 
 } // namespace
+
+MaybeInHandler::MaybeInHandler(Engine &engine, bool event) noexcept
+    : elements_(event ? engine.elements() : nullptr) {
+    if (elements_) {
+        previous_ = elements_->set_rehearsing(true);
+    }
+}
+
+MaybeInHandler::~MaybeInHandler() {
+    if (elements_) {
+        elements_->set_rehearsing(previous_);
+    }
+}
 
 double number_argument(lua_State *state, int index, const Expected &expected, bool whole) {
     int is_number = 0;

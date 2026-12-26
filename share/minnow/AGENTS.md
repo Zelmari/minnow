@@ -7,6 +7,7 @@ Minnow is a desktop shell for Wayland: bars, menus, launchers, notifications and
 1. **Look names up, never guess them.** `minnow doc` prints the whole reference, which you can read in one go. `minnow doc ui.text` or `minnow doc battery` prints one part.
 2. **Change the config.** `init.lua` may load other files of its folder: `require("theme")` loads `theme.lua`.
 3. **Run `minnow check`.** It runs the config with sample values and without a window, and lists every mistake with its file, line and a suggestion. Go on until it finds nothing. `minnow check --json` is for tools.
+4. **Look at it.** `minnow shot picture.png` draws the open windows into a file, also without a desktop. `--window ID` draws one that is closed, such as a popup, and `--scale 2` shows more detail.
 
 Minnow notices changed files and reloads by itself. If the new config has a mistake, the old one keeps running.
 
