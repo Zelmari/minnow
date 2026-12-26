@@ -48,6 +48,8 @@ class Elements {
     // The element whose handler is running.
     ui::Handle current() const noexcept { return current_; }
     bool in_handler() const noexcept { return current_ || rehearsing_; }
+    // Acts as if one were running. Returns whether it did before.
+    bool set_rehearsing(bool rehearsing) noexcept { return std::exchange(rehearsing_, rehearsing); }
 
     // An element with this id in any window, or null.
     ui::Node *find(std::string_view id) const;
