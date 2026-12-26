@@ -706,10 +706,22 @@ paint::Point Tree::content_size(float max_width, float max_height) {
     }
     sync(*root_);
     const YGNodeRef yoga = root_->yoga_;
-    YGNodeStyleSetWidthAuto(yoga);
-    YGNodeStyleSetHeightAuto(yoga);
-    YGNodeStyleSetMaxWidth(yoga, limit.x > 0 ? limit.x * scale_ : undefined);
-    YGNodeStyleSetMaxHeight(yoga, limit.y > 0 ? limit.y * scale_ : undefined);
+    // What the root says about its own size, in real pixels.
+    const auto wanted = [&](Prop prop, float room) {
+        const Value &value = root_->get(prop);
+        return value.kind() == Kind::number                ? value.number() * scale_
+               : value.kind() == Kind::percent && room > 0 ? value.number() / 100 * room * scale_
+                                                           : undefined;
+    };
+    const auto most = [&](Prop prop, float room) {
+        return std::fmin(wanted(prop, room), room > 0 ? room * scale_ : undefined);
+    };
+    YGNodeStyleSetWidth(yoga, wanted(Prop::width, limit.x));
+    YGNodeStyleSetHeight(yoga, wanted(Prop::height, limit.y));
+    YGNodeStyleSetMinWidth(yoga, wanted(Prop::min_width, limit.x));
+    YGNodeStyleSetMinHeight(yoga, wanted(Prop::min_height, limit.y));
+    YGNodeStyleSetMaxWidth(yoga, most(Prop::max_width, limit.x));
+    YGNodeStyleSetMaxHeight(yoga, most(Prop::max_height, limit.y));
     YGNodeCalculateLayout(yoga, undefined, undefined, YGDirectionLTR);
     content_limit_ = limit;
     // Rounded up to whole logical pixels, which is what windows are made of.
