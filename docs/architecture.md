@@ -21,7 +21,7 @@ Each folder in `src/` is a library with a narrow job. A part may use only the pa
 | `api` | C++ interfaces of the modules, generated from `api/`. `service` and `desktop` implement them, see [Adding a module](adding-a-module.md) | `base` |
 | `script` | Lua and the bindings generated from `api/` | all of the above |
 | `shell` | `minnow` itself: puts the parts together, reloads, answers `minnowctl` | all of the above |
-| `gpu` | OpenGL ES drawing in a module that is loaded when needed | `base`, `paint` |
+| `gpu` | OpenGL ES drawing in a module that is loaded when needed, see [The GPU](#the-gpu) | `base`, `paint`, `wayland` |
 | `lock`, `auth`, `ctl` | The other programs | what they need |
 
 `paint` and `text` never include Lua or Wayland headers. `minnow-lock` uses the same `ui`, `text` and `paint`.
@@ -70,13 +70,39 @@ window.request_frame();                   // calls both once the monitor is read
 ```
 
 - **Nothing changed, nothing sent.** Without damage there is no commit and no frame callback.
-- **One buffer when idle.** A second one exists only while a window changes, and goes a few seconds later. Old parts of a buffer are copied from the one on the screen, so owners only paint what they reported. With `Buffers` the GPU can take the place of shared memory. It may ask for a larger area.
+- **One buffer when idle.** A second one exists only while a window changes, and goes a few seconds later. Old parts of a buffer are copied from the one on the screen, so owners only paint what they reported. Another kind of `Buffers` can take the place of shared memory, which is how the GPU draws a window. It may ask for a larger area.
 - **Changes in any order.** The owner may hide or destroy windows in every call, except that `prepare()` and `paint()` may only hide. `closed()` always comes from the loop, never from inside `hide()`.
 - **Nothing blocks.** `Connection::connect` returns at once, and `on_ready` follows. If the compositor is gone, `on_lost` says why.
 - **Protocols, not names.** `connection.supports(Protocol::layer_shell)` tells what works. Nothing asks which compositor is running.
 - **The keyboard costs memory**, about 400 KiB for the layout, so it is only loaded while one of our windows has the focus.
 
 Other parts bind their own protocols with `connection.bind<T>()`.
+
+## The GPU
+
+A graphics driver costs more memory than the rest of a small bar, so Minnow draws on the CPU and only loads a driver for what a config asks for: a shader, blur inside a window, or a live picture of another window.
+
+| In `src/gpu` | Job |
+|---|---|
+| `gpu` | Loads and unloads the module, and remembers why |
+| `window` | `WindowBuffers`, for windows that draw with the GPU |
+| `live_window` | `LiveWindow`, what another window shows while it changes |
+| `module/` | `minnow-gpu.so`, opened with `dlopen`. Nothing else may link EGL, OpenGL or GBM |
+
+- **There is always a reason.** Whoever needs the GPU holds a `Gpu::Use` with a feature and a place in the config. `Gpu::reasons()` and `explain()` answer why the driver is loaded: "a shader (bar.lua:12)".
+- **It comes with the first frame and goes when it is quiet.** A few seconds after the last change, `WindowBuffers` lets go of everything except the picture on the screen, which the compositor keeps. The driver follows 30 seconds later. If it is needed again soon after that, it stays longer the next time, up to an hour.
+- **Not everything can be unloaded.** AMD's driver uses LLVM, which stays in memory once it was there. That is about 6 MiB of the 22 to 33 MiB that the driver takes.
+- **The CPU can always take over.** Without a driver, after three resets of the GPU, or with a broken shader, the window is drawn without the effect and `Connection::on_problem` says why. If the compositor cannot use pictures of the GPU, it gets copies.
+- **Everything from a `Device` goes before its `Use`,** because its code is gone after unloading. Code in the module must not have unique symbols, or it can never be unloaded. `src/gpu/meson.build` takes care of that.
+- **Blur reaches further than its box.** The result depends on `blur_reach()` pixels around it, so either all of that is damaged or nothing in it.
+
+The shaders repeat the formulas of `shade.hpp`, and every test picture is within 2 of 255 levels of `Raster`. Lines and arcs use the same code as `Raster`, which draws a mask for them.
+
+Tests use the software renderer of the driver, which works everywhere and never disturbs what is on the screen. With `MINNOW_TEST_GPU=1` they use the graphics card:
+
+```sh
+MINNOW_TEST_GPU=1 meson test -C build gpu gpu-desktop
+```
 
 ## Text
 
