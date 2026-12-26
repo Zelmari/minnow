@@ -1,8 +1,8 @@
 # These talk to a compositor inside the test program.
-foreach name : ['windows', 'popups', 'reload', 'control', 'modules']
+foreach name : ['windows', 'popups', 'reload', 'control', 'modules', 'activation', 'services']
   test('shell-' + name,
     executable('test-shell-' + name, name + '_test.cpp', libwayland_leak,
-      dependencies: [shell, test_compositor, xkbcommon, gtest],
+      dependencies: [shell, test_compositor, xkbcommon, systemd, gtest],
       cpp_args: '-DMINNOW="@0@"'.format(minnow.full_path()),
     ),
     depends: minnow,
@@ -10,6 +10,10 @@ foreach name : ['windows', 'popups', 'reload', 'control', 'modules']
     timeout: 120,
   )
 endforeach
+test('shell-ending',
+  executable('test-shell-ending', 'ending_test.cpp', dependencies: [shell, gtest]),
+  suite: 'unit',
+)
 test('shell-shot',
   executable('test-shell-shot', 'shot_test.cpp', dependencies: [shell, libpng, gtest],
     cpp_args: '-DMINNOW_IMAGE="@0@"'.format(minnow_image.full_path())),

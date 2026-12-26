@@ -5,6 +5,7 @@
 #include "script/problem.hpp"
 #include "shell/config.hpp"
 
+#include <chrono>
 #include <functional>
 #include <optional>
 #include <string>
@@ -16,7 +17,8 @@ namespace minnow::shell {
 // for a moment, and a config that hangs or crashes hurts nothing there.
 class Checker {
   public:
-    // Nothing if the check itself did not work.
+    // Nothing if the program could not be started. A config that makes it hang or
+    // crash has a problem that says so.
     using Done = std::function<void(std::optional<std::vector<script::Problem>> problems)>;
 
     // program: Minnow itself. Without one, every config passes.
@@ -24,6 +26,9 @@ class Checker {
     // Gives up on an earlier check that is still running.
     void check(const ConfigFile &file, Done done);
     void stop() noexcept { process_ = {}; }
+
+    // Even a large config needs well under a second.
+    static constexpr auto time_limit = std::chrono::seconds(5);
 
   private:
     Commands commands_;

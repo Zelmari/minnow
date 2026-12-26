@@ -4,6 +4,7 @@
 #include "base/fd.hpp"
 #include "base/limits.hpp"
 #include "base/loop.hpp"
+#include "service/systemd.hpp"
 
 #include <concepts>
 #include <cstdint>
@@ -14,7 +15,6 @@
 #include <span>
 #include <string>
 #include <string_view>
-#include <systemd/sd-bus.h>
 #include <type_traits>
 #include <vector>
 
@@ -281,7 +281,8 @@ class Bus {
     // connect (false). The first call says how things are now.
     [[nodiscard]] Handle on_connection(std::function<void(bool connected)> callback);
 
-    // Hears about errors that belong to no call, such as too many signal rules.
+    // Hears about errors that belong to no call, such as too many signal rules or
+    // a missing library.
     std::function<void(const Error &)> on_problem;
 
     // More calls than this wait until others are answered, and too many of those
@@ -332,6 +333,7 @@ class Bus {
     Loop::Timer idle_;
     Loop::Timer retry_;
     int retries_ = 0;
+    bool complained_ = false;
     int depth_ = 0;
 };
 

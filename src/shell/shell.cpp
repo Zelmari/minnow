@@ -1,6 +1,8 @@
 #include "shell/shell.hpp"
 
+#include "desktop/clipboard.hpp"
 #include "desktop/modules.hpp"
+#include "service/tray.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -42,7 +44,11 @@ void add_text(yyjson_mut_doc *doc, yyjson_mut_val *object, const char *key, std:
 Shell::Shell(Loop &loop, std::unique_ptr<wayland::Connection> connection, Options options)
     : loop_(loop), options_(std::move(options)), connection_(std::move(connection)), reactor_(loop),
       watcher_(loop, [this] { reload(); }), checker_(loop, options_.program),
-      reload_(loop, [this] { reload(); }) {}
+      reload_(loop, [this] { reload(); }), slow_(loop, [this] {
+          log(Level::warning, "Checking the config takes longer than usual");
+          show_message("Checking the config", "This takes longer than usual. Until it is done, "
+                                              "Minnow goes on with the old one.");
+      }) {}
 
 Result<std::unique_ptr<Shell>>
 Shell::create(Loop &loop, std::unique_ptr<wayland::Connection> connection, Options options) {
@@ -71,6 +77,13 @@ Result<void> Shell::start() {
     modules_->provide(script::Windows_type, [this] { return desktop::make_windows(desktop()); });
     modules_->provide(script::Workspaces_type,
                       [this] { return desktop::make_workspaces(desktop()); });
+    modules_->provide(script::Clipboard_type,
+                      [this] { return std::make_unique<desktop::ClipboardHistory>(*connection_); });
+    modules_->provide(script::Tray_type, [this] {
+        auto tray = api::Tray::create(loop_);
+        static_cast<Tray &>(*tray).activation_token = activation_tokens();
+        return tray;
+    });
     toolkit_ = std::make_unique<Toolkit>(
         loop_, *text_, options_.images,
         [this](const std::string &message) { log(Level::warning, message); });
@@ -99,6 +112,11 @@ desktop::Desktop &Shell::desktop() {
     return *desktop_;
 }
 
+std::function<std::string()> Shell::activation_tokens() {
+    screen_->activation().enable();
+    return [this] { return screen_->activation().take(); };
+}
+
 void Shell::ready() {
     if (!connection_->supports(wayland::Protocol::layer_shell)) {
         log(Level::warning, "This compositor has no support for bars and panels "
@@ -112,7 +130,9 @@ void Shell::reload(std::function<void(bool)> done) {
     if (done) {
         waiting_.push_back(std::move(done));
     }
+    slow_.start(std::chrono::seconds(2));
     checker_.check(options_.config, [this](const auto &problems) {
+        slow_.stop();
         if (!problems) {
             log(Level::warning, "The config could not be checked before the reload");
         }
@@ -229,6 +249,10 @@ void Shell::show_problems() {
     if (errors > 1) {
         first += "\n\nand " + std::to_string(errors - 1) + " more";
     }
+    show_message("The config has a mistake", first);
+}
+
+void Shell::show_message(std::string_view title, std::string_view text) {
     if (!notice_) {
         notice_ =
             std::make_unique<Notice>(*screen_, [this] { screen_->retire(std::move(notice_)); });
@@ -237,7 +261,7 @@ void Shell::show_problems() {
             return;
         }
     }
-    notice_->set("The config has a mistake", first);
+    notice_->set(title, text);
 }
 
 void Shell::handle(Control::Request request) {

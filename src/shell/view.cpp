@@ -46,7 +46,7 @@ std::vector<wayland::Area> rounded(wayland::Size size, const paint::Corners &cor
 
 Screen::Screen(Toolkit &toolkit, wayland::Connection &connection)
     : toolkit_(toolkit), connection_(connection), quiet_(toolkit.loop, [this] { empty(); }),
-      hook_(toolkit.loop.on_prepare([this] { retired_.clear(); })) {}
+      activation_(connection), hook_(toolkit.loop.on_prepare([this] { retired_.clear(); })) {}
 
 Screen::~Screen() = default;
 
@@ -75,6 +75,7 @@ View *Screen::find(const ui::Tree *tree) const noexcept {
 void Screen::acted(const View &view, const wayland::UserAction &action) {
     action_ = action;
     action_time_ = Loop::Clock::now();
+    activation_.acted(view.window(), action, action_time_);
     if (auto monitor = view.monitor(); !monitor.empty()) {
         action_monitor_ = std::move(monitor);
     }

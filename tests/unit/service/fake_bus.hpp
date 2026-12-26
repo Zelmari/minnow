@@ -38,6 +38,8 @@ class Daemon {
     static bool wants_broker() { return std::getenv("MINNOW_TEST_BROKER") != nullptr; }
 
     explicit Daemon(bool broker = wants_broker()) : broker_(broker) {
+        // The programs of a test may be there before the first bus of Minnow.
+        EXPECT_TRUE(load_systemd());
         std::string name = std::filesystem::temp_directory_path() / "minnow-bus-XXXXXX";
         folder_ = mkdtemp(name.data());
         start();
@@ -59,7 +61,9 @@ class Daemon {
             << "</listen><policy context=\"default\">"
                "<allow send_destination=\"*\" eavesdrop=\"true\"/>"
                "<allow eavesdrop=\"true\"/><allow own=\"*\"/>"
-               "</policy><limit name=\"service_start_timeout\">200</limit><servicedir>"
+               "</policy><limit name=\"service_start_timeout\">200</limit>"
+               // As on a real session bus.
+               "<limit name=\"max_match_rules_per_connection\">50000</limit><servicedir>"
             << folder_ << "</servicedir></busconfig>";
         if (broker_) {
             start_broker(config);

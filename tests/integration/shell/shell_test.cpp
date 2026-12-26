@@ -391,6 +391,19 @@ TEST_P(ShellTest, ToolsTellWhetherTheyWorked) {
     EXPECT_EQ(run({MINNOW, "doc", "xyzzyx"}).code, 1);
 }
 
+TEST_P(ShellTest, AConfigThatNeverEndsIsNotLoaded) {
+    start(bar("#ff0000"));
+    expect_color("HEADLESS-1", 500, 15, red);
+    // Each function is stopped, but together they take too long.
+    write(bar("#00ff00") +
+          "for i = 1, 100 do minnow.after(1, function() while true do end end) end");
+    const auto reload = ctl({"reload"});
+    EXPECT_EQ(reload.code, 1);
+    EXPECT_TRUE(reload.output.contains("init.lua")) << reload.output;
+    EXPECT_EQ(ctl({"call", "get"}).output, "false\n");
+    expect_color("HEADLESS-1", 500, 15, red);
+}
+
 TEST_P(ShellTest, NoticesTheEndOfTheCompositor) {
     start(bar("#ff0000"));
     desktop->signal(SIGKILL);

@@ -1,5 +1,7 @@
 #include "service/bus.hpp"
 
+#include "service/log_problem.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cerrno>
@@ -76,8 +78,9 @@ BusError unsent_error(int problem) {
         return local_error("Too many D-Bus calls are waiting", problem,
                            SD_BUS_ERROR_LIMITS_EXCEEDED);
     default:
-        return local_error("There is no connection to the D-Bus", problem,
-                           SD_BUS_ERROR_DISCONNECTED);
+        return local_error(load_systemd() ? "There is no connection to the D-Bus"
+                                          : load_systemd().error().message,
+                           problem, SD_BUS_ERROR_DISCONNECTED);
     }
 }
 
@@ -314,10 +317,13 @@ Message Message::adopt(sd_bus_message *message) noexcept {
     return result;
 }
 
-Message::Message(const Message &other) noexcept : message_(sd_bus_message_ref(other.message_)) {}
+Message::Message(const Message &other) noexcept
+    : message_(other.message_ ? sd_bus_message_ref(other.message_) : nullptr) {}
 
 Message::~Message() {
-    sd_bus_message_unref(message_);
+    if (message_) {
+        sd_bus_message_unref(message_);
+    }
 }
 
 std::string_view Message::sender() const noexcept {
@@ -372,7 +378,7 @@ Message &Message::secret() noexcept {
 }
 
 void Message::check(int result) noexcept {
-    if (result < 0) {
+    if (result < 0 && message_) {
         message_ = sd_bus_message_unref(message_);
     }
 }
@@ -468,7 +474,12 @@ struct Bus::Match final : Entry {
 struct Bus::Served final : Entry {
     static constexpr Type kind = Type::served;
     Served() noexcept : Entry(kind) {}
-    ~Served() override { sd_bus_slot_unref(slot); }
+    ~Served() override { withdraw(); }
+    void withdraw() noexcept {
+        if (slot) {
+            slot = sd_bus_slot_unref(slot);
+        }
+    }
     const char *path = nullptr;
     const char *interface = nullptr;
     Object object;
@@ -523,6 +534,7 @@ std::shared_ptr<Bus> Bus::shared(Loop &loop, Kind kind) {
     auto bus = known.lock();
     if (!bus || &bus->loop_ != &loop) {
         bus = std::make_shared<Bus>(loop, kind);
+        bus->on_problem = log_problem;
         known = bus;
     }
     return bus;
@@ -575,8 +587,7 @@ void Bus::drop(std::uint64_t id) noexcept {
                      .add("s", text.c_str()));
         }
     } else if (entry->type == Served::kind) {
-        auto &slot = static_cast<Served *>(entry)->slot;
-        slot = sd_bus_slot_unref(slot);
+        static_cast<Served *>(entry)->withdraw();
     }
     clean_up();
 }
@@ -602,6 +613,12 @@ void Bus::clean_up() noexcept {
 bool Bus::connect() {
     if (bus_) {
         return true;
+    }
+    if (const auto &loaded = load_systemd(); !loaded) {
+        if (on_problem && !std::exchange(complained_, true)) {
+            on_problem(loaded.error());
+        }
+        return false;
     }
     int result = address_.empty() ? -ENOENT : sd_bus_new(&bus_);
     if (result >= 0) {
@@ -656,10 +673,12 @@ void Bus::disconnect() noexcept {
     watch_ = {};
     fd_ = -1;
     for_each<Served>([](Served &served) {
-        served.slot = sd_bus_slot_unref(served.slot);
+        served.withdraw();
         served.waiting.clear();
     });
-    bus_ = sd_bus_close_unref(bus_);
+    if (bus_) {
+        bus_ = sd_bus_close_unref(bus_);
+    }
 }
 
 void Bus::lost() {
@@ -964,6 +983,9 @@ Bus::Handle Bus::on_connection(std::function<void(bool)> callback) {
 }
 
 sd_bus_vtable Bus::Table::start() {
+    // Tables are created before the library is loaded, so this stands for the
+    // variable of the same name there. Nothing but its address is used.
+    static constexpr unsigned sd_bus_object_vtable_format = 242;
     return SD_BUS_VTABLE_START(0);
 }
 
