@@ -621,9 +621,18 @@ TEST_F(WindowTest, PaintsEverythingAgainWhenThePictureIsLost) {
     settle();
     EXPECT_EQ(owner.painted, before + 3);
     EXPECT_TRUE(owner.repainted.contains({0, 0, 1920, 30}));
+    // It does not wait for the next try after a failure either.
+    buffers->fail = true;
+    owner.draw({0, 0, 1, 1}, 0xff000000);
+    settle();
+    expected_problems = {"no memory"};
+    buffers->fail = false;
+    buffers->lost();
+    settle();
+    EXPECT_EQ(owner.painted, before + 4);
     window->hide();
     settle();
-    EXPECT_EQ(owner.painted, before + 3);
+    EXPECT_EQ(owner.painted, before + 4);
 }
 
 // An animation asks for the next frame whether or not this one can be painted.

@@ -173,6 +173,8 @@ class Window {
     void send_blur();
     void ask_for_callback();
     void buffer_available();
+    // Paints everything as soon as possible, whatever it was waiting for.
+    void start_over();
     void schedule_frame();
     void set_scale(std::uint32_t scale);
     void guess_scale();

@@ -483,16 +483,16 @@ void Window::set_text_field(std::optional<TextField> field) {
 void Window::set_buffers(std::unique_ptr<Buffers> buffers) {
     buffers_ = buffers != nullptr ? std::move(buffers) : shared_memory_buffers(connection_);
     buffers_->available = [this] { buffer_available(); };
-    buffers_->lost = [this] {
-        drawn_size_ = {};
-        retry_.stop();
-        request_frame();
-    };
+    buffers_->lost = [this] { start_over(); };
+    start_over();
+}
+
+void Window::start_over() {
     drawn_size_ = {};
     retry_.stop();
     failing_ = false;
     if (visible()) {
-        // A frame may be waiting for the old ones already, which will never call.
+        // A frame may be waiting already, for buffers that will never call or to try again.
         frame_wanted_ = true;
         connection_.internal().schedule(*this);
     }
