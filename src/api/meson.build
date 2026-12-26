@@ -3,6 +3,8 @@ api_modules = [
   'minnow',
   'time',
   'ui',
+  'windows',
+  'workspaces',
   'lock_screen',
 ]
 

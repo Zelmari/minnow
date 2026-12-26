@@ -1,1 +1,31 @@
-minnow = executable('minnow', 'main.cpp', dependencies: base, install: true)
+# FreeType brings it along anyway.
+zlib = dependency('zlib')
+shell = declare_dependency(
+  include_directories: include,
+  dependencies: [script, control_protocol, zlib],
+  link_with: static_library('minnow-shell',
+    'config.cpp',
+    'config_scene.cpp',
+    'config_view.cpp',
+    'control.cpp',
+    'convert.cpp',
+    'notice.cpp',
+    'pictures.cpp',
+    'placement.cpp',
+    'reload.cpp',
+    'scene.cpp',
+    'shell.cpp',
+    'shot.cpp',
+    'tooltip.cpp',
+    'view.cpp',
+    'windows.cpp',
+    include_directories: include,
+    dependencies: [script, control_protocol, zlib],
+  ),
+)
+minnow = executable('minnow', 'main.cpp',
+  dependencies: shell,
+  cpp_args: ['-DMINNOW_VERSION="@0@"'.format(meson.project_version()),
+    '-DMINNOW_DATA_FOLDER="@0@"'.format(get_option('prefix') / get_option('datadir') / 'minnow')],
+  install: true,
+)

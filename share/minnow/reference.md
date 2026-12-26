@@ -55,6 +55,8 @@ ui.bar {
 - `minnow.ui`: Windows, and the elements inside them.
 - `minnow.lock_screen`: What the lock screen has to say. Only for `lock.lua`.
 - `minnow.time`: The time and date, updated by one clock for the whole shell.
+- `minnow.windows`: The open windows of all apps, the same on every compositor.
+- `minnow.workspaces`: The workspaces of the compositor, the same on every compositor.
 
 # minnow
 
@@ -1187,3 +1189,225 @@ It does not update what is shown. To show the time, use `time.format` or the fie
 local start = time.now()
 print(("It took %.3f seconds"):format(time.now() - start))
 ```
+
+# minnow.windows
+
+The open windows of all apps, the same on every compositor.
+
+They come from standard protocols, so a taskbar works on Seaside, Sway, labwc, niri and Hyprland. Some things only certain compositors can do. Ask `windows.supports` before you show a button for them, and never the name of the compositor.
+
+| | Seaside | Sway | labwc | niri | Hyprland |
+|---|---|---|---|---|---|
+| `minimize` | | | yes | | |
+| `maximize` | yes | | yes | yes | yes |
+| `workspace`, `attention`, `move` | yes | yes | | yes | yes |
+| `sandbox` | yes | yes | | | |
+
+Titles and app names are chosen by the apps. An app can claim any name, so do not trust them. Minnow updates titles at most ten times a second.
+
+```lua
+local ui = require("minnow.ui")
+local windows = require("minnow.windows")
+
+ui.bar {
+  id = "taskbar",
+  position = "bottom",
+  content = function()
+    return ui.row {
+      ui.each {
+        items = function() return windows.all end,
+        key = "id",
+        function(window)
+          return ui.button {
+            function() return window.title end,
+            background = function() return window.active and "#5080d0" or "#00000000" end,
+            on_click = function() window:focus() end,
+          }
+        end,
+      },
+    }
+  end,
+}
+```
+
+## Values of minnow.windows
+
+- `available`: true or false. Whether this compositor tells about its windows.
+- `all`: list of `window`. All open windows, in the order in which they opened.
+- `active`: `window` or `nil`. The window that has the keyboard. `nil`: No window has the keyboard, for example while a menu is open.
+
+## `windows.on(workspace)`
+
+The windows on one workspace, in the order in which they opened.
+
+- `workspace`: `workspace` of minnow.workspaces. The workspace.
+
+Returns list of `window`. Its windows.
+
+Always empty if the compositor does not support `workspace`.
+
+```lua
+minnow.watch(function()
+  for _, workspace in ipairs(workspaces.all) do
+    print(workspace.name, #windows.on(workspace))
+  end
+end)
+```
+
+## `windows.supports(feature)`
+
+Whether this compositor can do something. The answer updates what is shown.
+
+- `feature`: one of `"focus"`, `"close"`, `"minimize"`, `"maximize"`, `"fullscreen"`, `"move"`, `"workspace"`, `"attention"`, `"sandbox"`. What it should be able to do.
+
+Returns true or false. Whether it can.
+
+```lua
+minnow.command("minimize", function()
+  local window = windows.active
+  if window and windows.supports("minimize") then window.minimized = true end
+end)
+minnow.command("maximize", function()
+  local window = windows.active
+  if window then window.maximized = not window.maximized end
+end)
+minnow.command("fullscreen", function()
+  local window = windows.active
+  if window then window.fullscreen = not window.fullscreen end
+end)
+minnow.command("close", function()
+  local window = windows.active
+  if window then window:close() end
+end)
+```
+
+## window
+
+One window.
+
+- `id`: whole number. A number that stays the same and is never used again.
+- `title`: string. Its title. It can be empty.
+- `app_id`: string. The name its app gives itself, such as `org.mozilla.firefox`. It can be empty.
+- `workspace`: `workspace` of minnow.workspaces or `nil`. The workspace it is on. `nil`: It is on none, such as in a scratchpad, or the compositor does not support `workspace`. For a moment also when windows look exactly the same, because Minnow does not guess.
+- `monitors`: list of string. The names of the monitors on which it can be seen. Some compositors, such as Sway, name none for a window on a hidden workspace.
+- `parent`: `window` or `nil`. The window it is a dialog of. `nil`: It is not a dialog.
+- `active`: true or false. Whether it has the keyboard.
+- `minimized`: true or false. Whether it is minimized. Set it to minimize the window or bring it back. **Can be set.**
+- `maximized`: true or false. Whether it is maximized. Set it to change that. **Can be set.**
+- `fullscreen`: true or false. Whether it covers the whole monitor. Set it to change that. **Can be set.**
+- `attention`: true or false. Whether its app wants you to look at it.
+- `sandbox`: string or `nil`. The name by which a sandbox such as Flatpak knows the app. Unlike `app_id`, the app cannot fake it. `nil`: No sandbox is known. That does not prove that there is none.
+
+### `window:focus()`
+
+Gives it the keyboard, and shows its workspace.
+
+Fails if: The compositor cannot do it.
+
+### `window:close()`
+
+Asks it to close. The app may ask first whether to save something.
+
+Fails if: The compositor cannot do it.
+
+### `window:move_to(workspace)`
+
+Moves it to another workspace, without following it if the compositor can do that.
+
+- `workspace`: `workspace` of minnow.workspaces. Where to.
+
+Fails if: The compositor cannot do it, or the workspace is gone.
+
+On Seaside, the other workspace is shown unless both workspaces are hidden.
+
+```lua
+minnow.command("send-away", function()
+  local window = windows.active
+  local last = workspaces.all[#workspaces.all]
+  if window and last and windows.supports("move") then window:move_to(last) end
+end)
+```
+
+## window_feature
+
+What a compositor may be able to do with windows.
+
+- `"focus"`: `window:focus()`
+- `"close"`: `window:close()`
+- `"minimize"`: Setting `window.minimized`
+- `"maximize"`: Setting `window.maximized`
+- `"fullscreen"`: Setting `window.fullscreen`
+- `"move"`: `window:move_to()`
+- `"workspace"`: `window.workspace` and `windows.on()`
+- `"attention"`: `window.attention`
+- `"sandbox"`: `window.sandbox`
+
+# minnow.workspaces
+
+The workspaces of the compositor, the same on every compositor.
+
+They come from a standard protocol, so a config that shows them works on Seaside, Sway, labwc, niri and Hyprland. What is on a workspace is in [`windows.on`](windows.md).
+
+```lua
+local ui = require("minnow.ui")
+local workspaces = require("minnow.workspaces")
+
+ui.bar {
+  id = "workspaces",
+  content = function(monitor)
+    return ui.row {
+      ui.each {
+        items = function() return workspaces.on(monitor.name) end,
+        key = "id",
+        function(workspace)
+          return ui.button {
+            function() return workspace.name end,
+            background = function()
+              if workspace.urgent then return "#c04040" end
+              return workspace.active and "#5080d0" or "#00000000"
+            end,
+            on_click = function() workspace:activate() end,
+          }
+        end,
+      },
+    }
+  end,
+}
+```
+
+## Values of minnow.workspaces
+
+- `available`: true or false. Whether this compositor tells about its workspaces.
+- `all`: list of `workspace`. All workspaces, sorted by monitor and then by their order.
+
+## `workspaces.on(monitor)`
+
+The workspaces of one monitor, in their order and without hidden ones.
+
+- `monitor`: string. The name of the monitor, such as `DP-1`.
+
+Returns list of `workspace`. Empty if there is no such monitor.
+
+```lua
+for _, workspace in ipairs(workspaces.on("DP-1")) do
+  print(workspace.name, workspace.active)
+end
+```
+
+## workspace
+
+One workspace.
+
+- `id`: whole number. A number that stays the same and is never used again. It is not the number the compositor shows.
+- `name`: string. Its name, which is often a number.
+- `monitors`: list of string. The names of its monitors. Usually one, but some compositors, such as labwc, share all workspaces between the monitors.
+- `order`: whole number. Its place among the workspaces of its monitor, from 1.
+- `active`: true or false. Whether its monitor shows it now. With two monitors, two can be active.
+- `urgent`: true or false. Whether a window on it wants attention.
+- `hidden`: true or false. Whether the compositor asks not to list it.
+
+### `workspace:activate()`
+
+Shows it on its monitor.
+
+Fails if: The compositor cannot do it.

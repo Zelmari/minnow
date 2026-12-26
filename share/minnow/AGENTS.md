@@ -66,4 +66,6 @@ ui.bar {
 - `minnow.ui`: Windows, and the elements inside them.
 - `minnow.lock_screen`: What the lock screen has to say. Only for `lock.lua`.
 - `minnow.time`: The time and date, updated by one clock for the whole shell.
+- `minnow.windows`: The open windows of all apps, the same on every compositor.
+- `minnow.workspaces`: The workspaces of the compositor, the same on every compositor.
 <!-- /modules -->
