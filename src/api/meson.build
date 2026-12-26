@@ -9,6 +9,8 @@ api_modules = [
   'time',
   'tray',
   'ui',
+  'windows',
+  'workspaces',
 ]
 
 generate_api = files('../../tools/generate-api')

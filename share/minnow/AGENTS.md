@@ -71,4 +71,6 @@ ui.bar {
 - `minnow.power`: Suspend, restart, turn off, and how the computer trades speed for power.
 - `minnow.time`: The time and date, updated by one clock for the whole shell.
 - `minnow.tray`: Icons that running programs put into the bar, and their menus.
+- `minnow.windows`: The open windows of all apps, the same on every compositor.
+- `minnow.workspaces`: The workspaces of the compositor, the same on every compositor.
 <!-- /modules -->

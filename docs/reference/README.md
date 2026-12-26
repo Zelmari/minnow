@@ -11,3 +11,5 @@
 - [minnow.power](power.md): Suspend, restart, turn off, and how the computer trades speed for power.
 - [minnow.time](time.md): The time and date, updated by one clock for the whole shell.
 - [minnow.tray](tray.md): Icons that running programs put into the bar, and their menus.
+- [minnow.windows](windows.md): The open windows of all apps, the same on every compositor.
+- [minnow.workspaces](workspaces.md): The workspaces of the compositor, the same on every compositor.
