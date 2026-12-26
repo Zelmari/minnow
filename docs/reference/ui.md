@@ -452,7 +452,7 @@ How the elements inside are placed. For `row`, `column`, `box`, `button`, `scrol
 
 Colors are `"#rrggbb"` or `"#rrggbbaa"`, where `aa` is how opaque it is, from `00` to `ff`.
 
-A gradient is a list of colors: `{ "#ff0000", "#0000ff", angle = 90 }`. An angle of 0 points up, and 90 to the right. Each color can be `{ "#ff0000", 25 }`, with its place in percent. `kind` can be `"linear"`, `"radial"` or `"conic"`.
+A gradient is a list of colors: `{ "#ff0000", "#0000ff", angle = 90 }`. An angle of 0 points up, and 90 to the right. Each color can be `{ "#ff0000", 25 }`, with its place in percent. `kind` can be `"linear"`, `"radial"` or `"conic"`. A conic one goes around the middle and begins at its `angle`, which is 0 if you do not say.
 
 - `background`: color, gradient. A color or a gradient.
 - `radius`: number, list of 4, `"auto"`, default `"auto"` for `progress`, `slider`, `switch`. How round the corners are. `8`, or `{ 8, 8, 0, 0 }` clockwise from the top left. `"auto"` makes the ends of a slider, progress bar or switch round.

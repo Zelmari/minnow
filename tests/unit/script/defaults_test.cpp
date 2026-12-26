@@ -164,6 +164,28 @@ TEST_F(DefaultsTest, PartsCountForEverythingInTheSameCall) {
     }
 }
 
+TEST_F(DefaultsTest, AnglesAreForTheirKindOfGradient) {
+    const auto angles =
+        [this](const std::string &gradient) {
+            restart_with_windows();
+            EXPECT_TRUE(show_content("ui.defaults { gradient = " + gradient + " }", R"(ui.row {
+            ui.box { id = "plain", background = { "#000000", "#ffffff" } },
+            ui.box { id = "linear", background = { "#000000", "#ffffff", kind = "linear" } },
+            ui.box { id = "conic", background = { "#000000", "#ffffff", kind = "conic" } },
+        })")) << all_problems();
+            std::vector<float> result;
+            for (const char *id : {"plain", "linear", "conic"}) {
+                result.push_back(node(id).get(Prop::background).fill().angle);
+            }
+            return result;
+        };
+    using Angles = std::vector<float>;
+    EXPECT_EQ(angles("{}"), (Angles{180, 180, 0}));
+    EXPECT_EQ(angles("{ angle = 90 }"), (Angles{90, 90, 0}));
+    EXPECT_EQ(angles("{ kind = 'conic' }"), (Angles{0, 180, 0}));
+    EXPECT_EQ(angles("{ kind = 'conic', angle = 90 }"), (Angles{90, 180, 90}));
+}
+
 TEST_F(DefaultsTest, ShadowsHaveLimits) {
     ASSERT_TRUE(show(R"(
         ui.defaults { shadow = { blur = -5 } }

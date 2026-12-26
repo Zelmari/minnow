@@ -249,6 +249,11 @@ void read_kind(TableReader &reader, paint::Fill::Kind &kind) {
     }
 }
 
+// Where a gradient goes or begins if neither it nor the config says.
+float plain_angle(paint::Fill::Kind kind) noexcept {
+    return kind == ui::first_parts.gradient ? ui::first_parts.angle : 0;
+}
+
 Read read_gradient(lua_State *state, int index) {
     TableReader reader(state, index);
     reader.only("angle|kind|");
@@ -259,7 +264,7 @@ Read read_gradient(lua_State *state, int index) {
     }
     auto kind = parts(state).gradient;
     read_kind(reader, kind);
-    float angle = kind == paint::Fill::Kind::linear ? parts(state).angle : 0;
+    float angle = kind == parts(state).gradient ? parts(state).angle : plain_angle(kind);
     reader.number("angle", angle);
     std::vector<paint::Stop> stops;
     for (std::size_t i = 0; i < count; ++i) {
@@ -446,7 +451,11 @@ std::optional<ValueError> read_parts(lua_State *state, int index, std::string_vi
     TableReader reader(state, index);
     if (table == "gradient") {
         reader.only("kind|angle|");
+        const auto before = parts.gradient;
         read_kind(reader, parts.gradient);
+        if (parts.gradient != before) {
+            parts.angle = plain_angle(parts.gradient);
+        }
         reader.number("angle", parts.angle);
     } else {
         reader.only("easing|delay|");
