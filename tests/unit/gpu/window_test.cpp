@@ -5,7 +5,9 @@
 #include "gpu/window.hpp"
 #include "unit/wayland/fixture.hpp"
 
+#include <cstdlib>
 #include <dlfcn.h>
+#include <random>
 #include <string>
 #include <utility>
 #include <vector>
@@ -593,6 +595,129 @@ TEST_F(LiveWindowTest, CanGoAwayAtAnyTime) {
     settle();
     EXPECT_EQ(compositor->dmabufs.alive, 1);
     EXPECT_EQ(fake().pictures, 1);
+}
+
+// Owners hide, show, destroy and replace windows in every call they get, while the GPU
+// and the compositor fail in every way they can. The compositor finds requests that a
+// real one would refuse, and the sanitizers find the rest.
+TEST_F(LiveWindowTest, NothingThatFailsIsAMistake) {
+    struct Item {
+        Owner owner;
+        std::unique_ptr<LiveWindow> live;
+        std::unique_ptr<LayerWindow> window;
+    };
+    std::mt19937 random;
+    const auto roll = [&](int below) {
+        return std::uniform_int_distribution(0, below - 1)(random);
+    };
+    int shared = 0, cpu = 0, previews = 0;
+    // More of them find more: SEEDS=1000 takes about half a minute.
+    const char *wanted = std::getenv("SEEDS"); // NOLINT(concurrency-mt-unsafe)
+    const unsigned seeds = wanted != nullptr ? static_cast<unsigned>(std::atoi(wanted)) : 30;
+    for (unsigned seed = 1; seed <= seeds && !HasFailure(); seed++) {
+        SCOPED_TRACE("seed " + std::to_string(seed));
+        random.seed(seed);
+        begin({.module = FAKE_MODULE, .quiet = 0ms});
+        compositor->dmabufs.refuse = compositor->dmabufs.stall = false;
+        compositor->add_program({.identifier = "mail", .size = {64, 48}, .color = red});
+        std::vector<Item> items(3);
+        bool painting = false;
+        const auto act = [&](Item &item) {
+            const int what = roll(painting ? 2 : 6);
+            if (item.window == nullptr || what == 5) {
+                if (painting) {
+                    return;
+                }
+                item.owner.window = nullptr;
+                item.window.reset();
+                item.owner.live = nullptr;
+                item.live = std::make_unique<LiveWindow>(*sharing, "mail", mail, [&item] {
+                    if (item.window != nullptr) {
+                        item.owner.changes.damage.add(place);
+                        item.window->request_frame();
+                    }
+                });
+                item.owner.live = item.live.get();
+                item.owner.source = fake_shader;
+                item.window = std::make_unique<LayerWindow>(*connection, item.owner, bar());
+                item.owner.window = item.window.get();
+                auto buffers = std::make_unique<WindowBuffers>(*sharing, wave);
+                item.owner.buffers = buffers.get();
+                item.window->set_buffers(std::move(buffers));
+                EXPECT_TRUE(item.window->show());
+            } else if (what == 0) {
+                item.window->hide();
+            } else if (what == 1) {
+                item.window->request_frame();
+            } else if (what == 2) {
+                EXPECT_TRUE(item.window->show());
+            } else if (what == 3) {
+                item.owner.window = nullptr;
+                item.window.reset();
+            } else if (item.window->pixel_size().height >= 30) {
+                item.owner.draw({roll(100), roll(20), 5, 5}, 0xff00ff00);
+            }
+        };
+        const auto any = [&]() -> Item & { return items[static_cast<std::size_t>(roll(3))]; };
+        for (auto &item : items) {
+            item.owner.on_paint = [&] {
+                (item.owner.with_gpu ? shared : cpu)++;
+                previews += item.owner.live->picture() != nullptr ? 1 : 0;
+                painting = true;
+                if (roll(10) == 0) {
+                    act(item);
+                }
+                painting = false;
+            };
+        }
+        auto on_problem = connection->on_problem.listen([&](const Error &) { act(any()); });
+        auto on_lost = gpu->on_lost.listen([&](const Error &) { act(any()); });
+        for (int step = 0; step < 200; step++) {
+            auto *program =
+                compositor->programs.empty() ? nullptr : compositor->programs.back().get();
+            const int what = roll(20);
+            if (what < 9) {
+                act(any());
+            } else if (what < 13 && gpu->loaded()) {
+                auto &flags = fake();
+                (what == 9 ? flags.lost : what == 10 ? flags.no_memory : flags.cannot_draw) = true;
+            } else if (what == 13) {
+                compositor->dmabufs.refuse = roll(3) == 0;
+            } else if (what == 14) {
+                compositor->dmabufs.stall = roll(4) == 0;
+            } else if (what == 15 && compositor->window_count() > 0) {
+                compositor->window(0)->close();
+            } else if (what == 16) {
+                gpu->forgive();
+            } else if (what == 17 && program != nullptr && roll(4) == 0) {
+                compositor->remove_program(*program);
+            } else if (what == 17 && program == nullptr) {
+                compositor->add_program({.identifier = "mail", .size = {64, 48}, .color = red});
+            } else if (program != nullptr) {
+                program->fault = static_cast<test::Program::Fault>(roll(3));
+                compositor->change_program(*program, blue, {roll(100) + 1, 48});
+            }
+            for (int turns = roll(4); turns > 0; turns--) {
+                loop->turn(0ms);
+            }
+        }
+        on_problem = {};
+        on_lost = {};
+        items.clear();
+        settle();
+        EXPECT_FALSE(lost) << *lost;
+        EXPECT_EQ(compositor->faults, std::vector<std::string>());
+        EXPECT_EQ(compositor->dmabufs.alive, 0);
+        until([&] { return !gpu->loaded(); });
+        while (!compositor->programs.empty()) {
+            compositor->remove_program(*compositor->programs.back());
+        }
+    }
+    problems.clear();
+    // It would prove little if nothing had happened.
+    EXPECT_GT(shared, 500);
+    EXPECT_GT(cpu, 100);
+    EXPECT_GT(previews, 100);
 }
 
 } // namespace

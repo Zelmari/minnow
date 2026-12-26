@@ -104,7 +104,7 @@ class WindowBuffers final : public wayland::Buffers {
 
     bool ready(wayland::Size size) override;
     Result<void> begin(wayland::Frame &frame) override;
-    void commit(wl_surface *surface, const wayland::Damage &changed) override;
+    void commit(wl_surface *surface, const wayland::Damage &damage) override;
     bool has_spare() const noexcept override;
     void trim() noexcept override;
     void clear() noexcept override;
@@ -149,6 +149,7 @@ class WindowBuffers final : public wayland::Buffers {
     Gpu::Use use_; // destroyed after everything from its device
     Mode mode_ = Mode::shared;
     bool showing_ = false; // the window is visible
+    bool by_gpu_ = false;  // who drew what it shows
     std::unique_ptr<wayland::Buffers> memory_;
     std::vector<std::shared_ptr<Buffer>> buffers_;
     // On the screen until the next commit, but of no other use.

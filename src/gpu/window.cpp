@@ -338,7 +338,11 @@ Result<void> WindowBuffers::begin_shared(Frame &frame) {
     return {};
 }
 
-void WindowBuffers::commit(wl_surface *surface, const Damage &changed) {
+void WindowBuffers::commit(wl_surface *surface, const Damage &damage) {
+    // The CPU leaves out what only the GPU can draw, so more has changed than the owner
+    // knows.
+    const bool by_gpu = canvas_ != nullptr;
+    const Damage changed = by_gpu == by_gpu_ ? damage : everything(drawing_);
     if (canvas_ != nullptr) {
         const auto ended = std::exchange(canvas_, nullptr)->end();
         std::erase_if(shaders_,
@@ -355,6 +359,7 @@ void WindowBuffers::commit(wl_surface *surface, const Damage &changed) {
     } else {
         memory_->commit(surface, changed);
     }
+    by_gpu_ = by_gpu;
     replaced_.clear();
 }
 
