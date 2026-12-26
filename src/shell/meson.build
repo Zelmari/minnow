@@ -2,7 +2,7 @@
 zlib = dependency('zlib')
 shell = declare_dependency(
   include_directories: include,
-  dependencies: [script, control_protocol, zlib],
+  dependencies: [script, desktop, control_protocol, zlib],
   link_with: static_library('minnow-shell',
     'config.cpp',
     'config_scene.cpp',
@@ -20,7 +20,7 @@ shell = declare_dependency(
     'view.cpp',
     'windows.cpp',
     include_directories: include,
-    dependencies: [script, control_protocol, zlib],
+    dependencies: [script, desktop, control_protocol, zlib],
   ),
 )
 minnow = executable('minnow', 'main.cpp',
