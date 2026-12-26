@@ -26,6 +26,7 @@ namespace {
 constexpr std::uint32_t largest_message = 16U << 20;
 constexpr std::size_t most_matches = 4;
 constexpr std::chrono::seconds longest_work{60};
+constexpr std::chrono::seconds while_asked_often{2};
 constexpr int message_timeout_ms = 1000; // for the rest of an answer that has begun
 
 class Writer {
@@ -478,6 +479,7 @@ bool FontFinder::start() {
     std::array<int, 2> sockets{};
     if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sockets.data()) != 0)
         return false;
+    often_ = asked_ != Clock::time_point() && Clock::now() - asked_ < while_asked_often;
     const auto parent = getpid();
     child_ = fork();
     if (child_ == 0)
@@ -522,6 +524,7 @@ std::string FontFinder::ask(std::string_view request) {
             close();
             continue;
         }
+        asked_ = Clock::now();
         if (auto answer = receive(timeout_ms_))
             return std::move(*answer);
         if (busy_) {
@@ -560,6 +563,11 @@ void FontFinder::close() noexcept {
 void FontFinder::rest() noexcept {
     if (child_ > 0 && (late_.empty() || Clock::now() >= give_up_))
         close();
+}
+
+void FontFinder::pause() noexcept {
+    if (child_ > 0 && !(often_ && Clock::now() - asked_ < while_asked_often))
+        rest();
 }
 
 } // namespace minnow::text

@@ -80,6 +80,9 @@ class FontFinder {
     void close() noexcept;
     // The same, unless it still works on an answer.
     void rest() noexcept;
+    // The same as rest(), unless questions keep coming, because the start takes about
+    // 6 ms. Then a later call has to end it.
+    void pause() noexcept;
 
   private:
     using Clock = std::chrono::steady_clock;
@@ -92,6 +95,8 @@ class FontFinder {
     bool busy_ = false;
     std::string late_; // the question that the child still works on
     Clock::time_point give_up_;
+    Clock::time_point asked_;
+    bool often_ = false; // it was started again soon after the last question
     int socket_ = -1;
     pid_t child_ = -1;
 };

@@ -1141,6 +1141,30 @@ TEST_F(Finder, AnswersAsSoonAsItsChildGoesOn) {
     EXPECT_TRUE(children().empty());
 }
 
+TEST_F(Finder, ItsChildStaysWhileQuestionsKeepComing) {
+    FontFinder finder;
+    const auto ask = [&] { return finder.match({.family = "serif", .language = {}}); };
+    ask();
+    finder.pause();
+    EXPECT_TRUE(children().empty()) << "most need it only once";
+    // Unless this test was held up for two seconds, the second question comes soon.
+    std::vector<pid_t> child;
+    while (child.empty()) {
+        ask();
+        finder.pause();
+        child = children();
+    }
+    while (!children().empty()) {
+        EXPECT_EQ(children(), child);
+        std::this_thread::sleep_for(50ms);
+        finder.pause();
+    }
+    ask();
+    ask();
+    finder.rest();
+    EXPECT_TRUE(children().empty()) << "quiet times end it at once";
+}
+
 // As with a font folder on a network drive that is gone.
 TEST_F(Finder, TextsDoNotWaitForAChildThatHangs) {
     auto created = Engine::create();

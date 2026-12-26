@@ -127,7 +127,7 @@ class FontBook {
     std::shared_ptr<const Font> emoji(float size);
 
     // Ends the search for fonts for now. The next unknown character starts it again.
-    void finish_search() noexcept { finder_.rest(); }
+    void finish_search() noexcept { finder_.pause(); }
     // Has to be called before fonts are used, with the time in milliseconds. Closes
     // those whose file was written to. The next text opens them again.
     void check_files(std::uint64_t now) noexcept;
