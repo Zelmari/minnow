@@ -16,7 +16,7 @@ Each folder in `src/` is a library with a narrow job. A part may use only the pa
 | `image` | Asks `minnow-image` for icons and pictures and caches the pixels | `base`, `paint` |
 | `ui` | Element tree, layout with Yoga, styles, input, animation | `base`, `paint`, `text`, `image` |
 | `wayland` | Connection, monitors, windows, buffers, keyboard and pointer | `base` |
-| `desktop` | Open windows and workspaces, from protocols or a compositor's own socket | `base`, `wayland`, `api` |
+| `desktop` | Open windows and workspaces, from protocols or a compositor's own socket. Also the history of the clipboard | `base`, `wayland`, `api` |
 | `service` | Battery, sound, network and so on, each started by its first user | `base` |
 | `api` | C++ interfaces of the modules, generated from `api/`. `service` and `desktop` implement them, see [Adding a module](adding-a-module.md) | `base` |
 | `script` | Lua and the bindings generated from `api/` | all of the above |
@@ -176,7 +176,7 @@ A button with its own style and a label takes about 900 bytes on screen and 300 
 A property in a config can be a value or a function:
 
 ```lua
-ui.text { function() return battery.percent .. "%" end }
+ui.text { function() return (battery.percent or 0) .. "%" end }
 ```
 
 Minnow runs the function once and remembers what it read. When `battery.percent` changes, it runs that function again and updates that one property. It never rebuilds the whole tree.
@@ -245,7 +245,7 @@ ui.bar {
       ui.spacer(),
       ui.text {
         visible = function() return battery.available end,
-        function() return battery.percent .. "%" end,
+        function() return (battery.percent or 0) .. "%" end,
       },
     }
   end,

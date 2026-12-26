@@ -17,6 +17,7 @@
 #include "single-pixel-buffer-v1-client.h"
 #include "text-input-unstable-v3-client.h"
 #include "viewporter-client.h"
+#include "wlr-data-control-unstable-v1-client.h"
 #include "xdg-activation-v1-client.h"
 #include "xdg-decoration-unstable-v1-client.h"
 #include "xdg-output-unstable-v1-client.h"

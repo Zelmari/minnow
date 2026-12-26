@@ -4,6 +4,13 @@
 
 - [minnow](minnow.md): Values that update what is shown, timers, and control over Minnow itself.
 - [minnow.ui](ui.md): Windows, and the elements inside them.
+- [minnow.battery](battery.md): The battery of this computer, and those of mice, headsets and other devices.
+- [minnow.bluetooth](bluetooth.md): The Bluetooth radio and the devices that are paired with it.
+- [minnow.clipboard](clipboard.md): What was copied: text and pictures, with a history.
+- [minnow.media](media.md): What music and video players are playing, and buttons to control them.
+- [minnow.network](network.md): The connection in use, Wi-Fi networks, VPNs and airplane mode.
+- [minnow.power](power.md): Suspend, restart, turn off, and how the computer trades speed for power.
 - [minnow.time](time.md): The time and date, updated by one clock for the whole shell.
+- [minnow.tray](tray.md): Icons that running programs put into the bar, and their menus.
 - [minnow.windows](windows.md): The open windows of all apps, the same on every compositor.
 - [minnow.workspaces](workspaces.md): The workspaces of the compositor, the same on every compositor.

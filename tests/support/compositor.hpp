@@ -247,6 +247,7 @@ class Compositor {
     wl_resource *shell = nullptr; // the last bound xdg_wm_base
     wl_resource *data_source = nullptr;
     std::map<std::string, std::string> clipboard;
+    std::vector<std::string> source_types; // what the client offers
 
   private:
     struct Binder;
