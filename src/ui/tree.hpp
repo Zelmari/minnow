@@ -246,12 +246,15 @@ class Tree {
     // --- Size and frames ---
 
     // The size of the window in real pixels, and how many there are for each
-    // logical pixel, such as 1.25.
-    void resize(int width, int height, float scale);
+    // logical pixel, such as 1.25. around: room between the edges of the window
+    // and the root in whole real pixels, for the shadow of the root.
+    void resize(int width, int height, float scale, const paint::Edges &around = {});
     float scale() const noexcept { return scale_; }
     // How large the content would like to be, in logical pixels, for windows
     // that take their size from it. 0 means no limit.
     paint::Point content_size(float max_width, float max_height);
+    // How far the shadow of the root reaches out of it, in whole logical pixels.
+    paint::Edges shadow_reach() const noexcept;
 
     // Moves animations on and arranges what changed. Returns what has to be
     // drawn again since the last call. Asks for another frame if something is
@@ -462,6 +465,7 @@ class Tree {
     bool shown_ = false;
     bool updating_ = false;
     bool frame_requested_ = false;
+    paint::Edges around_;
     bool resized_ = true;
     bool autofocus_ = false;
     bool closing_ = false;
