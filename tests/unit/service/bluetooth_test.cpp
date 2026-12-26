@@ -49,14 +49,16 @@ class BluetoothTest : public BusTest {
         }
         return text;
     }
-    Bus::Done note() {
-        return [this](const std::expected<void, BusError> &answer) {
+    Bluetooth::Done note() {
+        return [this](const std::expected<void, BluetoothError> &answer) {
             result += (answer ? "ok" : answer.error().message) + ". ";
+            problem = answer ? std::nullopt : std::optional(answer.error().problem);
         };
     }
     std::unique_ptr<Peer> peer;
     std::vector<Message> asked;
     std::string result;
+    std::optional<BluetoothProblem> problem; // of the last answer
     Bluetooth bluetooth{bus};
 };
 
@@ -154,6 +156,47 @@ TEST_F(BluetoothTest, TurnsTheRadioOnAndOff) {
     bluetooth.power(false, note());
     until([&] { return result == "Bluetooth is blocked by airplane mode or a switch. "; });
     EXPECT_TRUE(bluetooth.powered());
+}
+
+TEST_F(BluetoothTest, HasAWordForEachProblem) {
+    using enum BluetoothProblem;
+    start_bluez(false);
+    const Source::Hold hold(bluetooth);
+    const auto expect = [&](BluetoothProblem expected, const std::function<void()> &action) {
+        result.clear();
+        action();
+        until([&] { return !result.empty(); });
+        EXPECT_EQ(problem, expected) << result;
+    };
+    const auto connect = [&] { bluetooth.connect("00:01", note()); };
+    expect(unavailable, [&] { bluetooth.power(true, note()); });
+    until([&] { return bluetooth.available(); });
+    expect(not_paired, [&] { bluetooth.connect("00:09", note()); });
+    expect(not_paired, [&] { bluetooth.forget("00:09", note()); });
+
+    std::string name, text;
+    peer->on_call = [&](const Message &call) {
+        peer->refuse(call, name.c_str(), text.c_str());
+        return true;
+    };
+    struct Case {
+        const char *name, *text;
+        BluetoothProblem problem;
+    };
+    for (const auto &[error, words, expected] :
+         {Case{"org.bluez.Error.Failed", "br-connection-page-timeout", no_answer},
+          Case{"org.freedesktop.DBus.Error.NoReply", "", no_answer},
+          Case{"org.bluez.Error.NotReady", "Resource Not Ready", off},
+          Case{"org.bluez.Error.Failed", "Blocked through rfkill", blocked},
+          Case{"org.bluez.Error.InProgress", "Operation already in progress", busy},
+          Case{"org.bluez.Error.DoesNotExist", "Does Not Exist", not_paired},
+          Case{"org.freedesktop.DBus.Error.AccessDenied", "no", denied},
+          Case{"org.bluez.Error.Failed", "something new", failed}}) {
+        name = error;
+        text = words;
+        expect(expected, connect);
+        expect(expected, [&] { bluetooth.forget("00:01", note()); });
+    }
 }
 
 TEST_F(BluetoothTest, UsesTheRadioThatIsOn) {

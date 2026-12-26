@@ -17,19 +17,38 @@ constexpr const char *battery_interface = "org.bluez.Battery1";
 constexpr std::size_t max_adapters = 16;
 
 // BlueZ describes problems in words for programmers.
-BusError explain(BusError error) {
+BluetoothError explain(const BusError &error) {
+    using enum BluetoothProblem;
     const auto &text = error.message;
     if (error.timed_out() || text.contains("page-timeout") || text.contains("Host is down") ||
         text.contains("abort-by-local")) {
-        error.message = "The device did not answer. Is it on and close?";
-    } else if (error.name == "org.bluez.Error.NotReady") {
-        error.message = "Bluetooth is off";
-    } else if (error.name == "org.bluez.Error.InProgress" || text.contains("busy")) {
-        error.message = "Bluetooth is still busy with something else";
-    } else if (error.name.ends_with(".Blocked") || text.contains("rfkill")) {
-        error.message = "Bluetooth is blocked by airplane mode or a switch";
+        return {{"The device did not answer. Is it on and close?"}, no_answer};
     }
-    return error;
+    if (error.name == "org.bluez.Error.NotReady") {
+        return {{"Bluetooth is off"}, off};
+    }
+    if (error.name == "org.bluez.Error.InProgress" || text.contains("busy")) {
+        return {{"Bluetooth is still busy with something else"}, busy};
+    }
+    if (error.name.ends_with(".Blocked") || text.contains("rfkill")) {
+        return {{"Bluetooth is blocked by airplane mode or a switch"}, blocked};
+    }
+    return {{text, error.code},
+            error.name == "org.bluez.Error.DoesNotExist" ? not_paired
+            : error.denied()                             ? denied
+            : error.unavailable()                        ? unavailable
+                                                         : failed};
+}
+
+// Passes the answer of BlueZ on. Empty if nobody wants to hear it.
+Bus::Done explained(Bluetooth::Done done) {
+    if (!done) {
+        return nullptr;
+    }
+    return [done = std::move(done)](const std::expected<void, BusError> &result) {
+        done(result ? std::expected<void, BluetoothError>()
+                    : std::unexpected(explain(result.error())));
+    };
 }
 
 } // namespace
@@ -174,32 +193,28 @@ Bluetooth::find(std::string_view id) {
     });
 }
 
-void Bluetooth::fail(Bus::Done done, const char *message) {
-    bus_.loop().defer([done = std::move(done), message] {
+void Bluetooth::fail(Done done, BluetoothError error) {
+    bus_.loop().defer([done = std::move(done), error = std::move(error)] {
         if (done) {
-            done(std::unexpected(BusError{{message, 0}, "org.bluez.Error.DoesNotExist"}));
+            done(std::unexpected(error));
         }
     });
 }
 
-void Bluetooth::power(bool powered, Bus::Done done) {
+void Bluetooth::power(bool powered, Done done) {
     if (adapter_.empty()) {
-        fail(std::move(done), "There is no Bluetooth");
+        fail(std::move(done), {{"There is no Bluetooth"}, BluetoothProblem::unavailable});
         return;
     }
     bus_.run(set_property(bus_, {owner_, adapter_, adapter_interface}, "Powered")
                  .add("v", "b", powered ? 1 : 0),
-             Bus::patient, [done = std::move(done)](const std::expected<void, BusError> &result) {
-                 if (done) {
-                     done(result ? result : std::unexpected(explain(result.error())));
-                 }
-             });
+             Bus::patient, explained(std::move(done)));
 }
 
-void Bluetooth::run(std::string_view id, const char *method, BluetoothState busy, Bus::Done done) {
+void Bluetooth::run(std::string_view id, const char *method, BluetoothState busy, Done done) {
     const auto found = find(id);
     if (found == devices_.end()) {
-        fail(std::move(done), "This device is not paired");
+        fail(std::move(done), {{"This device is not paired"}, BluetoothProblem::not_paired});
         return;
     }
     // A newer request takes over. Its number tells whose answer this is.
@@ -209,13 +224,13 @@ void Bluetooth::run(std::string_view id, const char *method, BluetoothState busy
     const std::weak_ptr<Bluetooth *> alive = self_;
     bus_.run(bus_.method(owner_, found->first, device_interface, method), connect_limit,
              [alive, request, path = found->first,
-              done = std::move(done)](const std::expected<void, BusError> &result) {
+              done = explained(std::move(done))](const std::expected<void, BusError> &result) {
                  // The caller hears about it even if we are gone.
                  if (const auto self = alive.lock()) {
                      (*self)->finish(path, request);
                  }
                  if (done) {
-                     done(result ? result : std::unexpected(explain(result.error())));
+                     done(result);
                  }
              });
     update();
@@ -229,23 +244,23 @@ void Bluetooth::finish(const std::string &path, unsigned request) {
     }
 }
 
-void Bluetooth::connect(std::string_view id, Bus::Done done) {
+void Bluetooth::connect(std::string_view id, Done done) {
     run(id, "Connect", BluetoothState::connecting, std::move(done));
 }
 
-void Bluetooth::disconnect(std::string_view id, Bus::Done done) {
+void Bluetooth::disconnect(std::string_view id, Done done) {
     run(id, "Disconnect", BluetoothState::disconnecting, std::move(done));
 }
 
-void Bluetooth::forget(std::string_view id, Bus::Done done) {
+void Bluetooth::forget(std::string_view id, Done done) {
     const auto found = find(id);
     if (found == devices_.end()) {
-        fail(std::move(done), "This device is not paired");
+        fail(std::move(done), {{"This device is not paired"}, BluetoothProblem::not_paired});
         return;
     }
     bus_.run(bus_.method(owner_, adapter_, adapter_interface, "RemoveDevice")
                  .add("o", found->first.c_str()),
-             Bus::patient, std::move(done));
+             Bus::patient, explained(std::move(done)));
 }
 
 } // namespace minnow

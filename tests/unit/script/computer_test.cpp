@@ -207,11 +207,14 @@ TEST_F(ComputerTest, FollowsFiles) {
     start("local files = require('minnow.files')\n"
           "files.write { path = '~/new/c.txt', text = 'three', on_done = function(p) "
           "print('saved', p) end }\n"
-          "files.write { path = '~/b.txt/c', text = '', on_done = function(p) print('failed', p ~= "
-          "nil) end }\n");
+          "files.write { path = '~/b.txt/c', text = '', on_done = function(p) "
+          "print('failed', p) end }\n"
+          "files.write { path = '/proc/none', text = '', on_done = function(p, message) "
+          "print('refused', p, #message > 5) end }\n");
     expect("saved\tnil");
     EXPECT_EQ(get("new/c.txt"), "three");
-    expect("failed\ttrue");
+    expect("failed\twrong_path");
+    expect("refused\twrong_path\ttrue");
     EXPECT_EQ(message("require('minnow.files').read('a.txt')"),
               "A path has to begin with / or ~/, not 'a.txt'");
 }

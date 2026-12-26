@@ -38,7 +38,7 @@
 
 ---@class minnow.network.connect_options
 ---@field password? string Needed if the network is neither open nor saved. It also replaces a saved password.
----@field on_done? fun(problem: minnow.wifi_problem?, message: string?) Runs when it is over. The problem is `nil` if it worked. The message is for people.
+---@field on_done? fun(problem: minnow.wifi_problem?, message: string?) Runs when it is over. `problem` is `nil` if it worked. `message` explains it in English, for the log. Write your own words for each `problem`.
 
 ---A Wi-Fi network.
 ---@class minnow.wifi_network
@@ -58,7 +58,7 @@ local wifi_network = {}
 function wifi_network:connect(options) end
 
 ---Deletes the saved password and settings.
----@param on_done? fun(problem: string?) Runs when it is over.
+---@param on_done? fun(problem: minnow.wifi_problem?, message: string?) Runs when it is over.
 function wifi_network:forget(on_done) end
 
 ---The connection in use, Wi-Fi networks, VPNs and airplane mode.
@@ -77,7 +77,7 @@ function wifi_network:forget(on_done) end
 local network = {}
 
 ---Ends the connection in use. It stays off until someone connects again.
----@param on_done? fun(problem: string?) Runs when it is over. The problem is `nil` if it worked.
+---@param on_done? fun(problem: minnow.wifi_problem?, message: string?) Runs when it is over. `problem` is `nil` if it worked. `message` explains it in English, for the log. Write your own words for each `problem`.
 function network.disconnect(on_done) end
 
 return network

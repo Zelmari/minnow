@@ -31,13 +31,17 @@ ui.bar {
 
 -- A list of networks. Clicking one connects, and asks for a password if needed.
 local state = minnow.state { asks = nil, problem = "" }
+local words = {
+  password_required = "It needs a password", password_rejected = "Wrong password",
+  not_found = "Too far away", timed_out = "No answer",
+}
 
 local function connect(wifi, password)
   wifi:connect {
     password = password,
-    on_done = function(problem, message)
+    on_done = function(problem)
       state.asks = (problem == "password_required" or problem == "password_rejected") and wifi or nil
-      state.problem = message or ""
+      state.problem = problem and (words[problem] or "That did not work") or ""
     end,
   }
 end
@@ -166,7 +170,7 @@ synonyms = ["networks", "access_points"]
 [[function]]
 name = "disconnect"
 summary = "Ends the connection in use. It stays off until someone connects again."
-parameters = [{ name = "on_done", type = "function(problem: string?)?", summary = "Runs when it is over. The problem is `nil` if it worked." }]
+parameters = [{ name = "on_done", type = "function(problem: wifi_problem?, message: string?)?", summary = "Runs when it is over. `problem` is `nil` if it worked. `message` explains it in English, for the log. Write your own words for each `problem`." }]
 example = '''
 require("minnow.network").disconnect(function(problem) print(problem or "Disconnected") end)
 '''
@@ -233,14 +237,14 @@ name = "connect"
 summary = "Connects to it, and saves it if that works. Another attempt that is still going on is cancelled."
 options = [
   { name = "password", type = "string?", summary = "Needed if the network is neither open nor saved. It also replaces a saved password." },
-  { name = "on_done", type = "function(problem: wifi_problem?, message: string?)?", summary = "Runs when it is over. The problem is `nil` if it worked. The message is for people." },
+  { name = "on_done", type = "function(problem: wifi_problem?, message: string?)?", summary = "Runs when it is over. `problem` is `nil` if it worked. `message` explains it in English, for the log. Write your own words for each `problem`." },
 ]
 
 [[object.function]]
 name = "forget"
 summary = "Deletes the saved password and settings."
 synonyms = ["remove", "delete"]
-parameters = [{ name = "on_done", type = "function(problem: string?)?", summary = "Runs when it is over." }]
+parameters = [{ name = "on_done", type = "function(problem: wifi_problem?, message: string?)?", summary = "Runs when it is over." }]
 
 [[enum]]
 name = "network_kind"
@@ -285,7 +289,7 @@ value = [
 
 [[enum]]
 name = "wifi_problem"
-summary = "Why connecting to a Wi-Fi network did not work."
+summary = "Why something with a network did not work."
 value = [
   { name = "password_required", summary = "It needs a password." },
   { name = "password_rejected", summary = "The password is wrong." },

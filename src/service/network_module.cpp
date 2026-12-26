@@ -7,6 +7,13 @@
 namespace minnow {
 namespace {
 
+api::WifiProblem kind_of(const WifiError &error) {
+    return static_cast<api::WifiProblem>(error.problem);
+}
+api::WifiProblem kind_of_bus(const BusError &error) {
+    return static_cast<api::WifiProblem>(wifi_problem(error));
+}
+
 class NetworkItem final : public api::WifiNetwork {
   public:
     NetworkItem(WifiNetworks &wifi, minnow::WifiNetwork first)
@@ -33,20 +40,11 @@ class NetworkItem final : public api::WifiNetwork {
     bool active() override { return value.active; }
     bool connecting() override { return wifi_.connecting() == value.id; }
     void connect(const api::WifiNetworkConnectOptions &options) override {
-        wifi_.connect(value.id, options.password.value_or(""),
-                      [on_done = options.on_done](const std::expected<void, WifiError> &result) {
-                          if (!on_done) {
-                              return;
-                          }
-                          if (result) {
-                              (*on_done)(std::nullopt, std::nullopt);
-                          } else {
-                              (*on_done)(static_cast<api::WifiProblem>(result.error().problem),
-                                         result.error().message);
-                          }
-                      });
+        wifi_.connect(value.id, options.password.value_or(""), report(options.on_done, kind_of));
     }
-    void forget(Hear on_done) override { wifi_.forget(value.id, report(std::move(on_done))); }
+    void forget(Hear<api::WifiProblem> on_done) override {
+        wifi_.forget(value.id, report(std::move(on_done), kind_of_bus));
+    }
 
     minnow::WifiNetwork value;
 
@@ -89,7 +87,9 @@ class NetworkModule final : OnBus, public api::Network {
     std::vector<api::WifiNetwork *> wifi_networks() override {
         return networks_.all<api::WifiNetwork>();
     }
-    void disconnect(Hear on_done) override { network_.disconnect(report(std::move(on_done))); }
+    void disconnect(Hear<api::WifiProblem> on_done) override {
+        network_.disconnect(report(std::move(on_done), kind_of_bus));
+    }
 
   protected:
     void start() override {}

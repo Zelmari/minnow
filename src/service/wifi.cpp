@@ -65,13 +65,7 @@ WifiError wifi_error(WifiProblem problem, std::string message) {
 }
 
 WifiError wifi_error(const BusError &error) {
-    auto problem = WifiProblem::failed;
-    if (error.timed_out()) {
-        problem = WifiProblem::timed_out;
-    } else if (error.name.ends_with("PermissionDenied") || error.name.ends_with("AccessDenied")) {
-        problem = WifiProblem::denied;
-    }
-    return wifi_error(problem, error.message);
+    return wifi_error(wifi_problem(error), error.message);
 }
 
 const char *password_key(WifiSecurity security) {
@@ -148,6 +142,12 @@ std::string_view to_string(WifiProblem problem) noexcept {
                                                        "no_address",        "denied",
                                                        "cancelled",         "failed"};
     return names.at(static_cast<std::size_t>(problem));
+}
+
+WifiProblem wifi_problem(const BusError &error) noexcept {
+    return error.timed_out() ? WifiProblem::timed_out
+           : error.denied()  ? WifiProblem::denied
+                             : WifiProblem::failed;
 }
 
 // One try to connect to one network.

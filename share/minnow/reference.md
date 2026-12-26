@@ -1508,7 +1508,7 @@ end)
 A paired device.
 
 - `id`: string. Its address.
-- `name`: string. Its name.
+- `name`: string. Its name. If it has none, its address, which is the same as `id`.
 - `icon`: string. The name of an icon for this kind of device, or empty.
 - `state`: one of `"disconnected"`, `"connecting"`, `"connected"`, `"disconnecting"`. Whether it is connected.
 - `percent`: number, 0 to 100 or `nil`. How full its battery is. `nil`: The device does not say.
@@ -1517,19 +1517,32 @@ A paired device.
 
 Connects it. That can take a while.
 
-- `on_done`: `function(problem)`. Runs when it is over. The problem is `nil` if it worked. Can be left out.
+- `on_done`: `function(problem, message)`. Runs when it is over. `problem` is `nil` if it worked. `message` explains it in English, for the log. Write your own words for each `problem`. Can be left out.
 
 ### `bluetooth_device:disconnect([on_done])`
 
 Disconnects it.
 
-- `on_done`: `function(problem)`. Runs when it is over. Can be left out.
+- `on_done`: `function(problem, message)`. Runs when it is over. Can be left out.
 
 ### `bluetooth_device:forget([on_done])`
 
 Ends the pairing.
 
-- `on_done`: `function(problem)`. Runs when it is over. Can be left out.
+- `on_done`: `function(problem, message)`. Runs when it is over. Can be left out.
+
+## bluetooth_problem
+
+Why something with a device did not work.
+
+- `"no_answer"`: The device did not answer. It may be off or too far away.
+- `"off"`: Bluetooth is off.
+- `"blocked"`: Airplane mode or a switch turns Bluetooth off.
+- `"busy"`: Bluetooth is still busy with something else.
+- `"not_paired"`: The device is not paired any more.
+- `"denied"`: The user may not do this.
+- `"unavailable"`: There is no Bluetooth.
+- `"failed"`: Anything else. See the message.
 
 # minnow.brightness
 
@@ -1742,7 +1755,7 @@ Replaces a file, or creates it and the folders it is in.
 
 - `path`: string. Which file. **Must be there.**
 - `text`: string. What to write. **Must be there.**
-- `on_done`: `function(problem)`. Runs when it is written. `problem` says why it did not work, or is nil.
+- `on_done`: `function(problem, message)`. Runs when it is written. `problem` is `nil` if it worked. `message` explains it in English, for the log. Write your own words for each `problem`.
 
 Fails if: The path starts with something else.
 
@@ -1752,9 +1765,18 @@ Other programs see the old text or the new one, never half of it. The file is wr
 files.write {
   path = "~/note.txt",
   text = "Buy bread\n",
-  on_done = function(problem) if problem then print(problem) end end,
+  on_done = function(problem, message) if problem then print(problem, message) end end,
 }
 ```
+
+## file_problem
+
+Why a file could not be written.
+
+- `"denied"`: The user may not write there.
+- `"full"`: There is no space left.
+- `"wrong_path"`: Something in the path is not what it should be, such as a file in place of a folder.
+- `"failed"`: Anything else. See the message.
 
 # minnow.media
 
@@ -1937,13 +1959,17 @@ ui.bar {
 
 -- A list of networks. Clicking one connects, and asks for a password if needed.
 local state = minnow.state { asks = nil, problem = "" }
+local words = {
+  password_required = "It needs a password", password_rejected = "Wrong password",
+  not_found = "Too far away", timed_out = "No answer",
+}
 
 local function connect(wifi, password)
   wifi:connect {
     password = password,
-    on_done = function(problem, message)
+    on_done = function(problem)
       state.asks = (problem == "password_required" or problem == "password_rejected") and wifi or nil
-      state.problem = message or ""
+      state.problem = problem and (words[problem] or "That did not work") or ""
     end,
   }
 end
@@ -2008,7 +2034,7 @@ end)
 
 Ends the connection in use. It stays off until someone connects again.
 
-- `on_done`: `function(problem)`. Runs when it is over. The problem is `nil` if it worked. Can be left out.
+- `on_done`: `function(problem, message)`. Runs when it is over. `problem` is `nil` if it worked. `message` explains it in English, for the log. Write your own words for each `problem`. Can be left out.
 
 ```lua
 require("minnow.network").disconnect(function(problem) print(problem or "Disconnected") end)
@@ -2032,13 +2058,13 @@ A Wi-Fi network.
 Connects to it, and saves it if that works. Another attempt that is still going on is cancelled.
 
 - `password`: string. Needed if the network is neither open nor saved. It also replaces a saved password.
-- `on_done`: `function(problem, message)`. Runs when it is over. The problem is `nil` if it worked. The message is for people.
+- `on_done`: `function(problem, message)`. Runs when it is over. `problem` is `nil` if it worked. `message` explains it in English, for the log. Write your own words for each `problem`.
 
 ### `wifi_network:forget([on_done])`
 
 Deletes the saved password and settings.
 
-- `on_done`: `function(problem)`. Runs when it is over. Can be left out.
+- `on_done`: `function(problem, message)`. Runs when it is over. Can be left out.
 
 ## network_kind
 
@@ -2071,7 +2097,7 @@ What a Wi-Fi network needs.
 
 ## wifi_problem
 
-Why connecting to a Wi-Fi network did not work.
+Why something with a network did not work.
 
 - `"password_required"`: It needs a password.
 - `"password_rejected"`: The password is wrong.
@@ -2351,17 +2377,19 @@ ui.popup {
 
 Sleeps until a key is pressed or the lid is opened.
 
-- `on_done`: `function(problem)`. Runs when it is clear whether that works. The problem is `nil` if it does. Can be left out.
+- `on_done`: `function(problem, message)`. Runs when it is clear whether that works. `problem` is `nil` if it does. `message` explains it in English, for the log. Write your own words for each `problem`. Can be left out.
 
 ```lua
-power.suspend(function(problem) if problem then print(problem) end end)
+power.suspend(function(problem)
+  if problem == "denied" then print("You may not do that") end
+end)
 ```
 
 ## `power.hibernate([on_done])`
 
 Saves everything to the disk and turns off.
 
-- `on_done`: `function(problem)`. Runs when it is clear whether that works. Can be left out.
+- `on_done`: `function(problem, message)`. Runs when it is clear whether that works. Can be left out.
 
 ```lua
 require("minnow.power").hibernate()
@@ -2371,7 +2399,7 @@ require("minnow.power").hibernate()
 
 Restarts the computer.
 
-- `on_done`: `function(problem)`. Runs when it is clear whether that works. Can be left out.
+- `on_done`: `function(problem, message)`. Runs when it is clear whether that works. Can be left out.
 
 ```lua
 require("minnow.power").restart()
@@ -2381,7 +2409,7 @@ require("minnow.power").restart()
 
 Turns the computer off.
 
-- `on_done`: `function(problem)`. Runs when it is clear whether that works. Can be left out.
+- `on_done`: `function(problem, message)`. Runs when it is clear whether that works. Can be left out.
 
 ```lua
 require("minnow.power").shut_down()
@@ -2391,7 +2419,7 @@ require("minnow.power").shut_down()
 
 Ends the session with every program in it.
 
-- `on_done`: `function(problem)`. Runs when it is clear whether that works. Can be left out.
+- `on_done`: `function(problem, message)`. Runs when it is clear whether that works. Can be left out.
 
 ```lua
 require("minnow.power").log_out()
@@ -2412,6 +2440,16 @@ The computer is awake again.
 ```lua
 power.on_wake(function() if not power.lid_closed then print("good morning") end end)
 ```
+
+## power_problem
+
+Why the computer did not do it.
+
+- `"denied"`: The user may not do this, or gave no password.
+- `"busy"`: Something else is going on, or a program does not allow it now.
+- `"timed_out"`: There was no answer in time.
+- `"unavailable"`: There is no program that could do it, such as logind.
+- `"failed"`: Anything else. See the message.
 
 # minnow.process
 

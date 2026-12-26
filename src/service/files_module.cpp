@@ -2,6 +2,7 @@
 #include "base/files.hpp"
 
 #include <algorithm>
+#include <cerrno>
 #include <dirent.h>
 #include <map>
 #include <memory>
@@ -11,6 +12,27 @@ namespace {
 
 constexpr std::size_t largest_text = std::size_t{1} << 20;
 constexpr std::size_t most_names = 10000;
+
+api::FileProblem kind_of(const Error &error) {
+    switch (error.code) {
+    case EACCES:
+    case EPERM:
+    case EROFS:
+        return api::FileProblem::denied;
+    case ENOSPC:
+    case EDQUOT:
+        return api::FileProblem::full;
+    case ENOTDIR:
+    case EISDIR:
+    case EEXIST:
+    case ENOENT:
+    case ELOOP:
+    case ENAMETOOLONG:
+        return api::FileProblem::wrong_path;
+    default:
+        return api::FileProblem::failed;
+    }
+}
 
 std::vector<std::string> names_in(const std::string &folder) {
     std::vector<std::string> names;
@@ -96,8 +118,11 @@ class FilesModule final : public api::Files {
         FileWriter::Done done;
         if (options.on_done) {
             done = [hear = *options.on_done](const Result<void> &result) {
-                hear(result ? std::nullopt
-                            : std::optional<std::string_view>(result.error().message));
+                if (result) {
+                    hear(std::nullopt, std::nullopt);
+                } else {
+                    hear(kind_of(result.error()), result.error().message);
+                }
             };
         }
         writer_.write(std::move(*path), options.text, std::move(done));

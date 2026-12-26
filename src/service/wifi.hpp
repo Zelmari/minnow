@@ -43,6 +43,7 @@ enum class WifiProblem : std::uint8_t {
     failed
 };
 std::string_view to_string(WifiProblem problem) noexcept;
+WifiProblem wifi_problem(const BusError &error) noexcept;
 
 struct WifiError : Error {
     WifiProblem problem = WifiProblem::failed;
