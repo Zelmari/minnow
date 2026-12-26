@@ -26,4 +26,16 @@ struct Clipboard::Device {
     std::vector<std::string> introduced_types, types;
 };
 
+// Another program that reads what Minnow has copied. The connection keeps it, so
+// that it gets everything even if the clipboard goes.
+struct Clipboard::Paste {
+    std::vector<std::unique_ptr<Paste>> &all; // where it is kept
+    Fd fd;
+    Content content;
+    std::size_t sent = 0;
+    Loop::Clock::time_point moved = Loop::Clock::now();
+    Loop::Watch watch{};
+    void write();
+};
+
 } // namespace minnow::wayland
