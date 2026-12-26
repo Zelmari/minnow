@@ -47,6 +47,24 @@ Result<pid_t> spawn(const std::string &program, int socket) {
     return pid;
 }
 
+bool send_message(int socket, const std::string &message, int file) {
+    iovec data{.iov_base = const_cast<char *>(message.data()), .iov_len = message.size()};
+    alignas(cmsghdr) std::array<char, CMSG_SPACE(sizeof(int))> control{};
+    msghdr header{};
+    header.msg_iov = &data;
+    header.msg_iovlen = 1;
+    if (file >= 0) {
+        header.msg_control = control.data();
+        header.msg_controllen = control.size();
+        auto *part = CMSG_FIRSTHDR(&header);
+        part->cmsg_level = SOL_SOCKET;
+        part->cmsg_type = SCM_RIGHTS;
+        part->cmsg_len = CMSG_LEN(sizeof(int));
+        std::memcpy(CMSG_DATA(part), &file, sizeof(file));
+    }
+    return sendmsg(socket, &header, MSG_DONTWAIT | MSG_NOSIGNAL) >= 0;
+}
+
 } // namespace
 
 struct Helper::Process {
@@ -84,8 +102,8 @@ Helper::Helper(Loop &loop, Options options, Done done)
 
 Helper::~Helper() = default;
 
-void Helper::send(std::uint32_t id, std::string message) {
-    queue_.push_back({id, std::move(message)});
+void Helper::send(std::uint32_t id, std::string message, Fd file) {
+    queue_.push_back({id, std::move(message), std::move(file)});
     if (!flush_.running()) {
         flush_.start({});
     }
@@ -151,8 +169,7 @@ void Helper::flush() {
     std::size_t count = 0;
     while (count < queue_.size() && sent_.size() < sent_limit) {
         const auto &item = queue_[count];
-        if (::send(process_->socket.get(), item.message.data(), item.message.size(),
-                   MSG_DONTWAIT | MSG_NOSIGNAL) < 0) {
+        if (!send_message(process_->socket.get(), item.message, item.file.get())) {
             process_->full = errno == EAGAIN;
             // Any other error also ends the connection, which receive() handles.
             break;

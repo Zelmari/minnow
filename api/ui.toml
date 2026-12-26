@@ -12,7 +12,7 @@ ui.row { gap = 8, ui.icon { name = "go-home" }, ui.text { "Hello" } }
 **Options that change:** every option except handlers can be a function that returns the value. Minnow runs it again when something it read has changed, and updates that one option.
 
 ```lua
-ui.text { function() return battery.percent .. "%" end }
+ui.text { function() return (battery.percent or 0) .. "%" end }
 ```
 
 A value that you read outside of such a function is read once. If it changes later, Minnow builds the whole content around it again, which works but costs more.
@@ -31,7 +31,7 @@ ui.bar {
   background = "#181820e6",
   content = function(monitor)
     return ui.row {
-      padding = { 0, 12 }, gap = 8, align = "center",
+      padding = { 0, 12 }, gap = 8,
       ui.text { "Hello" },
       ui.spacer(),
       ui.text { function() return time.format("%H:%M") end },
@@ -46,7 +46,7 @@ ui.bar {
 name = "row"
 summary = "Places elements side by side."
 example = '''
-ui.row { gap = 8, align = "center", ui.icon { name = "audio-volume-high" }, ui.text { "Sound" } }
+ui.row { gap = 8, ui.icon { name = "audio-volume-high" }, ui.text { "Sound" } }
 '''
 
 [[element]]
@@ -251,7 +251,7 @@ properties = [
   { name = "gap", summary = "Space between the elements inside.", synonyms = ["spacing", "space_between"] },
   { name = "row_gap", summary = "Only between elements below each other." },
   { name = "column_gap", summary = "Only between elements side by side." },
-  { name = "align", summary = "Where elements are across the direction: up and down in a row, left and right in a column. Without it, `\"stretch\"`, and `\"center\"` in a button.", synonyms = ["align_items", "alignment", "cross_axis"] },
+  { name = "align", summary = "Where elements are across the direction: up and down in a row, left and right in a column. Without it, `\"center\"` in a row or button, and `\"stretch\"` in a column.", synonyms = ["align_items", "alignment", "cross_axis"] },
   { name = "justify", summary = "Where elements are along the direction, if there is room left. Without it, `\"start\"`, and `\"center\"` in a button.", synonyms = ["justify_content", "main_axis"] },
   { name = "overflow", summary = "`\"hidden\"` cuts off what is too large, also at round corners.", synonyms = ["clip"] },
 ]
@@ -298,7 +298,7 @@ name = "Icons and pictures"
 summary = "Icons are 16 high and wide, unless `size` is set on them or around them."
 properties = [
   { name = "name", summary = "The name of an icon, such as `\"firefox\"`, or the path of a picture.", synonyms = ["icon", "icon_name"] },
-  { name = "source", summary = "The path of a picture. `~` is your home folder.", synonyms = ["src", "path", "file", "image", "url"] },
+  { name = "source", summary = "The path of a picture, or a picture from another program, such as `item.icon` of a tray icon. `~` is your home folder.", synonyms = ["src", "path", "file", "image", "url"] },
   { name = "fit", summary = "`\"contain\"` shows all of it, `\"cover\"` fills the space and cuts off the rest, `\"fill\"` stretches it.", synonyms = ["object_fit", "fill_mode", "content_fit"] },
 ]
 

@@ -5,11 +5,11 @@
 #include "script/doc.hpp"
 #include "shell/config.hpp"
 #include "shell/control.hpp"
+#include "shell/ending.hpp"
 #include "shell/shell.hpp"
 #include "shell/shot.hpp"
 
 #include <charconv>
-#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
@@ -102,9 +102,9 @@ int run(const std::string &config) {
     if (!loop) {
         return fail(loop.error().message);
     }
-    const auto signals = Signals::create(**loop, {SIGINT, SIGTERM}, [&](int) { (*loop)->quit(); });
-    if (!signals) {
-        return fail(signals.error().message);
+    const auto ending = Ending::create(**loop);
+    if (!ending) {
+        return fail(ending.error().message);
     }
     auto connection = wayland::Connection::connect(**loop);
     if (!connection) {

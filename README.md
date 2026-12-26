@@ -24,7 +24,6 @@ ui.bar {
   background = "#1e1e2e", color = "#cdd6f4",
   content = function(monitor)
     return ui.row {
-      align = "center",
       ui.text { "Hello from " .. monitor.name },
       ui.spacer(),
       ui.button {

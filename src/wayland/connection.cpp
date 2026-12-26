@@ -16,13 +16,16 @@ namespace {
 struct Known {
     const wl_interface *interface;
     std::uint32_t newest; // the highest version this code was written for
+    // What it was called before it became a standard. The messages are the same,
+    // so the code for the new one also works with the old one.
+    const wl_interface *former = nullptr;
 };
 
 // In the order of the enum.
 constexpr std::array<Known, protocol_count> known{{
     {&xdg_activation_v1_interface, 1},
     {&ext_background_effect_manager_v1_interface, 1},
-    {&ext_data_control_manager_v1_interface, 1},
+    {&ext_data_control_manager_v1_interface, 1, &zwlr_data_control_manager_v1_interface},
     {&wp_cursor_shape_manager_v1_interface, 1},
     {&zxdg_decoration_manager_v1_interface, 1},
     {&wp_fractional_scale_manager_v1_interface, 1},
@@ -329,9 +332,10 @@ wl_proxy *Connection::Internal::manager(Protocol protocol) {
         return nullptr;
     }
     if (manager.proxy == nullptr) {
-        const auto &[interface, newest] = known[index(protocol)];
-        manager.proxy = static_cast<wl_proxy *>(wl_registry_bind(
-            registry.get(), manager.name, interface, std::min(manager.version, newest)));
+        const auto &[interface, newest, former] = known[index(protocol)];
+        manager.proxy = static_cast<wl_proxy *>(
+            wl_registry_bind(registry.get(), manager.name, manager.former ? former : interface,
+                             std::min(manager.version, newest)));
         if (protocol == Protocol::xdg_shell) {
             xdg_wm_base_add_listener(reinterpret_cast<xdg_wm_base *>(manager.proxy), &Events::shell,
                                      this);
@@ -382,10 +386,17 @@ void Connection::Internal::add_global(const Global &global) {
         keyboards_changed();
     } else {
         for (std::size_t i = 0; i < known.size(); ++i) {
-            if (interface != known[i].interface->name || managers[i].version != 0) {
+            const bool former = known[i].former != nullptr && interface == known[i].former->name;
+            if (!former && interface != known[i].interface->name) {
                 continue;
             }
-            managers[i] = {.proxy = nullptr, .name = global.name, .version = global.version};
+            // The standard one replaces the former one, unless that is in use.
+            if (const auto &present = managers[i];
+                present.version != 0 && (former || !present.former || present.proxy != nullptr)) {
+                continue;
+            }
+            managers[i] = {
+                .proxy = nullptr, .name = global.name, .version = global.version, .former = former};
             const auto protocol = static_cast<Protocol>(i);
             if (protocol == Protocol::xdg_output) {
                 for (const auto &output : outputs) {

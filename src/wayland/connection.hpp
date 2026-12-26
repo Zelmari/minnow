@@ -38,7 +38,7 @@ class Window;
 enum class Protocol : std::uint8_t {
     activation,        // xdg_activation_v1: open programs with the focus
     background_effect, // ext_background_effect_v1: blur behind windows
-    clipboard,         // ext_data_control_v1
+    clipboard,         // ext_data_control_v1, or zwlr_data_control_v1 before that
     cursor_shape,      // wp_cursor_shape_v1
     decoration,        // zxdg_decoration_v1: title bars drawn by the compositor
     fractional_scale,  // wp_fractional_scale_v1

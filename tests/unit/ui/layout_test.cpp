@@ -25,10 +25,20 @@ TEST(Layout, RowPlacesChildrenNextToEachOther) {
     a->set(Prop::height, px(20));
     Node *b = window.add(Type::box, row);
     b->set(Prop::width, px(40));
+    b->set(Prop::min_height, px(10));
+    Node *line = window.add(Type::separator, row);
     window.frame();
     EXPECT_EQ(row->box(), box(0, 0, 200, 32));
     EXPECT_EQ(a->box(), box(8, 5, 30, 20));
-    // Stretched to the height of the row.
+    // In the middle, except for lines, which are as high as the row.
+    EXPECT_EQ(b->box(), box(48, 10, 40, 10));
+    EXPECT_EQ(line->box(), box(98, 5, 1, 20));
+    row->set(Prop::align, Value::choice(Align::stretch));
+    window.frame();
+    EXPECT_EQ(b->box(), box(48, 5, 40, 20));
+    row->unset(Prop::align);
+    b->set(Prop::align_self, Value::choice(Align::stretch));
+    window.frame();
     EXPECT_EQ(b->box(), box(48, 5, 40, 20));
 }
 
@@ -254,8 +264,8 @@ TEST(Layout, TextIsShortenedWhenThereIsNoRoom) {
     button->set(Prop::shrink, px(0));
     window.frame();
     EXPECT_EQ(icon->box().width, 16);
-    EXPECT_EQ(button->box(), box(90, 0, 10, 16));
-    EXPECT_EQ(title->box(), box(16, 0, 74, 16));
+    EXPECT_EQ(button->box(), box(90, 2, 10, 13));
+    EXPECT_EQ(title->box(), box(16, 2, 74, 13));
 }
 
 TEST(Layout, HiddenElementsTakeNoRoomAndNoLayout) {

@@ -17,7 +17,7 @@ ui.bar {
   position = "top", height = 32, background = "#181820e6", color = "#e0e0e8",
   content = function(monitor)
     return ui.row {
-      padding = { 0, 12 }, gap = 8, align = "center",
+      padding = { 0, 12 }, gap = 8,
       ui.button {
         function() return "Clicked " .. state.clicks .. " times" end,
         padding = { 2, 8 }, radius = 6, hover = { background = "#ffffff20" },
@@ -53,8 +53,15 @@ ui.bar {
 
 - `minnow`: Values that update what is shown, timers, and control over Minnow itself.
 - `minnow.ui`: Windows, and the elements inside them.
+- `minnow.battery`: The battery of this computer, and those of mice, headsets and other devices.
+- `minnow.bluetooth`: The Bluetooth radio and the devices that are paired with it.
+- `minnow.clipboard`: What was copied: text and pictures, with a history.
 - `minnow.lock_screen`: What the lock screen has to say. Only for `lock.lua`.
+- `minnow.media`: What music and video players are playing, and buttons to control them.
+- `minnow.network`: The connection in use, Wi-Fi networks, VPNs and airplane mode.
+- `minnow.power`: Suspend, restart, turn off, and how the computer trades speed for power.
 - `minnow.time`: The time and date, updated by one clock for the whole shell.
+- `minnow.tray`: Icons that running programs put into the bar, and their menus.
 - `minnow.windows`: The open windows of all apps, the same on every compositor.
 - `minnow.workspaces`: The workspaces of the compositor, the same on every compositor.
 
@@ -277,7 +284,7 @@ ui.row { gap = 8, ui.icon { name = "go-home" }, ui.text { "Hello" } }
 **Options that change:** every option except handlers can be a function that returns the value. Minnow runs it again when something it read has changed, and updates that one option.
 
 ```lua
-ui.text { function() return battery.percent .. "%" end }
+ui.text { function() return (battery.percent or 0) .. "%" end }
 ```
 
 A value that you read outside of such a function is read once. If it changes later, Minnow builds the whole content around it again, which works but costs more.
@@ -295,7 +302,7 @@ ui.bar {
   background = "#181820e6",
   content = function(monitor)
     return ui.row {
-      padding = { 0, 12 }, gap = 8, align = "center",
+      padding = { 0, 12 }, gap = 8,
       ui.text { "Hello" },
       ui.spacer(),
       ui.text { function() return time.format("%H:%M") end },
@@ -429,7 +436,7 @@ Places elements side by side.
 Options that not all elements have: `gap`, `row_gap`, `column_gap`, `align`, `justify`, `overflow`.
 
 ```lua
-ui.row { gap = 8, align = "center", ui.icon { name = "audio-volume-high" }, ui.text { "Sound" } }
+ui.row { gap = 8, ui.icon { name = "audio-volume-high" }, ui.text { "Sound" } }
 ```
 
 ### ui.column
@@ -678,7 +685,7 @@ How the elements inside are placed. For `row`, `column`, `box`, `button`, `scrol
 - `gap`: number. Space between the elements inside.
 - `row_gap`: number. Only between elements below each other.
 - `column_gap`: number. Only between elements side by side.
-- `align`: `"stretch"`, `"start"`, `"center"`, `"end"`, `"baseline"`. Where elements are across the direction: up and down in a row, left and right in a column. Without it, `"stretch"`, and `"center"` in a button.
+- `align`: `"stretch"`, `"start"`, `"center"`, `"end"`, `"baseline"`. Where elements are across the direction: up and down in a row, left and right in a column. Without it, `"center"` in a row or button, and `"stretch"` in a column.
 - `justify`: `"start"`, `"center"`, `"end"`, `"space_between"`, `"space_around"`, `"space_evenly"`. Where elements are along the direction, if there is room left. Without it, `"start"`, and `"center"` in a button.
 - `overflow`: `"visible"`, `"hidden"`, default `"visible"`. `"hidden"` cuts off what is too large, also at round corners.
 
@@ -720,7 +727,7 @@ Except for `text`, `max_lines` and `shorten`, elements inside use these too, unl
 Icons are 16 high and wide, unless `size` is set on them or around them.
 
 - `name`: string. The name of an icon, such as `"firefox"`, or the path of a picture. For `icon`.
-- `source`: string. The path of a picture. `~` is your home folder. For `image`.
+- `source`: string. The path of a picture, or a picture from another program, such as `item.icon` of a tray icon. `~` is your home folder. For `image`.
 - `fit`: `"contain"`, `"cover"`, `"fill"`, `"none"`, default `"contain"`. `"contain"` shows all of it, `"cover"` fills the space and cuts off the rest, `"fill"` stretches it. For `image`.
 
 ### Values
@@ -1061,6 +1068,271 @@ When a window gets the keyboard.
 - `"on_click"`: After the user clicked it.
 - `"always"`: As long as it is open.
 
+# minnow.battery
+
+The battery of this computer, and those of mice, headsets and other devices.
+
+The numbers come from the program UPower. If the computer or a device connected to it has a battery, Minnow starts UPower when a config reads one of them. Without a battery it only uses UPower if that runs already. If UPower is not installed, there is no battery.
+
+```lua
+local minnow = require("minnow")
+local ui = require("minnow.ui")
+local battery = require("minnow.battery")
+
+local function about()
+  local text = battery.state
+  if battery.time_left then text = text .. ", " .. battery.time_left // 60 .. " min left" end
+  if battery.power then text = text .. ", " .. battery.power .. " W" end
+  return text
+end
+
+ui.bar {
+  id = "battery",
+  content = function()
+    return ui.row {
+      ui.text {
+        visible = function() return battery.available end,
+        color = function() return battery.warning == "none" and "#ffffff" or "#ff6060" end,
+        tooltip = about,
+        function() return (battery.percent or "?") .. "%" .. (battery.plugged_in and " ⚡" or "") end,
+      },
+      ui.each {
+        items = function() return battery.devices end,
+        key = "id",
+        function(device)
+          return ui.text {
+            visible = function() return not device.internal end,
+            tooltip = function()
+              return device.kind .. ", " .. device.state .. ", health " .. (device.health or "unknown")
+            end,
+            function() return device.name .. " " .. (device.percent or "?") .. "%" end,
+          }
+        end,
+      },
+    }
+  end,
+}
+
+-- Shows what there is, for finding out more about a device.
+minnow.command("batteries", function()
+  for _, device in ipairs(battery.devices) do print(device.id, device.name) end
+end)
+```
+
+## Values of minnow.battery
+
+- `available`: true or false. Whether this computer has a battery.
+- `percent`: number, 0 to 100 or `nil`. How full it is. Several batteries count as one. `nil`: There is no battery, or it does not say.
+- `state`: one of `"unknown"`, `"charging"`, `"discharging"`, `"empty"`, `"full"`, `"pending"`. What it is doing.
+- `time_left`: number, seconds or `nil`. How long until it is empty, or full while it is charging. `nil`: Nobody knows yet, or the battery is not in use.
+- `power`: number, W or `nil`. How much power goes in or out. `nil`: The battery does not say.
+- `warning`: one of `"none"`, `"low"`, `"critical"`, `"action"`. Whether it is nearly empty.
+- `plugged_in`: true or false. Whether the computer has power from outside. Always true without a battery.
+- `devices`: list of `battery_device`. Every battery, and every device with one.
+
+## battery_device
+
+A battery, or a device with one.
+
+- `id`: string. Stays the same while the device is there.
+- `name`: string. The name of the product.
+- `kind`: string. What it is, such as `"battery"`, `"mouse"`, `"keyboard"`, `"headset"` or `"phone"`, or `"unknown"`.
+- `percent`: number, 0 to 100 or `nil`. How full it is. `nil`: The device does not say.
+- `state`: one of `"unknown"`, `"charging"`, `"discharging"`, `"empty"`, `"full"`, `"pending"`. What it is doing.
+- `health`: number, 0 to 100 or `nil`. How much it can still hold, compared to when it was new. `nil`: The device does not say.
+- `internal`: true or false. Whether it powers this computer.
+
+## battery_state
+
+What a battery is doing.
+
+- `"unknown"`: It does not say.
+- `"charging"`: It gets fuller.
+- `"discharging"`: It is in use.
+- `"empty"`: Nothing is left.
+- `"full"`: It is plugged in and full.
+- `"pending"`: It is plugged in, but neither used nor charged, for example because of a charging limit.
+
+## battery_warning
+
+How urgent it is to plug in.
+
+- `"none"`: There is no need.
+- `"low"`: Soon.
+- `"critical"`: Now.
+- `"action"`: The system is about to turn the computer off.
+
+# minnow.bluetooth
+
+The Bluetooth radio and the devices that are paired with it.
+
+Pair new devices with another program, such as `bluetoothctl`. They appear here right away.
+
+```lua
+local minnow = require("minnow")
+local ui = require("minnow.ui")
+local bluetooth = require("minnow.bluetooth")
+
+ui.popup {
+  id = "bluetooth",
+  content = function()
+    return ui.column {
+      ui.switch {
+        visible = function() return bluetooth.available end,
+        checked = function() return bluetooth.enabled end,
+        on_change = function(value) bluetooth.enabled = value end,
+      },
+      ui.each {
+        items = function() return bluetooth.devices end,
+        key = "id",
+        function(device)
+          return ui.button {
+            ui.icon { name = function() return device.icon end },
+            function()
+              return device.name .. " " .. (device.percent and device.percent .. "%" or device.state)
+            end,
+            on_click = function()
+              if device.state == "connected" then device:disconnect() else device:connect() end
+            end,
+            on_right_click = function() device:forget() end,
+          }
+        end,
+      },
+    }
+  end,
+}
+
+-- For a key: minnowctl headphones
+minnow.command("headphones", function()
+  for _, device in ipairs(bluetooth.devices) do
+    if device.id == "00:00:5E:00:53:01" then device:connect(function(problem) print(problem or "Connected") end) end
+  end
+end)
+```
+
+## Values of minnow.bluetooth
+
+- `available`: true or false. Whether there is a Bluetooth radio.
+- `enabled`: true or false. Whether the radio is on. Set it to turn it on or off. **Can be set.**
+- `devices`: list of `bluetooth_device`. All paired devices. Connected ones come first.
+
+## bluetooth_device
+
+A paired device.
+
+- `id`: string. Its address.
+- `name`: string. Its name.
+- `icon`: string. The name of an icon for this kind of device, or empty.
+- `state`: one of `"disconnected"`, `"connecting"`, `"connected"`, `"disconnecting"`. Whether it is connected.
+- `percent`: number, 0 to 100 or `nil`. How full its battery is. `nil`: The device does not say.
+
+### `bluetooth_device:connect([on_done])`
+
+Connects it. That can take a while.
+
+- `on_done`: `function(problem)`. Runs when it is over. The problem is `nil` if it worked. Can be left out.
+
+### `bluetooth_device:disconnect([on_done])`
+
+Disconnects it.
+
+- `on_done`: `function(problem)`. Runs when it is over. Can be left out.
+
+### `bluetooth_device:forget([on_done])`
+
+Ends the pairing.
+
+- `on_done`: `function(problem)`. Runs when it is over. Can be left out.
+
+# minnow.clipboard
+
+What was copied: text and pictures, with a history.
+
+Minnow notices what is copied as long as something reads this module. A closed panel reads nothing, so the example has a `minnow.watch` that keeps the history going.
+
+The history is only in memory, never on the disk. It is gone when nothing reads it any more, or when Minnow ends. What a password manager marks as secret is not kept and never shown here.
+
+```lua
+local minnow = require("minnow")
+local ui = require("minnow.ui")
+local clipboard = require("minnow.clipboard")
+
+-- Without this, only what is copied while the panel is open would be kept.
+minnow.watch(function() return clipboard.entries end)
+
+local history = ui.panel {
+  id = "clipboard", position = "right", width = 360,
+  content = function()
+    return ui.column {
+      padding = 12, gap = 4,
+      ui.each {
+        items = function() return clipboard.entries end,
+        key = "id",
+        function(entry)
+          return ui.button {
+            on_click = function() entry:copy() end,
+            on_right_click = function() entry:remove() end,
+            entry.picture and ui.image { source = entry.picture, height = 80, fit = "contain" }
+              or ui.text { entry.preview },
+          }
+        end,
+      },
+      ui.button { "Remove all", on_click = function() clipboard.clear() end },
+    }
+  end,
+}
+minnow.command("clipboard", function() history:toggle() end)
+```
+
+## Values of minnow.clipboard
+
+- `available`: true or false. Whether this compositor lets Minnow see what is copied.
+- `current`: `clipboard_entry` or `nil`. What would be pasted now. It is also the first of `entries`. `nil`: Nothing is copied, or it is secret, too large, or neither text nor a picture.
+- `entries`: list of `clipboard_entry`. What was copied, newest first. Copying the same again moves it to the front.
+- `limit`: whole number, 1 to 1000. How many entries to keep. All together they also take at most 32 MiB of memory. The oldest go first. **Can be set.**
+
+## `clipboard.copy(text)`
+
+Copies text, so that it can be pasted everywhere.
+
+- `text`: string. What to copy.
+
+Fails if: This compositor has no clipboard for Minnow.
+
+```lua
+minnow.command("copy-date", function() clipboard.copy(os.date("%Y-%m-%d")) end)
+```
+
+## `clipboard.clear()`
+
+Forgets all entries, and empties the clipboard itself.
+
+```lua
+minnow.command("forget-clipboard", function() clipboard.clear() end)
+```
+
+## clipboard_entry
+
+Something that was copied.
+
+- `id`: whole number. A number that stays the same and is never used again.
+- `preview`: string. The beginning of the text, on one line. Empty for a picture.
+- `text`: string or `nil`. All of the text, exactly as it was copied. It can be up to 4 MiB, so show `preview` in lists. `nil`: It is a picture.
+- `picture`: string or `nil`. A name for `ui.image`, such as `memory:5`. It works as long as the entry exists. `nil`: It is text.
+- `type`: string. What kind of data it is, such as `text/plain` or `image/png`.
+- `size`: whole number, bytes. How much memory it takes.
+- `time`: whole number, seconds. When it was copied last, as in Lua's `os.time()`.
+
+### `clipboard_entry:copy()`
+
+Copies it again, so that it can be pasted.
+
+Fails if: This compositor has no clipboard for Minnow.
+
+### `clipboard_entry:remove()`
+
+Forgets it. If it is what would be pasted now, the clipboard is empty after that.
+
 # minnow.lock_screen
 
 What the lock screen has to say. Only for `lock.lua`.
@@ -1107,6 +1379,453 @@ ui.lock_screen {
 - `message`: string or `nil`. What the system says or asks, such as `Place your finger on the reader`. `nil`: There is nothing to say.
 - `caps_lock`: true or false. Whether Caps Lock is on.
 - `layout`: string or `nil`. The name of the keyboard layout, such as `English (US)`. `nil`: There is no keyboard.
+
+# minnow.media
+
+What music and video players are playing, and buttons to control them.
+
+```lua
+local minnow = require("minnow")
+local ui = require("minnow.ui")
+local media = require("minnow.media")
+
+local function clock(seconds)
+  return string.format("%d:%02d", seconds // 60, seconds % 60)
+end
+
+local function player(item)
+  return ui.row {
+    ui.image { source = function() return item.art or "" end, width = 48, height = 48 },
+    ui.column {
+      ui.text { function() return item.title end },
+      ui.text { function() return item.artist .. " · " .. item.album end },
+      ui.text { function() return clock(item.position or 0) .. " / " .. clock(item.length or 0) end },
+    },
+    ui.button { "⏮", visible = function() return item.can_previous end, on_click = function() item:previous() end },
+    ui.button {
+      function() return item.status == "playing" and "⏸" or "▶" end,
+      visible = function() return item.can_play or item.can_pause end,
+      on_click = function() item:toggle() end,
+    },
+    ui.button { "⏭", visible = function() return item.can_next end, on_click = function() item:next() end },
+    ui.button { "+10 s", visible = function() return item.can_seek end, on_click = function() item:skip(10) end },
+    ui.button { "↻", on_click = function() item.repeat_mode = item.repeat_mode == "none" and "all" or "none" end },
+    ui.button { "🔀", on_click = function() item.shuffle = not item.shuffle end },
+    ui.slider {
+      visible = function() return item.volume ~= nil end,
+      value = function() return item.volume or 0 end,
+      on_change = function(value) item.volume = value end,
+    },
+  }
+end
+
+ui.popup {
+  id = "media",
+  content = function()
+    return ui.column {
+      ui.each { items = function() return media.players end, key = "id", player },
+    }
+  end,
+}
+
+ui.bar {
+  id = "playing",
+  content = function()
+    return ui.text { function() return media.active and media.active.name or "Nothing plays" end }
+  end,
+}
+
+-- Makes room for one song: it starts again, and the browser is quiet.
+minnow.command("only-music", function()
+  for _, item in ipairs(media.players) do
+    print(item.id, item.app_id, item.track)
+    if item.app_id == "firefox" then item:pause() end
+    if item.app_id == "mpv" then item:stop() end
+    if item.app_id == "spotify" then item:seek(0); item:play() end
+  end
+end)
+```
+
+## Values of minnow.media
+
+- `players`: list of `media_player`. All players. The one that matters most comes first.
+- `active`: `media_player` or `nil`. The player that matters most: one that is playing, or else the one that was used last. `nil`: There is no player.
+
+## media_player
+
+A program that plays something, such as a music player or a browser.
+
+- `id`: string. Stays the same while the program runs.
+- `name`: string. The name of the program.
+- `app_id`: string. The name of its desktop file, or empty.
+- `status`: one of `"stopped"`, `"paused"`, `"playing"`. Whether it is playing.
+- `title`: string. The title of the song or video, or empty.
+- `artist`: string. Who made it, or empty.
+- `album`: string. The album, or empty.
+- `art`: string or `nil`. The address of a picture, such as an album cover. `nil`: It has no picture.
+- `track`: whole number. Goes up with every new song or video, even if it has the same title.
+- `length`: number, seconds or `nil`. How long the song or video is. `nil`: It has no end, or the player does not say.
+- `position`: number, seconds or `nil`. How much has been played. While something shows the position of the active player, it updates every second. `nil`: Nothing is open.
+- `volume`: number, 0 to 100 or `nil`. The volume in the player. Set it to change it. `nil`: The player has no volume of its own. **Can be set.**
+- `shuffle`: true or false or `nil`. Whether songs play in random order. Set it to change that. `nil`: The player does not say. **Can be set.**
+- `repeat_mode`: one of `"none"`, `"track"`, `"all"` or `nil`. What happens at the end. Set it to change that. `nil`: The player does not say. **Can be set.**
+- `can_play`: true or false. Whether `play` can work.
+- `can_pause`: true or false. Whether `pause` can work.
+- `can_next`: true or false. Whether `next` can work.
+- `can_previous`: true or false. Whether `previous` can work.
+- `can_seek`: true or false. Whether `seek` and `skip` can work.
+
+### `media_player:play()`
+
+Plays.
+
+### `media_player:pause()`
+
+Pauses.
+
+### `media_player:toggle()`
+
+Pauses if it is playing, and plays if not.
+
+### `media_player:stop()`
+
+Stops.
+
+### `media_player:next()`
+
+Goes to the next song or video.
+
+### `media_player:previous()`
+
+Goes to the previous song or video, or back to the start.
+
+### `media_player:seek(position)`
+
+Goes to a time.
+
+- `position`: number, 0 or more, seconds. From the start.
+
+### `media_player:skip(time)`
+
+Goes forward, or back if the number is negative.
+
+- `time`: number, seconds. How far.
+
+## media_status
+
+Whether a player is playing.
+
+- `"stopped"`: It is not, and nothing is open.
+- `"paused"`: It will go on where it was.
+- `"playing"`: It is.
+
+## media_repeat
+
+What a player does at the end.
+
+- `"none"`: It stops.
+- `"track"`: It plays the same again.
+- `"all"`: It starts with the first one again.
+
+# minnow.network
+
+The connection in use, Wi-Fi networks, VPNs and airplane mode.
+
+It needs NetworkManager. Only airplane mode works without it.
+
+```lua
+local minnow = require("minnow")
+local ui = require("minnow.ui")
+local network = require("minnow.network")
+
+local function status()
+  if network.airplane_mode then return "Airplane mode" end
+  if network.state ~= "connected" then return network.state end
+  local text = network.name or network.kind
+  if network.signal then text = text .. " " .. network.signal .. "%" end
+  if network.internet == "portal" then text = text .. " (login needed)" end
+  if #network.vpns > 0 then text = text .. " via " .. network.vpns[1] end
+  return text
+end
+
+ui.bar {
+  id = "network",
+  content = function()
+    return ui.text {
+      visible = function() return network.available end,
+      tooltip = function() return table.concat(network.addresses, "\n") end,
+      status,
+    }
+  end,
+}
+
+-- A list of networks. Clicking one connects, and asks for a password if needed.
+local state = minnow.state { asks = nil, problem = "" }
+
+local function connect(wifi, password)
+  wifi:connect {
+    password = password,
+    on_done = function(problem, message)
+      state.asks = (problem == "password_required" or problem == "password_rejected") and wifi or nil
+      state.problem = message or ""
+    end,
+  }
+end
+
+ui.popup {
+  id = "wifi",
+  content = function()
+    return ui.column {
+      ui.switch {
+        checked = function() return network.wifi_enabled end,
+        on_change = function(value) network.wifi_enabled = value end,
+      },
+      ui.each {
+        items = function() return network.wifi_networks end,
+        key = "id",
+        function(wifi)
+          return ui.button {
+            visible = function() return wifi.in_range end,
+            function()
+              return wifi.name .. " " .. wifi.signal .. "%"
+                .. (wifi.security == "open" and "" or " 🔒")
+                .. (wifi.active and " ✓" or wifi.connecting and " …" or wifi.saved and " ★" or "")
+            end,
+            on_click = function()
+              if wifi.active then network.disconnect() else connect(wifi) end
+            end,
+            on_right_click = function() wifi:forget() end,
+          }
+        end,
+      },
+      ui.entry {
+        visible = function() return state.asks ~= nil end,
+        password = true,
+        on_submit = function(text) if state.asks then connect(state.asks, text) end end,
+      },
+      ui.text { function() return state.problem end },
+    }
+  end,
+}
+
+-- Shows what there is.
+minnow.command("networks", function()
+  for _, wifi in ipairs(network.wifi_networks) do print(wifi.id, wifi.name) end
+end)
+```
+
+## Values of minnow.network
+
+- `available`: true or false. Whether NetworkManager is running.
+- `kind`: one of `"none"`, `"wifi"`, `"ethernet"`, `"mobile"`, `"other"`. What the connection in use goes through. A VPN does not count.
+- `state`: one of `"disconnected"`, `"connecting"`, `"connected"`. Whether there is a connection.
+- `name`: string or `nil`. The name of the Wi-Fi network, or of the connection. `nil`: There is no connection.
+- `signal`: number, 0 to 100 or `nil`. How strong the Wi-Fi signal is. Tiny changes are left out. `nil`: The connection does not use Wi-Fi.
+- `internet`: one of `"unknown"`, `"none"`, `"portal"`, `"limited"`, `"full"`. What can be reached.
+- `addresses`: list of string. The IP addresses of this computer on the connection in use.
+- `vpns`: list of string. The names of the VPNs that are connected.
+- `wifi_enabled`: true or false. Whether Wi-Fi is on. Set it to turn it on or off. **Can be set.**
+- `airplane_mode`: true or false. Whether all radios are off: Wi-Fi, Bluetooth and mobile. Set it to turn them off or on. **Can be set.**
+- `wifi_networks`: list of `wifi_network`. Saved Wi-Fi networks and those nearby. While something shows them, the computer keeps looking for more, which uses power.
+
+## `network.disconnect([on_done])`
+
+Ends the connection in use. It stays off until someone connects again.
+
+- `on_done`: `function(problem)`. Runs when it is over. The problem is `nil` if it worked. Can be left out.
+
+```lua
+require("minnow.network").disconnect(function(problem) print(problem or "Disconnected") end)
+```
+
+## wifi_network
+
+A Wi-Fi network.
+
+- `id`: string. Stays the same for a network.
+- `name`: string. Its name.
+- `signal`: number, 0 to 100. How strong it is, in steps of 5.
+- `security`: one of `"open"`, `"wep"`, `"personal"`, `"enterprise"`. What is needed to connect.
+- `saved`: true or false. Whether its password is known.
+- `in_range`: true or false. Whether it is near. Saved networks are listed even if they are not.
+- `active`: true or false. Whether the computer is connected to it.
+- `connecting`: true or false. Whether `connect` is working on it.
+
+### `wifi_network:connect { ... }`
+
+Connects to it, and saves it if that works. Another attempt that is still going on is cancelled.
+
+- `password`: string. Needed if the network is neither open nor saved. It also replaces a saved password.
+- `on_done`: `function(problem, message)`. Runs when it is over. The problem is `nil` if it worked. The message is for people.
+
+### `wifi_network:forget([on_done])`
+
+Deletes the saved password and settings.
+
+- `on_done`: `function(problem)`. Runs when it is over. Can be left out.
+
+## network_kind
+
+What a connection goes through.
+
+- `"none"`: There is no connection.
+- `"wifi"`: Wi-Fi.
+- `"ethernet"`: A cable.
+- `"mobile"`: A mobile network, or a phone over Bluetooth.
+- `"other"`: Something else.
+
+## internet_access
+
+What can be reached.
+
+- `"unknown"`: Nobody checked.
+- `"none"`: Nothing.
+- `"portal"`: A web page that wants a login first.
+- `"limited"`: Only the local network.
+- `"full"`: The internet.
+
+## wifi_security
+
+What a Wi-Fi network needs.
+
+- `"open"`: Nothing.
+- `"wep"`: A password. This old kind protects nothing.
+- `"personal"`: A password.
+- `"enterprise"`: An account. Set it up in another program first.
+
+## wifi_problem
+
+Why connecting to a Wi-Fi network did not work.
+
+- `"password_required"`: It needs a password.
+- `"password_rejected"`: The password is wrong.
+- `"timed_out"`: There was no answer in time.
+- `"not_found"`: It is too far away.
+- `"no_address"`: It gave the computer no address.
+- `"denied"`: The user may not do this.
+- `"cancelled"`: Another attempt or the user ended it.
+- `"failed"`: Anything else. See the message.
+
+# minnow.power
+
+Suspend, restart, turn off, and how the computer trades speed for power.
+
+The system may ask the user for a password first. That needs a polkit agent.
+
+Profiles come from `power-profiles-daemon`. Reading them never starts it, because that would stop other programs that save power, such as TLP. Setting `profile` does start it.
+
+```lua
+local ui = require("minnow.ui")
+local power = require("minnow.power")
+
+local function button(name, possible, action)
+  return ui.button { name, visible = possible, on_click = action }
+end
+
+ui.popup {
+  id = "power",
+  content = function()
+    return ui.column {
+      button("Suspend", function() return power.can_suspend end, function() power.suspend() end),
+      button("Hibernate", function() return power.can_hibernate end, function() power.hibernate() end),
+      button("Restart", function() return power.can_restart end, function() power.restart() end),
+      button("Turn off", function() return power.can_shut_down end, function() power.shut_down() end),
+      button("Log out", true, function() power.log_out() end),
+      ui.text {
+        visible = function() return power.slowed ~= nil end,
+        function() return "Slower than usual: " .. (power.slowed or "") end,
+      },
+      ui.each {
+        items = function() return power.profiles end,
+        function(profile)
+          return ui.button {
+            profile,
+            background = function() return power.profile == profile and "#5080d0" or "#00000000" end,
+            on_click = function() power.profile = profile end,
+          }
+        end,
+      },
+    }
+  end,
+}
+```
+
+## Values of minnow.power
+
+- `can_suspend`: true or false. Whether `suspend` can work.
+- `can_hibernate`: true or false. Whether `hibernate` can work.
+- `can_restart`: true or false. Whether `restart` can work.
+- `can_shut_down`: true or false. Whether `shut_down` can work.
+- `lid_closed`: true or false. Whether the lid of the laptop is closed.
+- `profiles`: list of string. What `profile` can be. Empty if the computer has no profiles, or `power-profiles-daemon` is not running.
+- `profile`: string or `nil`. The profile in use, usually `"power-saver"`, `"balanced"` or `"performance"`. Set it to choose another. `nil`: The computer has no profiles, or `power-profiles-daemon` is not running. **Can be set.**
+- `slowed`: string or `nil`. Why the computer is slower than the profile allows, such as `"high-operating-temperature"`. `nil`: It is as fast as it can be.
+
+## `power.suspend([on_done])`
+
+Sleeps until a key is pressed or the lid is opened.
+
+- `on_done`: `function(problem)`. Runs when it is clear whether that works. The problem is `nil` if it does. Can be left out.
+
+```lua
+power.suspend(function(problem) if problem then print(problem) end end)
+```
+
+## `power.hibernate([on_done])`
+
+Saves everything to the disk and turns off.
+
+- `on_done`: `function(problem)`. Runs when it is clear whether that works. Can be left out.
+
+```lua
+require("minnow.power").hibernate()
+```
+
+## `power.restart([on_done])`
+
+Restarts the computer.
+
+- `on_done`: `function(problem)`. Runs when it is clear whether that works. Can be left out.
+
+```lua
+require("minnow.power").restart()
+```
+
+## `power.shut_down([on_done])`
+
+Turns the computer off.
+
+- `on_done`: `function(problem)`. Runs when it is clear whether that works. Can be left out.
+
+```lua
+require("minnow.power").shut_down()
+```
+
+## `power.log_out([on_done])`
+
+Ends the session with every program in it.
+
+- `on_done`: `function(problem)`. Runs when it is clear whether that works. Can be left out.
+
+```lua
+require("minnow.power").log_out()
+```
+
+## `power.on_sleep(function() ... end)`
+
+The computer is about to sleep. It waits until your function returns.
+
+```lua
+require("minnow.power").on_sleep(function() print("good night") end)
+```
+
+## `power.on_wake(function() ... end)`
+
+The computer is awake again.
+
+```lua
+power.on_wake(function() if not power.lid_closed then print("good morning") end end)
+```
 
 # minnow.time
 
@@ -1189,6 +1908,181 @@ It does not update what is shown. To show the time, use `time.format` or the fie
 local start = time.now()
 print(("It took %.3f seconds"):format(time.now() - start))
 ```
+
+# minnow.tray
+
+Icons that running programs put into the bar, and their menus.
+
+Minnow makes the differences between programs invisible: `click` does what the program expects, and asks you to show its menu if that is what the click should do.
+
+```lua
+local minnow = require("minnow")
+local ui = require("minnow.ui")
+local tray = require("minnow.tray")
+
+-- The icon whose menu is open.
+local state = minnow.state { item = nil }
+tray.on_menu(function(item) state.item = item end)
+
+local function icon(item)
+  return ui.button {
+    visible = function() return item.status ~= "passive" end,
+    ui.icon { name = function() return item.icon end },
+    ui.icon { name = function() return item.overlay end, width = 8, height = 8 },
+    ui.text { function() return item.label end },
+    tooltip = function() return item.tooltip or item.name end,
+    on_click = function() item:click() end,
+    on_right_click = function() item:click("right") end,
+    on_scroll = function(event) item:scroll(event.steps_y) end,
+  }
+end
+
+-- Shows an open menu below the entry that opens it.
+local function entries(owner)
+  return ui.each {
+    items = function() return owner.menu end,
+    key = "id",
+    function(entry)
+      if entry.separator then return ui.box { height = 1, background = "#ffffff20" } end
+      local mark = function()
+        if entry.toggle == "none" or not entry.checked then return "" end
+        return entry.toggle == "check" and "✓ " or "• "
+      end
+      return ui.button {
+        ui.icon { name = function() return entry.icon end },
+        ui.text { function() return mark() .. entry.label .. (entry.has_menu and " ›" or "") end },
+        enabled = function() return entry.enabled end,
+        on_click = function()
+          if entry.has_menu then state.item = entry else entry:click(); state.item = nil end
+        end,
+      }
+    end,
+  }
+end
+
+ui.bar {
+  id = "tray",
+  content = function()
+    return ui.row {
+      ui.each { items = function() return tray.items end, key = "id", icon },
+      ui.each {
+        items = function() return state.item and { state.item } or {} end,
+        key = "id",
+        function(open) return ui.column { entries(open) } end,
+      },
+    }
+  end,
+}
+```
+
+## Values of minnow.tray
+
+- `items`: list of `tray_item`. All icons, in an order that stays the same.
+
+## `tray.on_menu(function(item) ... end)`
+
+Someone clicked an icon in a way that should open its menu. Show `item.menu` in a popup.
+
+- `item`: `tray_item`. The icon.
+
+```lua
+tray.on_menu(function(item) print(item.name, item.id, "wants to show its menu") end)
+```
+
+## tray_item
+
+The icon of a program.
+
+- `id`: string. Different for every icon. It stays the same while the program runs.
+- `app_id`: string. What the program calls itself. Some programs share the same text.
+- `name`: string. The name to show.
+- `tooltip`: string or `nil`. Text to show while the pointer is over the icon. `nil`: The program has no tooltip.
+- `icon`: string. The icon to show now. Use it like the name of any other icon. Empty if the program has none.
+- `overlay`: string. A small icon to show in a corner of the icon, or empty.
+- `label`: string. Text to show next to the icon. Few programs have one.
+- `status`: one of `"passive"`, `"active"`, `"attention"`. How much attention the program wants.
+- `has_menu`: true or false. Whether `menu` can be shown.
+- `menu`: list of `menu_entry`. The entries of the menu. They are loaded when something first shows them, so the list is empty for a moment.
+
+### `tray_item:click([button], [x], [y])`
+
+Passes a click to the program, or raises `on_menu`.
+
+- `button`: one of `"left"`, `"middle"`, `"right"`. Which button was used. Default: `"left"`.
+- `x`: whole number. Where on the screen. Only programs that draw their own menu use it. Default: `0`.
+- `y`: whole number. Where on the screen. Default: `0`.
+
+```lua
+minnow.command("discord", function()
+  for _, item in ipairs(tray.items) do
+    if item.app_id == "discord" and not item.has_menu then item:click("middle") end
+  end
+end)
+```
+
+### `tray_item:scroll(steps, [sideways])`
+
+Passes a turn of the mouse wheel to the program.
+
+- `steps`: number, -100 to 100. Down is positive, up is negative.
+- `sideways`: true or false. Whether the wheel was moved sideways. Then right is positive. Default: `false`.
+
+```lua
+minnow.command("louder", function()
+  for _, item in ipairs(tray.items) do item:scroll(-1) end
+end)
+```
+
+## menu_entry
+
+A line in the menu of a tray icon.
+
+- `id`: string. Different for every entry of a menu.
+- `separator`: true or false. Whether this is a line between other entries. Then it has no text.
+- `label`: string. The text to show.
+- `icon`: string. Its icon, or empty.
+- `enabled`: true or false. Whether it can be clicked.
+- `toggle`: one of `"none"`, `"check"`, `"radio"`. Whether to show a check mark or a dot.
+- `checked`: true or false. Whether the check mark or dot is on.
+- `has_menu`: true or false. Whether it opens another menu.
+- `menu`: list of `menu_entry`. The entries of the menu it opens. They are loaded when something first shows them.
+
+### `menu_entry:click()`
+
+Does what the entry says. Close your popup afterwards.
+
+```lua
+tray.on_menu(function(item)
+  for _, entry in ipairs(item.menu) do
+    print(entry.id, entry.label)
+    if entry.label == "Quit" and entry.enabled then entry:click() end
+  end
+end)
+```
+
+## tray_status
+
+How much attention a program wants.
+
+- `"passive"`: None. Many bars hide such icons.
+- `"active"`: The usual.
+- `"attention"`: Something happened. The icon may be another one.
+
+## menu_toggle
+
+What a menu entry shows besides its text.
+
+- `"none"`: Nothing.
+- `"check"`: A check mark that can be on or off.
+- `"radio"`: A dot. One of several entries has it.
+
+## mouse_button
+
+A button of the mouse.
+
+- `"left"`: Usually opens the program.
+- `"middle"`: Something extra, if the program has it.
+- `"right"`: Opens the menu.
 
 # minnow.windows
 

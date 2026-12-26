@@ -1,1 +1,8 @@
-# Tests for src/service.
+# They pretend to be the other programs on a bus, with libsystemd itself.
+foreach name : ['airplane', 'battery', 'bluetooth', 'bus', 'media', 'network', 'power', 'settings', 'tray']
+  program = executable('test-' + name, name + '_test.cpp', dependencies: [service, systemd, gtest])
+  test(name, program, suite: 'unit', timeout: 120)
+  if dbus_broker.found()
+    test(name + '-broker', program, suite: 'unit', timeout: 120, env: ['MINNOW_TEST_BROKER=1'])
+  endif
+endforeach

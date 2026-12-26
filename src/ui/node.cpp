@@ -9,10 +9,6 @@
 #include <utility>
 
 namespace minnow::ui {
-namespace {
-
-// Moves numbers into the range of the property. Returns false for values that
-// make no sense, such as NaN.
 bool tidy(const PropInfo &row, Value &value) {
     const auto fix = [&](float number) { return std::clamp(number, row.low, row.high); };
     const auto finite = [](std::initializer_list<float> numbers) {
@@ -82,6 +78,8 @@ bool tidy(const PropInfo &row, Value &value) {
         return true;
     }
 }
+
+namespace {
 
 std::unique_ptr<Part> make_part(Type type) {
     switch (type) {
@@ -196,6 +194,9 @@ bool Node::set(Prop prop, Value value, State state) {
     if (!row.accepts(type_)) {
         return false;
     }
+    if (prop == Prop::visible && parent_ != nullptr && parent_->type_ == Type::list) {
+        return false; // the list decides which rows there are
+    }
     if (!value) {
         unset(prop, state);
         return true;
@@ -204,7 +205,7 @@ bool Node::set(Prop prop, Value value, State state) {
         return false;
     }
     if (state != State::normal &&
-        (!has_states(prop) || (type_ == Type::entry && prop == Prop::text))) {
+        (!allowed_in(prop, state) || (type_ == Type::entry && prop == Prop::text))) {
         return false;
     }
     if (type_ == Type::entry && prop == Prop::text) {
@@ -329,7 +330,9 @@ void Node::refresh_enabled() {
     const bool on = (parent_ == nullptr || parent_->enabled()) && get(Prop::enabled).boolean();
     if (!on) {
         set_state(State::hover, false);
-        set_state(State::pressed, false);
+        if (tree_ != nullptr) {
+            tree_->end_presses(*this);
+        }
     }
     set_state(State::disabled, !on);
     if (tree_ != nullptr) {

@@ -291,7 +291,7 @@ template <typename... Arguments> struct Convert<std::function<void(Arguments...)
         auto callback = std::make_shared<Callback>(state, index, expected.name);
         if (auto &engine = Engine::from(state); engine.simulated()) {
             engine.rehearse([callback] {
-                callback->call([](lua_State *to) {
+                callback->call([]([[maybe_unused]] lua_State *to) {
                     (Convert<std::remove_cvref_t<Arguments>>::sample(to), ...);
                     return static_cast<int>(sizeof...(Arguments));
                 });
@@ -299,7 +299,7 @@ template <typename... Arguments> struct Convert<std::function<void(Arguments...)
         }
         return
             [callback = std::move(callback)](const std::remove_cvref_t<Arguments> &...arguments) {
-                callback->call([&](lua_State *to) {
+                callback->call([&]([[maybe_unused]] lua_State *to) {
                     (script::push(to, arguments), ...);
                     return static_cast<int>(sizeof...(arguments));
                 });
