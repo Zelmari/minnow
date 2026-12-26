@@ -52,7 +52,8 @@ struct Changes {
     std::optional<std::uint32_t> solid{};
 };
 
-// Whoever draws a window and handles its input. Calls may hide or destroy the
+// Whoever draws a window and handles its input. All of this runs from the loop,
+// never inside a call that was made to a window. Calls may hide or destroy the
 // window, except in prepare() and paint(), which may only hide it. The frame is
 // over then, and its pixels are gone.
 class WindowOwner {
@@ -144,6 +145,7 @@ class Window {
     virtual bool wants_keyboard() const noexcept = 0;
     // Whether dead keys and compose sequences make characters.
     virtual bool composes() const noexcept { return text_field_.has_value(); }
+    virtual bool can_have_popups() const noexcept { return true; }
     // Whether to ask for a size with a commit before the first frame.
     virtual bool asks_first() const noexcept { return true; }
     virtual zwlr_layer_surface_v1 *layer_surface() const noexcept { return nullptr; }
@@ -190,6 +192,7 @@ class Window {
     std::unique_ptr<Buffers> buffers_;
     Owned<wl_buffer> solid_buffer_;
     Loop::Timer quiet_;
+    Loop::Timer retry_;           // runs after a frame could not get a buffer
     std::vector<Popup *> popups_; // the newest last
     std::vector<wl_output *> entered_;
     wl_output *home_ = nullptr;
@@ -215,6 +218,7 @@ class Window {
     bool regions_changed_ = false;
     bool mapped_ = false; // has shown a frame
     bool scheduled_ = false;
+    bool failing_ = false; // the owner knows that there are no buffers
 };
 
 enum class Layer : std::uint8_t { background, bottom, top, overlay };

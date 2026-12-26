@@ -57,7 +57,7 @@ class SessionLock {
 };
 
 // Covers one monitor while the session is locked. Its size is always the one the
-// compositor gives.
+// compositor gives. It cannot have popups, so draw menus inside of it.
 class LockWindow final : public Window {
   public:
     // Destroy it before the lock.
@@ -72,7 +72,8 @@ class LockWindow final : public Window {
     bool wants_keyboard() const noexcept override { return true; }
     // Without a text field, because an input method should not see passwords.
     bool composes() const noexcept override { return true; }
-    // The protocol forbids it.
+    // The protocol has no way to put a popup on one, and forbids asking first.
+    bool can_have_popups() const noexcept override { return false; }
     bool asks_first() const noexcept override { return false; }
 
     SessionLock &lock_;

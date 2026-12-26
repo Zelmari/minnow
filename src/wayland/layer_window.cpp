@@ -141,7 +141,7 @@ Result<void> LayerWindow::change(Options options) {
     const auto previous = std::exchange(options_, std::move(options));
     if (visible() && options_ != previous) {
         if (options_.keyboard != previous.keyboard) {
-            connection().internal().update_keyboards();
+            connection().internal().keyboards_changed();
         }
         send_options(&previous);
         changed();

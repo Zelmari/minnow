@@ -1,4 +1,5 @@
 #include "fixture.hpp"
+#include "keymap.hpp"
 #include "wayland/seat.hpp"
 #include "wayland/session_lock.hpp"
 
@@ -16,19 +17,6 @@ namespace minnow::wayland {
 namespace {
 
 using Kind = PointerEvent::Kind;
-
-std::string keymap(const char *layout) {
-    auto *context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
-    const xkb_rule_names names{
-        .rules = "evdev", .model = "pc105", .layout = layout, .variant = "", .options = ""};
-    auto *map = xkb_keymap_new_from_names(context, &names, XKB_KEYMAP_COMPILE_NO_FLAGS);
-    char *text = xkb_keymap_get_as_string(map, XKB_KEYMAP_FORMAT_TEXT_V1);
-    std::string result = text;
-    std::free(text);
-    xkb_keymap_unref(map);
-    xkb_context_unref(context);
-    return result;
-}
 
 class InputTest : public WaylandTest {
   protected:
@@ -497,6 +485,55 @@ TEST_F(InputTest, OwnersMayDestroyTheWindowWhenItsFocusChanges) {
     }
 }
 
+// change() takes the keyboard away from its own window.
+TEST_F(InputTest, OwnersMayCloseAWindowThatGivesUpTheKeyboard) {
+    for (const bool destroys : {false, true}) {
+        Owner owner;
+        auto window = show_focused(owner);
+        owner.on_focus = [&](bool focused) {
+            if (!focused) {
+                if (destroys) {
+                    window.reset();
+                } else {
+                    window->hide();
+                }
+            }
+        };
+        auto options = window->options();
+        options.keyboard = KeyboardMode::none;
+        EXPECT_TRUE(window->change(options));
+        EXPECT_TRUE(window->visible()) << "the owner was told in the middle of the call";
+        settle();
+        EXPECT_EQ(owner.notes.back(), "no focus");
+        EXPECT_EQ(compositor->window_count(), 0U);
+    }
+}
+
+TEST_F(InputTest, HidingAWindowNeverCallsTheOwnerOfAnother) {
+    Owner owner, other, menu_owner;
+    const auto window = show_focused(owner);
+    const auto second = show(other, bar());
+    // The compositor gives the keyboard to a window that never asked for it.
+    seat().unfocus(surface());
+    seat().focus(surface(1));
+    settle();
+    Popup menu(*window, menu_owner, {.size = {10, 10}, .anchor = {0, 0, 10, 10}});
+    menu_owner.window = &menu;
+    bool hiding = false;
+    int told = 0;
+    other.on_focus = [&](bool) {
+        EXPECT_FALSE(hiding);
+        EXPECT_FALSE(menu.show());
+        ++told;
+    };
+    hiding = true;
+    window->hide();
+    hiding = false;
+    settle();
+    EXPECT_EQ(told, 1);
+    EXPECT_FALSE(menu.visible());
+}
+
 TEST_F(InputTest, AWrongLayoutIsReportedAndKeysStillArrive) {
     Owner owner;
     auto window = show_focused(owner);
@@ -517,6 +554,25 @@ TEST_F(InputTest, AWrongLayoutIsReportedAndKeysStillArrive) {
     seat().key(KEY_A, true);
     settle();
     EXPECT_EQ(owner.keys.size(), 2U);
+}
+
+TEST_F(InputTest, ALayoutShorterThanAnnouncedIsReported) {
+    Owner owner;
+    const auto window = show_focused(owner);
+    const auto map = keymap("us");
+    for (const std::size_t length : {std::size_t{0}, std::size_t{4096}, map.size()}) {
+        const Fd fd(memfd_create("keymap", MFD_CLOEXEC));
+        ASSERT_EQ(write(fd.get(), map.data(), length), static_cast<ssize_t>(length));
+        wl_keyboard_send_keymap(seat().keyboards.at(0), 1, fd.get(),
+                                static_cast<std::uint32_t>(map.size() + 8192));
+        seat().key(KEY_A, true);
+        seat().key(KEY_A, false);
+        settle();
+        expected_problems.emplace_back(
+            "The compositor has sent only a part of the keyboard layout");
+        EXPECT_EQ(problems, expected_problems);
+    }
+    EXPECT_EQ(owner.keys.size(), 6U) << "keys still arrive";
 }
 
 TEST_F(InputTest, TheLayoutChangesWhileTheWindowHasTheFocus) {
@@ -608,6 +664,30 @@ TEST_F(InputTest, OwnersMayDestroyTheWindowWhenTheSeatGoes) {
     settle();
     EXPECT_EQ(window, nullptr);
     EXPECT_FALSE(lost);
+}
+
+// Requests for the old seat are on their way when the compositor takes it away.
+TEST_F(InputTest, ASeatMayGoWhileItIsUsed) {
+    Owner owner;
+    const auto window = show_focused(owner);
+    seat().enter(surface(), 1, 1);
+    seat().text_enter(surface());
+    settle();
+    window->set_text_field(TextField{.text = "abc", .cursor = 1});
+    window->set_cursor(Cursor::text);
+    compositor->remove_seat(seat());
+    settle();
+    EXPECT_FALSE(lost);
+    EXPECT_EQ(owner.notes.back(), "no focus");
+    // Another one takes its place.
+    auto &next = compositor->add_seat(WL_SEAT_CAPABILITY_POINTER | WL_SEAT_CAPABILITY_KEYBOARD);
+    next.keymap = keymap("us");
+    settle();
+    next.focus(surface());
+    next.key(KEY_A, true);
+    settle();
+    ASSERT_FALSE(owner.texts.empty());
+    EXPECT_EQ(owner.texts.back(), "a");
 }
 
 // Input methods
