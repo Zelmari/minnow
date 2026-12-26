@@ -625,7 +625,14 @@ void WifiNetworks::scan() {
                      Bus::patient, nullptr);
         }
     }
-    scan_.start(scan_interval, 5s);
+    scan_.start(scan_interval_, std::min<Loop::Duration>(scan_interval_ / 3, 5s));
+}
+
+void WifiNetworks::set_scan_interval(Loop::Duration every) {
+    scan_interval_ = every;
+    if (scan_.running()) {
+        scan();
+    }
 }
 
 void WifiNetworks::connect(const std::string &id, std::string password, Done done) {

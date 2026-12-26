@@ -377,6 +377,22 @@ TEST_F(WifiTest, ListsNetworksOnce) {
     until([&] { return wifi.networks().size() == 4 && find("Home")->signal == 30; });
 }
 
+TEST_F(WifiTest, ScansAsOftenAsItIsTold) {
+    start_everything();
+    const Source::Hold hold(wifi);
+    until([&] { return find("Holiday") != nullptr && scans == 1; });
+    wifi.set_scan_interval(20ms);
+    until([&] { return scans >= 4; });
+    wifi.set_scan_interval(1h);
+    // Calls arrive in order, so the scans from before are over after this one.
+    bool done = false;
+    wifi.forget(find("Holiday")->id, [&](const auto &) { done = true; });
+    until([&] { return done; });
+    const int now = scans;
+    wakeups(200ms);
+    EXPECT_EQ(scans, now);
+}
+
 TEST_F(WifiTest, FollowsNothingWhileTheListIsClosed) {
     start_everything();
     {

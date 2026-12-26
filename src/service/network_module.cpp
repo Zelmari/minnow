@@ -84,6 +84,16 @@ class NetworkModule final : OnBus, public api::Network {
         airplane_.enable(value, nullptr);
         return {};
     }
+    double scan_interval() override { return scan_interval_; }
+    Result<void> set_scan_interval(double value) override {
+        if (scan_interval_ != value) {
+            scan_interval_ = value;
+            wifi_.set_scan_interval(
+                std::chrono::duration_cast<Loop::Duration>(std::chrono::duration<double>(value)));
+            changed(scan_interval_field);
+        }
+        return {};
+    }
     std::vector<api::WifiNetwork *> wifi_networks() override {
         return networks_.all<api::WifiNetwork>();
     }
@@ -96,6 +106,7 @@ class NetworkModule final : OnBus, public api::Network {
     void stop() noexcept override {}
 
   private:
+    double scan_interval_ = 15;
     Commands commands_;
     Airplane airplane_;
     minnow::Network network_;

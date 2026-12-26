@@ -73,7 +73,8 @@ class WifiNetworks final : public Service {
     // Deletes everything NetworkManager saved about a network.
     void forget(const std::string &id, Bus::Done done);
 
-    static constexpr Loop::Duration scan_interval = std::chrono::seconds(15);
+    // How long to wait between two scans while somebody reads the list.
+    void set_scan_interval(Loop::Duration every);
     static constexpr Loop::Duration connect_limit = std::chrono::seconds(90);
 
   private:
@@ -117,6 +118,7 @@ class WifiNetworks final : public Service {
     std::vector<std::string> unread_;
     Loop::Timer rebuild_;
     Loop::Timer scan_;
+    Loop::Duration scan_interval_ = std::chrono::seconds(15);
     std::unique_ptr<Attempt> attempt_;
 };
 

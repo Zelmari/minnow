@@ -74,6 +74,7 @@ function wifi_network:forget(on_done) end
 ---@field wifi_enabled boolean Whether Wi-Fi is on. Set it to turn it on or off.
 ---@field airplane_mode boolean Whether all radios are off: Wi-Fi, Bluetooth and mobile. Set it to turn them off or on.
 ---@field wifi_networks minnow.wifi_network[] Saved Wi-Fi networks and those nearby. While something shows them, the computer keeps looking for more, which uses power.
+---@field scan_interval number How long to wait before looking for networks again, while something shows `wifi_networks`. Longer saves power.
 local network = {}
 
 ---Ends the connection in use. It stays off until someone connects again.
