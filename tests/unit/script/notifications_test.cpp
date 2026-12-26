@@ -113,7 +113,10 @@ std::string recipe() {
     for (const auto &example : examples()) {
         if (example.place.starts_with("docs/recipes.md") &&
             example.code.contains("notifications.takes_replies = true")) {
-            return example.code;
+            // The clock of the test keeps running.
+            auto code = example.code;
+            const std::string format = "time = \"%H:%M\"";
+            return code.replace(code.find(format), format.size(), "time = \"now\"");
         }
     }
     return "error('the recipe is gone')";
@@ -217,7 +220,7 @@ TEST_F(NotificationsTest, RecipeShowsPopups) {
           .body = "Hi <b>there</b>",
           .actions = {"default", "", "yes", "Yes", "no", "No"}});
     EXPECT_EQ(content("notifications"),
-              "column[button''[column[row[icon column[text'Chat' text'Anna' text'Hi there'] "
+              "column[button''[column[row[icon column[text'Chat  now' text'Anna' text'Hi there'] "
               "button'×'] -progress row[button''[text'Yes'] button''[text'No']] -entry'']]]");
     EXPECT_EQ(message("require('minnow.notifications').all[1]:invoke('maybe')"),
               "The notification has no action 'maybe'");
@@ -228,7 +231,7 @@ TEST_F(NotificationsTest, RecipeShowsPopups) {
           .body = "<a href='https://x.org/a'>https://bank.example</a>",
           .hints = {{"value", value("i", 50)}}});
     EXPECT_EQ(content("notifications"),
-              "column[button''[column[row[-icon column[text'Chat' text'Bert' "
+              "column[button''[column[row[-icon column[text'Chat  now' text'Bert' "
               "text'https://bank.example'] button'×'] progress button'https://x.org/a' "
               "-row[button''[text'Yes'] button''[text'No']] -entry'']]]");
     click_text("×");
