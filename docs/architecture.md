@@ -28,7 +28,7 @@ Each folder in `src/` is a library with a narrow job. A part may use only the pa
 
 ## Rules for every part
 
-- **One thread.** A library that insists on its own thread hands results over through the event loop. PipeWire does not: its loop is a file descriptor in ours. The only thread of our own is in `FileWriter`, which waits for the disk and ends when everything is saved.
+- **One thread.** A library that insists on its own thread hands results over through the event loop. PipeWire does not: its loop is a file descriptor in ours. We have no thread of our own: `FileWriter` waits for the disk in a process that ends when the file is saved.
 - **Nothing starts by itself.** A service starts when a config first reads it and stops after its last reader is gone. No timers run for something nobody shows.
 - **No polling.** Use the event that exists: D-Bus signals, `inotify`, `poll` on `/proc/pressure`, udev or netlink. If there is truly none, such as processor load, sample only while it is visible, and only as often as the config asks.
 - **Errors are values.** Functions that can fail return `std::expected<T, Error>`. An `Error` has a message a user can act on. No exceptions leave a part, and none cross a C callback.

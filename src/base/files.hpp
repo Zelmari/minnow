@@ -1,9 +1,11 @@
 #pragma once
 
+#include "base/errand.hpp"
 #include "base/limits.hpp"
 #include "base/loop.hpp"
 
 #include <functional>
+#include <list>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -38,33 +40,40 @@ Result<void> update_file(const std::string &path, const FileChange &change,
                          Loop::Duration patience = std::chrono::seconds(5));
 
 // Writes files the same way without holding up the loop, one after another. A
-// thread does the waiting and ends when nothing is left to write.
+// process does the waiting and ends when the file is written. One that takes
+// long, such as on a dead network drive, does not hold up other files.
 class FileWriter {
   public:
     using Done = std::function<void(Result<void>)>;
 
     explicit FileWriter(Loop &loop);
-    // Waits until everything is written.
+    // Waits until everything is written, but not long for a drive that does not
+    // answer.
     ~FileWriter();
     FileWriter(const FileWriter &) = delete;
     FileWriter &operator=(const FileWriter &) = delete;
 
     // A newer text for a file that is still waiting replaces the older one, and
-    // both callbacks get the result of the newer one.
+    // both callbacks get the result of the newer one. After a time without an
+    // answer from the drive they get an error, but the file is still written
+    // if the drive comes back.
     void write(std::string path, std::string text, Done done = {});
-    // Calls update_file(). The change runs in the thread, so it must not use
-    // anything of the shell. Here, too, a newer one replaces one that waits.
+    // Calls update_file(). The change runs in the other process, so nothing that
+    // it does to the memory of the shell has an effect. Here, too, a newer one
+    // replaces one that waits.
     void update(std::string path, FileChange change, std::size_t limit, Done done = {});
 
   private:
     struct Job;
-    struct State;
     void add(std::string path, std::function<Result<void>(const std::string &path)> work,
              Done done);
     void start_next();
-    void finished();
+    void start(Job &job);
+    void late(Job &job);
+    void finished(Job &job, Result<void> result);
     Loop &loop_;
-    std::unique_ptr<State> state_;
+    std::list<Job> jobs_;
+    bool ending_ = false;
 };
 
 // Tells when files or folders change. It follows links, notices files that are

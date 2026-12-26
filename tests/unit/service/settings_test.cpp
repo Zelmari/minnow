@@ -217,7 +217,7 @@ TEST_F(SettingsTest, LosesNothingWhenTwoProgramsSave) {
         const auto name = std::to_string(i);
         ASSERT_TRUE(settings->set("mine" + name, name));
         ASSERT_TRUE(other->set("other" + name, name));
-        // Both save in a thread of their own.
+        // Both save in a process of their own.
         settings.reset();
         other.reset();
         other_writer.reset();

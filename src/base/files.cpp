@@ -1,5 +1,7 @@
 #include "base/files.hpp"
 
+#include "base/pack.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cerrno>
@@ -8,13 +10,11 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
-#include <deque>
 #include <dirent.h>
 #include <fcntl.h>
 #include <memory>
 #include <optional>
 #include <sys/epoll.h>
-#include <sys/eventfd.h>
 #include <sys/file.h>
 #include <sys/inotify.h>
 #include <sys/stat.h>
@@ -241,34 +241,42 @@ Result<void> update_file(const std::string &path, const FileChange &change, std:
 }
 
 struct FileWriter::Job {
+    Job(FileWriter &writer, std::string path)
+        : path(std::move(path)), slow(writer.loop_, [this, &writer] { writer.late(*this); }) {}
+
     std::string path;
     std::function<Result<void>(const std::string &path)> work;
     std::vector<Done> done;
+    Errand errand;
+    Loop::Timer slow;
+    bool started = false;
+    // It takes so long that others do not wait for it.
+    bool overtaken = false;
 };
 
-struct FileWriter::State {
-    explicit State(FileWriter &writer) : timer(writer.loop_, [&writer] { writer.finished(); }) {}
+namespace {
 
-    std::deque<Job> waiting;
-    std::optional<Job> current;
-    Result<void> result;
-    std::thread thread;
-    Fd finished;
-    Loop::Watch watch;
-    Loop::Timer timer; // instead of the thread, if there is none
-};
+constexpr auto overtaken_after = std::chrono::seconds(1);
+constexpr auto give_up_after = std::chrono::seconds(30);
+// Less than the time after which Minnow ends itself by force.
+constexpr auto patience_at_end = std::chrono::seconds(4);
+
+} // namespace
 
 FileWriter::FileWriter(Loop &loop) : loop_(loop) {}
 
 FileWriter::~FileWriter() {
-    if (state_) {
-        state_->watch = {};
-        if (state_->thread.joinable()) {
-            state_->thread.join();
-        }
-        for (const auto &job : state_->waiting) {
-            static_cast<void>(job.work(job.path));
-        }
+    ending_ = true;
+    for (auto &job : jobs_) {
+        job.done.clear();
+    }
+    start_next();
+    const auto until = Loop::Clock::now() + patience_at_end;
+    for (auto job = jobs_.begin(); job != jobs_.end();) {
+        const auto left = jobs_.size();
+        job->errand.wait(until);
+        // One that has finished is gone, and may have started another one.
+        job = jobs_.size() < left ? jobs_.begin() : std::next(job);
     }
 }
 
@@ -290,68 +298,70 @@ void FileWriter::update(std::string path, FileChange change, std::size_t limit, 
 
 void FileWriter::add(std::string path, std::function<Result<void>(const std::string &path)> work,
                      Done done) {
-    if (!state_) {
-        state_ = std::make_unique<State>(*this);
-    }
-    auto job = std::ranges::find(state_->waiting, path, &Job::path);
-    if (job == state_->waiting.end()) {
-        state_->waiting.push_back({std::move(path), {}, {}});
-        job = std::prev(state_->waiting.end());
+    auto job = std::ranges::find_if(
+        jobs_, [&](const Job &other) { return !other.started && other.path == path; });
+    if (job == jobs_.end()) {
+        job = jobs_.emplace(jobs_.end(), *this, std::move(path));
+        job->slow.start(give_up_after);
     }
     job->work = std::move(work);
     if (done) {
         job->done.push_back(std::move(done));
     }
-    if (!state_->current) {
-        start_next();
-    }
+    start_next();
 }
 
 void FileWriter::start_next() {
-    auto &state = *state_;
-    state.current = std::move(state.waiting.front());
-    state.waiting.pop_front();
-    const auto work = [&state] { state.result = state.current->work(state.current->path); };
-    state.finished.reset(eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK));
-    if (state.finished) {
-        if (auto watch = loop_.watch(state.finished.get(), EPOLLIN, [this](auto) { finished(); })) {
-            state.watch = std::move(*watch);
-            // Signals belong to the thread with the loop.
-            sigset_t all, before;
-            sigfillset(&all);
-            pthread_sigmask(SIG_BLOCK, &all, &before);
-            try {
-                state.thread = std::thread([&state, work] {
-                    work();
-                    eventfd_write(state.finished.get(), 1);
-                });
-            } catch (const std::system_error &) {
-                state.watch = {};
-            }
-            pthread_sigmask(SIG_SETMASK, &before, nullptr);
+    for (auto &job : jobs_) {
+        const bool blocked = std::ranges::any_of(jobs_, [&](const Job &other) {
+            return other.started && (other.path == job.path || (!other.overtaken && !ending_));
+        });
+        if (!job.started && !blocked) {
+            start(job);
         }
-    }
-    if (!state.watch) {
-        // Without a thread, waiting for the disk is better than losing the text.
-        work();
-        state.timer.start({});
     }
 }
 
-void FileWriter::finished() {
-    if (state_->thread.joinable()) {
-        state_->thread.join();
-    }
-    state_->watch = {};
-    state_->finished.reset();
-    const auto done = std::move(state_->current->done);
-    const auto result = std::move(state_->result);
-    state_->current.reset();
-    if (state_->waiting.empty()) {
-        state_.reset();
-    } else {
+void FileWriter::start(Job &job) {
+    job.started = true;
+    job.slow.start(overtaken_after);
+    job.errand = Errand(
+        loop_,
+        {.path = job.path,
+         .work =
+             [&job](const Errand::Send &send) {
+                 send(pack(job.work(job.path).transform([] { return std::string(); })));
+             },
+         .answer =
+             [this, &job](const std::vector<std::string> &messages, bool) {
+                 finished(job,
+                          messages.empty()
+                              ? failure("Could not write " + job.path + ": it was stopped")
+                              : unpack_result(messages.front()).transform([](const auto &) {}));
+             },
+         .must_finish = true});
+}
+
+void FileWriter::late(Job &job) {
+    if (job.started && !job.overtaken) {
+        job.overtaken = true;
+        job.slow.start(give_up_after - overtaken_after);
         start_next();
+        return;
     }
+    const auto done = std::exchange(job.done, {});
+    const Result<void> result =
+        failure("Could not write " + job.path + ": the drive does not answer", ETIMEDOUT);
+    // The callbacks may write again, or destroy this.
+    for (const auto &callback : done) {
+        callback(result);
+    }
+}
+
+void FileWriter::finished(Job &job, Result<void> result) {
+    const auto done = std::move(job.done);
+    jobs_.remove_if([&](const Job &other) { return &other == &job; });
+    start_next();
     // The callbacks may write again, or destroy this.
     for (const auto &callback : done) {
         callback(result);

@@ -272,7 +272,7 @@ void Settings::save() {
     if (std::ranges::none_of(entries_, [](const Entry &entry) { return entry.unsaved != 0; })) {
         return;
     }
-    // This runs in the thread of the writer, with a copy of everything it needs.
+    // This runs in the process of the writer, with a copy of everything it needs.
     auto change = [path = path_, ours = entries_](Result<std::string> old) {
         return new_text(path, ours, std::move(old));
     };

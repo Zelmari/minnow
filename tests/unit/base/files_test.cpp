@@ -1,6 +1,7 @@
 #include "base/files.hpp"
 
 #include "../support/loop_fixture.hpp"
+#include "support/drives.hpp"
 
 #include <algorithm>
 #include <cerrno>
@@ -171,7 +172,10 @@ TEST_F(ReadWriteTest, WriterCallsBackInOrder) {
     writer.write("/proc/minnow", "x", done("bad"));
     EXPECT_EQ(order, "") << "never during write()";
     ASSERT_TRUE(until([&] { return order.contains("bad"); }));
-    EXPECT_EQ(order, "a1+ b1+ b2+ a2+ bad- ");
+    EXPECT_TRUE(
+        until([&] { return order.size() == std::string_view("a1+ b1+ b2+ a2+ bad- ").size(); }));
+    EXPECT_LT(order.find("a1+"), order.find("a2+"));
+    EXPECT_TRUE(order.contains("b1+ b2+")) << order << "the newer text replaced the older one";
     EXPECT_EQ(text_of(path("a")), "2");
     EXPECT_EQ(text_of(path("b")), "2");
 }
@@ -235,20 +239,17 @@ TEST_F(ReadWriteTest, GivesUpOnAFileThatStaysLocked) {
 TEST_F(ReadWriteTest, LeavesAFileAloneIfTheChangeFails) {
     const auto file = put("a", "old");
     FileWriter writer(*loop);
-    std::string said, given;
+    std::string said;
     writer.update(
         file,
-        [&](const Result<std::string> &old) -> Result<std::string> {
-            given = *old;
-            return failure("no");
-        },
+        [&](const Result<std::string> &old) -> Result<std::string> { return failure("no" + *old); },
         limits::file, [&](const Result<void> &result) { said = result.error().message; });
     ASSERT_TRUE(until([&] { return !said.empty(); }));
-    EXPECT_EQ(said + given, "noold");
+    EXPECT_EQ(said, "noold");
     EXPECT_EQ(read_file(file), "old");
 }
 
-TEST_F(ReadWriteTest, WriterWorksWithoutThreads) {
+TEST_F(ReadWriteTest, WriterWorksWithoutOtherProcesses) {
     rlimit before{};
     getrlimit(RLIMIT_NPROC, &before);
     const rlimit none{.rlim_cur = 0, .rlim_max = before.rlim_max};
@@ -261,6 +262,46 @@ TEST_F(ReadWriteTest, WriterWorksWithoutThreads) {
     EXPECT_FALSE(ended);
     EXPECT_TRUE(until([&] { return ended; }));
     EXPECT_EQ(text_of(path("a")), "text");
+}
+
+TEST_F(ReadWriteTest, ADeadDriveHoldsUpNoOtherWrites) {
+    testing::with_drives(folder, [&](testing::Drives &drives) {
+        std::string order;
+        {
+            FileWriter writer(*loop);
+            const auto done = [&](const char *name) {
+                return [&order, name](const Result<void> &result) {
+                    order += name;
+                    order += result ? "+ " : "- ";
+                };
+            };
+            writer.write(drives.dead + "/a", "1", done("dead"));
+            writer.write(path("b"), "1", done("b"));
+            writer.write(drives.live + "/c", "1", done("c"));
+            ASSERT_TRUE(until([&] { return order.size() == 6; }));
+            EXPECT_EQ(order, "b+ c+ ");
+            EXPECT_EQ(text_of(path("b")) + text_of(drives.live + "/c"), "11");
+            // Once the drive is gone for good, so is the text.
+            writer.write(path("d"), "2", done("d"));
+            drives.connection.reset();
+            ASSERT_TRUE(until([&] { return order.size() == 15; }));
+            EXPECT_TRUE(order.contains("dead- "));
+            EXPECT_TRUE(order.contains("d+ "));
+        }
+        EXPECT_EQ(text_of(path("d")), "2");
+    });
+}
+
+TEST_F(ReadWriteTest, EndsAlthoughADriveDoesNotAnswer) {
+    testing::with_drives(folder, [&](testing::Drives &drives) {
+        {
+            FileWriter writer(*loop);
+            writer.write(drives.dead + "/a", "1");
+            writer.write(drives.dead + "/b", "1");
+            writer.write(path("c"), "1");
+        }
+        EXPECT_EQ(text_of(path("c")), "1");
+    });
 }
 
 class WatchTest : public testing::LoopFixture {
