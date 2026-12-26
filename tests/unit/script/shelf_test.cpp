@@ -212,6 +212,27 @@ TEST_F(ShelfTest, CallbacksGetRecordsAndLists) {
     EXPECT_EQ(printed, "");
 }
 
+TEST_F(ShelfTest, SurvivesWithoutMemory) {
+    const auto rounds = refuse_each_allocation(
+        [this] {
+            restart();
+            if (wood) {
+                wood->all.clear();
+            }
+        },
+        [this] {
+            run(begin + "local a = shelf.add { title = 'A', authors = { 'Ann', 'Bo' } }\n"
+                        "local b = shelf.add { title = 'B', after = a }\n"
+                        "shelf.on_fall(function(book, places) print(book, #places) end)\n"
+                        "a:lend { to = 'Bo', on_return = function(late) print(late) end }\n"
+                        "shelf.weigh({ a, b }, function(w) print(w.grams, w.heaviest) end)\n"
+                        "shelf.note = { 1, 2.5, 'x', { deep = true } }\n"
+                        "print(shelf.labels[1], shelf.note[4].deep, #shelf.books)");
+        });
+    EXPECT_GT(rounds, 50);
+    EXPECT_TRUE(printed.contains("A to F\ttrue\t2\n")) << printed;
+}
+
 TEST_F(ShelfTest, PlainDataGoesBothWays) {
     ASSERT_TRUE(run(begin + "shelf.note = { 1, 2.5, 'x', { deep = true } }\n"
                             "local note = shelf.note\n"

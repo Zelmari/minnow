@@ -257,9 +257,11 @@ void push_metatable(lua_State *state, const Type &type) {
 }
 
 Instance &push_instance(lua_State *state, const Type &type, Object *object) {
+    // First what can fail, because only the metatable destroys an instance.
+    push_metatable(state, type);
     auto *instance = new (lua_newuserdatauv(state, sizeof(Instance), 0))
         Instance{.type = &type, .object = Object::Handle(object)};
-    push_metatable(state, type);
+    lua_insert(state, -2);
     lua_setmetatable(state, -2);
     return *instance;
 }

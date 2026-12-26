@@ -307,8 +307,7 @@ int minnow_computed(lua_State *state) {
         wrong_type(state, 1, {.name = "work_out"}, "a function");
     }
     auto &engine = Engine::from(state);
-    auto *memory = lua_newuserdatauv(state, sizeof(LuaComputed), 0);
-    new (memory) LuaComputed(engine, state);
+    // First what can fail, because only the metatable destroys it.
     if (lua_rawgetp(state, LUA_REGISTRYINDEX, &computed_key) == LUA_TNIL) {
         lua_pop(state, 1);
         lua_createtable(state, 0, 1);
@@ -320,6 +319,9 @@ int minnow_computed(lua_State *state) {
         lua_pushvalue(state, -1);
         lua_rawsetp(state, LUA_REGISTRYINDEX, &computed_key);
     }
+    auto *memory = lua_newuserdatauv(state, sizeof(LuaComputed), 0);
+    lua_insert(state, -2);
+    new (memory) LuaComputed(engine, state);
     lua_setmetatable(state, -2);
     lua_pushcclosure(
         state,
