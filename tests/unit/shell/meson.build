@@ -2,7 +2,7 @@
 foreach name : ['windows', 'popups', 'reload', 'control', 'modules', 'activation', 'services']
   test('shell-' + name,
     executable('test-shell-' + name, name + '_test.cpp', libwayland_leak,
-      dependencies: [shell, test_compositor, xkbcommon, gtest],
+      dependencies: [shell, test_compositor, xkbcommon, systemd, gtest],
       cpp_args: '-DMINNOW="@0@"'.format(minnow.full_path()),
     ),
     depends: minnow,
