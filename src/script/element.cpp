@@ -1439,10 +1439,13 @@ void Piece::show(lua_State *state, int index, bool called) {
     auto &engine = elements_.engine();
     if (!lua_toboolean(state, index)) {
         if (called && block_.is_window() && lua_isnil(state, index)) {
-            engine.complain(block_.origin(),
+            const auto origin = block_.origin();
+            const auto call = origin.element.substr(origin.element.find('.') + 1);
+            engine.complain(origin,
                             {.message = "the function for 'content' returned nothing. Is 'return' "
                                         "missing before the element?",
-                             .word = "content"});
+                             .word = "content",
+                             .call = std::string(call)});
         }
         return;
     }
