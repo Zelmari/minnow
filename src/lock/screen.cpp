@@ -14,6 +14,8 @@ constexpr auto quiet_time = std::chrono::seconds(10);
 constexpr auto quiet_slack = std::chrono::seconds(5);
 
 constexpr auto hidden_wait = std::chrono::seconds(3);
+// A monitor that is off never shows a frame, but no desktop either.
+constexpr auto hidden_limit = std::chrono::seconds(2);
 constexpr auto focus_wait = std::chrono::milliseconds(500);
 
 // Without fonts there is only color. Something must say that keys arrive.
@@ -59,6 +61,8 @@ class Screen::Monitor final : public wayland::WindowOwner, public ui::Host {
     Result<void> show() { return window_.show(); }
     void hide() { window_.hide(); }
     bool focused() const noexcept { return focused_; }
+    // Whether the compositor has shown a frame of it.
+    bool shown() const noexcept { return shown_; }
 
     void fill(const wayland::Monitor &monitor) {
         if (screen_.look_ != nullptr) {
@@ -118,6 +122,14 @@ class Screen::Monitor final : public wayland::WindowOwner, public ui::Host {
     }
 
     void prepare(wayland::Changes &changes) override {
+        if (!shown_) {
+            if (window_.up_to_date()) {
+                shown_ = true;
+                screen_.check_hidden();
+            } else {
+                window_.request_frame(); // comes back here when this one was shown
+            }
+        }
         if (tree_ == nullptr) {
             changes.solid = plain_color(screen_.unlocker_.status());
             return;
@@ -129,6 +141,7 @@ class Screen::Monitor final : public wayland::WindowOwner, public ui::Host {
         }
         show_dots();
         const auto size = window_.pixel_size();
+        window_.set_opaque_area({{0, 0, window_.size().width, window_.size().height}});
         tree_->resize(size.width, size.height, static_cast<float>(window_.scale()));
         preparing_ = false;
         for (const auto &area : tree_->update(ui::Clock::now()).areas()) {
@@ -145,6 +158,15 @@ class Screen::Monitor final : public wayland::WindowOwner, public ui::Host {
                               areas);
         tree_->paint(screen_.raster_, areas);
         screen_.raster_.end();
+        // Whatever the look says, nobody may see the desktop through it. The
+        // colors are premultiplied, so this puts them on black.
+        for (const auto &area : areas) {
+            for (int y = area.y; y < area.y + area.height; ++y) {
+                auto *row = frame.pixels + std::ptrdiff_t{y} * frame.stride;
+                std::for_each(row + area.x, row + area.x + area.width,
+                              [](std::uint32_t &pixel) { pixel |= 0xff000000; });
+            }
+        }
     }
 
     void keyboard_focus(bool focused) override {
@@ -191,6 +213,7 @@ class Screen::Monitor final : public wayland::WindowOwner, public ui::Host {
     bool focused_ = false;
     bool preparing_ = false;
     bool paused_ = false;
+    bool shown_ = false;
 };
 
 Screen::Screen(wayland::Connection &connection, Options options)
@@ -206,7 +229,8 @@ Screen::Screen(wayland::Connection &connection, Options options)
                      text_->shrink();
                  }
              }),
-      replace_(loop_, [this] { replace_look(); }), unfocused_(loop_, [this] { regain_focus(); }) {
+      replace_(loop_, [this] { replace_look(); }), unfocused_(loop_, [this] { regain_focus(); }),
+      hidden_(loop_, [this] { tell_locked(); }) {
     const auto keep = [&](auto listener) {
         listeners_.push_back(std::make_shared<decltype(listener)>(std::move(listener)));
     };
@@ -238,9 +262,8 @@ void Screen::lock() {
     auto lock =
         wayland::SessionLock::request(connection_, {.locked =
                                                         [this] {
-                                                            if (options_.locked) {
-                                                                options_.locked();
-                                                            }
+                                                            hidden_.start(hidden_limit);
+                                                            check_hidden();
                                                         },
                                                     .finished = [this] { end(End::refused); }});
     if (!lock) {
@@ -274,6 +297,21 @@ void Screen::add_monitor(const wayland::Monitor &monitor) {
         report(shown.error());
     }
     watch_focus();
+}
+
+// Some compositors say that the session is locked a moment before the desktop is
+// gone. When we have been on every monitor, it really is.
+void Screen::check_hidden() {
+    if (lock_ != nullptr && lock_->locked() && std::ranges::all_of(monitors_, &Monitor::shown)) {
+        tell_locked();
+    }
+}
+
+void Screen::tell_locked() {
+    hidden_.stop();
+    if (!std::exchange(told_, true) && options_.locked) {
+        options_.locked();
+    }
 }
 
 // One of our windows must have the keyboard at any time, or nobody can type the

@@ -57,6 +57,8 @@ class Screen {
     void replace_look();
     void end(End end);
     void report(const Error &error) const;
+    void check_hidden();
+    void tell_locked();
     void watch_focus();
     void regain_focus();
 
@@ -70,9 +72,10 @@ class Screen {
     std::unique_ptr<wayland::SessionLock> lock_;
     std::vector<std::unique_ptr<Monitor>> monitors_;
     Unlocker unlocker_;
-    Loop::Timer quiet_, replace_, unfocused_;
+    Loop::Timer quiet_, replace_, unfocused_, hidden_;
     std::size_t focus_tries_ = 0;
     bool waiting_ = false; // for the keyboard
+    bool told_ = false;    // that the desktop is hidden
     bool ended_ = false;
     std::vector<std::shared_ptr<void>> listeners_;
 };

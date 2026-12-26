@@ -513,6 +513,25 @@ TEST_P(LockTest, LooksAsTheConfigSays) {
     expect_unlocked();
 }
 
+TEST_P(LockTest, NobodySeesTheDesktopThroughAConfig) {
+    for (const std::string background :
+         {"", "background = '#ff000000',", "background = '#ff000080',"}) {
+        configure("ui.lock_screen { " + background +
+                  " content = function() return ui.row {} end }");
+        lock();
+        for (const char *monitor : {"HEADLESS-1", "HEADLESS-2"}) {
+            const auto picture = desktop->screenshot(monitor);
+            EXPECT_EQ(
+                std::ranges::count_if(picture.pixels,
+                                      [](std::uint32_t pixel) { return (pixel & 0xff00) != 0; }),
+                0)
+                << monitor << " " << background;
+        }
+        enter("secret");
+        expect_unlocked();
+    }
+}
+
 TEST_P(LockTest, AConfigCannotKeepItBusy) {
     // Each of these is stopped after a second, but together they are too much.
     configure(R"(

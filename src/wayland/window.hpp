@@ -99,6 +99,8 @@ class Window {
     void hide() noexcept;
     // From show() until hide() or closed().
     bool visible() const noexcept { return surface_ != nullptr; }
+    // Whether the compositor has shown the newest frame.
+    bool up_to_date() const noexcept { return mapped_ && frame_callback_ == nullptr; }
 
     // Calls prepare() and paint() as soon as the compositor is ready, at most
     // once for each time the monitor refreshes. Costs nothing to call again.

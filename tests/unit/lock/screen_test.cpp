@@ -75,6 +75,74 @@ TEST_F(ScreenTest, EndsAfterTheCompositorHasHeardOfIt) {
     EXPECT_EQ(locked, 1);
 }
 
+// A look without a background, and with a color that lets half of the desktop through.
+TEST_F(ScreenTest, NobodySeesTheDesktopThroughIt) {
+    class Glass final : public Look {
+      public:
+        std::unique_ptr<View> show(ui::Node &root, const wayland::Monitor &) override {
+            auto box = root.context().create(Type::box);
+            box->set(Prop::width, Value::number(100));
+            box->set(Prop::height, Value::number(100));
+            box->set(Prop::background, Value::color({.red = 255, .alpha = 128}));
+            box_ = root.append(std::move(box))->handle();
+            context_ = &root.context();
+            return std::make_unique<View>();
+        }
+        void update(const Status &status) override {
+            if (auto *box = context_ != nullptr ? context_->find(box_) : nullptr) {
+                box->set(Prop::opacity, Value::number(status.typed > 0 ? 0.5 : 1));
+            }
+        }
+
+      private:
+        ui::Context *context_ = nullptr;
+        ui::Handle box_{};
+    };
+    look = [](shell::Toolkit &) { return std::make_unique<Glass>(); };
+    lock();
+    auto &surface = *compositor.window();
+    const auto opaque = [&] {
+        for (int y = 0; y < surface.pixels.height; y += 7) {
+            for (int x = 0; x < surface.pixels.width; x += 7) {
+                if (surface.pixel(x, y) >> 24 != 0xff) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    };
+    EXPECT_TRUE(opaque());
+    const auto before = surface.painted;
+    type({KEY_A});
+    until([&] { return surface.painted > before; });
+    EXPECT_TRUE(opaque());
+}
+
+// Some compositors say so before they have drawn anything.
+TEST_F(ScreenTest, WaitsUntilTheDesktopIsReallyGone) {
+    compositor.hold_frames = true;
+    start();
+    until([&] { return shown() == 1; });
+    compositor.lock.locked = true;
+    ext_session_lock_v1_send_locked(compositor.lock.resource);
+    settle();
+    EXPECT_EQ(locked, 0);
+    compositor.finish_frames();
+    until([&] { return locked == 1; });
+    compositor.finish_frames();
+}
+
+TEST_F(ScreenTest, DoesNotWaitForeverForAMonitorThatIsOff) {
+    compositor.hold_frames = true;
+    start();
+    until([&] { return shown() == 1; });
+    compositor.lock.locked = true;
+    ext_session_lock_v1_send_locked(compositor.lock.resource);
+    const auto since = Loop::Clock::now();
+    until([&] { return locked == 1; });
+    EXPECT_GE(Loop::Clock::now() - since, 1900ms);
+}
+
 TEST_F(ScreenTest, SaysWhenTheCompositorRefuses) {
     compositor.allow_lock = false;
     start();
