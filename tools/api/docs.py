@@ -201,8 +201,8 @@ class Writer:
         words = entry.words(interface.definitions.choices)
         limits = entry.range()
         text = f"- `{entry.name}`: {words}" + (f", {limits}" if limits else "")
-        default = entry.default()
-        text += f", default `{default}`" if default else ""
+        default = entry.default(interface.defaults)
+        text += f", default {default}" if default else ""
         text += ". " + sentence(entry.summary)
         elements = self.elements(entry, interface)
         text += "" if elements == common else elements

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "paint/canvas.hpp"
+#include "ui/defaults.hpp"
 #include "ui/props.hpp"
 #include "ui/value.hpp"
 

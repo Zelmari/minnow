@@ -251,8 +251,8 @@ properties = [
   { name = "gap", summary = "Space between the elements inside.", synonyms = ["spacing", "space_between"] },
   { name = "row_gap", summary = "Only between elements below each other." },
   { name = "column_gap", summary = "Only between elements side by side." },
-  { name = "align", summary = "Where elements are across the direction: up and down in a row, left and right in a column. Without it, `\"stretch\"`, and `\"center\"` in a button.", synonyms = ["align_items", "alignment", "cross_axis"] },
-  { name = "justify", summary = "Where elements are along the direction, if there is room left. Without it, `\"start\"`, and `\"center\"` in a button.", synonyms = ["justify_content", "main_axis"] },
+  { name = "align", summary = "Where elements are across the direction: up and down in a row, left and right in a column.", synonyms = ["align_items", "alignment", "cross_axis"] },
+  { name = "justify", summary = "Where elements are along the direction, if there is room left.", synonyms = ["justify_content", "main_axis"] },
   { name = "overflow", summary = "`\"hidden\"` cuts off what is too large, also at round corners.", synonyms = ["clip"] },
 ]
 
@@ -280,7 +280,7 @@ properties = [
   { name = "text", summary = "What it shows. The same as an entry without a name: `ui.text { \"Hello\" }`.", synonyms = ["content", "string", "value", "title", "markup"] },
   { name = "color", summary = "The color of texts and symbolic icons.", synonyms = ["text_color", "foreground", "fg", "font_color"] },
   { name = "font", summary = "The name of a font. A list such as `\"Inter, sans-serif\"` is tried in order.", synonyms = ["font_family", "family", "font_name"] },
-  { name = "size", summary = "The size of the letters, or of an icon. Without it, 13 for text and 16 for icons.", synonyms = ["font_size", "text_size", "pixel_size", "icon_size"] },
+  { name = "size", summary = "The size of the letters, or of an icon.", synonyms = ["font_size", "text_size", "pixel_size", "icon_size"] },
   { name = "weight", summary = "From 100 for thin to 900. 400 is normal and 700 is bold.", synonyms = ["font_weight", "bold"] },
   { name = "italic", summary = "Slanted letters.", synonyms = ["font_style", "oblique"] },
   { name = "underline", summary = "A line below the text.", synonyms = ["text_decoration"] },
@@ -295,7 +295,7 @@ properties = [
 
 [[group]]
 name = "Icons and pictures"
-summary = "Icons are 16 high and wide, unless `size` is set on them or around them."
+summary = "Icons are as high and wide as their `size`."
 properties = [
   { name = "name", summary = "The name of an icon, such as `\"firefox\"`, or the path of a picture.", synonyms = ["icon", "icon_name"] },
   { name = "source", summary = "The path of a picture. `~` is your home folder.", synonyms = ["src", "path", "file", "image", "url"] },
@@ -608,7 +608,7 @@ options = [
   { name = "id", type = "string", summary = "A name of its own, which appears in messages. Without it, `bar`, `bar-2` and so on." },
   { name = "content", type = "function(monitor: monitor)", summary = "Returns the element to show. It runs once for each monitor the window is on, and the monitor has a `name`.", synonyms = ["child", "children", "body", "render"] },
   { name = "open", type = "boolean", summary = "Whether it is on screen. A bar is by default. If this is a function, it decides alone, and the functions `open` and `close` cannot be used.", synonyms = ["visible", "show", "shown"] },
-  { name = "blur", type = "boolean", default = false, summary = "Blurs what is behind the window, if the compositor can. Use it with a background that is not quite opaque." },
+  { name = "blur", type = "boolean", summary = "Blurs what is behind the window, if the compositor can. Use it with a background that is not quite opaque." },
   { name = "on_open", type = "function()", summary = "It appeared." },
   { name = "on_close", type = "function()", summary = "It was closed, also when the user did it with Escape or a click elsewhere. If `open` is a function, change what it reads here.", synonyms = ["on_dismiss", "on_closed"] },
 ]
@@ -624,14 +624,14 @@ ui.bar {
 }
 '''
 options = [
-  { name = "position", type = "bar_position", default = "top", summary = "The edge it is at.", synonyms = ["anchor", "edge", "side", "location"] },
-  { name = "monitor", type = "monitor_choice", default = "all", summary = "Where to show it.", synonyms = ["monitors", "screen", "output", "display"] },
+  { name = "position", type = "bar_position", summary = "The edge it is at.", synonyms = ["anchor", "edge", "side", "location"] },
+  { name = "monitor", type = "monitor_choice", summary = "Where to show it.", synonyms = ["monitors", "screen", "output", "display"] },
   { name = "height", type = "number?", low = 1, high = 4096, summary = "The height of a bar at the top or bottom. Without it, as high as its content." },
   { name = "width", type = "number?", low = 1, high = 4096, summary = "The width of a bar on the left or right. Without it, as wide as its content." },
-  { name = "margin", type = "edges", default = 0, summary = "Space between the bar and the edges of the monitor." },
-  { name = "reserve", type = "boolean", default = true, summary = "Whether other windows leave room.", synonyms = ["exclusive", "exclusive_zone"] },
-  { name = "layer", type = "layer", default = "top", summary = "What it is in front of." },
-  { name = "keyboard", type = "keyboard_mode", default = "none", summary = "When it gets the keyboard.", synonyms = ["keyboard_focus", "keymode"] },
+  { name = "margin", type = "edges", summary = "Space between the bar and the edges of the monitor." },
+  { name = "reserve", type = "boolean", summary = "Whether other windows leave room.", synonyms = ["exclusive", "exclusive_zone"] },
+  { name = "layer", type = "layer", summary = "What it is in front of." },
+  { name = "keyboard", type = "keyboard_mode", summary = "When it gets the keyboard.", synonyms = ["keyboard_focus", "keymode"] },
 ]
 
 [[window]]
@@ -647,17 +647,17 @@ local launcher = ui.panel {
 minnow.command("launcher", function() launcher:toggle() end)
 '''
 options = [
-  { name = "position", type = "panel_position", default = "center", summary = "Where on the monitor it is.", synonyms = ["anchor", "location"] },
-  { name = "monitor", type = "monitor_choice", default = "focused", summary = "Where to show it.", synonyms = ["monitors", "screen", "output", "display"] },
+  { name = "position", type = "panel_position", summary = "Where on the monitor it is.", synonyms = ["anchor", "location"] },
+  { name = "monitor", type = "monitor_choice", summary = "Where to show it.", synonyms = ["monitors", "screen", "output", "display"] },
   { name = "width", type = "length?", summary = "Its width, or `\"fill\"` for the whole monitor. Without it, as wide as its content." },
   { name = "height", type = "length?", summary = "Its height, or `\"fill\"`. Without it, as high as its content." },
-  { name = "margin", type = "edges", default = 0, summary = "Space between it and the edges it is at." },
-  { name = "reserve", type = "boolean", default = false, summary = "Whether other windows leave room.", synonyms = ["exclusive", "exclusive_zone"] },
-  { name = "layer", type = "layer", default = "top", summary = "What it is in front of. Use `\"overlay\"` for volume popups, and `\"background\"` for a wallpaper." },
-  { name = "keyboard", type = "keyboard_mode", default = "none", summary = "When it gets the keyboard.", synonyms = ["keyboard_focus", "keymode"] },
-  { name = "click_through", type = "boolean", default = false, summary = "Clicks go to what is behind it.", synonyms = ["pass_through"] },
-  { name = "close_on_escape", type = "boolean", default = true, summary = "Whether Escape closes it, if it has the keyboard." },
-  { name = "close_on_click_outside", type = "boolean", default = false, summary = "Whether it closes when the user clicks somewhere else. It needs `keyboard`." },
+  { name = "margin", type = "edges", summary = "Space between it and the edges it is at." },
+  { name = "reserve", type = "boolean", summary = "Whether other windows leave room.", synonyms = ["exclusive", "exclusive_zone"] },
+  { name = "layer", type = "layer", summary = "What it is in front of. Use `\"overlay\"` for volume popups, and `\"background\"` for a wallpaper." },
+  { name = "keyboard", type = "keyboard_mode", summary = "When it gets the keyboard.", synonyms = ["keyboard_focus", "keymode"] },
+  { name = "click_through", type = "boolean", summary = "Clicks go to what is behind it.", synonyms = ["pass_through"] },
+  { name = "close_on_escape", type = "boolean", summary = "Whether Escape closes it, if it has the keyboard." },
+  { name = "close_on_click_outside", type = "boolean", summary = "Whether it closes when the user clicks somewhere else. It needs `keyboard`." },
 ]
 
 [[window]]
@@ -680,8 +680,8 @@ ui.bar {
 '''
 options = [
   { name = "attach_to", type = "string", summary = "The `id` of the element it belongs to.", synonyms = ["parent", "relative_to", "anchor"] },
-  { name = "side", type = "popup_side", default = "auto", summary = "On which side of the element it appears. `\"auto\"` is away from the edge the bar is at." },
-  { name = "distance", type = "number", low = -1000, high = 1000, default = 4, summary = "Space between it and the element.", synonyms = ["offset", "gap_to_parent"] },
+  { name = "side", type = "popup_side", summary = "On which side of the element it appears. `\"auto\"` is away from the edge the bar is at." },
+  { name = "distance", type = "number", low = -1000, high = 1000, summary = "Space between it and the element.", synonyms = ["offset", "gap_to_parent"] },
   { name = "width", type = "number?", low = 1, high = 16384, summary = "Its width. Without it, as wide as its content." },
   { name = "height", type = "number?", low = 1, high = 16384, summary = "Its height. Without it, as high as its content." },
 ]
@@ -698,10 +698,10 @@ local settings = ui.window {
 minnow.command("settings", function() settings:open() end)
 '''
 options = [
-  { name = "title", type = "string", default = "Minnow", summary = "The title." },
+  { name = "title", type = "string", summary = "The title." },
   { name = "width", type = "number?", low = 1, high = 16384, summary = "Its width at first. Without it, as wide as its content." },
   { name = "height", type = "number?", low = 1, high = 16384, summary = "Its height at first. Without it, as high as its content." },
-  { name = "resizable", type = "boolean", default = true, summary = "Whether the user can change its size." },
+  { name = "resizable", type = "boolean", summary = "Whether the user can change its size." },
 ]
 
 [[object]]

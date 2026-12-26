@@ -1,0 +1,219 @@
+# What Minnow does if a config says nothing. Nothing else in the code may decide
+# how something looks, where it is or how long it takes.
+#
+# A config changes all of this with ui.defaults, which has the same tables with
+# the same names. tools/generate-api makes from this file:
+#   - the values that elements and windows start with
+#   - the defaults in the reference
+#   - the table in docs/styling.md
+#
+# [all] is for every element that has the option. A table for one kind of element
+# or window comes on top of that. An option that is not here is not set.
+# [notes] explains options that are not set. Every option must be in one of them.
+
+[all]
+# Size and place
+width = "auto"
+height = "auto"
+margin = 0
+padding = 0
+grow = 0
+shrink = 1
+basis = "auto"
+position = "relative"
+translate_x = 0
+translate_y = 0
+visible = true
+# Children
+gap = 0
+align = "stretch"
+justify = "start"
+overflow = "visible"
+# Looks
+radius = 0
+border_width = 0
+opacity = 1
+transition = 0
+# Text
+color = "#ffffff"
+font = "sans-serif"
+size = 13
+weight = 400
+italic = false
+underline = false
+strikethrough = false
+letter_spacing = 0
+line_height = 0
+text_align = "start"
+wrap = false
+max_lines = 0
+shorten = "end"
+# Pictures
+fit = "contain"
+# Values
+value = 0
+min = 0
+max = 100
+step = 1
+vertical = false
+checked = false
+thickness = 4
+track_color = "#ffffff30"
+knob_color = "#ffffff"
+knob_size = 14
+start_angle = 0
+sweep_angle = 360
+round_ends = true
+# Text entry
+selection_color = "#5080d0a0"
+password = false
+read_only = false
+max_length = 4096
+# Scrolling
+horizontal = false
+scrollbar = true
+scrollbar_color = "#ffffff60"
+count = 0
+row_height = 32
+row_height_varies = false
+# Behaviour
+enabled = true
+focusable = false
+autofocus = false
+role = "none"
+
+# ------------------------------------------------------------------- Elements
+
+[button]
+align = "center"
+justify = "center"
+focusable = true
+role = "button"
+
+[list]
+role = "list"
+
+[text]
+role = "text"
+
+[icon]
+size = 16
+shrink = 0
+role = "image"
+
+[image]
+shrink = 0
+role = "image"
+
+[spacer]
+grow = 1
+
+[separator]
+shrink = 0
+thickness = 1
+role = "separator"
+
+[progress]
+role = "progress"
+
+[ring]
+shrink = 0
+role = "progress"
+
+[graph]
+thickness = 1
+role = "image"
+
+[slider]
+focusable = true
+role = "slider"
+
+[switch]
+shrink = 0
+fill_color = "#4884f0"
+focusable = true
+role = "switch"
+
+[entry]
+focusable = true
+role = "text_entry"
+
+# -------------------------------------------------------------------- Windows
+
+[bar]
+position = "top"
+monitor = "all"
+margin = 0
+reserve = true
+layer = "top"
+keyboard = "none"
+blur = false
+
+[panel]
+position = "center"
+monitor = "focused"
+margin = 0
+reserve = false
+layer = "top"
+keyboard = "none"
+click_through = false
+close_on_escape = true
+close_on_click_outside = false
+blur = false
+
+[popup]
+side = "auto"
+distance = 4
+blur = false
+
+[window]
+title = "Minnow"
+resizable = true
+blur = false
+
+# --------------------------------------------------------------------- Values
+
+[shadow]
+x = 0
+y = 0
+blur = 0
+spread = 0
+color = "#00000080"
+inside = false
+
+[gradient]
+kind = "linear"
+angle = 180
+
+[change]
+easing = "ease"
+delay = 0
+
+[notes]
+min_width = "no limit"
+min_height = "no limit"
+max_width = "no limit"
+max_height = "no limit"
+aspect_ratio = "any"
+margin_top = "`margin`"
+margin_right = "`margin`"
+margin_bottom = "`margin`"
+margin_left = "`margin`"
+padding_top = "`padding`"
+padding_right = "`padding`"
+padding_bottom = "`padding`"
+padding_left = "`padding`"
+align_self = "`align` of what is around it"
+top = "where the layout puts it"
+right = "where the layout puts it"
+bottom = "where the layout puts it"
+left = "where the layout puts it"
+background = "nothing is drawn"
+shadow = "nothing is drawn"
+row_gap = "`gap`"
+column_gap = "`gap`"
+border_color = "the color of the text"
+fill_color = "the color of the text"
+placeholder_color = "the color of the text, half as opaque"
+caret_color = "the color of the text"
+cursor = "a hand on what can be clicked, a text cursor in an entry"

@@ -641,8 +641,8 @@ Sizes are logical pixels. A size can also be a part of what is around the elemen
 - `max_width`: number, `"50%"`. It never gets wider than this.
 - `max_height`: number, `"50%"`. It never gets higher than this.
 - `aspect_ratio`: number. Width divided by height, such as `16 / 9`, if only one of them is set.
-- `grow`: number. How much of the room that is left it takes, compared to its neighbours. 0 takes none.
-- `shrink`: number. How much it gives up when there is not enough room. 0 gives up nothing.
+- `grow`: number, default `1` for `spacer`. How much of the room that is left it takes, compared to its neighbours. 0 takes none.
+- `shrink`: number, default `1`, `0` for `icon`, `image`, `separator`, `ring`, `switch`. How much it gives up when there is not enough room. 0 gives up nothing.
 - `basis`: number, `"50%"`, `"auto"`. Its size in the direction of the row or column before growing and shrinking.
 - `margin`: number, `"50%"`, `"auto"`, `{ 4, 8 }`, `{ x = 8 }`. Empty space around it. `8`, `{ 4, 8 }` for top and bottom, then left and right, or `{ 1, 2, 3, 4 }` clockwise from the top. Or by name: `{ x = 8, y = 4 }`, `{ left = 8 }`.
 - `margin_top`: number, `"50%"`, `"auto"`. Only at the top.
@@ -671,8 +671,8 @@ How the elements inside are placed. For `row`, `column`, `box`, `button`, `scrol
 - `gap`: number. Space between the elements inside.
 - `row_gap`: number. Only between elements below each other.
 - `column_gap`: number. Only between elements side by side.
-- `align`: `"stretch"`, `"start"`, `"center"`, `"end"`, `"baseline"`. Where elements are across the direction: up and down in a row, left and right in a column. Without it, `"stretch"`, and `"center"` in a button.
-- `justify`: `"start"`, `"center"`, `"end"`, `"space_between"`, `"space_around"`, `"space_evenly"`. Where elements are along the direction, if there is room left. Without it, `"start"`, and `"center"` in a button.
+- `align`: `"stretch"`, `"start"`, `"center"`, `"end"`, `"baseline"`, default `"stretch"`, `"center"` for `button`. Where elements are across the direction: up and down in a row, left and right in a column.
+- `justify`: `"start"`, `"center"`, `"end"`, `"space_between"`, `"space_around"`, `"space_evenly"`, default `"start"`, `"center"` for `button`. Where elements are along the direction, if there is room left.
 - `overflow`: `"visible"`, `"hidden"`, default `"visible"`. `"hidden"` cuts off what is too large, also at round corners.
 
 ### Looks
@@ -694,9 +694,9 @@ A gradient is a list of colors: `{ "#ff0000", "#0000ff", angle = 90 }`. An angle
 Except for `text`, `max_lines` and `shorten`, elements inside use these too, unless they have their own. So a color can be set once for a whole bar.
 
 - `text`: string. What it shows. The same as an entry without a name: `ui.text { "Hello" }`. For `button`, `text`, `entry`.
-- `color`: color. The color of texts and symbolic icons.
-- `font`: string. The name of a font. A list such as `"Inter, sans-serif"` is tried in order.
-- `size`: number, 1 to 1000. The size of the letters, or of an icon. Without it, 13 for text and 16 for icons.
+- `color`: color, default `"#ffffff"`. The color of texts and symbolic icons.
+- `font`: string, default `"sans-serif"`. The name of a font. A list such as `"Inter, sans-serif"` is tried in order.
+- `size`: number, 1 to 1000, default `13`, `16` for `icon`. The size of the letters, or of an icon.
 - `weight`: number, 100 to 900, default `400`. From 100 for thin to 900. 400 is normal and 700 is bold.
 - `italic`: true or false. Slanted letters.
 - `underline`: true or false. A line below the text.
@@ -710,7 +710,7 @@ Except for `text`, `max_lines` and `shorten`, elements inside use these too, unl
 
 ### Icons and pictures
 
-Icons are 16 high and wide, unless `size` is set on them or around them.
+Icons are as high and wide as their `size`.
 
 - `name`: string. The name of an icon, such as `"firefox"`, or the path of a picture. For `icon`.
 - `source`: string. The path of a picture. `~` is your home folder. For `image`.
@@ -727,11 +727,11 @@ For sliders, progress bars, rings, graphs and switches.
 - `vertical`: true or false. From the bottom to the top. For `progress`, `slider`.
 - `points`: list of numbers. The numbers of a graph. For `graph`.
 - `checked`: true or false. Whether a switch is on. For `switch`.
-- `thickness`: number, 0 to 1000. How thick the line, bar or ring is. For `separator`, `progress`, `ring`, `graph`, `slider`.
-- `track_color`: color, gradient. The part that is not filled. For `progress`, `ring`, `slider`, `switch`.
-- `fill_color`: color, gradient. The part that is filled. Without it, the color of the text. For `progress`, `ring`, `graph`, `slider`, `switch`.
-- `knob_color`: color. The part that moves. For `slider`, `switch`.
-- `knob_size`: number, 0 to 1000. How large the part that moves is. 0 hides it. For `slider`.
+- `thickness`: number, 0 to 1000, default `4`, `1` for `separator`, `graph`. How thick the line, bar or ring is. For `separator`, `progress`, `ring`, `graph`, `slider`.
+- `track_color`: color, gradient, default `"#ffffff30"`. The part that is not filled. For `progress`, `ring`, `slider`, `switch`.
+- `fill_color`: color, gradient, default `"#4884f0"` for `switch`. The part that is filled. Without it, the color of the text. For `progress`, `ring`, `graph`, `slider`, `switch`.
+- `knob_color`: color, default `"#ffffff"`. The part that moves. For `slider`, `switch`.
+- `knob_size`: number, 0 to 1000, default `14`. How large the part that moves is. 0 hides it. For `slider`.
 - `start_angle`: number, -360 to 360. Where a ring begins, in degrees. 0 is the top. For `ring`.
 - `sweep_angle`: number, -360 to 360, default `360`. How far a full ring goes, in degrees. Negative goes the other way. For `ring`.
 - `round_ends`: true or false, default `true`. Whether the ends of a ring are round. For `ring`.
@@ -742,7 +742,7 @@ A line that the user can edit. For `entry`.
 
 - `placeholder`: string. Shown while it is empty.
 - `placeholder_color`: color. Without it, the color of the text, but fainter.
-- `selection_color`: color. Behind selected text.
+- `selection_color`: color, default `"#5080d0a0"`. Behind selected text.
 - `caret_color`: color. The line where you type.
 - `password`: true or false. Shows dots, and keeps the text in protected memory. `on_change` gets an empty text.
 - `read_only`: true or false. The text can be selected but not changed.
@@ -754,7 +754,7 @@ Areas that are larger inside than outside.
 
 - `horizontal`: true or false. Scrolls to the side. For `scroll`.
 - `scrollbar`: true or false, default `true`. Whether to show where you are. For `scroll`, `list`.
-- `scrollbar_color`: color. Its color. For `scroll`, `list`.
+- `scrollbar_color`: color, default `"#ffffff60"`. Its color. For `scroll`, `list`.
 - `row_height`: number, default `32`. The height of each row of a list. For `list`.
 - `row_height_varies`: true or false. Rows are as high as their content, and `row_height` is only a guess for rows that were never seen. For `list`.
 
@@ -765,11 +765,11 @@ Pointer, keyboard and accessibility.
 - `id`: string. A name for `ui.find` and for `attach_to` of a popup.
 - `style`: a table, or a list of tables. A table with options that several elements share, or a list of such tables. Options of the element itself win.
 - `enabled`: true or false, default `true`. `false` makes it and everything inside ignore the user.
-- `focusable`: true or false. Whether the Tab key reaches it.
+- `focusable`: true or false, default `true` for `button`, `slider`, `switch`, `entry`. Whether the Tab key reaches it.
 - `autofocus`: true or false. It gets the keyboard when the window opens.
 - `cursor`: `"default"`, `"none"`, `"pointer"`, `"text"`, `"vertical_text"`, `"crosshair"`, `"move"`, `"grab"`, `"grabbing"`, `"not_allowed"`, `"no_drop"`, `"copy"`, `"alias"`, `"wait"`, `"progress"`, `"help"`, `"context_menu"`, `"cell"`, `"all_scroll"`, `"zoom_in"`, `"zoom_out"`, `"ew_resize"`, `"ns_resize"`, `"nesw_resize"`, `"nwse_resize"`, `"col_resize"`, `"row_resize"`. What the pointer looks like here. Without it, elements with `on_click` show a hand.
 - `tooltip`: string. A text that appears when the pointer stays here.
-- `role`: `"none"`, `"alert"`, `"button"`, `"checkbox"`, `"dialog"`, `"group"`, `"heading"`, `"image"`, `"link"`, `"list"`, `"list_item"`, `"menu"`, `"menu_item"`, `"progress"`, `"radio"`, `"search"`, `"separator"`, `"slider"`, `"status"`, `"switch"`, `"tab"`, `"tab_list"`, `"text"`, `"text_entry"`, `"toolbar"`. What it is, for programs that read the screen to the user.
+- `role`: `"none"`, `"alert"`, `"button"`, `"checkbox"`, `"dialog"`, `"group"`, `"heading"`, `"image"`, `"link"`, `"list"`, `"list_item"`, `"menu"`, `"menu_item"`, `"progress"`, `"radio"`, `"search"`, `"separator"`, `"slider"`, `"status"`, `"switch"`, `"tab"`, `"tab_list"`, `"text"`, `"text_entry"`, `"toolbar"`, default `"button"` for `button`, `"list"` for `list`, `"text"` for `text`, `"image"` for `icon`, `image`, `graph`, `"separator"` for `separator`, `"progress"` for `progress`, `ring`, `"slider"` for `slider`, `"switch"` for `switch`, `"text_entry"` for `entry`. What it is, for programs that read the screen to the user.
 - `label`: string. What such programs read out, for example for a button that only has an icon.
 
 ### States

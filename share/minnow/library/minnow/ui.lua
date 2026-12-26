@@ -105,7 +105,7 @@
 ---@field transition? (number|table|fun(): any) How long changes take. `0.2` seconds for everything, or `{ background = 0.2, width = { duration = 0.3, easing = "ease_out", delay = 0.1 } }`. Easings are `linear`, `ease`, `ease_in`, `ease_out`, `ease_in_out`, or the four numbers of a CSS `cubic-bezier`.
 ---@field color? (string|fun(): any) The color of texts and symbolic icons.
 ---@field font? (string|fun(): any) The name of a font. A list such as `"Inter, sans-serif"` is tried in order.
----@field size? (number|fun(): any) The size of the letters, or of an icon. Without it, 13 for text and 16 for icons.
+---@field size? (number|fun(): any) The size of the letters, or of an icon.
 ---@field weight? (number|fun(): any) From 100 for thin to 900. 400 is normal and 700 is bold.
 ---@field italic? (boolean|fun(): any) Slanted letters.
 ---@field underline? (boolean|fun(): any) A line below the text.
@@ -149,32 +149,32 @@
 ---@field gap? (number|fun(): any) Space between the elements inside.
 ---@field row_gap? (number|fun(): any) Only between elements below each other.
 ---@field column_gap? (number|fun(): any) Only between elements side by side.
----@field align? ("stretch"|"start"|"center"|"end"|"baseline"|fun(): any) Where elements are across the direction: up and down in a row, left and right in a column. Without it, `"stretch"`, and `"center"` in a button.
----@field justify? ("start"|"center"|"end"|"space_between"|"space_around"|"space_evenly"|fun(): any) Where elements are along the direction, if there is room left. Without it, `"start"`, and `"center"` in a button.
+---@field align? ("stretch"|"start"|"center"|"end"|"baseline"|fun(): any) Where elements are across the direction: up and down in a row, left and right in a column.
+---@field justify? ("start"|"center"|"end"|"space_between"|"space_around"|"space_evenly"|fun(): any) Where elements are along the direction, if there is room left.
 ---@field overflow? ("visible"|"hidden"|fun(): any) `"hidden"` cuts off what is too large, also at round corners.
 
 ---@class minnow.column_options: minnow.style
 ---@field gap? (number|fun(): any) Space between the elements inside.
 ---@field row_gap? (number|fun(): any) Only between elements below each other.
 ---@field column_gap? (number|fun(): any) Only between elements side by side.
----@field align? ("stretch"|"start"|"center"|"end"|"baseline"|fun(): any) Where elements are across the direction: up and down in a row, left and right in a column. Without it, `"stretch"`, and `"center"` in a button.
----@field justify? ("start"|"center"|"end"|"space_between"|"space_around"|"space_evenly"|fun(): any) Where elements are along the direction, if there is room left. Without it, `"start"`, and `"center"` in a button.
+---@field align? ("stretch"|"start"|"center"|"end"|"baseline"|fun(): any) Where elements are across the direction: up and down in a row, left and right in a column.
+---@field justify? ("start"|"center"|"end"|"space_between"|"space_around"|"space_evenly"|fun(): any) Where elements are along the direction, if there is room left.
 ---@field overflow? ("visible"|"hidden"|fun(): any) `"hidden"` cuts off what is too large, also at round corners.
 
 ---@class minnow.box_options: minnow.style
 ---@field gap? (number|fun(): any) Space between the elements inside.
 ---@field row_gap? (number|fun(): any) Only between elements below each other.
 ---@field column_gap? (number|fun(): any) Only between elements side by side.
----@field align? ("stretch"|"start"|"center"|"end"|"baseline"|fun(): any) Where elements are across the direction: up and down in a row, left and right in a column. Without it, `"stretch"`, and `"center"` in a button.
----@field justify? ("start"|"center"|"end"|"space_between"|"space_around"|"space_evenly"|fun(): any) Where elements are along the direction, if there is room left. Without it, `"start"`, and `"center"` in a button.
+---@field align? ("stretch"|"start"|"center"|"end"|"baseline"|fun(): any) Where elements are across the direction: up and down in a row, left and right in a column.
+---@field justify? ("start"|"center"|"end"|"space_between"|"space_around"|"space_evenly"|fun(): any) Where elements are along the direction, if there is room left.
 ---@field overflow? ("visible"|"hidden"|fun(): any) `"hidden"` cuts off what is too large, also at round corners.
 
 ---@class minnow.button_options: minnow.style
 ---@field gap? (number|fun(): any) Space between the elements inside.
 ---@field row_gap? (number|fun(): any) Only between elements below each other.
 ---@field column_gap? (number|fun(): any) Only between elements side by side.
----@field align? ("stretch"|"start"|"center"|"end"|"baseline"|fun(): any) Where elements are across the direction: up and down in a row, left and right in a column. Without it, `"stretch"`, and `"center"` in a button.
----@field justify? ("start"|"center"|"end"|"space_between"|"space_around"|"space_evenly"|fun(): any) Where elements are along the direction, if there is room left. Without it, `"start"`, and `"center"` in a button.
+---@field align? ("stretch"|"start"|"center"|"end"|"baseline"|fun(): any) Where elements are across the direction: up and down in a row, left and right in a column.
+---@field justify? ("start"|"center"|"end"|"space_between"|"space_around"|"space_evenly"|fun(): any) Where elements are along the direction, if there is room left.
 ---@field overflow? ("visible"|"hidden"|fun(): any) `"hidden"` cuts off what is too large, also at round corners.
 ---@field text? (string|fun(): any) What it shows. The same as an entry without a name: `ui.text { "Hello" }`.
 ---@field max_lines? (number|fun(): any) The most lines, and 0 for any number.
@@ -184,8 +184,8 @@
 ---@field gap? (number|fun(): any) Space between the elements inside.
 ---@field row_gap? (number|fun(): any) Only between elements below each other.
 ---@field column_gap? (number|fun(): any) Only between elements side by side.
----@field align? ("stretch"|"start"|"center"|"end"|"baseline"|fun(): any) Where elements are across the direction: up and down in a row, left and right in a column. Without it, `"stretch"`, and `"center"` in a button.
----@field justify? ("start"|"center"|"end"|"space_between"|"space_around"|"space_evenly"|fun(): any) Where elements are along the direction, if there is room left. Without it, `"start"`, and `"center"` in a button.
+---@field align? ("stretch"|"start"|"center"|"end"|"baseline"|fun(): any) Where elements are across the direction: up and down in a row, left and right in a column.
+---@field justify? ("start"|"center"|"end"|"space_between"|"space_around"|"space_evenly"|fun(): any) Where elements are along the direction, if there is room left.
 ---@field overflow? ("visible"|"hidden"|fun(): any) `"hidden"` cuts off what is too large, also at round corners.
 ---@field horizontal? (boolean|fun(): any) Scrolls to the side.
 ---@field scrollbar? (boolean|fun(): any) Whether to show where you are.
@@ -195,8 +195,8 @@
 ---@field gap? (number|fun(): any) Space between the elements inside.
 ---@field row_gap? (number|fun(): any) Only between elements below each other.
 ---@field column_gap? (number|fun(): any) Only between elements side by side.
----@field align? ("stretch"|"start"|"center"|"end"|"baseline"|fun(): any) Where elements are across the direction: up and down in a row, left and right in a column. Without it, `"stretch"`, and `"center"` in a button.
----@field justify? ("start"|"center"|"end"|"space_between"|"space_around"|"space_evenly"|fun(): any) Where elements are along the direction, if there is room left. Without it, `"start"`, and `"center"` in a button.
+---@field align? ("stretch"|"start"|"center"|"end"|"baseline"|fun(): any) Where elements are across the direction: up and down in a row, left and right in a column.
+---@field justify? ("start"|"center"|"end"|"space_between"|"space_around"|"space_evenly"|fun(): any) Where elements are along the direction, if there is room left.
 ---@field overflow? ("visible"|"hidden"|fun(): any) `"hidden"` cuts off what is too large, also at round corners.
 ---@field scrollbar? (boolean|fun(): any) Whether to show where you are.
 ---@field scrollbar_color? (string|fun(): any) Its color.
@@ -291,7 +291,7 @@
 ---@field transition? (number|table|fun(): any) How long changes take. `0.2` seconds for everything, or `{ background = 0.2, width = { duration = 0.3, easing = "ease_out", delay = 0.1 } }`. Easings are `linear`, `ease`, `ease_in`, `ease_out`, `ease_in_out`, or the four numbers of a CSS `cubic-bezier`.
 ---@field color? (string|fun(): any) The color of texts and symbolic icons.
 ---@field font? (string|fun(): any) The name of a font. A list such as `"Inter, sans-serif"` is tried in order.
----@field size? (number|fun(): any) The size of the letters, or of an icon. Without it, 13 for text and 16 for icons.
+---@field size? (number|fun(): any) The size of the letters, or of an icon.
 ---@field weight? (number|fun(): any) From 100 for thin to 900. 400 is normal and 700 is bold.
 ---@field italic? (boolean|fun(): any) Slanted letters.
 ---@field underline? (boolean|fun(): any) A line below the text.
@@ -306,8 +306,8 @@
 ---@field padding_bottom? (number|string|fun(): any) Only at the bottom.
 ---@field padding_left? (number|string|fun(): any) Only on the left.
 ---@field gap? (number|fun(): any) Space between the elements inside.
----@field align? ("stretch"|"start"|"center"|"end"|"baseline"|fun(): any) Where elements are across the direction: up and down in a row, left and right in a column. Without it, `"stretch"`, and `"center"` in a button.
----@field justify? ("start"|"center"|"end"|"space_between"|"space_around"|"space_evenly"|fun(): any) Where elements are along the direction, if there is room left. Without it, `"start"`, and `"center"` in a button.
+---@field align? ("stretch"|"start"|"center"|"end"|"baseline"|fun(): any) Where elements are across the direction: up and down in a row, left and right in a column.
+---@field justify? ("start"|"center"|"end"|"space_between"|"space_around"|"space_evenly"|fun(): any) Where elements are along the direction, if there is room left.
 ---@field overflow? ("visible"|"hidden"|fun(): any) `"hidden"` cuts off what is too large, also at round corners.
 ---@field enter? minnow.style Where it starts when it appears, such as `{ opacity = 0 }`.
 ---@field leave? minnow.style Where it goes before it disappears.
