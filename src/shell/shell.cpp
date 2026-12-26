@@ -165,7 +165,7 @@ void Shell::load() {
 void Shell::finish_reload(bool worked) {
     ++reloads_;
     show_problems();
-    screen_->tidy_later();
+    screen_->tidy_later(std::chrono::seconds(1)); // loading leaves the most behind
     for (const auto &done : std::exchange(waiting_, {})) {
         done(worked);
     }

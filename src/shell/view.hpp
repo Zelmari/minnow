@@ -6,6 +6,7 @@
 #include "wayland/connection.hpp"
 #include "wayland/window.hpp"
 
+#include <chrono>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -47,8 +48,11 @@ class Screen {
     void show_tooltip(View &view, const ui::Node *node, std::string_view text);
     // Destroys it a little later, when nothing of it is running any more.
     void retire(std::unique_ptr<View> view);
-    // Gives back memory that was only needed for a moment, once it is quiet.
-    void tidy_later() { quiet_.start(std::chrono::seconds(5), std::chrono::seconds(5)); }
+    // Gives back memory that was only needed for a moment, once it was quiet for
+    // this long. It may take twice as long, to share a wakeup.
+    void tidy_later(std::chrono::seconds quiet = std::chrono::seconds(5)) {
+        quiet_.start(quiet, quiet);
+    }
 
   private:
     friend View;
