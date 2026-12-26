@@ -178,6 +178,40 @@ TEST_F(ComputerTest, FollowsFiles) {
               "A path has to begin with / or ~/, not 'a.txt'");
 }
 
+TEST_F(ComputerTest, ReadsFilesAsTheyAreInHandlers) {
+    put("x", "old");
+    start("local files, process = require('minnow.files'), require('minnow.process')\n"
+          "minnow.watch(function() return files.read('~/x') end, function() end)\n"
+          "print('before', files.read('~/x'), #files.list('~/dir'))\n"
+          "process.run { shell = 'printf new > ~/x; mkdir ~/dir; touch ~/dir/a',\n"
+          "  on_exit = function()\n"
+          "    print('after', files.read('~/x'), #files.list('~/dir'))\n"
+          "    files.write { path = '~/x', text = 'newer', on_done = function()\n"
+          "      print('written', files.read('~/x')) end }\n"
+          "  end }\n");
+    expect("before\told\t0\nafter\tnew\t1\nwritten\tnewer\n");
+
+    // Nothing tells when files of the kernel change.
+    start("local files = require('minnow.files')\n"
+          "local first = files.read('/proc/uptime')\n"
+          "local again\n"
+          "again = minnow.every(0.1, function()\n"
+          "  if files.read('/proc/uptime') ~= first then print('later') again:stop() end\n"
+          "end)\n");
+    expect("later");
+    start("local files = require('minnow.files')\n"
+          "local state, seen = minnow.state { on = true }, nil\n"
+          "minnow.watch(function()\n"
+          "  if not state.on then return end\n"
+          "  local text = files.read('/proc/uptime')\n"
+          "  print(text ~= seen and 'new' or 'old')\n"
+          "  seen = text\n"
+          "end)\n"
+          "minnow.after(0.1, function() state.on = false end)\n"
+          "minnow.after(0.2, function() state.on = true end)\n");
+    expect("new\nnew\n");
+}
+
 TEST_F(ComputerTest, RemembersSettings) {
     put(".local/state/minnow/settings.json",
         R"({"theme": "dark", "size": 1.5, "deep": {"list": [1, "b", true, null]}, "huge": 18446744073709551615})");

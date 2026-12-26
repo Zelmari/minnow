@@ -12,6 +12,8 @@ local files = {}
 
 ---The text of a file. What reads it updates when the file changes.
 ---
+---Handlers and timers get what is in the file at that moment.
+---
 ---It is meant for small files, up to 1 MiB. Files in `/proc` and `/sys` do not tell when they change.
 ---@param path string Which file.
 ---@return string? # The text, or nil if the file does not exist, is too large or may not be read.

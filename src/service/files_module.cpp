@@ -33,7 +33,13 @@ template <typename Value> class Watched final : public Service {
         : watcher_(watcher), path_(std::move(path)), load_(load), folder_(folder) {}
 
     const Value &get() {
+        // It may run on for a while without readers. Files in /proc and /sys do
+        // not tell when they change, so a new reader needs a new look.
+        const bool look_again = running_ && !used();
         read(0);
+        if (look_again) {
+            value_ = load_(path_);
+        }
         return value_;
     }
     bool running() const noexcept { return running_; }
@@ -112,6 +118,10 @@ class FilesModule final : public api::Files {
         auto path = full_path(name);
         if (!path) {
             return std::unexpected(path.error());
+        }
+        if (!Reactor::current()) {
+            // A handler or a timer wants to know what is in there right now.
+            return load(*path);
         }
         auto found = sources.find(*path);
         if (found == sources.end()) {
