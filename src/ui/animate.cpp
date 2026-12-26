@@ -13,9 +13,6 @@ namespace {
 
 using Kind = Value::Kind;
 
-// For elements that say how to appear or disappear, but not how long it takes.
-constexpr float usual_duration = 0.2F;
-
 float mix(float from, float to, float t) noexcept {
     return from + (to - from) * t;
 }
@@ -162,8 +159,10 @@ bool Tree::animate(Node &node, Prop prop, const Value &from, const Value &to, bo
         animatable(prop)) {
         transition = transition_of(node.target(Prop::transition), prop, parts());
         if (!transition && always) {
-            transition.emplace();
-            transition->duration = usual_duration;
+            transition =
+                transition_of(node.target(node.has_state(State::leave) ? Prop::leave_transition
+                                                                       : Prop::enter_transition),
+                              prop, parts());
         }
     }
     const bool sizes = prop == Prop::width || prop == Prop::height;

@@ -15,12 +15,11 @@ using namespace std::chrono_literals;
 // second, did not flick.
 constexpr auto flick_pause = 80ms;
 constexpr float slowest_flick = 50;
-constexpr auto long_press_time = 500ms;
-constexpr auto double_click_time = 400ms;
-constexpr auto tooltip_delay = 500ms;
-// How far a pointer or finger may move and still click, in logical pixels.
-constexpr float drag_distance = 4;
-constexpr float touch_distance = 8;
+
+Clock::duration seconds(const Value &value) {
+    return std::chrono::duration_cast<Clock::duration>(
+        std::chrono::duration<float>(value.number()));
+}
 
 float distance(paint::Point a, paint::Point b) noexcept {
     return std::hypot(a.x - b.x, a.y - b.y);
@@ -271,7 +270,7 @@ void Tree::refresh_tooltip() {
     }
     tooltip_state_ = Tooltip::waiting;
     tooltip_ = next;
-    tooltip_time_ = now_ + tooltip_delay;
+    tooltip_time_ = next ? now_ + seconds(node->get(Prop::tooltip_delay)) : now_;
     refresh_timer();
     if (shown) {
         host_.tooltip_changed(nullptr, {});
@@ -378,14 +377,16 @@ void Tree::press(Button button, Modifiers modifiers, Time now) {
     press.start = pointer_;
     press.active = true;
     if (left) {
-        const bool again = last_click_ == handle && now - last_click_time_ < double_click_time &&
-                           distance(last_click_position_, pointer_) <= drag_distance;
+        const bool again =
+            last_click_ == handle &&
+            now - last_click_time_ < seconds(node->get(Prop::double_click_time)) &&
+            distance(last_click_position_, pointer_) <= node->get(Prop::drag_distance).number();
         clicks_ = again ? clicks_ + 1 : 1;
         last_click_ = handle;
         last_click_time_ = now;
         last_click_position_ = pointer_;
         if (node->target(Prop::on_long_press)) {
-            press.long_press = now + long_press_time;
+            press.long_press = now + seconds(node->get(Prop::long_press_time));
             refresh_timer();
         }
         node->set_state(State::pressed, true);
@@ -462,7 +463,8 @@ void Tree::drag(Time now) {
         }
         return;
     }
-    const float needed = finger_ ? touch_distance : drag_distance;
+    const float needed =
+        node->get(finger_ ? Prop::touch_drag_distance : Prop::drag_distance).number();
     if (!press.dragging && distance(press.start, pointer_) <= needed) {
         return;
     }

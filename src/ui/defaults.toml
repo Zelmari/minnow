@@ -34,6 +34,8 @@ radius = 0
 border_width = 0
 opacity = 1
 transition = 0
+enter_transition = 0.2
+leave_transition = 0.2
 focus_color = "#60a0ff"
 focus_width = 2
 focus_offset = -2
@@ -92,6 +94,11 @@ row_height_varies = false
 enabled = true
 focusable = false
 autofocus = false
+tooltip_delay = 0.5
+long_press_time = 0.5
+double_click_time = 0.4
+drag_distance = 4
+touch_drag_distance = 8
 role = "none"
 
 # ------------------------------------------------------------------- Elements

@@ -688,6 +688,8 @@ A gradient is a list of colors: `{ "#ff0000", "#0000ff", angle = 90 }`. An angle
 - `shadow`: table. `{ y = 2, blur = 8, color = "#00000080" }`. It also takes `x`, `spread` and `inside = true`. A list of them draws several.
 - `opacity`: number, 0 to 1, default `1`. From 0, which cannot be seen, to 1.
 - `transition`: number, table, 0 to 60. How long changes take. `0.2` seconds for everything, or `{ background = 0.2, width = { duration = 0.3, easing = "ease_out", delay = 0.1 } }`. Easings are `linear`, `ease`, `ease_in`, `ease_out`, `ease_in_out`, or the four numbers of a CSS `cubic-bezier`.
+- `enter_transition`: number, table, 0 to 60, default `0.2`. How long `enter` takes if `transition` says nothing about it. Written like `transition`.
+- `leave_transition`: number, table, 0 to 60, default `0.2`. The same for `leave`.
 - `focus_color`: color, default `"#60a0ff"`. The color of the ring around the element that has the keyboard.
 - `focus_width`: number, 0 to 1000, default `2`, `0` for `entry`. How thick this ring is. 0 draws none. Without this option, there is also none if the element has `focused`.
 - `focus_offset`: number, -1000 to 1000, default `-2`. Space between the element and the ring. Negative is inside.
@@ -781,6 +783,11 @@ Pointer, keyboard and accessibility.
 - `autofocus`: true or false. It gets the keyboard when the window opens.
 - `cursor`: `"default"`, `"none"`, `"pointer"`, `"text"`, `"vertical_text"`, `"crosshair"`, `"move"`, `"grab"`, `"grabbing"`, `"not_allowed"`, `"no_drop"`, `"copy"`, `"alias"`, `"wait"`, `"progress"`, `"help"`, `"context_menu"`, `"cell"`, `"all_scroll"`, `"zoom_in"`, `"zoom_out"`, `"ew_resize"`, `"ns_resize"`, `"nesw_resize"`, `"nwse_resize"`, `"col_resize"`, `"row_resize"`. What the pointer looks like here. Without it, elements with `on_click` show a hand.
 - `tooltip`: string. A text that appears when the pointer stays here.
+- `tooltip_delay`: number, 0 to 60, default `0.5`. How long the pointer has to stay, in seconds.
+- `long_press_time`: number, 0 to 60, default `0.5`. After how many seconds `on_long_press` runs.
+- `double_click_time`: number, 0 to 60, default `0.4`. The most seconds between the two clicks of a double click.
+- `drag_distance`: number, 0 to 1000, default `4`. How far the pointer has to move with the button down until it is a drag and no click.
+- `touch_drag_distance`: number, 0 to 1000, default `8`. The same for a finger, which is less exact.
 - `role`: `"none"`, `"alert"`, `"button"`, `"checkbox"`, `"dialog"`, `"group"`, `"heading"`, `"image"`, `"link"`, `"list"`, `"list_item"`, `"menu"`, `"menu_item"`, `"progress"`, `"radio"`, `"search"`, `"separator"`, `"slider"`, `"status"`, `"switch"`, `"tab"`, `"tab_list"`, `"text"`, `"text_entry"`, `"toolbar"`, default `"button"` for `button`, `"list"` for `list`, `"text"` for `text`, `"image"` for `icon`, `image`, `graph`, `"separator"` for `separator`, `"progress"` for `progress`, `ring`, `"slider"` for `slider`, `"switch"` for `switch`, `"text_entry"` for `entry`. What it is, for programs that read the screen to the user.
 - `label`: string. What such programs read out, for example for a button that only has an icon.
 

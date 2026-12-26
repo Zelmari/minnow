@@ -158,6 +158,43 @@ TEST_F(WithDefaults, ReachTheLayoutAtOnce) {
     EXPECT_EQ(second->box().x, 14);
 }
 
+TEST_F(WithDefaults, AppearAndDisappear) {
+    defaults.set(Type::box, Prop::opacity, px(0), State::enter);
+    defaults.set(Type::box, Prop::opacity, px(0), State::leave);
+    defaults.set(Group::all(), Prop::enter_transition, px(0.1F));
+    defaults.set(Group::all(), Prop::leave_transition, px(0.4F));
+    use();
+    window.frame();
+    Node *box = window.add(Type::box);
+    box->set(Prop::height, px(20));
+    box->set(Prop::background, Value::color(red));
+    const auto alpha = [&](Clock::duration later) {
+        window.frame(later);
+        return static_cast<int>(window.canvas.at(5, 5).alpha);
+    };
+    window.frame();
+    EXPECT_EQ(alpha(0ms), 0); // time starts with this frame
+    EXPECT_GT(alpha(50ms), 0);
+    EXPECT_LT(alpha(0ms), 255);
+    EXPECT_EQ(alpha(60ms), 255);
+    box->remove();
+    EXPECT_EQ(alpha(0ms), 255);
+    EXPECT_GT(alpha(300ms), 0);
+    EXPECT_EQ(alpha(110ms), 0);
+}
+
+TEST_F(WithDefaults, RefuseWhatMakesNoSense) {
+    EXPECT_FALSE(defaults.set(Type::text, Prop::gap, px(1)));             // texts have none
+    EXPECT_FALSE(defaults.set(Type::text, Prop::color, px(1)));           // not a color
+    EXPECT_FALSE(defaults.set(Type::text, Prop::text, Value::text("x"))); // for one element
+    EXPECT_FALSE(defaults.set(Type::text, Prop::size, px(std::nanf(""))));
+    EXPECT_FALSE(defaults.set(Type::text, Prop::tooltip_delay, px(1), State::hover));
+    EXPECT_FALSE(defaults.set(Type::button, Prop::on_click, Value::callback(1)));
+    EXPECT_TRUE(defaults.set(Type::text, Prop::size, px(1e9F))); // the nearest one that does
+    EXPECT_EQ(defaults.find(Type::text, Prop::size, 1)->number(), 1000);
+    EXPECT_EQ(defaults.find(Type::text, Prop::color, 1), nullptr);
+}
+
 // --- What used to be the same for everybody ---
 
 TEST_F(WithDefaults, TheRingAroundTheFocus) {
@@ -200,6 +237,40 @@ TEST_F(WithDefaults, TheRingAroundTheFocus) {
     button->set(Prop::focus_width, px(3));
     window.frame();
     EXPECT_EQ(window.canvas.at(14, 30), red);
+}
+
+TEST_F(WithDefaults, TimesAndDistancesOfThePointer) {
+    Node *button = window.add(Type::button);
+    button->set(Prop::width, px(100));
+    button->set(Prop::height, px(50));
+    button->set(Prop::on_double_click, window.note());
+    button->set(Prop::on_long_press, window.note());
+    button->set(Prop::on_drag, window.note());
+    button->set(Prop::tooltip, Value::text("help"));
+    button->set(Prop::double_click_time, px(0.1F));
+    button->set(Prop::long_press_time, px(2));
+    button->set(Prop::drag_distance, px(20));
+    button->set(Prop::tooltip_delay, px(3));
+    window.frame();
+    window.move(10, 10);
+    EXPECT_EQ(window.timer, window.now + 3s);
+    window.button(true);
+    EXPECT_EQ(window.timer, window.now + 2s);
+    window.move(25, 10);
+    EXPECT_TRUE(window.log.empty()); // not far enough yet
+    window.move(31, 10);
+    EXPECT_FALSE(window.log.empty());
+    window.button(false);
+    window.log.clear();
+    window.click(10, 10);
+    window.now += 90ms;
+    window.click(10, 10);
+    EXPECT_EQ(window.log.size(), 1U);
+    window.now += 10s;
+    window.click(10, 10);
+    window.now += 110ms;
+    window.click(10, 10);
+    EXPECT_EQ(window.log.size(), 1U);
 }
 
 TEST_F(WithDefaults, ScrollbarsAndSteps) {
