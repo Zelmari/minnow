@@ -465,7 +465,8 @@ void Notifications::Item::set(Content next) {
     const auto update = [&](Source::Field field, auto Content::*member) {
         set_field(*this, field, content.*member, std::move(next.*member));
     };
-    if (content.app() != next.app()) {
+    if (content.app() != next.app() || content.app_name != next.app_name ||
+        content.icon != next.icon) {
         server_.changed(groups_field);
     }
     update(app_name_field, &Content::app_name);

@@ -693,6 +693,19 @@ TEST_F(NotificationsTest, GroupsByApp) {
     send({.app = "Third", .replaces = app->ids[1], .title = "2"});
     Reactor::run_effects();
     EXPECT_EQ(runs, 2);
+    // Groups show the name and the icon of the newest one, and those can change too.
+    send({.app = "New", .replaces = app->ids[2], .icon = "i", .title = "3", .hints = entry});
+    Reactor::run_effects();
+    EXPECT_EQ(runs, 3);
+    send({.app = "New", .replaces = app->ids[2], .icon = "j", .title = "3", .hints = entry});
+    Reactor::run_effects();
+    EXPECT_EQ(runs, 4);
+    EXPECT_EQ(notifications.groups()[0].name + notifications.groups()[0].icon, "Newj");
+    // Anything else is up to the notification itself.
+    send({.app = "New", .replaces = app->ids[2], .icon = "j", .title = "4", .hints = entry});
+    Reactor::run_effects();
+    EXPECT_EQ(runs, 4);
+    effects.clear();
     notifications.dismiss_all();
 }
 
