@@ -442,8 +442,10 @@ void Scope::remove(Owned &owned) noexcept {
 }
 
 void Scope::clear() noexcept {
+    // The place of the first one is first_ itself, so removing it moves first_ on.
+    // The analyzer does not see that.
     while (first_) {
-        remove(*first_);
+        remove(*first_); // NOLINT(clang-analyzer-cplusplus.NewDelete)
     }
 }
 
