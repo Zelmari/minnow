@@ -61,6 +61,10 @@ class Object : public Source {
 
     bool held() const noexcept { return first_ != nullptr; }
 
+    // The part of the config that asked for it. Called when a config first gets
+    // it. For things that should end together with it, such as a program.
+    virtual void belong_to(Scope &) {}
+
   protected:
     // The last handle is gone. The object may destroy itself.
     virtual void let_go() noexcept {}
