@@ -66,6 +66,9 @@ constexpr std::size_t job_limit = 64;
 // The limit on processor time usually comes first. This one is for a disk that
 // does not respond.
 constexpr auto time_limit = 10s;
+// A process that has not ended this long after it was stopped waits for a drive
+// that may be gone.
+constexpr auto stop_limit = 1s;
 // Larger pictures are not icons, and would push many icons out.
 constexpr std::size_t cached_bytes = std::size_t{256} << 10;
 
@@ -392,6 +395,10 @@ class Service {
 
     int run() {
         while (receive()) {
+            if (staying_ && std::ranges::none_of(jobs_, &Job::given_up)) {
+                staying_ = false;
+                reply({.id = 0, .status = wire::Status::leave});
+            }
             give_turns();
             give_up_held();
             start_next();
@@ -508,7 +515,7 @@ class Service {
     bool dead(std::uint32_t drive, Clock::time_point now) const {
         return waiting_for(drive) >= drive_limit && std::ranges::all_of(jobs_, [=](const Job &job) {
                    return job.drive() != drive || job.has_file() ||
-                          (job.given_up && now >= job.started + time_limit + 1s);
+                          (job.given_up && now >= job.started + time_limit + stop_limit);
                });
     }
 
@@ -566,8 +573,13 @@ class Service {
         std::vector<pollfd> watched{{.fd = shell, .events = POLLIN, .revents = 0},
                                     {.fd = wake_.get(), .events = POLLIN, .revents = 0}};
         auto next = Clock::time_point::max();
+        const auto before = Clock::now();
         for (const auto &job : jobs_) {
             watched.push_back({.fd = job.pidfd.get(), .events = POLLIN, .revents = 0});
+            const auto hopeless = job.started + time_limit + stop_limit;
+            if (job.given_up && !held_.empty() && before < hopeless) {
+                next = std::min(next, hopeless);
+            }
             if (job.given_up || job.waits_for_turn()) {
                 continue;
             }
@@ -607,6 +619,9 @@ class Service {
                 // Not even this ends a process while its disk does not respond.
                 kill(job->pid, SIGKILL);
                 job->given_up = true;
+                if (!std::exchange(staying_, true)) {
+                    reply({.id = 0, .status = wire::Status::stay});
+                }
                 job->has_turn = false;
                 fail(job->request.wire.id, job->outcome->turn.used() ? "It takes too long to draw"
                                                                      : "It takes too long to load");
@@ -800,6 +815,8 @@ class Service {
     Fd wake_;
     std::unique_ptr<IconThemes> themes_;
     bool svg_loaded_ = false;
+    // Has asked the shell to let it run on.
+    bool staying_ = false;
     std::deque<Request> waiting_;
     // For which the small share was not enough.
     std::deque<Request> large_;

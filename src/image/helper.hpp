@@ -13,7 +13,8 @@
 namespace minnow::image {
 
 // Runs minnow-image while there is something to decode. Requests that come
-// close together share one run, and the helper is gone soon after the last answer.
+// close together share one run, and the helper is gone soon after the last answer,
+// unless it has to keep an eye on processes that wait for a dead drive.
 class Helper {
   public:
     struct Answer {

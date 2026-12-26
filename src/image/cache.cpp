@@ -31,7 +31,7 @@ constexpr std::size_t unused_limit = 512;
 constexpr int usual_icon = 48;
 
 // If only the helper can tell whether a file has changed, how long its last
-// answer counts.
+// answer counts. A failure counts longer, because it may have taken many seconds.
 constexpr auto recently = std::chrono::seconds(1);
 
 struct User {
@@ -257,9 +257,10 @@ Handle Store::request(const Request &request, std::function<void()> changed) {
     }
     if (found != nullptr) {
         const auto age = Clock::now() - found->decided;
+        const auto enough = found->state == State::failed ? options_.missing : recently;
         const bool gone = found->state == State::missing || found->state == State::failed;
         if (known == Known::State::unsure
-                ? found->state != State::loading && age >= recently
+                ? found->state != State::loading && age >= enough
                 : known == Known::State::file && gone && age >= options_.missing) {
             load(*found);
         }

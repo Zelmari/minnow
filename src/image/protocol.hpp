@@ -55,6 +55,11 @@ enum class Status : std::uint8_t {
     // Not the answer yet. Its drive takes long, so the shell should not wait for
     // this one before it sends others.
     waiting,
+    // For no picture, so the id is 0. Some processes of the helper wait for a drive
+    // and cannot be stopped. It wants to run on, so that it does not lose count of
+    // them, until it says `leave`.
+    stay,
+    leave,
 };
 
 struct Reply {

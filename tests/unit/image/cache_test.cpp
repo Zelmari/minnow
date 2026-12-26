@@ -497,6 +497,66 @@ TEST_F(CacheTest, ManyPicturesOnADeadDriveDoNotHoldUpOthers) {
     });
 }
 
+TEST_F(CacheTest, StuckProcessesDoNotAddUp) {
+    options.linger = 1ms;
+    options.missing = 0s;
+    const auto folder = files.path() + "/dead";
+    with_dead_drive(folder, [&](Fd &connection) {
+        {
+            SlowDrive drive(connection.get(), {}, SlowDrive::Mode::dead);
+            // Each round has as many as may wait for one drive.
+            for (int round = 0; round < 2; ++round) {
+                std::vector<Handle> covers;
+                for (int i = 0; i < 8; ++i) {
+                    covers.push_back(request(folder + "/" + std::to_string(i) + ".png"));
+                }
+                for (const auto &handle : covers) {
+                    until_loaded(handle);
+                    EXPECT_EQ(handle.state(), State::failed);
+                }
+                const auto good = request(
+                    files.write(std::to_string(round) + ".png", make_png(8, 8, 0xffff0000)));
+                until_loaded(good);
+                EXPECT_EQ(middle(good), 0xffff0000U) << good.error();
+                for (int i = 0; i < 20; ++i) {
+                    loop->turn(5ms);
+                }
+                EXPECT_LE(processes(), 12);
+                EXPECT_EQ(starts(), 1);
+            }
+            EXPECT_GE(processes(), 8) << "or there is nothing to test";
+            // Once the drive is back, all of them go.
+            drive.answer_all();
+            until_helper_gone();
+        }
+        connection.reset();
+        EXPECT_EQ(processes(), 0);
+    });
+}
+
+TEST_F(CacheTest, StuckHelpersDoNotAddUp) {
+    options.linger = 1ms;
+    options.patience = 100ms;
+    const auto folder = files.path() + "/dead";
+    script("exec cat \"" + folder + "/theme\"");
+    with_dead_drive(folder, [&](Fd &connection) {
+        {
+            const SlowDrive drive(connection.get(), {}, SlowDrive::Mode::dead);
+            const auto red = files.write("red.png", make_png(8, 8, 0xffff0000));
+            for (int size = 1; size <= 10; ++size) {
+                const auto handle = request(red, size);
+                until_loaded(handle);
+                EXPECT_EQ(handle.state(), State::failed);
+            }
+            EXPECT_GE(starts(), 3) << "or there is nothing to test";
+            // One that was only just stopped may not have ended yet.
+            EXPECT_LE(starts(), 4);
+        }
+        connection.reset();
+        until_helper_gone();
+    });
+}
+
 TEST_F(CacheTest, EveryPictureComesOnceASlowDriveAnswers) {
     const auto folder = files.path() + "/slow";
     with_dead_drive(folder, [&](Fd &connection) {
