@@ -440,6 +440,14 @@ class RealWindow final : public Host {
         std::vector<std::uint32_t> fresh(pixels_.size());
         const paint::Area all{0, 0, width_, height_};
         draw(fresh, {&all, 1});
+        if (fresh != pixels_) {
+            return false;
+        }
+        // Any other part may be drawn again as well.
+        for (int y = ++frames_ % 5; y < height_; y += 5) {
+            const paint::Area strip{y, y, width_ / 2, 2};
+            draw(fresh, {&strip, 1});
+        }
         return fresh == pixels_;
     }
     void request_frame() override {}
@@ -455,6 +463,7 @@ class RealWindow final : public Host {
         raster_.end();
     }
 
+    int frames_ = 0;
     Context context_;
     Time now_ = Time() + 1000s;
     paint::Raster raster_;
