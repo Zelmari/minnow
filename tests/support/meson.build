@@ -45,8 +45,13 @@ test_compositor = declare_dependency(
 
 # Real compositors without a screen.
 control_code = []
-foreach name : ['wlr-output-management-unstable-v1', 'wlr-virtual-pointer-unstable-v1']
-  file = wlr_protocols / 'unstable' / name + '.xml'
+foreach file : [
+  wlr_protocols / 'unstable/wlr-output-management-unstable-v1.xml',
+  wlr_protocols / 'unstable/wlr-virtual-pointer-unstable-v1.xml',
+  # wlroots has it, but no package installs it.
+  meson.project_source_root() / 'tests/protocols/virtual-keyboard-unstable-v1.xml',
+]
+  name = fs.stem(file)
   control_code += custom_target(name + '-client-header', input: file, output: name + '-client.h',
     command: [wayland_scanner, 'client-header', '@INPUT@', '@OUTPUT@'],
   )
@@ -57,7 +62,7 @@ endforeach
 test_desktop = declare_dependency(
   include_directories: test_include,
   link_with: static_library('minnow-test-desktop', 'desktop.cpp', control_code,
-    dependencies: wayland_client,
+    dependencies: [wayland_client, xkbcommon],
     include_directories: test_include,
   ),
 )
