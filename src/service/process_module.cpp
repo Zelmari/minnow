@@ -148,7 +148,9 @@ class ProcessModule final : public api::Process {
             return std::unexpected(process.error());
         }
         if (options.input) {
-            if (auto written = process->write(*options.input); !written) {
+            // A program may end without reading it. That is no mistake.
+            if (auto written = process->write(*options.input);
+                !written && written.error().code != EPIPE) {
                 return std::unexpected(written.error());
             }
             if (!options.keep_input) {

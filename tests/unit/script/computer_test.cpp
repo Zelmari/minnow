@@ -98,6 +98,18 @@ TEST_F(ComputerTest, TalksToPrograms) {
     EXPECT_TRUE(engine->run_command("stop", {}));
 }
 
+TEST_F(ComputerTest, ForgivesProgramsThatIgnoreTheirInput) {
+    start(
+        "local process = require('minnow.process')\n"
+        "local left = 200\n"
+        "for i = 1, left do\n"
+        "  process.run { command = 'true', input = i % 2 == 0 and 'x' or string.rep('x', 200000),\n"
+        "    on_exit = function(exit) left = left - 1 if left == 0 then print('all', exit.ok) end "
+        "end }\n"
+        "end\n");
+    expect("all\ttrue");
+}
+
 TEST_F(ComputerTest, StopsProgramsWithTheirConfig) {
     start("local process = require('minnow.process')\n"
           "process.run { shell = 'echo $$; sleep 1000 & echo $!; wait', on_line = print }\n"
