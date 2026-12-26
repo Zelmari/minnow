@@ -231,6 +231,32 @@ TEST_F(ReloadTest, MistakesWhileRunningAreShown) {
     EXPECT_TRUE(lines.front().contains("oh no")) << lines.front();
 }
 
+TEST_F(ReloadTest, TooltipsBelongToTheirElement) {
+    const std::string config = R"(
+        local ui = require("minnow.ui")
+        ui.bar { id = "main", height = 30, content = function()
+          return ui.row { ui.box { width = 50, height = 30, tooltip = "Explains it" } }
+        end }
+    )";
+    // The bar, and a tooltip if there is one.
+    const auto shown = [this] { return compositor->window_count(); };
+    start(config);
+    seat().enter(window("minnow-main"), 10, 10);
+    until([&] { return shown() == 2; });
+    // The new element is below the pointer too, but the pointer leaves it.
+    EXPECT_TRUE(reload());
+    until([&] { return shown() == 2; });
+    EXPECT_TRUE(reload());
+    seat().leave(window("minnow-main"));
+    until([&] { return shown() == 1; });
+
+    seat().enter(window("minnow-main"), 10, 10);
+    until([&] { return shown() == 2; });
+    write(bar("#ff0000"));
+    EXPECT_TRUE(reload());
+    EXPECT_EQ(shown(), 1U) << "the element is gone";
+}
+
 TEST_F(ReloadTest, TheConfigCanReload) {
     start(bar("#ff0000", "minnow.command('again', minnow.reload)"));
     auto &before = window("minnow-main");
