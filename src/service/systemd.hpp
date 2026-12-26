@@ -3,6 +3,7 @@
 #include "base/error.hpp"
 
 #include <systemd/sd-bus.h>
+#include <systemd/sd-login.h>
 
 // Every function of libsystemd that Minnow uses. One that is missing here does
 // not link.
@@ -54,7 +55,9 @@
     use(sd_bus_set_address) \
     use(sd_bus_set_bus_client) \
     use(sd_bus_slot_unref) \
-    use(sd_bus_start)
+    use(sd_bus_start) \
+    use(sd_pid_get_session) \
+    use(sd_uid_get_display)
 // clang-format on
 
 // The library is loaded with the first bus. These pointers have the names of the

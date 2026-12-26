@@ -4,6 +4,7 @@ systemd_headers = systemd.partial_dependency(compile_args: true, includes: true)
 yyjson = dependency('yyjson')
 service_library = static_library(
   'minnow-service',
+  'admin.cpp',
   'airplane.cpp',
   'battery.cpp',
   'battery_module.cpp',
