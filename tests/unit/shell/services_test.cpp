@@ -1,5 +1,5 @@
 #include "fixture.hpp"
-#include "unit/service/fake_bus.hpp"
+#include "unit/service/notifying_app.hpp"
 
 #include <functional>
 
@@ -87,6 +87,43 @@ TEST_F(ServicesTest, TrayIconsGetATokenWithTheClick) {
     seat().button(BTN_LEFT, false);
     until([&] { return log.contains("Activate"); });
     EXPECT_EQ(log, "ProvideXdgActivationToken(token-1) Activate() ");
+}
+
+TEST_F(ServicesTest, ProgramsGetATokenWhenTheirNotificationIsClicked) {
+    const test::Daemon daemon;
+    setenv("DBUS_SESSION_BUS_ADDRESS", daemon.address().c_str(), 1);
+    test::App app(*loop, daemon.address());
+    start(R"(
+        local ui = require("minnow.ui")
+        local notifications = require("minnow.notifications")
+        ui.bar { id = "main", height = 30, content = function()
+          return ui.row {
+            ui.text { function() return notifications.available and "ready" or "waiting" end },
+            ui.each { items = function() return notifications.popups end, key = "id",
+              function(n)
+                return ui.button { width = 50, height = 30, text = n.title,
+                                   on_click = function() n:activate() end }
+              end },
+          }
+        end }
+    )");
+    until([this] { return shows("ready"); });
+    app.send_note({.title = "mail", .actions = {"default", "Open"}});
+    until([this] { return shows("mail"); });
+    settle();
+    auto &bar = window("minnow-main");
+    // Behind the text.
+    seat().enter(bar, 80, 10);
+    seat().button(BTN_LEFT, true);
+    settle();
+    seat().button(BTN_LEFT, false);
+    until([&] { return !shows("mail"); });
+    std::string heard;
+    until([&] {
+        heard += app.heard();
+        return heard.contains("NotificationClosed");
+    });
+    EXPECT_EQ(heard, "id ActivationToken(token-1) ActionInvoked(default) NotificationClosed(2) ");
 }
 
 } // namespace

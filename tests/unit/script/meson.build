@@ -51,5 +51,14 @@ test('script-doc',
     cpp_args: '-DMINNOW_DATA="' + meson.project_source_root() / 'share/minnow' + '"'),
   suite: 'unit',
 )
+# Runs the recipe in docs/recipes.md too.
+script_notifications = executable('test-script-notifications', 'notifications_test.cpp', script_examples,
+  include_directories: include_directories('.'), dependencies: [test_lamp, systemd, gtest])
+test('script-notifications', script_notifications, suite: 'unit')
+if dbus_broker.found()
+  test('script-notifications-broker', script_notifications, suite: 'unit',
+    env: ['MINNOW_TEST_BROKER=1'],
+  )
+endif
 # To look at the windows of a config, see the top of the file.
 executable('draw-config', 'draw_config.cpp', dependencies: [script, text, picture, gtest])

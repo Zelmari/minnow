@@ -2,6 +2,7 @@
 
 #include "desktop/clipboard.hpp"
 #include "desktop/modules.hpp"
+#include "service/notifications.hpp"
 #include "service/tray.hpp"
 
 #include <algorithm>
@@ -83,6 +84,11 @@ Result<void> Shell::start() {
         auto tray = api::Tray::create(loop_);
         static_cast<Tray &>(*tray).activation_token = activation_tokens();
         return tray;
+    });
+    modules_->provide(script::Notifications_type, [this] {
+        auto notifications = api::Notifications::create(loop_);
+        static_cast<Notifications &>(*notifications).activation_token = activation_tokens();
+        return notifications;
     });
     toolkit_ = std::make_unique<Toolkit>(
         loop_, *text_, options_.images,
