@@ -10,6 +10,7 @@ test_lamp = declare_dependency(
 foreach name : [
   'binding',
   'check',
+  'computer',
   'desktop',
   'engine',
   'services',
