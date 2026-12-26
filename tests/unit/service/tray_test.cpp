@@ -313,6 +313,42 @@ TEST_F(TrayTest, SharesTheTrayWithAnotherWatcher) {
     until([&] { return find("late") != nullptr; });
 }
 
+TEST_F(TrayTest, KeepsIconsOfProgramsThatRestartQuickly) {
+    settle();
+    const std::string name = "org.kde.StatusNotifierItem-1-1";
+    const auto app = start_app("one", {}, {name});
+    app->show(name);
+    until([&] { return find("one") != nullptr; });
+    // All of this arrives at once.
+    const auto daemon_method = [&](const char *member) {
+        return app->method("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                           member);
+    };
+    app->registered.clear();
+    app->send(daemon_method("ReleaseName").add("s", name.c_str()));
+    app->send(daemon_method("RequestName").add("su", name.c_str(), 0U));
+    app->show(name);
+    until([&] { return app->registered == "yes "; });
+    wakeups(200ms);
+    EXPECT_TRUE(find("one"));
+    EXPECT_EQ(registered(*app), name + item_path + " ");
+
+    // The same with a watcher that is not ours.
+    hold.reset();
+    Reactor::stop_unused_services();
+    settle();
+    Peer foreign(*loop, daemon.address(), {watcher});
+    foreign.objects[watcher_path][watcher] = {
+        {"RegisteredStatusNotifierItems", value("as", 1, name.c_str())}};
+    hold.emplace(tray);
+    until([&] { return find("one") != nullptr; });
+    for (const char *signal : {"StatusNotifierItemUnregistered", "StatusNotifierItemRegistered"}) {
+        foreign.send(foreign.signal(watcher_path, watcher, signal).add("s", name.c_str()));
+    }
+    wakeups(200ms);
+    EXPECT_TRUE(find("one"));
+}
+
 TEST_F(TrayTest, ShowsWhatProgramsSay) {
     settle();
     const auto app = show("one", {{"ToolTip", tooltip("Title", "<b>3</b> new &amp; <br/>unread")},
