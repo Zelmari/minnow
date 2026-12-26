@@ -186,8 +186,9 @@ void Mirror::receive(const Bus::Reply &reply) {
         loaded_ = result.valid;
         error_.reset();
         if (!result.valid) {
-            error_ = BusError{{"The answer was not a list of properties", 0},
-                              SD_BUS_ERROR_INVALID_SIGNATURE};
+            auto &error = error_.emplace();
+            error.message = "The answer was not a list of properties";
+            error.name = SD_BUS_ERROR_INVALID_SIGNATURE;
         }
     } else {
         error_ = reply.error();
