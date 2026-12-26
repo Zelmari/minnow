@@ -312,6 +312,21 @@ A C++ function that loops as often as a config says must have a limit too, becau
 
 `script::check_file()` is `minnow check`. It runs the config with the sample values from `api/`, fills every window, and tries both sides of each condition and every handler. Nothing outside of Minnow changes. Then it does the same as if there was no battery, no network and so on, and warns about what fails then. All of this takes three seconds of processor time at most. The program runs it with `script::check_apart()`, in a process of its own: if a config still crashes that process or keeps it busy, the answer is an error with the line that was running. `script::find_doc()` and `script::init_config()` are `minnow doc` and `minnow init`.
 
+### What a config cannot change
+
+Looks, layout, times that can be seen and formats belong to the config: `src/ui/defaults.toml` has the fallbacks, and nothing else in C++ may hold one. What is left are limits that protect the computer or the user, and work that nobody sees:
+
+| Fixed | Why |
+| --- | --- |
+| The limits above, those in `base/limits.hpp` and the sizes of caches | No program and no config can use up the memory |
+| A click counts for 1 second as the reason to open a menu | Later, a menu could take the keyboard while the user types elsewhere |
+| 5 attempts, 1 second apart, to show a window that the compositor closed. They count anew after 60 seconds | Minnow and the compositor must not fight |
+| 8 moves of the focus by handlers that answer each other | They would never end |
+| A shortened text ends in at most 16 characters of `shorten_text` | It is made again for each text that does not fit |
+| How long a program may take to answer: 2 to 90 seconds | One that hangs must not hold up the others. `on_done` gets `"timed_out"`, `"no_answer"` or `"unavailable"` |
+| Changes of other programs are collected for 10 to 150 milliseconds | One that changes something all the time must not keep the processor busy |
+| A list keeps 4 rows out of sight, and letters are made 64 pixels before they are seen | It saves work and does not change the picture |
+
 ## Tests
 
 - **Unit tests** in `tests/unit`, one file per source file, with GoogleTest.
