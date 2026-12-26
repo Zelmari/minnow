@@ -1,4 +1,5 @@
 #include "fixture.hpp"
+#include "keymap.hpp"
 #include "wayland/seat.hpp"
 
 #include <cstdlib>
@@ -15,19 +16,6 @@ namespace minnow::wayland {
 namespace {
 
 using Kind = PointerEvent::Kind;
-
-std::string keymap(const char *layout) {
-    auto *context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
-    const xkb_rule_names names{
-        .rules = "evdev", .model = "pc105", .layout = layout, .variant = "", .options = ""};
-    auto *map = xkb_keymap_new_from_names(context, &names, XKB_KEYMAP_COMPILE_NO_FLAGS);
-    char *text = xkb_keymap_get_as_string(map, XKB_KEYMAP_FORMAT_TEXT_V1);
-    std::string result = text;
-    std::free(text);
-    xkb_keymap_unref(map);
-    xkb_context_unref(context);
-    return result;
-}
 
 class InputTest : public WaylandTest {
   protected:
@@ -607,6 +595,30 @@ TEST_F(InputTest, OwnersMayDestroyTheWindowWhenTheSeatGoes) {
     settle();
     EXPECT_EQ(window, nullptr);
     EXPECT_FALSE(lost);
+}
+
+// Requests for the old seat are on their way when the compositor takes it away.
+TEST_F(InputTest, ASeatMayGoWhileItIsUsed) {
+    Owner owner;
+    const auto window = show_focused(owner);
+    seat().enter(surface(), 1, 1);
+    seat().text_enter(surface());
+    settle();
+    window->set_text_field(TextField{.text = "abc", .cursor = 1});
+    window->set_cursor(Cursor::text);
+    compositor->remove_seat(seat());
+    settle();
+    EXPECT_FALSE(lost);
+    EXPECT_EQ(owner.notes.back(), "no focus");
+    // Another one takes its place.
+    auto &next = compositor->add_seat(WL_SEAT_CAPABILITY_POINTER | WL_SEAT_CAPABILITY_KEYBOARD);
+    next.keymap = keymap("us");
+    settle();
+    next.focus(surface());
+    next.key(KEY_A, true);
+    settle();
+    ASSERT_FALSE(owner.texts.empty());
+    EXPECT_EQ(owner.texts.back(), "a");
 }
 
 // Input methods

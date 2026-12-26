@@ -1524,12 +1524,7 @@ Seat &Compositor::add_seat(std::uint32_t capabilities) {
 
 void Compositor::remove_seat(Seat &seat) {
     wl_global_remove(seat.global);
-    for (const auto *list : {&seat.resources, &seat.pointers, &seat.keyboards, &seat.touches,
-                             &seat.text_inputs, &seat.shapes}) {
-        for (auto *resource : *list) {
-            wl_resource_set_user_data(resource, nullptr);
-        }
-    }
+    // Clients may use it until they hear that it is gone.
     const auto found = std::ranges::find(seats, &seat, &std::unique_ptr<Seat>::get);
     removed_seats_.push_back(std::move(*found));
     seats.erase(found);
