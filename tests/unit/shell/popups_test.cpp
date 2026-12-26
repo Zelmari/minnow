@@ -324,6 +324,27 @@ TEST_F(PopupTest, ShowsATooltip) {
     until([this] { return windows("minnow-main").size() == 1; });
 }
 
+TEST_F(PopupTest, ShowsAListInATooltip) {
+    start(R"(
+        local ui = require("minnow.ui")
+        ui.defaults { tooltip = { delay = 0, padding = 0, radius = 0 } }
+        ui.bar { id = "main", height = 30, content = function()
+          return ui.box { width = 50, height = 30, tooltip = function()
+            return ui.list { width = 60, height = 60, row_height = 20, items = { 1, 2, 3 },
+              function(item) return ui.box { height = 20,
+                background = item == 3 and "#0000ff" or "#00ff00" } end }
+          end }
+        end }
+    )");
+    seat().enter(window("minnow-main"), 10, 10);
+    until([this] { return popups().size() == 1; });
+    settle();
+    const auto &tooltip = *popups().front();
+    ASSERT_EQ(tooltip.pixels, (wayland::Size{60, 60}));
+    EXPECT_EQ(tooltip.pixel(5, 5), green);
+    EXPECT_EQ(tooltip.pixel(5, 55), blue);
+}
+
 TEST_F(PopupTest, ShowsATooltipAsTheConfigWants) {
     start(R"(
         local minnow = require("minnow")

@@ -11,6 +11,10 @@
 #include <optional>
 #include <string_view>
 
+namespace minnow::script {
+class Content;
+}
+
 namespace minnow::shell {
 
 class View;
@@ -51,7 +55,8 @@ class Scene : public ui::Host {
     }
     // Makes what a tooltip shows, if a function of the config decides that. The
     // result keeps it up to date.
-    virtual std::shared_ptr<void> fill_tooltip(std::uint32_t /*callback*/, ui::Node & /*box*/) {
+    virtual std::shared_ptr<script::Content> fill_tooltip(std::uint32_t /*callback*/,
+                                                          ui::Node & /*box*/) {
         return nullptr;
     }
     void cursor_changed(ui::Cursor cursor) final;

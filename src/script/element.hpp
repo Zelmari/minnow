@@ -174,6 +174,13 @@ class Content {
     Content(const Content &) = delete;
     Content &operator=(const Content &) = delete;
 
+    // For ui::Host. Does nothing once the config is gone.
+    void fill_row(ui::Node &list, std::uint32_t callback, std::size_t index, ui::Node &row) const {
+        if (elements_) {
+            elements_->fill_row(list, callback, index, row);
+        }
+    }
+
   private:
     friend Elements;
     void use_defaults(ui::Node &root) const;

@@ -37,11 +37,11 @@ bool ConfigScene::handle(ui::Node &node, std::uint32_t callback, const ui::Event
 void ConfigScene::fill_row(ui::Node &list, std::uint32_t callback, std::size_t index,
                            ui::Node &row) {
     if (content_) {
-        engine_->elements()->fill_row(list, callback, index, row);
+        content_->fill_row(list, callback, index, row);
     }
 }
 
-std::shared_ptr<void> ConfigScene::fill_tooltip(std::uint32_t callback, ui::Node &box) {
+std::shared_ptr<script::Content> ConfigScene::fill_tooltip(std::uint32_t callback, ui::Node &box) {
     return content_ ? engine_->elements()->fill_tooltip(callback, box) : nullptr;
 }
 
