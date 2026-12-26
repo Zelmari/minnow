@@ -100,6 +100,15 @@ TEST_F(EngineTest, LoadsNoCompiledCode) {
               std::string::npos);
 }
 
+TEST_F(EngineTest, KeepsFinalizersOutOfReach) {
+    EXPECT_TRUE(run("print(getmetatable(io.open('/etc/passwd')))\n"
+                    "print(getmetatable(require('minnow.time')))\n"
+                    "print(getmetatable('').__index == string, getmetatable({}))\n"
+                    "local own = {} print(getmetatable(setmetatable({}, own)) == own)"));
+    EXPECT_EQ(printed, "false\nfalse\ntrue\tnil\ntrue\n");
+    EXPECT_EQ(message("getmetatable()"), "bad argument #1 to 'getmetatable' (value expected)");
+}
+
 TEST_F(EngineTest, StopsEndlessLoops) {
     const auto begin = std::clock();
     const auto found = problem("local x = 0\nwhile true do x = x + 1 end");

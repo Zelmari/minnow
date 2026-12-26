@@ -94,6 +94,22 @@ int set_metatable(lua_State *state) {
     return 1;
 }
 
+// Userdata have functions for the garbage collector there, which it runs
+// without hooks.
+int get_metatable(lua_State *state) {
+    luaL_checkany(state, 1);
+    if (lua_isuserdata(state, 1)) {
+        if (luaL_getmetafield(state, 1, "__metatable") == LUA_TNIL) {
+            lua_pushboolean(state, 0);
+        }
+        return 1;
+    }
+    lua_pushvalue(state, lua_upvalueindex(1));
+    lua_insert(state, 1);
+    lua_call(state, lua_gettop(state) - 1, 1);
+    return 1;
+}
+
 // Returns the number of results, or -1 with an error on the stack.
 int resume(lua_State *state, lua_State *coroutine, int arguments) {
     if (!lua_checkstack(coroutine, arguments)) {
@@ -294,6 +310,7 @@ std::string Sandbox::open(lua_State *state) {
     open_library(state, LUA_GNAME, luaopen_base,
                  {{"print", print},
                   {"load", load_text},
+                  {"getmetatable", get_metatable},
                   {"setmetatable", set_metatable},
                   {"dofile", nullptr},
                   {"loadfile", nullptr},
