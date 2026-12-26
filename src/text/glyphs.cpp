@@ -478,18 +478,32 @@ template <typename Condition> void GlyphCache::drop(Condition condition) noexcep
     });
 }
 
-void GlyphCache::finish_drawing() noexcept {
-    if (bytes_ > most_bytes) {
-        // Drop the older half by age until a quarter of the space is free.
-        auto oldest = clock_;
-        for (const auto &[key, glyph] : glyphs_)
-            oldest = std::min(oldest, glyph.used);
-        while (bytes_ > most_bytes / 4 * 3 && oldest < clock_) {
-            oldest += (clock_ - oldest + 1) / 2;
-            drop([&](const Glyph &glyph) { return glyph.used < oldest; });
-        }
-        if (bytes_ > most_bytes)
+// Drops the older half by age until a quarter of the space is free, or nothing
+// from before that time is left.
+void GlyphCache::drop_oldest(std::uint32_t before) noexcept {
+    auto oldest = before;
+    for (const auto &[key, glyph] : glyphs_)
+        oldest = std::min(oldest, glyph.used);
+    while (bytes_ > most_bytes / 4 * 3 && oldest < before) {
+        oldest += (before - oldest + 1) / 2;
+        drop([&](const Glyph &glyph) { return glyph.used < oldest; });
+    }
+}
+
+void GlyphCache::finish_drawing(std::uint64_t now) noexcept {
+    if (const auto passed = now - period_began_; passed >= recent_ms) {
+        recent_ = passed < 2 * recent_ms ? period_ : clock_;
+        period_ = clock_;
+        period_began_ = now;
+    }
+    if (bytes_ > most_recent_bytes) {
+        drop_oldest(clock_);
+        if (bytes_ > most_recent_bytes)
             drop([](const Glyph &) { return true; });
+    } else if (bytes_ > most_bytes && only_recent_ != recent_) {
+        drop_oldest(recent_);
+        if (bytes_ > most_bytes)
+            only_recent_ = recent_;
     }
     ++clock_;
     const auto dropped = std::erase_if(faces_, [](const Face &face) {

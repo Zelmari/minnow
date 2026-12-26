@@ -88,7 +88,7 @@ Other parts bind their own protocols with `connection.bind<T>()`.
 | `finder` | Asks Fontconfig which font file fits a style or a character |
 | `font` | Opens font files and remembers which one shows which characters |
 | `shaper` | Splits text where font, script or direction change, and lets HarfBuzz turn it into glyphs |
-| `glyphs` | Draws glyphs with FreeType and keeps the pictures, up to 768 KiB |
+| `glyphs` | Draws glyphs with FreeType and keeps the pictures, up to 768 KiB. More only while it is on the screen, such as a grid of emoji |
 | `engine`, `layout` | Lines, shortening and alignment, then drawing and carets |
 
 Three things may look odd. The first two save memory:

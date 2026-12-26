@@ -97,7 +97,8 @@ void FinishedLayout::draw(paint::Canvas &canvas, paint::Point top_left, paint::C
     shared_->fonts.finish_search();
     if (!(std::abs(top_left.x) < farthest) || !(std::abs(top_left.y) < farthest))
         return;
-    shared_->fonts.check_files(coarse_time());
+    const auto now = coarse_time();
+    shared_->fonts.check_files(now);
     Batch batch(canvas);
     for (const auto &line : lines_) {
         const float baseline = std::round(top_left.y + line.baseline);
@@ -146,7 +147,7 @@ void FinishedLayout::draw(paint::Canvas &canvas, paint::Point top_left, paint::C
         }
     }
     batch.flush();
-    shared_->glyphs.finish_drawing();
+    shared_->glyphs.finish_drawing(now);
 }
 
 // Where the characters of a line start that can have the caret before them. The

@@ -849,7 +849,7 @@ void use_font(const std::shared_ptr<FontFile> &file, Random &random) {
         cache.find(font,
                    static_cast<std::uint32_t>(random.below(random.one_in(4) ? 1 << 24 : 4000)),
                    static_cast<unsigned>(random.below(4)), {200, 200, 200, 255});
-    cache.finish_drawing();
+    cache.finish_drawing(0);
     if (random.one_in(4)) {
         font->rest();
         file->rest();
