@@ -2808,7 +2808,7 @@ Fails if: The format has an unknown part, or there is no such time zone.
 | `%s` | Seconds since 1970 | `1780643130` |
 | `%%` | A percent sign | `%` |
 
-A `-` after the percent sign leaves out the zero in front: `%-d` gives `5`. Names are in the language of the system.
+A `-` after the percent sign leaves out the zero in front: `%-d` gives `5`. Names are in the language of the system. For another one, use the fields `weekday` and `month` with a list of names.
 
 ```lua
 print(time.format("%A, %-d %B %Y"))
@@ -2914,8 +2914,11 @@ The icon of a program.
 
 - `id`: string. Different for every icon. It stays the same while the program runs.
 - `app_id`: string. What the program calls itself. Some programs share the same text.
-- `name`: string. The name to show.
-- `tooltip`: string or `nil`. Text to show while the pointer is over the icon. `nil`: The program has no tooltip.
+- `name`: string. A name that is never empty: `title`, or else `tooltip_title` or `app_id`.
+- `title`: string. The title that the program gives, or empty.
+- `tooltip`: string or `nil`. Text to show while the pointer is over the icon: `tooltip_title` and `tooltip_text`, each on its own line. `nil`: The program has no tooltip.
+- `tooltip_title`: string. The first part of the tooltip, or empty.
+- `tooltip_text`: string. The second part of the tooltip, or empty. It can have several lines.
 - `icon`: string. The icon to show now. Use it like the name of any other icon. Empty if the program has none.
 - `overlay`: string. A small icon to show in a corner of the icon, or empty.
 - `label`: string. Text to show next to the icon. Few programs have one.
