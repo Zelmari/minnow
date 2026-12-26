@@ -294,6 +294,7 @@ bool Engine::run(std::string_view text, const std::string &name) {
 }
 
 void Engine::check_read(lua_State *state, const std::string &name, bool from_module) {
+    note_read(name);
     const auto *reader = Reactor::current();
     std::string message;
     if (loading_ && !reader && from_module) {

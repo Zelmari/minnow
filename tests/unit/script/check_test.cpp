@@ -156,6 +156,69 @@ minnow.command("menu", function() menu:open() end))"),
 )");
 }
 
+// Handlers set what the content of a window needs, and then open it.
+TEST_F(CheckTest, WindowsWaitUntilTheyAreOpened) {
+    EXPECT_EQ(problems(std::string(start) + R"(
+local shared = minnow.state { selected = nil, item = nil }
+ui.popup { attach_to = "button", open = function() return shared.selected ~= nil end,
+  width = function() return shared.selected.width end,
+  content = function() return ui.text { function() return shared.selected.name .. "!" end } end }
+local panel = ui.panel {
+  content = function() return ui.text { function() return shared.item.name .. "!" end } end }
+ui.bar { content = function() return ui.button { id = "button", "x", on_click = function()
+  shared.selected = { name = "x", width = 100 }
+  shared.item = shared.selected
+  panel:open()
+end, on_right_click = function()
+  shared.selected = nil
+  shared.item = nil
+  panel:close()
+end } end })"),
+              "");
+}
+
+// Nothing in the config opens these.
+TEST_F(CheckTest, ClosedWindowsMayLackWhatOpensThem) {
+    const std::string popup = R"(
+local shared = minnow.state { selected = nil, other = nil }
+local item = minnow.computed(function() return shared.selected end)
+ui.bar { content = function() return ui.button { id = "button", "x" } end }
+ui.popup { attach_to = "button", )";
+    const std::string closed = " The window 'popup' was closed here. If its option 'open' makes "
+                               "sure that this value is there, all is well\n";
+    EXPECT_EQ(problems(std::string(start) + popup + R"(open = function() return shared.selected end,
+  width = function() return shared.selected.width end,
+  content = function() return ui.text { function() return shared.selected.name .. "!" end } end })"),
+              "7:0 warning attempt to index a nil value (field 'selected')." + closed +
+                  "8:0 warning attempt to index a nil value (field 'selected')." + closed);
+    EXPECT_EQ(problems(std::string(start) + popup + R"(open = function() return item() end,
+  content = function() return ui.text { function() return item().name .. "!" end } end })"),
+              "7:0 warning attempt to index a nil value." + closed);
+    EXPECT_EQ(problems(std::string(start) + popup + R"(open = function() return item() end,
+  content = function() if item() then return ui.text { "x" } end end })"),
+              "7:3 warning the function for 'content' returned nothing. Is 'return' missing "
+              "before the element?" +
+                  closed);
+    // Everything else is still a mistake.
+    EXPECT_EQ(problems(std::string(start) + popup + R"(open = function() return shared.selected end,
+  content = function() return ui.column {
+    ui.text { function() return shared.other.name end },
+    ui.text { "x", colour = "#ffffff" },
+    ui.button { on_click = function() lamp.blnk() end },
+  } end })"),
+              "8:0 error attempt to index a nil value (field 'other')\n"
+              "9:20 error Unknown option 'colour' for ui.text. Did you mean 'color'?\n"
+              "10:44 error lamp has no 'blnk'. Did you mean 'blink'?\n");
+}
+
+// Without the lamp, it is never on screen.
+TEST_F(CheckTest, SkipsWindowsThatStayClosedWithoutAModule) {
+    const std::string panel = R"(
+ui.panel { open = function() return lamp.available end,
+  content = function() return ui.text { function() return lamp.percent .. "%" end } end })";
+    EXPECT_EQ(problems(std::string(start) + panel), "");
+}
+
 // The click on a tray icon can raise the event.
 TEST_F(CheckTest, PopupsMayOpenInEvents) {
     EXPECT_EQ(problems(std::string(start) + R"(

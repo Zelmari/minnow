@@ -105,9 +105,11 @@ class Rehearsal final : public WindowHost {
   public:
     using Missing = Engine::Options::Missing;
 
+    // skip: windows that have been tried while they were open. If something that is
+    // missing now keeps them closed, nobody sees their content.
     Rehearsal(Modules &modules, const std::string &folder, std::span<const SourceFile> files,
-              Missing missing, std::chrono::nanoseconds end)
-        : end_(end) {
+              Missing missing, std::chrono::nanoseconds end, std::vector<std::string> skip)
+        : end_(end), skip_(std::move(skip)) {
         auto engine = Engine::create({
             .folder = folder,
             .modules = &modules,
@@ -115,7 +117,7 @@ class Rehearsal final : public WindowHost {
             .windows = this,
             .simulate = true,
             .missing = missing,
-            .problem = [this](const Problem &problem) { result.problems.push_back(problem); },
+            .problem = [this](Problem problem) { add(std::move(problem)); },
             .log = [this](Engine::Level, std::string_view text) { print(text); },
         });
         if (!engine) {
@@ -139,18 +141,10 @@ class Rehearsal final : public WindowHost {
         if (!engine_ || !engine_->run_file(file)) {
             return;
         }
-        // Handlers may add windows, elements and more handlers.
-        constexpr int max_rounds = 4;
-        for (int round = 0; round < max_rounds && !too_long(); ++round) {
-            fill_windows();
-            const auto callbacks = engine_->take_rehearsals();
-            for (const auto &callback : callbacks) {
-                if (too_long()) {
-                    break;
-                }
-                callback();
-                Reactor::run_effects();
-            }
+        run_handlers();
+        // No handler has opened these.
+        while (!closed_.empty() && !too_long()) {
+            try_closed(*closed_.front());
         }
         result.elements = static_cast<int>(context_.node_count());
         if (too_long()) {
@@ -165,14 +159,25 @@ class Rehearsal final : public WindowHost {
         }
     }
 
-    void added(Window &window) override { waiting_.push_back(&window); }
-    void changed(Window & /*window*/) override {}
+    void added(Window &window) override {
+        const Untracked untracked;
+        (window.is_open() ? waiting_ : closed_).push_back(&window);
+    }
+    void changed(Window &window) override {
+        const Untracked untracked;
+        if (window.is_open() && std::erase(closed_, &window) != 0) {
+            waiting_.push_back(&window);
+        }
+    }
     void removed(Window &window) noexcept override {
         std::erase(waiting_, &window);
+        std::erase(closed_, &window);
+        tried_ = tried_ == &window ? nullptr : tried_;
         std::erase_if(filled_, [&](const auto &entry) { return &entry->window == &window; });
     }
 
     Check result;
+    std::vector<std::string> opened; // the ids of windows
 
   private:
     struct Filled final : ui::Host {
@@ -193,19 +198,74 @@ class Rehearsal final : public WindowHost {
     };
 
     bool too_long() const noexcept { return watchdog::processor_time() > end_; }
+    void run_handlers() {
+        // They may add windows, elements and more handlers.
+        constexpr int max_rounds = 4;
+        fill_windows();
+        for (int round = 0; round < max_rounds && !too_long(); ++round) {
+            for (const auto &callback : engine_->take_rehearsals()) {
+                if (too_long()) {
+                    break;
+                }
+                callback();
+                fill_windows();
+            }
+        }
+    }
+    // Those that are open. A handler may have opened one after it has set what the
+    // content needs, and the next handler may close it again.
     void fill_windows() {
         Reactor::run_effects();
         while (!waiting_.empty() && !too_long()) {
             auto &window = *waiting_.front();
-            if (trail) {
-                const auto [file, line] = window.place();
-                trail->note(engine_->file_name(file), static_cast<int>(line));
-            }
             waiting_.erase(waiting_.begin());
-            ++result.windows;
-            filled_.push_back(std::make_unique<Filled>(context_, window));
-            Reactor::run_effects();
+            opened.push_back(window.id());
+            fill(window);
         }
+    }
+    void fill(Window &window) {
+        if (trail) {
+            const auto [file, line] = window.place();
+            trail->note(engine_->file_name(file), static_cast<int>(line));
+        }
+        ++result.windows;
+        filled_.push_back(std::make_unique<Filled>(context_, window));
+        Reactor::run_effects();
+    }
+    void try_closed(Window &window) {
+        closed_.erase(closed_.begin());
+        if (std::ranges::contains(skip_, window.id())) {
+            return;
+        }
+        tried_ = &window;
+        opened_by_ = window.read_by_open();
+        reads_.clear();
+        engine_->follow_reads(&reads_);
+        window.try_options();
+        if (tried_) {
+            fill(window);
+        }
+        run_handlers();
+        engine_->follow_reads(nullptr);
+        tried_ = nullptr;
+    }
+    // What 'open' waits for is not there while the window is closed, so a mistake
+    // that comes from that may be none.
+    void add(Problem problem) {
+        const auto waits_for = [&](const std::string &name) {
+            return std::ranges::contains(opened_by_, name);
+        };
+        if (tried_ && problem.severity == Problem::Severity::error &&
+            (problem.message.contains("nil") || problem.message.contains("returned nothing")) &&
+            std::ranges::any_of(reads_, waits_for)) {
+            problem.severity = Problem::Severity::warning;
+            problem.message +=
+                (problem.message.ends_with('?') ? " The window '" : ". The window '") +
+                tried_->id() +
+                "' was closed here. If its option 'open' makes sure that this "
+                "value is there, all is well";
+        }
+        result.problems.push_back(std::move(problem));
     }
     void check_popups() {
         const auto &known = engine_->elements()->seen_ids;
@@ -229,7 +289,12 @@ class Rehearsal final : public WindowHost {
     PlainText text_;
     ui::Context context_{text_};
     std::unique_ptr<Engine> engine_;
-    std::vector<Window *> waiting_;
+    std::vector<Window *> waiting_; // to be filled, because they are open
+    std::vector<Window *> closed_;
+    std::vector<std::string> skip_;
+    Window *tried_ = nullptr;            // although it is closed
+    std::vector<std::string> opened_by_; // the values that its option 'open' reads
+    std::vector<std::string> reads_;     // all values that were read since then
     std::vector<std::unique_ptr<Filled>> filled_;
 };
 
@@ -237,9 +302,13 @@ Check check(Loop &loop, const std::string &folder, const std::string &file,
             std::span<const SourceFile> files, std::span<const Type *const> extra) {
     Modules modules(loop, extra);
     const auto end = watchdog::processor_time() + most_time;
+    std::vector<std::string> opened;
     const auto run = [&](Rehearsal::Missing missing) {
-        Rehearsal rehearsal(modules, folder, files, missing, end);
+        Rehearsal rehearsal(modules, folder, files, missing, end, opened);
         rehearsal.run(file);
+        if (missing == Rehearsal::Missing::nothing) {
+            opened = std::move(rehearsal.opened);
+        }
         return std::move(rehearsal.result);
     };
     auto result = run(Rehearsal::Missing::nothing);

@@ -41,6 +41,12 @@ class Window final : public api::WindowHandle, public Owned {
     // is a function, the config decides.
     void dismiss();
 
+    // While checking a config: the names of the values that the option 'open'
+    // reads, if it is a function.
+    std::vector<std::string> read_by_open() const;
+    // The same: works out the options that are functions, although it is closed.
+    void try_options();
+
     // Popups: the element it belongs to, or null if there is none now.
     ui::Node *anchor() const;
     // Puts the content into the root of a tree, and keeps it up to date for as
@@ -80,6 +86,7 @@ class Window final : public api::WindowHandle, public Owned {
     bool shown_ = false; // what the host was told
     bool added_ = false;
     bool dismissed_ = false; // on_close has already run
+    bool trying_ = false;    // in try_options()
     Scope scope_;
 };
 

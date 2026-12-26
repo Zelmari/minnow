@@ -306,6 +306,29 @@ void Window::dismiss() {
     }
 }
 
+std::vector<std::string> Window::read_by_open() const {
+    std::vector<std::string> names;
+    if (open_function_) {
+        auto &engine = elements_.engine();
+        const Untracked untracked;
+        const Engine::ReadOnly read_only(engine);
+        engine.follow_reads(&names);
+        open_function_.push(engine.state());
+        if (engine.call(0, 1, origin("open"))) {
+            lua_pop(engine.state(), 1);
+        }
+        engine.follow_reads(nullptr);
+    }
+    return names;
+}
+
+void Window::try_options() {
+    const Untracked untracked;
+    trying_ = true;
+    update();
+    trying_ = false;
+}
+
 ui::Node *Window::anchor() const {
     const auto *popup = std::get_if<api::PopupOptions>(&options_);
     if (popup && !popup->attach_to.empty()) {
@@ -334,7 +357,7 @@ void Window::update() {
     bool open = open_;
     {
         const Engine::ReadOnly read_only(engine);
-        if (open_function_) {
+        if (open_function_ && !trying_) {
             Source::read(dismissed_field);
             open_function_.push(state);
             if (engine.call(0, 1, origin("open"))) {
@@ -345,7 +368,7 @@ void Window::update() {
             Source::read(open_field);
         }
         // What a closed window shows may not exist any more.
-        if (open || engine.simulated()) {
+        if (open || trying_) {
             for (const auto &[member, function] : dynamic_) {
                 function.push(state);
                 if (engine.call(0, 1, origin())) {
