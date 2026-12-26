@@ -77,6 +77,20 @@ TEST_F(ReloadTest, WindowsComeAndGo) {
     EXPECT_EQ(before.pixel(5, 45), blue);
 }
 
+TEST_F(ReloadTest, AnotherKindOfWindowIsANewOne) {
+    const auto config = [](const std::string &kind) {
+        return bar("#ff0000",
+                   "ui." + kind + R"( { id = "side", open = true, width = 50, height = 50,
+                                 content = function() return ui.row {} end })");
+    };
+    start(config("panel"));
+    EXPECT_EQ(windows("minnow-side").size(), 1U);
+    write(config("window"));
+    EXPECT_TRUE(reload());
+    EXPECT_EQ(windows("minnow-side").size(), 0U);
+    EXPECT_EQ(compositor->window_count(), 2U) << "the bar and a normal window";
+}
+
 TEST_F(ReloadTest, KeepsWhatTheUserHasOpened) {
     const auto config = [](std::string_view color) {
         return bar(color, R"(

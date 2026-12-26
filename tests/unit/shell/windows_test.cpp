@@ -240,6 +240,23 @@ TEST_F(ShellTest, ShowsAWindowAgainThatTheCompositorHasClosed) {
     EXPECT_TRUE(window("minnow-main").mapped);
 }
 
+TEST_F(ShellTest, DoesNotFightWithTheCompositor) {
+    start(plain_bar);
+    for (int again = 5; again >= 0; --again) {
+        window("minnow-main").close();
+        until([this] { return windows("minnow-main").empty(); });
+        if (again > 0) {
+            until([this] { return !windows("minnow-main").empty(); });
+            settle();
+        }
+    }
+    until([this] { return !messages.empty(); });
+    EXPECT_TRUE(messages.front().contains("keeps closing the window 'main'")) << messages.front();
+    expected = messages;
+    settle();
+    EXPECT_TRUE(windows("minnow-main").empty());
+}
+
 TEST_F(ShellTest, EndsWhenTheCompositorDoes) {
     start(plain_bar);
     expect_loss = true;
