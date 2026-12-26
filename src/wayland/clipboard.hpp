@@ -42,6 +42,8 @@ class Clipboard {
     using Read = std::function<void(Result<std::string> data)>;
     void read(const std::string &type, Read done, std::size_t limit = limits::clipboard);
     void read_text(Read done) { read(std::string(text_type()), std::move(done)); }
+    // The callback of a read that is still running never runs.
+    void cancel_read() noexcept;
 
     struct Content {
         std::vector<std::string> types;
@@ -51,7 +53,10 @@ class Clipboard {
     // Offers data to other programs, until another program copies something or
     // this object is destroyed.
     void write(Content content);
-    void write_text(std::string text);
+    void write_text(std::shared_ptr<const std::string> text);
+    void write_text(std::string text) {
+        write_text(std::make_shared<const std::string>(std::move(text)));
+    }
     // Whether that is still so.
     bool owns() const noexcept { return source_ != nullptr; }
     void clear();

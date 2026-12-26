@@ -406,6 +406,11 @@ TEST_F(ClipboardTest, DoesNotWaitForeverForOthers) {
     clipboard->read("text/plain", [](const Result<std::string> &) { FAIL(); });
     clipboard->read("text/plain", [](const Result<std::string> &) { FAIL(); });
     settle();
+    clipboard->cancel_read();
+    compositor->stalled.clear();
+    settle();
+    clipboard->read("text/plain", [](const Result<std::string> &) { FAIL(); });
+    settle();
     clipboard.reset();
     settle();
 }

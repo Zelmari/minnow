@@ -199,6 +199,10 @@ void Clipboard::read(const std::string &type, Read done, std::size_t limit) {
     ext_data_control_offer_v1_receive(offer_.get(), type.c_str(), theirs.get());
 }
 
+void Clipboard::cancel_read() noexcept {
+    reading_.reset();
+}
+
 void Clipboard::receive() {
     std::array<char, 16384> part;
     const auto count = ::read(reading_->fd.get(), part.data(), part.size());
@@ -222,10 +226,9 @@ void Clipboard::finish(Result<std::string> data) {
     reading->done(std::move(data));
 }
 
-void Clipboard::write_text(std::string text) {
-    auto keep = std::make_shared<const std::string>(std::move(text));
-    const std::string_view data = *keep;
-    write({{text_types.begin(), text_types.end()}, data, std::move(keep)});
+void Clipboard::write_text(std::shared_ptr<const std::string> text) {
+    const std::string_view data = *text;
+    write({{text_types.begin(), text_types.end()}, data, std::move(text)});
 }
 
 void Clipboard::write(Content content) {
