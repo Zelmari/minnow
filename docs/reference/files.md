@@ -6,6 +6,8 @@ Read, write and watch files.
 
 Paths start with `/` or with `~/` for your home folder. What you show updates when the file changes, also if it did not exist before.
 
+A network drive that is gone does not hold up Minnow. What you show appears as soon as the drive answers. Handlers and timers wait 0.1 seconds for it, and then `read` and `list` fail with an error. Changes that other computers make on a network drive go unnoticed.
+
 ```lua
 local ui = require("minnow.ui")
 local files = require("minnow.files")
@@ -27,9 +29,9 @@ The text of a file. What reads it updates when the file changes.
 
 - `path`: string. Which file.
 
-Returns string or `nil`. The text, or nil if the file does not exist, is too large or may not be read.
+Returns string or `nil`. The text, or nil if the file does not exist, is too large or may not be read. In what you show, also nil until its drive has answered.
 
-Fails if: The path starts with something else.
+Fails if: The path starts with something else, or a handler asks a drive that does not answer.
 
 Handlers and timers get what is in the file at that moment.
 
@@ -46,9 +48,9 @@ The names in a folder, in alphabetical order. What reads it updates when somethi
 
 - `path`: string. Which folder.
 
-Returns list of string. The names, without those that start with a dot. Empty if there is no such folder.
+Returns list of string. The names, without those that start with a dot. Empty if there is no such folder. In what you show, also empty until its drive has answered.
 
-Fails if: The path starts with something else.
+Fails if: The path starts with something else, or a handler asks a drive that does not answer.
 
 ```lua
 local files = require("minnow.files")
@@ -65,7 +67,7 @@ Replaces a file, or creates it and the folders it is in.
 
 Fails if: The path starts with something else.
 
-Other programs see the old text or the new one, never half of it. The file is written shortly after the call.
+Other programs see the old text or the new one, never half of it. The file is written shortly after the call. If its drive does not answer for 30 seconds, `on_done` hears about a problem. The file is still written if the drive comes back while Minnow is running.
 
 ```lua
 local files = require("minnow.files")

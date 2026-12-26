@@ -2,6 +2,7 @@
 #include "fixture.hpp"
 #include "script/types.hpp"
 #include "service/apps_module.hpp"
+#include "support/drives.hpp"
 
 #include <cstdlib>
 #include <filesystem>
@@ -16,6 +17,7 @@ namespace minnow::script {
 namespace {
 
 namespace fs = std::filesystem;
+using namespace std::chrono_literals;
 
 class ComputerTest : public ScriptTest {
   protected:
@@ -249,6 +251,37 @@ TEST_F(ComputerTest, ReadsFilesAsTheyAreInHandlers) {
           "minnow.after(0.1, function() state.on = false end)\n"
           "minnow.after(0.2, function() state.on = true end)\n");
     expect("new\nnew\n");
+}
+
+TEST_F(ComputerTest, NoDriveHoldsUpReadingFiles) {
+    minnow::testing::with_drives(home, [&](minnow::testing::Drives &drives) {
+        std::ofstream(drives.live + "/a") << "far";
+        for (const auto patience : {20000ms, 0ms}) {
+            drive_patience = patience;
+            start("local files = require('minnow.files')\n"
+                  "minnow.watch(function() print('text', files.read('~/live/a')) end)\n"
+                  "minnow.watch(function() print('list', #files.list('~/live')) end)\n");
+            if (patience > 0ms) {
+                EXPECT_EQ(printed, "text\tfar\nlist\t1\n");
+            }
+            expect("text\tfar\n");
+            std::ofstream(drives.live + "/a") << "changed";
+            expect("text\tchanged\n");
+            std::ofstream(drives.live + "/a") << "far";
+        }
+
+        drive_patience = 50ms;
+        start("local files = require('minnow.files')\n"
+              "minnow.watch(function() print('dead', files.read('~/dead/a')) end)\n"
+              "minnow.watch(function() print('names', #files.list('~/dead')) end)\n"
+              "print('read', pcall(files.read, '~/dead/b'))\n"
+              "print('list', pcall(files.list, '~/dead'))\n");
+        // An empty answer could make a config write over the file.
+        const std::string message = " does not answer\n";
+        expect("dead\tnil\nnames\t0\nread\tfalse\tThe drive with " + drives.dead + "/b" + message +
+               "list\tfalse\tThe drive with " + drives.dead + message);
+        drive_patience = 100ms;
+    });
 }
 
 TEST_F(ComputerTest, RemembersSettings) {

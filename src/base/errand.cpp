@@ -562,8 +562,7 @@ bool Inquiry::look() {
     if (reachable(path_)) {
         auto found = work_();
         if (found) {
-            errand_ = {};
-            again_ = false;
+            stop();
             const auto answer = answer_;
             answer(std::move(*found));
             return true;
@@ -578,6 +577,11 @@ bool Inquiry::look() {
     // The answer may destroy this, but not the errand.
     errand_.wait();
     return false;
+}
+
+void Inquiry::stop() noexcept {
+    errand_ = {};
+    again_ = false;
 }
 
 void Inquiry::ask(std::string path) {

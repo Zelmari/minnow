@@ -113,6 +113,8 @@ class Inquiry {
     // was looking already, it looks once more after that. Returns whether the
     // work could be done here.
     bool look();
+    // Forgets what it was looking for.
+    void stop() noexcept;
     // Whether an answer is still to come.
     bool waiting() const noexcept { return errand_.running(); }
 
