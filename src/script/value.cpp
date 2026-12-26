@@ -164,7 +164,8 @@ class TableReader {
         if (lua_type(state_, index) != LUA_TNUMBER || !std::isfinite(number)) {
             return fail("has a wrong '" + name + "', which must be a number", name);
         }
-        value = static_cast<float>(number);
+        // Beyond what a float can hold, the nearest limit is meant.
+        value = static_cast<float>(std::clamp(number, -1e30, 1e30));
     }
 
     lua_State *state_;
@@ -282,25 +283,38 @@ Read read_gradient(lua_State *state, int index) {
     return reader.finish(ui::Value::gradient(kind, angle, stops));
 }
 
-std::optional<ValueError> read_shadow(lua_State *state, int index, paint::Shadow &shadow) {
+std::optional<ValueError> read_shadow(lua_State *state, int index, paint::Shadow &shadow,
+                                      From from) {
     TableReader reader(state, index);
     reader.only("x|y|blur|spread|color|inside|");
     shadow = parts(state).shadow;
-    reader.number("x", shadow.x);
-    reader.number("y", shadow.y);
-    reader.number("blur", shadow.blur);
-    reader.number("spread", shadow.spread);
+    const auto number = [&](const char *name, float &value, float low) {
+        reader.number(name, value);
+        const float nearest = std::clamp(value, low, ui::farthest_shadow);
+        if (from == From::config && nearest != value) {
+            std::array<char, 80> message;
+            std::snprintf(message.data(), message.size(),
+                          "has a wrong '%s', which must be from %g to %g", name,
+                          static_cast<double>(low), static_cast<double>(ui::farthest_shadow));
+            reader.fail(message.data(), name);
+        }
+        value = nearest;
+    };
+    number("x", shadow.x, -ui::farthest_shadow);
+    number("y", shadow.y, -ui::farthest_shadow);
+    number("blur", shadow.blur, 0);
+    number("spread", shadow.spread, -ui::farthest_shadow);
     reader.color("color", shadow.color);
     reader.boolean("inside", shadow.inside);
     return reader.error();
 }
 
-Read read_shadows(lua_State *state, int index) {
+Read read_shadows(lua_State *state, int index, From from) {
     TableReader reader(state, index);
     std::vector<paint::Shadow> shadows(
         std::min<std::size_t>(std::max<std::size_t>(reader.size(), 1), 16));
     if (reader.size() == 0) {
-        if (auto error = read_shadow(state, index, shadows[0])) {
+        if (auto error = read_shadow(state, index, shadows[0], from)) {
             return std::unexpected(std::move(*error));
         }
     }
@@ -309,7 +323,7 @@ Read read_shadows(lua_State *state, int index) {
         if (!lua_istable(state, entry)) {
             return wrong("must be a table such as { y = 2, blur = 8 }, or a list of them");
         }
-        if (auto error = read_shadow(state, entry, shadows[i])) {
+        if (auto error = read_shadow(state, entry, shadows[i], from)) {
             return std::unexpected(std::move(*error));
         }
     }
@@ -427,7 +441,7 @@ Read read_numbers(lua_State *state, int index) {
 std::optional<ValueError> read_parts(lua_State *state, int index, std::string_view table,
                                      ui::Parts &parts) {
     if (table == "shadow") {
-        return read_shadow(state, index, parts.shadow);
+        return read_shadow(state, index, parts.shadow, From::config);
     }
     TableReader reader(state, index);
     if (table == "gradient") {
@@ -501,7 +515,7 @@ Read read_string(std::string_view text, const ui::PropInfo &info) {
     return wrong({});
 }
 
-Read read_table(lua_State *state, int index, const ui::PropInfo &info) {
+Read read_table(lua_State *state, int index, const ui::PropInfo &info, From from) {
     if (info.accepts(Kind::edges)) {
         return read_edges(state, index);
     }
@@ -512,7 +526,7 @@ Read read_table(lua_State *state, int index, const ui::PropInfo &info) {
         return read_gradient(state, index);
     }
     if (info.accepts(Kind::shadows)) {
-        return read_shadows(state, index);
+        return read_shadows(state, index, from);
     }
     if (info.accepts(Kind::transitions)) {
         return read_transitions(state, index);
@@ -627,7 +641,7 @@ Read read_value(lua_State *state, int index, ui::Prop prop, From from) {
         const char *text = lua_tolstring(state, index, &size);
         result = read_string({text, size}, info);
     } else if (type == LUA_TTABLE) {
-        result = read_table(state, index, info);
+        result = read_table(state, index, info, from);
     }
     if (!result && result.error().message.empty()) {
         auto &error = result.error();

@@ -53,6 +53,9 @@ struct Transition {
     bool all = true; // counts for all properties that have no transition of their own
 };
 
+// How far a shadow can be moved, blurred or spread, in logical pixels.
+inline constexpr float farthest_shadow = 1000;
+
 // A value for a property. Small, and cheap to copy: long ones are shared.
 class Value {
   public:
@@ -131,7 +134,8 @@ class Value {
     static Value corners(const paint::Corners &corners);
     // The angle is only used by linear and conic gradients.
     static Value gradient(paint::Fill::Kind kind, float angle, std::span<const paint::Stop> stops);
-    // The first one is drawn on top, as in CSS.
+    // The first one is drawn on top, as in CSS. No number in it may be beyond
+    // farthest_shadow.
     static Value shadows(std::span<const paint::Shadow> shadows);
     static Value transitions(std::span<const Transition> transitions);
     static Value numbers(std::span<const float> numbers);

@@ -61,7 +61,7 @@ bool tidy(const PropInfo &row, Value &value) {
                });
     case Value::Kind::shadows:
         return std::ranges::all_of(value.shadows(), [&](const paint::Shadow &shadow) {
-            constexpr float most = 1000;
+            constexpr float most = farthest_shadow;
             return finite({shadow.x, shadow.y, shadow.blur, shadow.spread}) &&
                    std::abs(shadow.x) <= most && std::abs(shadow.y) <= most && shadow.blur >= 0 &&
                    shadow.blur <= most && std::abs(shadow.spread) <= most;

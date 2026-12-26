@@ -164,6 +164,32 @@ TEST_F(DefaultsTest, PartsCountForEverythingInTheSameCall) {
     }
 }
 
+TEST_F(DefaultsTest, ShadowsHaveLimits) {
+    ASSERT_TRUE(show(R"(
+        ui.defaults { shadow = { blur = -5 } }
+        ui.defaults { shadow = { x = 1e9 } }
+        ui.defaults { box = { shadow = { spread = -1e300 } } })"));
+    for (const std::string_view expected : {
+             "'shadow' has a wrong 'blur', which must be from 0 to 1000",
+             "'shadow' has a wrong 'x', which must be from -1000 to 1000",
+             "'shadow' of 'box' has a wrong 'spread', which must be from -1000 to 1000",
+         }) {
+        EXPECT_NE(all_problems().find(expected), std::string::npos) << expected << "\nis not in\n"
+                                                                    << all_problems();
+    }
+    // What a function works out may miss them by a little.
+    restart_with_windows();
+    ASSERT_TRUE(show_content("ui.defaults { shadow = { y = 2 } }", R"(ui.box { id = "box",
+        shadow = function() return { blur = -0.1, x = 1e300 } end })"))
+        << all_problems();
+    const auto shadows = node("box").get(Prop::shadow).shadows();
+    ASSERT_EQ(shadows.size(), 1U);
+    EXPECT_EQ(shadows[0].blur, 0);
+    EXPECT_EQ(shadows[0].x, 1000);
+    EXPECT_EQ(shadows[0].y, 2);
+    EXPECT_EQ(all_problems(), "");
+}
+
 TEST_F(DefaultsTest, SayWhatIsWrong) {
     ASSERT_TRUE(show(R"(
         ui.defaults {
