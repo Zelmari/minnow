@@ -362,6 +362,11 @@ TEST_F(NotificationsTest, RecipeOpensLinks) {
     click_text(link);
     EXPECT_EQ(take(opened), "1|" + link + "|");
     EXPECT_EQ(find_text(popups().root(), "--help"), nullptr);
+    // One that would look like another site is shown as it is.
+    const std::string bank = "moc.live/nigol/moc.knab";
+    send({.title = "y", .body = "<a href=\"https://\u202E@" + bank + "\">Log in</a>"});
+    click_text("https://%E2%80%AE@" + bank);
+    EXPECT_EQ(take(opened), "1|https://%E2%80%AE@" + bank + "|");
     then("require('minnow.notifications').dismiss_all()");
 }
 

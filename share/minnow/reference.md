@@ -2103,7 +2103,7 @@ A message from a program. Its text and pictures can change at any time.
 - `title`: string. What it is about, on one line.
 - `body`: string. The message, without any markup. It can have several lines, and it can be empty.
 - `body_parts`: list of `notification_text`. The same message in pieces, each with its own style. Together they are exactly `body`.
-- `links`: list of string. The addresses of all links in the message. They are web pages or mail addresses, never files. Only open one when the user asks for it.
+- `links`: list of string. The addresses of all links in the message. They are web pages or mail addresses, never files. Characters that are not seen or turn text around are written as `%E2%80%AE`, and so are foreign letters in the name of the site, because they can make it look like another one. Only open one when the user asks for it.
 - `urgency`: one of `"low"`, `"normal"`, `"critical"`. How important it is.
 - `category`: string. What kind of message it is, such as `im.received` or `device.added`. Often empty.
 - `percent`: number, 0 to 100 or `nil`. How far something is, or how loud. Show it as a progress bar. `nil`: It is not about progress or a level.

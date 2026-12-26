@@ -424,7 +424,7 @@ end)
 name = "links"
 type = "string[]"
 samples = [["https://example.org"], []]
-summary = "The addresses of all links in the message. They are web pages or mail addresses, never files. Only open one when the user asks for it."
+summary = "The addresses of all links in the message. They are web pages or mail addresses, never files. Characters that are not seen or turn text around are written as `%E2%80%AE`, and so are foreign letters in the name of the site, because they can make it look like another one. Only open one when the user asks for it."
 synonyms = ["urls"]
 example = '''
 local ui = require("minnow.ui")
