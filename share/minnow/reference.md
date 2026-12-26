@@ -1533,7 +1533,7 @@ minnow.command("clipboard", function() history:toggle() end)
 - `available`: true or false. Whether this compositor lets Minnow see what is copied.
 - `current`: `clipboard_entry` or `nil`. What would be pasted now. It is also the first of `entries`. `nil`: Nothing is copied, or it is secret, too large, or neither text nor a picture.
 - `entries`: list of `clipboard_entry`. What was copied, newest first. Copying the same again moves it to the front.
-- `limit`: whole number, 1 to 1000. How many entries to keep. All together they also take at most 32 MiB of memory. The oldest go first. **Can be set.**
+- `limit`: whole number, 1 to 1000. How many entries to keep. All together they also take at most 32 MiB of memory. The oldest go first. **Can be set.** Default: `50`.
 
 ## `clipboard.copy(text)`
 
