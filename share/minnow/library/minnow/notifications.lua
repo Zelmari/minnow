@@ -82,7 +82,7 @@ function notification:dismiss() end
 ---@field available boolean Whether notifications arrive here. It is false for a moment at the start, and while another program receives them.
 ---@field blocked_by? string The program that receives notifications instead, such as `mako`. Stop it, and Minnow takes over. Empty if it does not say its name.
 ---@field popups minnow.notification[] What to show on the screen now, newest first, at most `popup_limit`. A changed notification keeps its place.
----@field all minnow.notification[] Everything that was not removed yet, newest first. This includes `popups`.
+---@field all minnow.notification[] Everything that was not removed yet, newest first. This includes `popups` and those that wait for room. Programs can still change them and hear of clicks, so `notify-send --wait` without a time also waits until its notification leaves this list. With `history_limit = 0`, that is when its popup goes.
 ---@field groups minnow.notification_group[] The same notifications, but those of one app together. The app with the newest one comes first.
 ---@field do_not_disturb boolean Set it to true to keep new notifications off the screen. They still arrive in `all`. Critical ones are shown anyway. This is up to the user, so it stays as it is after a reload, unless your config sets it.
 ---@field paused boolean Set it to true to stop the time limits of all popups, for example while the user is away. To pause a single one, use its own `paused`.
@@ -90,7 +90,7 @@ function notification:dismiss() end
 ---@field waiting integer How many popups wait because there are `popup_limit` already.
 ---@field timeout number How long a popup stays if its program does not say. 0 means until the user removes it. Critical ones always stay, unless their program sets a time. To decide it for each one, set its `timeout` in `on_added`.
 ---@field resume_timeout number How long a popup stays at least after a pause, so that it does not vanish right when the pointer leaves it.
----@field history_limit integer How many notifications to keep after their popup has gone. The oldest unimportant ones go first. With 0, a notification ends together with its popup.
+---@field history_limit integer How many notifications to keep after their popup has gone. The oldest unimportant ones go first. With 0, a notification ends together with its popup, and its program is told so.
 ---@field image_size integer Programs can send pictures of any size. They are kept with at most this many real pixels on the longer side, so think of the scale of your monitor. A picture of 128 x 128 takes 64 KiB.
 ---@field shows_links boolean Set it to true if your popups let the user open links. Programs are told, and some then send links.
 ---@field takes_replies boolean Set it to true if your popups have a place to type an answer. Programs are told, and chat programs then offer it.

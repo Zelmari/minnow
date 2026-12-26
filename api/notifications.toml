@@ -79,7 +79,7 @@ synonyms = ["current", "visible", "active"]
 [[field]]
 name = "all"
 type = "notification[]"
-summary = "Everything that was not removed yet, newest first. This includes `popups`."
+summary = "Everything that was not removed yet, newest first. This includes `popups` and those that wait for room. Programs can still change them and hear of clicks, so `notify-send --wait` without a time also waits until its notification leaves this list. With `history_limit = 0`, that is when its popup goes."
 synonyms = ["history", "list", "notifications", "items"]
 
 [[field]]
@@ -224,7 +224,7 @@ type = "integer"
 writable = true
 low = 0
 high = 500
-summary = "How many notifications to keep after their popup has gone. The oldest unimportant ones go first. With 0, a notification ends together with its popup."
+summary = "How many notifications to keep after their popup has gone. The oldest unimportant ones go first. With 0, a notification ends together with its popup, and its program is told so."
 synonyms = ["max_history", "history_size", "limit"]
 default = 100
 example = '''

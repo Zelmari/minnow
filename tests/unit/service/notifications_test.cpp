@@ -1008,6 +1008,43 @@ TEST_F(NotificationsTest, WorksWithNotifySend) {
     notifications.dismiss_all();
 }
 
+// Whether a script that waits goes on depends on who keeps the notification.
+TEST_F(NotificationsTest, NotifySendWaitsAsLongAsItIsInTheList) {
+    if (!Tool::exists("notify-send")) {
+        GTEST_SKIP() << "notify-send is not installed";
+    }
+    EXPECT_TRUE(notifications.set_timeout(0.1));
+    const auto wait_for_list = [&] {
+        until([&] { return !notifications.all().empty(); });
+        until([&] { return popups().empty(); });
+    };
+    Tool kept(daemon, "notify-send --wait -A yes=Accept kept");
+    wait_for_list();
+    settle();
+    EXPECT_FALSE(kept.done());
+    // A click in the list still reaches it.
+    ASSERT_EQ(all(), "kept ");
+    EXPECT_TRUE(notifications.all()[0]->invoke("yes"));
+    until([&] { return kept.done(); });
+    EXPECT_EQ(kept.output(), "yes\n");
+
+    // With a time of its own it does not wait for us, and the notification stays.
+    Tool timed(daemon, "notify-send --wait -t 300 timed");
+    until([&] { return timed.done(); });
+    timed.output();
+    EXPECT_EQ(all(), "timed ");
+    notifications.dismiss_all();
+
+    Tool transient(daemon, "notify-send --wait --transient short");
+    until([&] { return transient.done(); });
+    EXPECT_EQ(transient.output(), "");
+    EXPECT_TRUE(notifications.set_history_limit(0));
+    Tool unkept(daemon, "notify-send --wait short");
+    until([&] { return unkept.done(); });
+    EXPECT_EQ(unkept.output(), "");
+    EXPECT_EQ(all(), "");
+}
+
 TEST_F(NotificationsTest, WorksWithGdbus) {
     if (!Tool::exists("gdbus")) {
         GTEST_SKIP() << "gdbus is not installed";

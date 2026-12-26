@@ -19,7 +19,12 @@ class Picture;
 // A notification exists from its arrival until the user or its program removes
 // it, or there are too many. While it is a popup it may have a time limit. After
 // that it stays in the list, and its program can still change it and hears of
-// clicks. Everything a program sends is limited: see the constants here and in
+// clicks. So it is not closed when its time is over, only when it leaves the
+// list: we announce "persistence", which promises that notifications are kept
+// until the user or the program removes them, and a closed one could not be
+// clicked any more. Without a list, or if it is transient, both happen at once.
+// "notify-send --wait" without a time ends at the same moment.
+// Everything a program sends is limited: see the constants here and in
 // the source file.
 class Notifications : public api::Notifications {
   public:
