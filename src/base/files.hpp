@@ -79,7 +79,8 @@ class FileWriter {
 // Tells when files or folders change. It follows links, notices files that are
 // replaced instead of written, and waits for files and folders that do not
 // exist yet. All watches share one inotify descriptor, which exists only while
-// something is watched.
+// something is watched. A path on a network drive is watched as soon as the
+// drive answers; changes from other computers go unnoticed.
 class FileWatcher {
   public:
     class Watch {
@@ -109,7 +110,8 @@ class FileWatcher {
     Result<Watch> file(std::string path, std::function<void()> changed,
                        Loop::Duration settle = default_settle);
     // The same for a folder: when something in it is added, removed, renamed or
-    // written. Folders inside it need their own watch.
+    // written. Folders inside it need their own watch. Both also call back once
+    // if watching began only after they returned, because the drive was slow.
     Result<Watch> folder(std::string path, std::function<void()> changed,
                          Loop::Duration settle = default_settle);
 
@@ -122,12 +124,18 @@ class FileWatcher {
                       Loop::Duration settle);
     Result<void> open();
     void ready();
+    void use(int id);
+    void release(int id);
+    bool asking() const;
+    void remove_unused();
     void close_if_unused();
     Loop &loop_;
     Fd fd_;
     Loop::Watch loop_watch_;
     std::vector<std::shared_ptr<Watch::Entry>> entries_;
     std::vector<Node> nodes_;
+    // Something happened that no path knew about yet.
+    bool missed_ = false;
 };
 
 } // namespace minnow

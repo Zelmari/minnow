@@ -565,5 +565,63 @@ TEST_F(WatchTest, RelativePaths) {
     EXPECT_TRUE(one_call(count));
 }
 
+TEST_F(WatchTest, ADeadDriveHoldsUpNothing) {
+    testing::with_drives(folder, [&](testing::Drives &drives) {
+        // Its own, because the other one belongs to the process that started this.
+        FileWatcher watcher(*loop);
+        int dead = 0, good = 0;
+        fs::create_symlink(drives.dead + "/a", path("link"));
+        std::vector<FileWatcher::Watch> watches;
+        for (const auto &name : {drives.dead, drives.dead + "/a/b", path("link")}) {
+            watches.push_back(*watcher.file(name, [&] { ++dead; }, settle));
+            watches.push_back(*watcher.folder(name, [&] { ++dead; }, settle));
+        }
+        watches.push_back(*watcher.file(path("a"), [&] { ++good; }, settle));
+        put("a", "1");
+        ASSERT_TRUE(until([&] { return good > 0; }));
+        // The end of a link can still change.
+        EXPECT_EQ(dead, 0);
+        fs::remove(path("link"));
+        put("link", "1");
+        ASSERT_TRUE(until([&] { return dead > 0; }));
+        watches.clear();
+        run_for(settle);
+    });
+}
+
+TEST_F(WatchTest, SeesChangesOnOtherDrives) {
+    testing::with_drives(folder, [&](testing::Drives &drives) {
+        for (const auto patience : {20000ms, 0ms}) {
+            drive_patience = patience;
+            FileWatcher watcher(*loop);
+            const auto file = drives.live + "/new/folder/a";
+            int count = 0;
+            {
+                auto watch = watcher.file(file, [&] { ++count; }, settle);
+                ASSERT_TRUE(watch);
+                if (patience == 0ms) {
+                    // Nobody knows what happened before it was watched.
+                    ASSERT_TRUE(until([&] { return count == 1; }));
+                    count = 0;
+                }
+                run_for(settle * 3);
+                EXPECT_EQ(count, 0);
+                fs::create_directories(drives.live + "/new/folder");
+                std::ofstream(file) << "1";
+                ASSERT_TRUE(until([&] { return count > 0; }));
+                run_for(500ms);
+                count = 0;
+                std::ofstream(file) << "2";
+                ASSERT_TRUE(until([&] { return count > 0; }));
+                run_for(500ms);
+                count = 0;
+                fs::remove(file);
+                ASSERT_TRUE(until([&] { return count > 0; }));
+            }
+            fs::remove_all(drives.live + "/new");
+        }
+    });
+}
+
 } // namespace
 } // namespace minnow

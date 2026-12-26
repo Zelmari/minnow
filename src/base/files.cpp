@@ -387,6 +387,7 @@ struct Identity {
     timespec written{};
     timespec changed{};
 
+    // Asks the drive, which may take a while.
     static Identity of(const std::string &path) {
         struct stat info{};
         if (stat(path.c_str(), &info) != 0) {
@@ -406,6 +407,117 @@ struct Identity {
     }
 };
 
+// Events from one inotify watch that matter to a path.
+struct Need {
+    int id;
+    std::uint32_t events;
+    std::string name; // only events about this name, if not empty
+};
+
+struct Way {
+    std::vector<Need> needs;
+    int error = 0;
+    // Only the drive knows how it goes on.
+    bool away = false;
+
+    bool add(int inotify, const std::string &where, std::uint32_t events, std::string name = {}) {
+        const int id = inotify_add_watch(inotify, where.c_str(),
+                                         events | IN_DONT_FOLLOW | IN_MASK_ADD | IN_EXCL_UNLINK);
+        if (id >= 0) {
+            needs.push_back({id, events, std::move(name)});
+        } else if (errno == ENOSPC || errno == ENOMEM) {
+            error = errno;
+        }
+        return error == 0;
+    }
+};
+
+// Walks along the path and watches each part of it for being replaced, and the
+// end for changes. If a part is missing, the folder where it should be is
+// watched instead. The shell itself is not patient and stops at a drive that
+// could make it wait.
+Way walk(int inotify, const std::string &path, bool folder, bool patient) {
+    Way way;
+    std::string at = "/";
+    std::string rest = path;
+    int links = 0;
+    while (!rest.empty()) {
+        const auto slash = rest.find('/');
+        const auto name = rest.substr(0, slash);
+        const auto after = slash == std::string::npos ? std::string() : rest.substr(slash + 1);
+        if (is_dots(name)) {
+            rest = after;
+            continue;
+        }
+        const auto next = (at == "/" ? at : at + '/') + name;
+        if (!patient && reach(next, false) == Reach::away) {
+            way.away = true;
+            return way;
+        }
+        // Watch first and look second, so that no change goes unnoticed in between.
+        if (!way.add(inotify, next, self_events)) {
+            return way;
+        }
+        struct stat info{};
+        if (lstat(next.c_str(), &info) != 0) {
+            if (errno != ENOENT || !way.add(inotify, at, arrival_events, name) ||
+                lstat(next.c_str(), &info) != 0) {
+                return way;
+            }
+            continue;
+        }
+        if (S_ISLNK(info.st_mode)) {
+            way.add(inotify, next, IN_ATTRIB);
+            const auto target = link_target(next);
+            if (way.error != 0 || !target || ++links > max_links) {
+                return way;
+            }
+            if (target->starts_with('/')) {
+                at = "/";
+            }
+            rest = *target + '/' + after;
+            continue;
+        }
+        at = next;
+        rest = after;
+        if (!S_ISDIR(info.st_mode)) {
+            way.add(inotify, at, file_events);
+            return way;
+        }
+    }
+    if (folder) {
+        way.add(inotify, at, folder_events);
+    }
+    return way;
+}
+
+std::string pack(const Way &way, const Identity &identity) {
+    Packer packer;
+    packer.add(way.error).add(static_cast<std::uint32_t>(way.needs.size()));
+    for (const auto &need : way.needs) {
+        packer.add(need.id).add(need.events).add(need.name);
+    }
+    packer.add(std::string_view(reinterpret_cast<const char *>(&identity), sizeof(identity)));
+    return packer.take();
+}
+
+std::pair<Way, Identity> unpack_way(std::string_view message) {
+    std::pair<Way, Identity> result;
+    auto &[way, identity] = result;
+    Unpacker from(message);
+    way.error = from.number<int>();
+    way.needs.resize(from.number<std::uint32_t>());
+    for (auto &need : way.needs) {
+        need.id = from.number<int>();
+        need.events = from.number<std::uint32_t>();
+        need.name = from.text();
+    }
+    if (const auto bytes = from.text(); bytes.size() == sizeof(identity)) {
+        std::memcpy(&identity, bytes.data(), sizeof(identity));
+    }
+    return result;
+}
+
 } // namespace
 
 // One inotify watch. Several paths can share it.
@@ -415,106 +527,76 @@ struct FileWatcher::Node {
 };
 
 struct FileWatcher::Watch::Entry : std::enable_shared_from_this<Entry> {
-    // Events from one inotify watch that matter to this path.
-    struct Need {
-        int id;
-        std::uint32_t events;
-        std::string name; // only events about this name, if not empty
-    };
-
     Entry(FileWatcher &watcher, std::string path, bool folder, std::function<void()> changed,
           Loop::Duration settle)
         : watcher(&watcher), path(std::move(path)), changed(std::move(changed)), settle(settle),
           timer(watcher.loop_, [this] { settled(); }), folder(folder) {}
 
-    int add(std::vector<Need> &found, const std::string &where, std::uint32_t events,
-            std::string name = {}) {
-        const int id = inotify_add_watch(watcher->fd_.get(), where.c_str(),
-                                         events | IN_DONT_FOLLOW | IN_MASK_ADD | IN_EXCL_UNLINK);
-        if (id < 0) {
-            return errno;
+    void take(std::vector<Need> found) {
+        for (const auto &need : found) {
+            watcher->use(need.id);
         }
-        const auto node = std::ranges::find(watcher->nodes_, id, &Node::id);
-        if (node == watcher->nodes_.end()) {
-            watcher->nodes_.push_back({id, 1});
-        } else {
-            ++node->users;
+        for (const auto &need : std::exchange(needs, std::move(found))) {
+            watcher->release(need.id);
         }
-        found.push_back({id, events, std::move(name)});
-        return 0;
+        watcher->remove_unused();
     }
 
-    void release(const std::vector<Need> &old) {
-        for (const auto &need : old) {
-            const auto node = std::ranges::find(watcher->nodes_, need.id, &Node::id);
-            if (node != watcher->nodes_.end() && --node->users == 0) {
-                inotify_rm_watch(watcher->fd_.get(), node->id);
-                watcher->nodes_.erase(node);
-            }
-        }
-    }
-
-    // Walks along the path and watches each part of it for being replaced, and
-    // the end for changes. If a part is missing, the folder where it should be
-    // is watched instead. Returns an errno value.
+    // Finds out what to watch. Returns an errno value.
     int resolve() {
-        std::vector<Need> found;
-        const int error = walk(found);
-        release(std::exchange(needs, std::move(found)));
-        return error;
+        auto way = walk(watcher->fd_.get(), path, folder, false);
+        take(std::move(way.needs));
+        walking = way.away;
+        if (walking) {
+            ask(true);
+        } else {
+            errand = {}; // it took another way
+        }
+        return way.error;
     }
 
-    int walk(std::vector<Need> &found) {
-        std::string at = "/";
-        std::string rest = path;
-        int links = 0;
-        while (!rest.empty()) {
-            const auto slash = rest.find('/');
-            const auto name = rest.substr(0, slash);
-            const auto after = slash == std::string::npos ? std::string() : rest.substr(slash + 1);
-            if (is_dots(name)) {
-                rest = after;
-                continue;
-            }
-            const auto next = (at == "/" ? at : at + '/') + name;
-            // Watch first and look second, so that no change goes unnoticed in between.
-            int error = add(found, next, self_events);
-            if (error == ENOSPC || error == ENOMEM) {
-                return error;
-            }
-            struct stat info{};
-            if (lstat(next.c_str(), &info) != 0) {
-                if (errno != ENOENT) {
-                    return 0;
+    // Lets another process look at the path, and also walk along it. inotify
+    // belongs to both processes, so what one adds, the other one hears.
+    void ask(bool walk_too) {
+        errand = Errand(watcher->loop_,
+                        {.path = path,
+                         .work =
+                             [this, walk_too, inotify = watcher->fd_.get()](const auto &send) {
+                                 const auto way =
+                                     walk_too ? walk(inotify, path, folder, true) : Way();
+                                 send(pack(way, Identity::of(path)));
+                             },
+                         .answer =
+                             [this, walk_too](const auto &messages, bool) {
+                                 if (!messages.empty()) {
+                                     answered(messages.front(), walk_too);
+                                 }
+                             },
+                         .keep = watcher->fd_.get()});
+    }
+
+    void answered(const std::string &message, bool walked) {
+        auto [way, now] = unpack_way(message);
+        if (walked) {
+            take(std::move(way.needs));
+            walking = false;
+            if (std::exchange(watcher->missed_, false)) {
+                static_cast<void>(resolve());
+                if (walking) {
+                    return;
                 }
-                error = add(found, at, arrival_events, name);
-                if (error == ENOSPC || error == ENOMEM) {
-                    return error;
-                }
-                if (lstat(next.c_str(), &info) != 0) {
-                    return 0;
-                }
-                continue;
-            }
-            if (S_ISLNK(info.st_mode)) {
-                add(found, next, IN_ATTRIB);
-                const auto target = link_target(next);
-                if (!target || ++links > max_links) {
-                    return 0;
-                }
-                if (target->starts_with('/')) {
-                    at = "/";
-                }
-                rest = *target + '/' + after;
-                continue;
-            }
-            at = next;
-            rest = after;
-            if (!S_ISDIR(info.st_mode)) {
-                return add(found, at, file_events) == ENOSPC ? ENOSPC : 0;
             }
         }
-        return folder && add(found, at, folder_events) == ENOSPC ? ENOSPC : 0;
+        if (std::exchange(again, false)) {
+            timer.start(settle);
+        }
+        if (waiting) {
+            identity = now;
+            return;
+        }
+        // Nobody knows what happened before the watches were there.
+        written |= walked;
+        compare(now);
     }
 
     // Returns whether the event is about this path.
@@ -537,6 +619,10 @@ struct FileWatcher::Watch::Entry : std::enable_shared_from_this<Entry> {
         if (std::exchange(moved, false)) {
             // If there are no watches left, the ones that remain still help.
             static_cast<void>(resolve());
+            if (walking) {
+                touched = false;
+                return; // the answer tells what has changed
+            }
         }
         if (!std::exchange(touched, false)) {
             return;
@@ -549,7 +635,23 @@ struct FileWatcher::Watch::Entry : std::enable_shared_from_this<Entry> {
     }
 
     void settled() {
-        const auto now = Identity::of(path);
+        if (errand.running()) {
+            again = true;
+            return;
+        }
+        switch (reach(path)) {
+        case Reach::ready:
+            compare(Identity::of(path));
+            break;
+        case Reach::nothing:
+            compare({});
+            break;
+        case Reach::away:
+            ask(false);
+        }
+    }
+
+    void compare(const Identity &now) {
         const bool same = folder ? now.same_file(identity) : now.same_content(identity);
         identity = now;
         if (same && !written) {
@@ -568,7 +670,11 @@ struct FileWatcher::Watch::Entry : std::enable_shared_from_this<Entry> {
     Loop::Clock::time_point latest{};
     Identity identity;
     std::vector<Need> needs;
+    Errand errand;
     bool folder;
+    bool waiting = false; // somebody waits for the errand
+    bool walking = false; // the errand looks for what to watch
+    bool again = false;   // something happened while the errand was on its way
     bool touched = false;
     bool moved = false;   // the path may lead elsewhere now
     bool written = false; // the content changed for certain
@@ -586,8 +692,9 @@ FileWatcher::Watch::~Watch() {
         return;
     }
     entry_->timer.stop();
+    entry_->errand = {};
     if (auto *watcher = entry_->watcher) {
-        entry_->release(std::exchange(entry_->needs, {}));
+        entry_->take({});
         std::erase(watcher->entries_, entry_);
         watcher->close_if_unused();
     }
@@ -598,6 +705,7 @@ FileWatcher::FileWatcher(Loop &loop) : loop_(loop) {}
 FileWatcher::~FileWatcher() {
     for (const auto &entry : entries_) {
         entry->timer.stop();
+        entry->errand = {};
         entry->watcher = nullptr;
     }
 }
@@ -629,15 +737,54 @@ Result<FileWatcher::Watch> FileWatcher::add(std::string path, bool folder,
                                                 std::max(settle, Loop::Duration::zero()));
     entries_.push_back(entry);
     Watch watch(entry);
-    if (const int error = entry->resolve(); error != 0) {
+    const int error = entry->resolve();
+    entry->waiting = true;
+    entry->errand.wait();
+    entry->waiting = false;
+    if (error != 0) {
         return failure("Could not watch " + entry->path +
                            (error == ENOSPC ? ": too many files are being watched. The limit is "
                                               "fs.inotify.max_user_watches"
                                             : std::string(": ") + std::strerror(error)),
                        error);
     }
-    entry->identity = Identity::of(entry->path);
+    if (reach(entry->path) == Reach::ready) {
+        entry->identity = Identity::of(entry->path);
+    }
     return watch;
+}
+
+void FileWatcher::use(int id) {
+    const auto node = std::ranges::find(nodes_, id, &Node::id);
+    if (node == nodes_.end()) {
+        nodes_.push_back({id, 1});
+    } else {
+        ++node->users;
+    }
+}
+
+void FileWatcher::release(int id) {
+    if (const auto node = std::ranges::find(nodes_, id, &Node::id); node != nodes_.end()) {
+        --node->users;
+    }
+}
+
+bool FileWatcher::asking() const {
+    return std::ranges::any_of(entries_, [](const auto &entry) { return entry->errand.running(); });
+}
+
+// As long as another process walks along a path, it may just have found one of
+// these useful.
+void FileWatcher::remove_unused() {
+    if (asking()) {
+        return;
+    }
+    std::erase_if(nodes_, [this](const Node &node) {
+        if (node.users == 0) {
+            inotify_rm_watch(fd_.get(), node.id);
+        }
+        return node.users == 0;
+    });
 }
 
 Result<void> FileWatcher::open() {
@@ -667,6 +814,15 @@ void FileWatcher::ready() {
         // The name is padded with zeros.
         const std::string_view name(event.len > 0 ? buffer.data() + at + sizeof(event) : "");
         at += static_cast<ssize_t>(sizeof(event) + event.len);
+        if (event.wd >= 0 && (event.mask & IN_IGNORED) == 0 &&
+            !std::ranges::contains(nodes_, event.wd, &Node::id)) {
+            if (asking()) {
+                missed_ = true;
+            } else {
+                // From a process that was stopped before it could tell.
+                inotify_rm_watch(fd_.get(), event.wd);
+            }
+        }
         for (const auto &entry : entries_) {
             if ((event.mask & IN_Q_OVERFLOW) != 0) {
                 entry->touched = entry->moved = entry->written = true;
