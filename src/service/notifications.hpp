@@ -96,6 +96,7 @@ class Notifications : public api::Notifications {
     void rearm();
     // Watches the programs that wait for an answer of the user.
     void watch_senders();
+    void clean_up();
     void send(const Item &item, const char *signal, const char *types, const char *text) const;
 
     Bus &bus_;
@@ -103,6 +104,7 @@ class Notifications : public api::Notifications {
     std::vector<std::unique_ptr<Item>> items_;
     // Closed, but maybe still in use further up in the stack.
     std::vector<std::unique_ptr<Item>> closed_;
+    bool give_back_memory_ = false;
     std::vector<std::unique_ptr<Sender>> senders_;
     std::uint32_t last_id_ = 0;
     std::string owner_;

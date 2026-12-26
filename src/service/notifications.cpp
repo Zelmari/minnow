@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdlib>
+#include <malloc.h>
 #include <ranges>
 #include <utility>
 
@@ -28,6 +29,7 @@ constexpr const char *reply_action = "inline-reply";
 constexpr std::size_t max_actions = 16;
 constexpr std::size_t max_hint_bytes = 4096;
 constexpr std::size_t max_reply = std::size_t{64} << 10;
+constexpr std::size_t large_message = std::size_t{128} << 10;
 // How long a popup stays at least after its pause.
 constexpr auto least_time = 1s;
 constexpr auto slack = 50ms;
@@ -151,6 +153,10 @@ struct Notifications::Images {
     std::optional<image::RawImage> data;
     std::string path;
     std::optional<image::RawImage> old_data;
+
+    std::size_t bytes() const noexcept {
+        return (data ? data->data.size() : 0) + (old_data ? old_data->data.size() : 0);
+    }
 };
 
 void Notifications::Content::read_actions(Reader &reader) {
@@ -475,7 +481,7 @@ void Notifications::Item::set(Content next) {
 
 Notifications::Notifications(Bus &session)
     : bus_(session), expiry_(session.loop(), [this] { expire(); }),
-      clean_up_(session.loop(), [this] { closed_.clear(); }) {}
+      clean_up_(session.loop(), [this] { clean_up(); }) {}
 
 Notifications::~Notifications() {
     close_everything();
@@ -673,6 +679,19 @@ void Notifications::notify(const Message &call) {
     trim();
     trim_pictures();
     watch_senders();
+    if (images.bytes() + title.size() + body.size() > large_message) {
+        // The message itself goes away right after this.
+        give_back_memory_ = true;
+        clean_up_.start({});
+    }
+}
+
+void Notifications::clean_up() {
+    closed_.clear();
+    if (std::exchange(give_back_memory_, false)) {
+        // The allocator would keep some of it, up to 32 MiB after large pictures.
+        malloc_trim(0);
+    }
 }
 
 std::shared_ptr<const Picture> Notifications::keep_picture(const Images &images) const {
@@ -993,6 +1012,7 @@ Result<void> Notifications::set_plays_sounds(bool value) {
 }
 
 void Notifications::dismiss_all() {
+    give_back_memory_ |= !items_.empty();
     while (!items_.empty()) {
         close(*items_.back(), api::NotificationEnd::dismissed, code_dismissed);
     }
