@@ -272,13 +272,14 @@ class Tray::Watcher {
             return;
         }
         auto &entry = items_.emplace_back(text);
-        entry.watch = std::make_unique<NameWatch>(
-            bus_, address.service, false, [this, text](const std::string &owner) {
-                // At once, because the program may already be registering again.
-                if (owner.empty()) {
-                    remove(text);
-                }
-            });
+        entry.watch = std::make_unique<NameWatch>(bus_, address.service, false,
+                                                  [this, text](const std::string &owner) {
+                                                      // At once, because the program may already be
+                                                      // registering again.
+                                                      if (owner.empty()) {
+                                                          remove(text);
+                                                      }
+                                                  });
         announce("StatusNotifierItemRegistered", text);
     }
 
@@ -296,7 +297,6 @@ class Tray::Watcher {
     void announce(const char *signal, const std::string &item) {
         bus_.send(bus_.signal(watcher_path, watcher_name, signal).add("s", item.c_str()));
     }
-
 
     void receive(const Message &call) {
         if (call.member() == "RegisterStatusNotifierItem") {
@@ -461,6 +461,12 @@ class Tray::Item final : public api::TrayItem {
         signals_.reset();
         call_.reset();
         mirror_.reset();
+        // The next owner has its own menu.
+        wants_menu_ = false;
+        if (menu_) {
+            menu_ = nullptr;
+            changed(menu_field);
+        }
         ended_ = owner.empty();
         if (ended_) {
             tray_.update_.start({});

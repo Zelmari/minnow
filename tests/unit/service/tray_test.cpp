@@ -651,6 +651,25 @@ TEST_F(TrayTest, ChangesMenusInPlace) {
     EXPECT_EQ(picture->content().file, (std::vector<std::uint8_t>{1, 2, 3}));
 }
 
+TEST_F(TrayTest, ShowsTheMenuOfTheProgramThatHasTheNameNow) {
+    settle();
+    const std::string name = "org.example.Shared";
+    const auto first = start_app("one");
+    ASSERT_GT(sd_bus_request_name(first->bus(), name.c_str(), SD_BUS_NAME_ALLOW_REPLACEMENT), 0);
+    first->show(name);
+    until([&] { return find("one") != nullptr; });
+    const auto second = start_app("two");
+    second->menu[0] = {{1, {{"label", value("s", "Second")}}}};
+    ASSERT_GT(sd_bus_request_name(second->bus(), name.c_str(), SD_BUS_NAME_REPLACE_EXISTING), 0);
+    until([&] { return find("two") != nullptr; });
+    std::string seen;
+    int runs = 0;
+    effects.add<Watch>(runs, [&] { seen = labels(find("two")->menu()); });
+    until([&] { return !seen.empty(); });
+    EXPECT_EQ(seen, "Second ");
+    EXPECT_EQ(first->log, "");
+}
+
 TEST_F(TrayTest, ShowsAMenuThatIsNotPrepared) {
     settle();
     const auto app = show("one");
