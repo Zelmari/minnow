@@ -26,7 +26,8 @@ test('gpu-window', executable('test-gpu-window', 'window_test.cpp', libwayland_l
 
 # With the real module. See devices.hpp for running them on the graphics card.
 test('gpu', executable('test-gpu',
-    'blur_test.cpp', 'canvas_test.cpp', 'device_test.cpp', 'shader_test.cpp',
+    'blur_test.cpp', 'canvas_test.cpp', 'device_test.cpp', 'shader_test.cpp', libwayland_leak,
+    keep_driver,
     # The headers of EGL, but not the library.
     dependencies: [gpu, picture, scenes, gtest,
       dependency('egl').partial_dependency(compile_args: true, includes: true)],

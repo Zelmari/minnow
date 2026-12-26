@@ -21,6 +21,7 @@ cairo_canvas = declare_dependency(
 )
 
 libwayland_leak = files('libwayland_leak.cpp')
+keep_driver = files('keep_driver.cpp')
 wayland_server = dependency('wayland-server', version: '>=1.24')
 
 server_headers = []
