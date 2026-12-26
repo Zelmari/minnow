@@ -38,6 +38,8 @@ class Daemon {
     static bool wants_broker() { return std::getenv("MINNOW_TEST_BROKER") != nullptr; }
 
     explicit Daemon(bool broker = wants_broker()) : broker_(broker) {
+        // The programs of a test may be there before the first bus of Minnow.
+        EXPECT_TRUE(load_systemd());
         std::string name = std::filesystem::temp_directory_path() / "minnow-bus-XXXXXX";
         folder_ = mkdtemp(name.data());
         start();
