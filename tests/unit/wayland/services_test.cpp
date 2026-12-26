@@ -9,7 +9,10 @@
 
 #include "base/limits.hpp"
 
+#include <algorithm>
+#include <array>
 #include <fcntl.h>
+#include <ranges>
 #include <unistd.h>
 
 namespace minnow::wayland {
@@ -80,6 +83,24 @@ TEST_F(SessionLockTest, CoversEachMonitorAndUnlocks) {
     settle();
     EXPECT_EQ(compositor->surfaces.size(), 0U);
     EXPECT_FALSE(first.show());
+}
+
+// The compositor would end the connection, and the session would stay locked.
+TEST_F(SessionLockTest, LockWindowsRefusePopups) {
+    auto lock = request();
+    Owner owner, menu_owner;
+    LockWindow window(*lock, "TEST-1", owner);
+    owner.window = &window;
+    EXPECT_TRUE(window.show());
+    settle();
+    Popup menu(window, menu_owner, {.size = {100, 80}, .anchor = {0, 0, 10, 10}});
+    menu_owner.window = &menu;
+    const auto shown = menu.show();
+    ASSERT_FALSE(shown);
+    EXPECT_EQ(shown.error().message, "A window of the lock screen cannot have popups");
+    settle();
+    EXPECT_FALSE(lost);
+    EXPECT_TRUE(window.visible());
 }
 
 TEST_F(SessionLockTest, IsRefused) {
@@ -343,6 +364,32 @@ TEST_F(ClipboardTest, LargeTextIsSentAsFastAsItIsRead) {
         return length == 0;
     });
     EXPECT_TRUE(pasted == text) << pasted.size();
+}
+
+TEST_F(ClipboardTest, PastesThatNobodyReadsAreLimited) {
+    open();
+    clipboard->write_text(std::string(300000, 'x'));
+    settle();
+    const auto open_files = [] {
+        return std::ranges::count_if(std::views::iota(0, 1024),
+                                     [](int fd) { return fcntl(fd, F_GETFD) >= 0; });
+    };
+    const auto before = open_files();
+    constexpr int count = 100;
+    std::vector<Fd> pipes;
+    for (int i = 0; i < count; ++i) {
+        pipes.push_back(compositor->paste("text/plain;charset=utf-8"));
+        settle();
+    }
+    // The ends of the readers are in this process as well.
+    EXPECT_LE(open_files() - before, count + 16);
+    // Once they are gone, pasting works again.
+    pipes.clear();
+    settle();
+    const auto pipe = compositor->paste("text/plain;charset=utf-8");
+    std::array<char, 16> buffer;
+    until([&] { return ::read(pipe.get(), buffer.data(), buffer.size()) > 0; });
+    EXPECT_EQ(buffer[0], 'x');
 }
 
 TEST_F(ClipboardTest, DoesNotWaitForeverForOthers) {

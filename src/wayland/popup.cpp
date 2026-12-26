@@ -72,6 +72,9 @@ Result<void> Popup::create_role() {
     if (parent_ == nullptr || !parent_->visible()) {
         return failure("A popup can only be shown while its parent window is visible");
     }
+    if (!parent_->can_have_popups()) {
+        return failure("A window of the lock screen cannot have popups");
+    }
     // Popups close in the opposite order.
     std::erase(parent_->popups_, this);
     parent_->popups_.push_back(this);

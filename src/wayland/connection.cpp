@@ -224,7 +224,7 @@ void Connection::Internal::readable(std::uint32_t events) {
 }
 
 void Connection::Internal::prepare() {
-    deliver_closed();
+    deliver();
     // Updating a window may schedule another one, which is then handled as well.
     for (std::size_t i = 0; i < scheduled.size(); ++i) {
         auto *window = scheduled[i];
@@ -242,7 +242,7 @@ void Connection::Internal::prepare() {
         }
     }
     scheduled.clear();
-    deliver_closed();
+    deliver();
     // The library may have queued events for us while it waited for its own.
     if (wl_display_dispatch_pending(connection.display_) < 0) {
         return lose();
@@ -301,6 +301,28 @@ void Connection::Internal::deliver_closed() {
     }
 }
 
+// Tells everyone what has happened. Their replies may be the reason for more.
+void Connection::Internal::deliver() {
+    for (;;) {
+        if (std::exchange(keyboards_outdated, false)) {
+            update_keyboards();
+        } else if (!closed.empty()) {
+            deliver_closed();
+        } else if (!problems.empty()) {
+            const auto error = std::move(problems.front());
+            problems.erase(problems.begin());
+            connection.on_problem.emit(error);
+        } else {
+            return;
+        }
+    }
+}
+
+void Connection::Internal::problem(Error error) {
+    problems.push_back(std::move(error));
+    connection.loop_.defer([] {});
+}
+
 wl_proxy *Connection::Internal::manager(Protocol protocol) {
     auto &manager = managers[index(protocol)];
     if (manager.version == 0 || connection.lost_) {
@@ -357,7 +379,7 @@ void Connection::Internal::add_global(const Global &global) {
     } else if (interface == wl_seat_interface.name) {
         seats.push_back(std::make_unique<Seat>(
             *this, global.name, static_cast<wl_seat *>(bind(wl_seat_interface, seat_version))));
-        update_keyboards();
+        keyboards_changed();
     } else {
         for (std::size_t i = 0; i < known.size(); ++i) {
             if (interface != known[i].interface->name || managers[i].version != 0) {
@@ -429,7 +451,7 @@ Seat *Connection::Internal::seat(std::uint32_t name) const noexcept {
 void Connection::Internal::window_shown(Window &window) {
     windows.push_back(&window);
     std::erase(closed, &window);
-    update_keyboards();
+    keyboards_changed();
 }
 
 void Connection::Internal::window_hidden(Window &window) noexcept {
@@ -440,7 +462,7 @@ void Connection::Internal::window_hidden(Window &window) noexcept {
     for (const auto &seat : seats) {
         seat->forget(window);
     }
-    update_keyboards();
+    keyboards_changed();
 }
 
 void Connection::Internal::schedule(Window &window) {
@@ -455,6 +477,12 @@ void Connection::Internal::schedule(Window &window) {
 void Connection::Internal::tell_closed(Window &window) {
     closed.push_back(&window);
     connection.loop_.defer([] {});
+}
+
+void Connection::Internal::keyboards_changed() {
+    if (!std::exchange(keyboards_outdated, true)) {
+        connection.loop_.defer([] {});
+    }
 }
 
 void Connection::Internal::update_keyboards() {
