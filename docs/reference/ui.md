@@ -134,6 +134,47 @@ minnow.command("settings", function() settings:open() end)
 - `height`: number, 1 to 16384. Its height at first. Without it, as high as its content.
 - `resizable`: true or false. Whether the user can change its size. Default: `true`.
 
+### `mistakes` in ui.defaults
+
+The message that appears when a config has a mistake. Minnow shows it by itself, so there is no function for it.
+
+It takes these options, and those that a tooltip has: colors, `radius`, `padding`, `max_width` and so on. They can be functions, which run when the message appears.
+
+`content` is a function that returns another message, as an element. It gets a table with:
+
+- `kind`: `"mistakes"`, or `"slow"` if checking a config takes long.
+- `mistakes`: a list. Each has a `message`, and `file`, `line`, `column` and `suggestion` if they are known. `text` has all of that in one text.
+- `title` and `text`: what Minnow would show, in English.
+
+A click closes the message, also one on a button in it.
+
+**A broken config cannot say how its own mistakes look.** What counts then is the last config that worked, because it is still running. If none has worked yet, or if `content` itself has a mistake, Minnow shows its own message. All mistakes are also in the log and in `minnowctl status`.
+
+```lua
+ui.defaults {
+  mistakes = {
+    position = "bottom", timeout = 20, background = "#1e1e2e", border_color = "#f38ba8",
+    content = function(message)
+      local first = message.mistakes[1]
+      return ui.column {
+        gap = 4,
+        ui.text { #message.mistakes .. " x oops", size = 16 },
+        ui.text { first and first.text or message.text, wrap = true },
+      }
+    end,
+  },
+}
+```
+
+- `visible`: true or false. Whether to show it at all. Default: `true`.
+- `position`: one of `"center"`, `"top"`, `"bottom"`, `"left"`, `"right"`, `"top_left"`, `"top_right"`, `"bottom_left"`, `"bottom_right"`. Where on the monitor it is. Default: `"top_right"`.
+- `monitor`: `"all"`, `"focused"`, a name such as `"DP-1"`, or a list of names. Where to show it. If none of these is connected, it is where you work. Default: `"focused"`.
+- `margin`: number, `{ 4, 8 }` or `{ x = 8 }`. Space between it and the edges it is at. Default: `12`.
+- `layer`: one of `"background"`, `"bottom"`, `"top"`, `"overlay"`. What it is in front of. Default: `"overlay"`.
+- `timeout`: number, 0 to 86400, seconds. How long it stays. With 0, until the mistake is corrected or you click it. Default: `0`.
+- `check_time`: number, 0 to 60, seconds. How long checking a changed config may take until a message says so. With 0, there is none. Default: `2`.
+- `title_weight`: number, 1 to 1000. How bold the title is, if there is no `content`. Default: `700`.
+
 ### Options of all windows
 
 Windows also take the options from "Looks" and "Text", `padding`, `gap`, `enter`, `leave`, `style` and `on_key`. They count for the whole window, and everything except `id`, `content` and handlers can be a function.
@@ -648,6 +689,7 @@ There is one table for each kind of element or window, with the options it has: 
 
 - `all`: every element.
 - `tooltip`: the box of tooltips. It also has `delay`, `side` and `distance`.
+- `mistakes`: the message that appears when a config has a mistake.
 - `shadow`, `gradient` and `change`: the entries of a `shadow`, of a gradient and of a `transition` that are left out.
 
 The nearest one counts: what an element says itself or gets from what is around it, then the default for its kind, then `all`, then what Minnow does. A value can be a function, as everywhere. If you call `ui.defaults` again, the new values are added to the ones before.

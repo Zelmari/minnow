@@ -86,6 +86,7 @@ WINDOW(panel)
 WINDOW(popup)
 WINDOW(window)
 WINDOW(tooltip)
+WINDOW(mistakes)
 
 // Size and position
 PROPERTY(width, number | percent | automatic, layout, all, 0, 32768, none)

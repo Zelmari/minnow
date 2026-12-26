@@ -103,6 +103,13 @@ class Elements {
     // The same for an option of a window itself, such as its position. Takes the
     // value on top of the stack, and returns what is wrong with it.
     std::optional<Fault> set_window_default(WindowKind kind, const std::string &option);
+    // What makes the message about mistakes in a config. Takes the function on top
+    // of the stack.
+    void set_message_content(const Origin &origin);
+    // Puts it into a column and keeps it up to date for as long as the result
+    // exists. push: adds the argument of the function and returns 1. Null if the
+    // config leaves it to Minnow.
+    std::unique_ptr<Content> fill_message(ui::Node &root, std::function<int(lua_State *)> push);
     // A table with them, or nothing.
     const Reference &window_defaults(WindowKind kind) const noexcept {
         return window_defaults_[static_cast<std::size_t>(kind)];
@@ -133,7 +140,12 @@ class Elements {
     std::vector<std::uint32_t> free_;
     std::vector<Content *> contents_;
     std::shared_ptr<ui::Defaults> defaults_;
-    std::array<Reference, 4> window_defaults_;
+    std::array<Reference, 5> window_defaults_; // one for each WindowKind
+    struct {
+        Reference function;
+        std::uint16_t file = 0;
+        std::uint32_t line = 0;
+    } message_content_;
     std::vector<std::unique_ptr<api::Element>> found_;
     std::uint32_t generation_ = 0;
     ui::Handle current_;
@@ -155,6 +167,9 @@ class Content {
             std::function<int(lua_State *)> push = {});
     // The same for a tooltip. The function of the handler may also return a text.
     Content(Elements &elements, ui::Node &box, const Handler &tooltip);
+    // The same for the message about mistakes, whose function belongs to elements.
+    Content(Elements &elements, ui::Node &root, const Reference &function, const Origin &origin,
+            std::function<int(lua_State *)> push);
     ~Content();
     Content(const Content &) = delete;
     Content &operator=(const Content &) = delete;

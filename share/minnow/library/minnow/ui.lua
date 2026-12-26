@@ -404,6 +404,16 @@
 ---@field height? (number|fun(): any) Its height at first. Without it, as high as its content.
 ---@field resizable? (boolean|fun(): any) Whether the user can change its size.
 
+---@class minnow.mistakes_options: minnow.shared_window_options
+---@field visible? (boolean|fun(): any) Whether to show it at all.
+---@field position? (minnow.panel_position|fun(): any) Where on the monitor it is.
+---@field monitor? (string|string[]|fun(): any) Where to show it. If none of these is connected, it is where you work.
+---@field margin? (number|number[]|table|fun(): any) Space between it and the edges it is at.
+---@field layer? (minnow.layer|fun(): any) What it is in front of.
+---@field timeout? (number|fun(): any) How long it stays. With 0, until the mistake is corrected or you click it.
+---@field check_time? (number|fun(): any) How long checking a changed config may take until a message says so. With 0, there is none.
+---@field title_weight? (number|fun(): any) How bold the title is, if there is no `content`.
+
 ---What ui.defaults takes.
 ---@class minnow.defaults
 ---@field all? minnow.style For every element.
@@ -428,6 +438,7 @@
 ---@field panel? minnow.panel_options For every `ui.panel`.
 ---@field popup? minnow.popup_options For every `ui.popup`.
 ---@field window? minnow.window_options For every `ui.window`.
+---@field mistakes? minnow.mistakes_options The message that appears when a config has a mistake. Minnow shows it by itself, so there is no function for it.
 ---@field tooltip? minnow.style The box of tooltips, and their `delay`, `side` and `distance`.
 ---@field shadow? table For the entries of `shadow`.
 ---@field gradient? table For the entries of a gradient.
@@ -509,6 +520,7 @@ function ui.when(options) end
 ---
 ---- `all`: every element.
 ---- `tooltip`: the box of tooltips. It also has `delay`, `side` and `distance`.
+---- `mistakes`: the message that appears when a config has a mistake.
 ---- `shadow`, `gradient` and `change`: the entries of a `shadow`, of a gradient and of a `transition` that are left out.
 ---
 ---The nearest one counts: what an element says itself or gets from what is around it, then the default for its kind, then `all`, then what Minnow does. A value can be a function, as everywhere. If you call `ui.defaults` again, the new values are added to the ones before.

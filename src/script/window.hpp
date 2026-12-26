@@ -20,8 +20,9 @@ namespace minnow::script {
 // each monitor.
 class Window final : public api::WindowHandle, public Owned {
   public:
-    using Options =
-        std::variant<api::BarOptions, api::PanelOptions, api::PopupOptions, api::WindowOptions>;
+    // In the order of WindowKind.
+    using Options = std::variant<api::BarOptions, api::PanelOptions, api::PopupOptions,
+                                 api::WindowOptions, api::MistakesOptions>;
 
     // Takes the table with options at 1 of the stack.
     Window(Elements &elements, lua_State *state, WindowKind kind);
@@ -53,6 +54,9 @@ class Window final : public api::WindowHandle, public Owned {
 
     // The defaults for its own options are different now.
     void defaults_changed() noexcept;
+    // What this kind of window is like if it does not say, right now. elements: of
+    // the config, or null for what Minnow does by itself.
+    static Options defaults(Elements *elements, WindowKind kind);
     // Says what is wrong with the value on top of the stack for an option.
     static std::optional<Fault> check_option(Engine &engine, WindowKind kind,
                                              std::string_view option);

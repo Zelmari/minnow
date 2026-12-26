@@ -46,6 +46,8 @@ Window::Options initial(WindowKind kind) {
         return api::PanelOptions{};
     case WindowKind::popup:
         return api::PopupOptions{};
+    case WindowKind::mistakes:
+        return api::MistakesOptions{};
     case WindowKind::window:
         break;
     }
@@ -76,6 +78,38 @@ std::optional<Fault> Window::check_option(Engine &engine, WindowKind kind,
     auto options = initial(kind);
     return read_member(engine, static_cast<unsigned>(position_in(info(kind).options, option)),
                        options);
+}
+
+Window::Options Window::defaults(Elements *elements, WindowKind kind) {
+    auto options = initial(kind);
+    if (!elements || !elements->window_defaults(kind)) {
+        return options;
+    }
+    auto &engine = elements->engine();
+    auto *state = engine.state();
+    const Untracked untracked;
+    const Engine::ReadOnly read_only(engine);
+    lua_checkstack(state, 8);
+    const int top = lua_gettop(state);
+    elements->window_defaults(kind).push(state);
+    unsigned member = 0;
+    for (std::string_view rest = info(kind).options; !rest.empty(); ++member) {
+        const std::string name(next_word(rest));
+        const Origin origin{.role = name, .element = "ui.defaults"};
+        const int type = lua_getfield(state, top + 1, name.c_str());
+        if (type == LUA_TFUNCTION && !engine.call(0, 1, origin)) {
+            continue;
+        }
+        if (!lua_isnil(state, -1)) {
+            if (auto fault = read_member(engine, member, options)) {
+                fault->word = name;
+                engine.complain(origin, std::move(*fault));
+            }
+        }
+        lua_pop(state, 1);
+    }
+    lua_settop(state, top);
+    return options;
 }
 
 // Follows the options that are functions, and tells the host.

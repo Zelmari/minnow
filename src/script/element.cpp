@@ -1983,6 +1983,19 @@ std::optional<Fault> Elements::set_window_default(WindowKind kind, const std::st
     return std::nullopt;
 }
 
+void Elements::set_message_content(const Origin &origin) {
+    message_content_.function.release(engine_.state());
+    message_content_ = {Reference(engine_.state()), origin.file, origin.line};
+}
+
+std::unique_ptr<Content> Elements::fill_message(ui::Node &root,
+                                                std::function<int(lua_State *)> push) {
+    const auto &[function, file, line] = message_content_;
+    return function ? std::make_unique<Content>(*this, root, function,
+                                                Origin{.file = file, .line = line}, std::move(push))
+                    : nullptr;
+}
+
 std::unique_ptr<Content> Elements::fill_tooltip(std::uint32_t callback, ui::Node &box) {
     const auto *found = handler(callback);
     return found ? std::make_unique<Content>(*this, box, *found) : nullptr;
@@ -2036,6 +2049,18 @@ Content::Content(Elements &elements, ui::Node &box, const Handler &tooltip)
     lua_checkstack(engine.state(), 10);
     tooltip.push_function(engine.state());
     block_ = std::make_unique<TooltipBlock>(engine, box, tooltip.place());
+    scope_.add<Piece>(elements, *block_);
+}
+
+Content::Content(Elements &elements, ui::Node &root, const Reference &function,
+                 const Origin &origin, std::function<int(lua_State *)> push)
+    : elements_(&elements), window_(nullptr), root_(root.handle()),
+      surface_(ui::Surface::mistakes) {
+    elements.contents_.push_back(this);
+    const Untracked untracked;
+    const Engine::InScope scope(elements.engine(), scope_);
+    const Place place{.line = origin.line, .file = origin.file, .type = root.type()};
+    block_ = std::make_unique<WindowBlock>(root, place, function, std::move(push));
     scope_.add<Piece>(elements, *block_);
 }
 

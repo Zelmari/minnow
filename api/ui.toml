@@ -551,6 +551,7 @@ There is one table for each kind of element or window, with the options it has: 
 
 - `all`: every element.
 - `tooltip`: the box of tooltips. It also has `delay`, `side` and `distance`.
+- `mistakes`: the message that appears when a config has a mistake.
 - `shadow`, `gradient` and `change`: the entries of a `shadow`, of a gradient and of a `transition` that are left out.
 
 The nearest one counts: what an element says itself or gets from what is around it, then the default for its kind, then `all`, then what Minnow does. A value can be a function, as everywhere. If you call `ui.defaults` again, the new values are added to the ones before.
@@ -769,6 +770,49 @@ options = [
   { name = "width", type = "number?", low = 1, high = 16384, summary = "Its width at first. Without it, as wide as its content." },
   { name = "height", type = "number?", low = 1, high = 16384, summary = "Its height at first. Without it, as high as its content." },
   { name = "resizable", type = "boolean", summary = "Whether the user can change its size." },
+]
+
+[[window]]
+name = "mistakes"
+only_defaults = true
+summary = "The message that appears when a config has a mistake. Minnow shows it by itself, so there is no function for it."
+description = """
+It takes these options, and those that a tooltip has: colors, `radius`, `padding`, `max_width` and so on. They can be functions, which run when the message appears.
+
+`content` is a function that returns another message, as an element. It gets a table with:
+
+- `kind`: `"mistakes"`, or `"slow"` if checking a config takes long.
+- `mistakes`: a list. Each has a `message`, and `file`, `line`, `column` and `suggestion` if they are known. `text` has all of that in one text.
+- `title` and `text`: what Minnow would show, in English.
+
+A click closes the message, also one on a button in it.
+
+**A broken config cannot say how its own mistakes look.** What counts then is the last config that worked, because it is still running. If none has worked yet, or if `content` itself has a mistake, Minnow shows its own message. All mistakes are also in the log and in `minnowctl status`.
+"""
+example = '''
+ui.defaults {
+  mistakes = {
+    position = "bottom", timeout = 20, background = "#1e1e2e", border_color = "#f38ba8",
+    content = function(message)
+      local first = message.mistakes[1]
+      return ui.column {
+        gap = 4,
+        ui.text { #message.mistakes .. " x oops", size = 16 },
+        ui.text { first and first.text or message.text, wrap = true },
+      }
+    end,
+  },
+}
+'''
+options = [
+  { name = "visible", type = "boolean", summary = "Whether to show it at all.", synonyms = ["show", "enabled", "open"] },
+  { name = "position", type = "panel_position", summary = "Where on the monitor it is.", synonyms = ["anchor", "location"] },
+  { name = "monitor", type = "monitor_choice", summary = "Where to show it. If none of these is connected, it is where you work.", synonyms = ["monitors", "screen", "output", "display"] },
+  { name = "margin", type = "edges", summary = "Space between it and the edges it is at." },
+  { name = "layer", type = "layer", summary = "What it is in front of." },
+  { name = "timeout", type = "number", unit = "seconds", low = 0, high = 86400, summary = "How long it stays. With 0, until the mistake is corrected or you click it.", synonyms = ["duration", "expire"] },
+  { name = "check_time", type = "number", unit = "seconds", low = 0, high = 60, summary = "How long checking a changed config may take until a message says so. With 0, there is none." },
+  { name = "title_weight", type = "number", low = 1, high = 1000, summary = "How bold the title is, if there is no `content`." },
 ]
 
 [[object]]

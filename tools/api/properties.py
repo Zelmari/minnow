@@ -184,6 +184,7 @@ class Window:
     def __init__(self, table):
         self.table, self.name = table, table["name"]
         self.options = []
+        self.only_defaults = table.get("only_defaults", False)
 
 
 def window_options(table):
@@ -215,8 +216,9 @@ class Interface:
         check_keys("window_options", table["window_options"], f"{where}: window_options")
         for window in table["window"]:
             check_keys("window", window, f"{where}: {window.get('name')}")
-            self.members.append(Call(window, f"{where}: {window['name']}",
-                                     f"make_window(state, WindowKind::{window['name']})"))
+            if not window.get("only_defaults"):
+                self.members.append(Call(window, f"{where}: {window['name']}",
+                                         f"make_window(state, WindowKind::{window['name']})"))
             self.windows.append(Window(window))
         self.window_properties = table["window_options"]["properties"]
         for name in self.window_properties:

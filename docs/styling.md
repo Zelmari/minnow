@@ -496,6 +496,30 @@ All defaults of Minnow are in these tables. To change one for everything, write 
 | `max_width` | `416` |
 | `wrap` | `"word"` |
 
+#### The message about mistakes in a config: `mistakes`
+
+| Option | If you say nothing |
+| --- | --- |
+| `visible` | `true` |
+| `position` | `"top_right"` |
+| `monitor` | `"focused"` |
+| `margin` | `12` |
+| `layer` | `"overlay"` |
+| `timeout` | `0` |
+| `check_time` | `2` |
+| `title_weight` | `700` |
+| `blur` | `false` |
+| `background` | `"#2a1c20"` |
+| `color` | `"#f4e8e8"` |
+| `border_width` | `1` |
+| `border_color` | `"#c05058"` |
+| `radius` | `8` |
+| `padding` | `{ 12, 16 }` |
+| `gap` | `6` |
+| `max_width` | `554` |
+| `wrap` | `"word"` |
+| `max_lines` | `12` |
+
 #### The entries of `shadow`: `shadow`
 
 | Option | If you say nothing |

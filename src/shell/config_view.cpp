@@ -205,6 +205,7 @@ std::unique_ptr<ConfigView> ConfigView::create(Screen &screen, ConfigViewOwner &
         return parent ? std::make_unique<PopupView>(screen, owner, window, *parent) : nullptr;
     }
     case WindowKind::window:
+    case WindowKind::mistakes: // see Notice
         break;
     }
     return std::make_unique<ToplevelView>(screen, owner, window);

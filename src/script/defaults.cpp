@@ -1,6 +1,7 @@
 #include "script/defaults.hpp"
 
 #include "script/binding.hpp"
+#include "script/message.hpp"
 #include "script/suggest.hpp"
 #include "script/types.hpp"
 #include "script/value.hpp"
@@ -113,6 +114,9 @@ class Reader {
         if (group == Group(ui::Surface::tooltip)) {
             return ui::for_tooltip(prop);
         }
+        if (group == Group(ui::Surface::mistakes) && ui::for_tooltip(prop)) {
+            return true;
+        }
         return state == State::normal ? in_list(window_properties, ui::info(prop).name)
                                       : accepts(prop, ui::Type::column, state);
     }
@@ -190,6 +194,10 @@ class Reader {
     // The options that a window has besides those of elements, such as its
     // position. Returns false if this is none of them.
     bool set_window_default(const std::string &option) {
+        if (*window_ == WindowKind::mistakes && option == "content") {
+            set_message_content();
+            return true;
+        }
         if (!is_window_option(*window_, option)) {
             return false;
         }
@@ -199,6 +207,19 @@ class Reader {
                      fault->suggestion);
         }
         return true;
+    }
+
+    void set_message_content() {
+        if (!lua_isfunction(state_, -1)) {
+            return complain("ui.defaults: 'content' of 'mistakes' must be a function, got " +
+                                shown_value(state_, -1),
+                            "content");
+        }
+        lua_pushvalue(state_, -1);
+        elements_.set_message_content(origin());
+        if (engine_.simulated()) {
+            engine_.rehearse([&elements = elements_] { rehearse_message(elements); });
+        }
     }
 
     void unknown_option(const std::string &option, Group group, State state) {
@@ -228,6 +249,9 @@ class Reader {
         }
         if (window_ && state == State::normal) {
             suggestion.consider_all(window_types[static_cast<std::size_t>(*window_)].options);
+            if (*window_ == WindowKind::mistakes) {
+                suggestion.consider("content");
+            }
         }
         suggestion.consider_synonyms(property_synonyms, [&](std::string_view meant) {
             const auto *prop = ui::find_prop(meant);

@@ -197,7 +197,8 @@ bool Node::inherits(Prop prop) const noexcept {
         return type_ != Type::icon || prop != Prop::size;
     }
     return type_ == Type::text && breaks_lines(prop) && tree_ != nullptr &&
-           tree_->surface_ == Surface::tooltip && parent_ == tree_->root_.get();
+           (tree_->surface_ == Surface::tooltip || tree_->surface_ == Surface::mistakes) &&
+           parent_ == tree_->root_.get();
 }
 
 // First what elements say themselves, from here to the root. Then the defaults,

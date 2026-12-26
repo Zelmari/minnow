@@ -181,10 +181,10 @@ class Defaults:
     def page(self):
         """The tables in docs/styling.md."""
         text = "#### Every element: `all`\n\n" + self.rows(self.tables["all"], everything=True)
+        others = {"tooltip": "Tooltips", "mistakes": "The message about mistakes in a config"}
         for name in [*self.definitions.elements, *self.definitions.windows]:
             if self.tables.get(name):
-                what = f"`ui.{name}`" if name in self.window_options or \
-                    name in self.definitions.elements else "Tooltips"
+                what = others.get(name, f"`ui.{name}`")
                 text += f"\n#### {what}: `{name}`\n\n" + self.rows(self.tables[name])
         for name, what in VALUES.items():
             text += (f"\n#### {what[0].upper()}{what[1:]}: `{name}`\n\n" +

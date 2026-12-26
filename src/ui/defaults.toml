@@ -223,6 +223,27 @@ padding = [4, 8]
 max_width = 416
 wrap = "word"
 
+[mistakes]
+visible = true
+position = "top_right"
+monitor = "focused"
+margin = 12
+layer = "overlay"
+timeout = 0
+check_time = 2
+title_weight = 700
+blur = false
+background = "#2a1c20"
+color = "#f4e8e8"
+border_width = 1
+border_color = "#c05058"
+radius = 8
+padding = [12, 16]
+gap = 6
+max_width = 554
+wrap = "word"
+max_lines = 12
+
 # --------------------------------------------------------------------- Values
 
 [shadow]

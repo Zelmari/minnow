@@ -54,8 +54,9 @@ KEYS = {
                 "example": True, "synonyms": False},
     "group": {"name": True, "summary": True, "properties": True},
     "property": {"name": True, "summary": True, "type": False, "extra": False, "synonyms": False},
+    # only_defaults: Minnow makes it itself, and a config changes it with ui.defaults.
     "window": {"name": True, "summary": True, "description": False, "options": True,
-               "example": True},
+               "example": True, "only_defaults": False},
     "window_options": {"summary": True, "properties": True, "options": True},
 }
 

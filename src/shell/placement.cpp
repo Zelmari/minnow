@@ -143,6 +143,15 @@ wayland::LayerWindow::Options place(const api::PanelOptions &panel, Size room,
     return options;
 }
 
+wayland::LayerWindow::Options place(const api::MistakesOptions &message, Size room,
+                                    const Measure &measure) {
+    return place(api::PanelOptions{.position = message.position,
+                                   .monitor = message.monitor,
+                                   .margin = message.margin,
+                                   .layer = message.layer},
+                 room, measure);
+}
+
 Size window_size(const api::WindowOptions &window, Size room, const Measure &measure) {
     return measured(window.width, window.height, room, measure);
 }

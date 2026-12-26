@@ -18,6 +18,8 @@ wayland::LayerWindow::Options place(const api::BarOptions &bar, wayland::Size ro
                                     const Measure &measure);
 wayland::LayerWindow::Options place(const api::PanelOptions &panel, wayland::Size room,
                                     const Measure &measure);
+wayland::LayerWindow::Options place(const api::MistakesOptions &message, wayland::Size room,
+                                    const Measure &measure);
 // The size of a normal window when it opens.
 wayland::Size window_size(const api::WindowOptions &window, wayland::Size room,
                           const Measure &measure);

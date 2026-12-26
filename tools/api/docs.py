@@ -214,7 +214,8 @@ class Writer:
         text = f"{mark} Windows\n\n"
         table = module.table["window_options"]
         for window in interface.windows:
-            text += f"{mark}# ui.{window.name}\n\n{sentence(window.table['summary'])}\n\n"
+            title = f"`{window.name}` in ui.defaults" if window.only_defaults else f"ui.{window.name}"
+            text += f"{mark}# {title}\n\n{sentence(window.table['summary'])}\n\n"
             text += window.table.get("description", "").strip() + "\n\n"
             text += code(window.table["example"]) + "\n\n"
             shared = {entry["name"] for entry in table["options"]}
@@ -418,6 +419,7 @@ def interface_hints(interface):
     text += field_line("all?", "minnow.style", "For every element.")
     for kind in [*interface.elements, *(window.table for window in interface.windows)]:
         text += field_line(kind["name"] + "?", f"minnow.{kind['name']}_options",
+                           kind["summary"] if kind.get("only_defaults") else
                            f"For every `ui.{kind['name']}`.")
     text += field_line("tooltip?", "minnow.style",
                        "The box of tooltips, and their `delay`, `side` and `distance`.")
@@ -433,6 +435,8 @@ def element_functions(interface, local):
         text += f"---@param options? minnow.{element['name']}_options|string\n"
         text += f"---@return minnow.node\nfunction {local}.{element['name']}(options) end\n\n"
     for window in interface.windows:
+        if window.only_defaults:
+            continue
         text += comment(sentence(window.table["summary"]))
         text += f"---@param options minnow.{window.name}_options\n"
         text += f"---@return minnow.window_handle\nfunction {local}.{window.name}(options) end\n\n"
