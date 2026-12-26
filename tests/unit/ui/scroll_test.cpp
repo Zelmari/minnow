@@ -126,6 +126,33 @@ TEST(Scroll, TheInnerAreaScrollsFirst) {
     EXPECT_EQ(window.take_log(), "on_scroll ");
 }
 
+TEST(Scroll, TooSmallForAScrollbar) {
+    for (const bool sideways : {false, true}) {
+        for (const float size : {1.F, 3.F, 5.F, 6.F, 20.F}) {
+            Area area(Type::scroll);
+            Window &window = area.window;
+            Node *item = window.add(Type::box, area.node);
+            item->set(Prop::width, px(500));
+            item->set(Prop::height, px(500));
+            item->set(Prop::shrink, px(0));
+            area.node->set(Prop::horizontal, Value::boolean(sideways));
+            area.node->set(Prop::margin_top, px(20));
+            area.node->set(Prop::margin_left, px(20));
+            area.node->set(sideways ? Prop::height : Prop::width, px(size));
+            window.settle();
+            EXPECT_EQ(window.canvas.at(30, 18).alpha, 0) << size;
+            EXPECT_EQ(window.canvas.at(18, 30).alpha, 0) << size;
+            area.node->set(Prop::margin_top, px(40));
+            area.node->set(Prop::margin_left, px(40));
+            window.settle();
+            window.check_picture();
+            area.node->set(sideways ? Prop::width : Prop::height, px(2));
+            window.settle();
+            window.check_picture();
+        }
+    }
+}
+
 TEST(Scroll, SidewaysAndByItsScrollbar) {
     Area area(Type::scroll);
     Window &window = area.window;

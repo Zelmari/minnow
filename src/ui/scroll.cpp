@@ -70,7 +70,7 @@ void Tree::damage_thumb(const Node &node) {
 }
 
 // Where the handle of the scrollbar is, in real pixels. Empty if there is
-// nothing to scroll.
+// nothing to scroll or no room for it.
 paint::Rect Tree::scroll_thumb(const Node &node) const noexcept {
     const auto &scroll = node.part<ScrollPart>();
     if (scroll.limit() < 0.5F || !node.get(Prop::scrollbar).boolean()) {
@@ -81,6 +81,9 @@ paint::Rect Tree::scroll_thumb(const Node &node) const noexcept {
     const float width = std::round(thumb_width * scale_);
     const float inset = std::round(2 * scale_);
     const float track = (sideways ? box.width : box.height) - 2 * inset;
+    if (track < width || (sideways ? box.height : box.width) < width + 2 * inset) {
+        return {};
+    }
     const float length =
         std::fmin(std::fmax(track * static_cast<float>(scroll.viewport / scroll.content),
                             shortest_thumb * scale_),
