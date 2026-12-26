@@ -21,8 +21,8 @@ struct Glyph {
     std::unique_ptr<std::uint8_t[]> pixels;
 };
 
-// No glyph is wider or higher than this. Larger ones come from broken fonts and are
-// left out.
+// No glyph is wider or higher than this, or reaches farther from its place. Such ones
+// come from broken fonts and are left out.
 constexpr float largest_glyph(const Font &font) {
     return 64 + 16 * font.size();
 }

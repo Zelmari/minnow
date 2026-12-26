@@ -38,6 +38,16 @@ bool fits(const Font &font, float width, float height) {
     return width <= most && height <= most && width * height <= most_area;
 }
 
+// The same for where it is. Drawing leaves out glyphs whose place is far from what is
+// visible.
+bool is_near(const Font &font, const Glyph &glyph) {
+    const float most = largest_glyph(font);
+    return std::abs(static_cast<float>(glyph.left)) <= most &&
+           std::abs(static_cast<float>(glyph.top)) <= most &&
+           static_cast<float>(glyph.left + glyph.image.width) <= most &&
+           static_cast<float>(glyph.image.height - glyph.top) <= most;
+}
+
 std::size_t cost(const Glyph &glyph) {
     // The entry in the map and its share of the table.
     constexpr std::size_t entry = sizeof(Glyph) + 48;
@@ -326,6 +336,8 @@ const Glyph *GlyphCache::find(const std::shared_ptr<const Font> &font, std::uint
         // A text from before the file changed. Its glyphs are gone.
         if (file.intact())
             place->second = draw(font, glyph, key.glyph & 3, color);
+        if (!is_near(*font, place->second))
+            place->second = {};
         place->second.image.id = ++last_id_;
         bytes_ += cost(place->second);
     }

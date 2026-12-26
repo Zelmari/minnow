@@ -1038,6 +1038,37 @@ TEST(Found, GlyphsOfBrokenFontsStaySmall) {
     EXPECT_EQ(width(128, 500), 0) << "too many pixels in all";
 }
 
+// Drawing leaves out letters whose place is far away, so ink has to stay near it.
+TEST(Found, GlyphsOfBrokenFontsStayNear) {
+    std::ifstream file(FONTS "/colr-gradient-alpha.ttf", std::ios::binary);
+    std::string data(std::istreambuf_iterator<char>(file), {});
+    const auto table = [&](const char *name) {
+        const auto entry = data.find(name, 12);
+        std::size_t place = 0;
+        for (std::size_t i = 8; i < 12; ++i)
+            place = place << 8 | static_cast<unsigned char>(data.at(entry + i));
+        return place;
+    };
+    const Folder folder;
+    const auto width = [&](int units, int bearing) {
+        data.at(table("head") + 18) = static_cast<char>(units >> 8);
+        data.at(table("head") + 19) = static_cast<char>(units & 0xff);
+        // The space to the left of glyph 5, the only one with an outline.
+        data.at(table("hmtx") + 12) = static_cast<char>(bearing >> 8);
+        data.at(table("hmtx") + 13) = static_cast<char>(bearing & 0xff);
+        FontSource source;
+        source.path = folder.path / std::format("{}-{}.ttf", units, bearing);
+        std::ofstream(source.path, std::ios::binary) << data;
+        const auto font = std::make_shared<const Font>(FontFile::open(source), 13);
+        GlyphCache cache;
+        return cache.find(font, 5, 0, {})->image.width;
+    };
+    EXPECT_GT(width(256, 0), 0);
+    EXPECT_GT(width(256, 300), 0);
+    EXPECT_EQ(width(256, 0x7d00), 0) << "far to the right";
+    EXPECT_EQ(width(256, 0x8300), 0) << "far to the left";
+}
+
 std::vector<pid_t> children() {
     std::ifstream file("/proc/self/task/" + std::to_string(gettid()) + "/children");
     std::vector<pid_t> result;
