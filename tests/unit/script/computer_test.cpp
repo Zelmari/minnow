@@ -249,8 +249,9 @@ TEST_F(ComputerTest, ReadsFilesAsTheyAreInHandlers) {
           "  seen = text\n"
           "end)\n"
           "minnow.after(0.1, function() state.on = false end)\n"
-          "minnow.after(0.2, function() state.on = true end)\n");
-    expect("new\nnew\n");
+          "minnow.after(0.2, function() state.on = true end)\n"
+          "minnow.after(0.4, function() print('end') end)\n");
+    expect("new\nnew\nend\n");
 }
 
 TEST_F(ComputerTest, NoDriveHoldsUpReadingFiles) {
@@ -260,11 +261,17 @@ TEST_F(ComputerTest, NoDriveHoldsUpReadingFiles) {
             drive_patience = patience;
             start("local files = require('minnow.files')\n"
                   "minnow.watch(function() print('text', files.read('~/live/a')) end)\n"
-                  "minnow.watch(function() print('list', #files.list('~/live')) end)\n");
+                  "minnow.watch(function() print('list', #files.list('~/live')) end)\n"
+                  "minnow.after(0.1, function() print('end') end)\n");
             if (patience > 0ms) {
+                // At once, and only once.
                 EXPECT_EQ(printed, "text\tfar\nlist\t1\n");
+                wait_for([&] { return printed.contains("end"); });
+                EXPECT_EQ(printed, "text\tfar\nlist\t1\nend\n");
+                printed.clear();
+            } else {
+                expect("text\tfar\n");
             }
-            expect("text\tfar\n");
             std::ofstream(drives.live + "/a") << "changed";
             expect("text\tchanged\n");
             std::ofstream(drives.live + "/a") << "far";

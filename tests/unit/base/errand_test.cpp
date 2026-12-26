@@ -8,6 +8,7 @@
 #include <csignal>
 #include <fcntl.h>
 #include <sys/wait.h>
+#include <thread>
 #include <unistd.h>
 
 namespace minnow {
@@ -205,20 +206,28 @@ TEST_F(ErrandTest, LooksHereIfNothingIsAway) {
 
 TEST_F(ErrandTest, LooksAgainAfterASlowAnswer) {
     testing::with_drives(folder, [&](testing::Drives &drives) {
-        drive_patience = 0ms;
         const auto file = drives.live + "/a";
         std::ofstream(file) << "1";
-        std::unique_ptr<Inquiry> inquiry;
-        const auto text = [&] { return text_of(file); };
-        inquiry = std::make_unique<Inquiry>(*loop, file, text,
-                                            [&](const std::string &found) { got += found + '.'; });
+        const auto exists = [](const std::string &name) { return access(name.c_str(), F_OK) == 0; };
+        const auto text = [&] {
+            auto found = text_of(file);
+            put("seen", "");
+            while (!exists(path("go"))) {
+                std::this_thread::sleep_for(1ms);
+            }
+            return found;
+        };
+        drive_patience = 0ms;
+        std::unique_ptr<Inquiry> inquiry = std::make_unique<Inquiry>(
+            *loop, file, text, [&](const std::string &found) { got += found + '.'; });
         inquiry->look();
-        // This one may have seen the old text.
+        ASSERT_TRUE(until([&] { return exists(path("seen")); }));
         std::ofstream(file) << "2";
         inquiry->look();
         inquiry->look();
-        ASSERT_TRUE(until([&] { return got.ends_with("2.") && !inquiry->waiting(); }));
-        EXPECT_LE(got.size(), 4U) << got;
+        put("go", "");
+        ASSERT_TRUE(until([&] { return !inquiry->waiting(); }));
+        EXPECT_EQ(got, "1.2.");
 
         // Nobody waits for a dead drive, and the answer may destroy it.
         got.clear();
