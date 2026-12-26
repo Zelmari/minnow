@@ -65,6 +65,7 @@ class Shell {
     void log(script::Engine::Level level, std::string_view text) const;
     void add_problem(const script::Problem &problem);
     void show_problems();
+    void show_message(std::string_view title, std::string_view text);
     void describe(yyjson_mut_doc *doc, yyjson_mut_val *result) const;
     static void describe(yyjson_mut_doc *doc, yyjson_mut_val *result, const Windows::Shown &shown);
     std::string problem_text() const;
@@ -87,6 +88,7 @@ class Shell {
     ConfigWatcher watcher_;
     Checker checker_;
     Loop::Timer reload_;
+    Loop::Timer slow_; // says that a check takes long
     int reloads_ = 0;
     std::vector<std::function<void(bool)>> waiting_; // for the end of the reload
     Signal<>::Listener ready_;
