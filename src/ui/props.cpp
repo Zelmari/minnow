@@ -246,7 +246,8 @@ bool has_states(Prop prop) noexcept {
     case Effect::input:
         return prop == Prop::cursor || prop == Prop::tooltip;
     default:
-        return prop != Prop::password && prop != Prop::count;
+        // Hiding ends states such as hover, and would show it again at once.
+        return prop != Prop::password && prop != Prop::count && prop != Prop::visible;
     }
 }
 
