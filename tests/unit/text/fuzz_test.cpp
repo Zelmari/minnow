@@ -1499,6 +1499,48 @@ TEST_F(Finder, FontsCanBeOverwritten) {
     unsetenv("FONTCONFIG_FILE");
 }
 
+// Installing fonts makes Fontconfig slow, and writes to them at the same time.
+TEST_F(Finder, FontsCanChangeDuringAQuestion) {
+    std::array<fs::path, 2> originals;
+    {
+        FontFinder finder;
+        originals = {finder.match({.family = "sans-serif", .language = {}}).at(0).path,
+                     finder.match({.family = "monospace", .language = {}}).at(0).path};
+    }
+    const Folder folder;
+    use_only(folder);
+    const auto font = folder.path / "fonts" / "font.ttf";
+    const auto write = [&](std::size_t place, std::uintmax_t size) {
+        std::ifstream input(originals.at(place), std::ios::binary);
+        std::string bytes((std::istreambuf_iterator<char>(input)), {});
+        bytes.resize(std::min<std::uintmax_t>(bytes.size(), size));
+        std::ofstream(font, std::ios::binary) << bytes;
+    };
+    const std::string text = "Clock \u0e01 10:31";
+    write(1, ~std::uintmax_t{0});
+    const float expected = (*Engine::create())->layout(text, {}, {})->width();
+    for (const std::uintmax_t size : {~std::uintmax_t{0}, std::uintmax_t{0}}) {
+        write(0, ~std::uintmax_t{0});
+        auto created = Engine::create();
+        ASSERT_TRUE(created) << created.error().message;
+        EXPECT_NE((*created)->layout("Clock", {}, {})->width(), 0);
+        const auto child = children().at(0);
+        kill(child, SIGSTOP);
+        std::thread writer([&] {
+            // Long enough that the text below waits for its answer.
+            std::this_thread::sleep_for(100ms);
+            write(1, size);
+            kill(child, SIGCONT);
+        });
+        const auto layout = (*created)->layout(text, {}, {});
+        writer.join();
+        EXPECT_TRUE(size == 0 || layout->width() == expected) << "part of it has the old font";
+        TestCanvas canvas(200, 40);
+        layout->draw(canvas, {0, 0}, {255, 255, 255, 255});
+    }
+    unsetenv("FONTCONFIG_FILE");
+}
+
 TEST_F(Finder, SurvivesRunningOutOfFiles) {
     rlimit before{};
     ASSERT_EQ(getrlimit(RLIMIT_NOFILE, &before), 0);

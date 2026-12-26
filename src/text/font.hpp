@@ -24,6 +24,9 @@ struct HarfBuzzDelete {
 };
 template <typename T> using HarfBuzzPointer = std::unique_ptr<T, HarfBuzzDelete>;
 
+// In milliseconds. It moves on only every few of them, but costs almost nothing.
+std::uint64_t coarse_time() noexcept;
+
 // A font file, mapped into memory. All sizes share it.
 //
 // Reading a part of the file that somebody has cut off would end the process with
@@ -82,6 +85,7 @@ class Font {
     std::uint32_t id() const noexcept { return id_; } // never used twice
     const std::shared_ptr<FontFile> &file() const noexcept { return file_; }
     float size() const noexcept { return size_; }
+    // Without any glyphs if the file has changed.
     hb_font_t *shaper() const;
     // Frees the shaper until it is needed again.
     void rest() const noexcept { font_.reset(); }
@@ -131,6 +135,9 @@ class FontBook {
     // Has to be called before fonts are used, with the time in milliseconds. Closes
     // those whose file was written to. The next text opens them again.
     void check_files(std::uint64_t now) noexcept;
+    // Goes up when check_files() has closed something. That can also happen while
+    // fonts are used, after waiting for Fontconfig. Then the text has to start again.
+    std::uint32_t changes() const noexcept { return changes_; }
     // Closes fonts nobody uses, and frees most of those that no new text used
     // since the last call.
     void shrink() noexcept;
@@ -168,6 +175,7 @@ class FontBook {
     std::optional<std::uint32_t> emoji_font_;
     std::vector<std::weak_ptr<FontFile>> files_; // all that are open
     std::uint64_t checked_ = 0;
+    std::uint32_t changes_ = 0;
 };
 
 // The user's language from the environment, such as "pt-br". Empty if unknown.

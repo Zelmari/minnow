@@ -25,6 +25,7 @@ constexpr float widest = 100'000;
 // Widths that were rounded on the way must still fit.
 constexpr float tolerance = 1.0F / 32;
 constexpr int spaces_per_tab = 8;
+constexpr int most_attempts = 3; // if fonts change all the time
 
 // In addition to the flags in unicode.hpp: a glyph starts at this character.
 constexpr std::uint8_t cluster_bound = 0x80;
@@ -86,6 +87,8 @@ class TextEngine final : public Engine {
         std::uint16_t style = 0;
     };
 
+    std::unique_ptr<FinishedLayout> lay_out(std::string_view text, const Style &style,
+                                            const Options &options, std::span<const Span> spans);
     void read_text(std::string_view text);
     void read_styles(const Style &style, std::span<const Span> spans);
     std::uint16_t add_style(const Style &style, const Span *span);
@@ -232,10 +235,22 @@ void TextEngine::read_styles(const Style &style, std::span<const Span> spans) {
 
 std::unique_ptr<Layout> TextEngine::layout(std::string_view text, const Style &style,
                                            const Options &options, std::span<const Span> spans) {
+    auto &fonts = shared_->fonts;
+    fonts.check_files(coarse_time());
+    for (int attempt = 1;; ++attempt) {
+        const auto before = fonts.changes();
+        auto result = lay_out(text, style, options, spans);
+        if (fonts.changes() == before || attempt == most_attempts)
+            return result;
+    }
+}
+
+std::unique_ptr<FinishedLayout> TextEngine::lay_out(std::string_view text, const Style &style,
+                                                    const Options &options,
+                                                    std::span<const Span> spans) {
     auto result = std::make_unique<FinishedLayout>();
     result_ = result.get();
     result->shared_ = shared_;
-    shared_->fonts.check_files(coarse_time());
     if (text.size() > most_text) {
         std::size_t end = most_text;
         while (end > most_text - 4 && (static_cast<unsigned char>(text[end]) & 0xc0) == 0x80)

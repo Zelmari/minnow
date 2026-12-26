@@ -10,6 +10,7 @@
 #include <hb-ot.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 namespace minnow::text {
@@ -41,6 +42,13 @@ std::int64_t last_change(const std::string &path) {
 }
 
 } // namespace
+
+std::uint64_t coarse_time() noexcept {
+    timespec now{};
+    clock_gettime(CLOCK_MONOTONIC_COARSE, &now);
+    return static_cast<std::uint64_t>(now.tv_sec) * 1000 +
+           static_cast<std::uint64_t>(now.tv_nsec) / 1'000'000;
+}
 
 std::shared_ptr<FontFile> FontFile::open(FontSource source) {
     std::shared_ptr<FontFile> file(new FontFile(std::move(source)));
@@ -109,6 +117,8 @@ Font::Font(std::shared_ptr<FontFile> file, float size)
 }
 
 hb_font_t *Font::shaper() const {
+    if (!file_->intact())
+        return hb_font_get_empty();
     if (!font_) {
         font_.reset(hb_font_create(file_->face()));
         // FreeType counts sizes in 1/64 of a pixel, and both have to agree.
@@ -260,8 +270,10 @@ void FontBook::check_files(std::uint64_t now) noexcept {
         changed = changed || file;
         return true;
     });
-    if (changed)
-        std::erase_if(fonts_, [](const Sized &sized) { return !sized.font->file()->intact(); });
+    if (!changed)
+        return;
+    ++changes_;
+    std::erase_if(fonts_, [](const Sized &sized) { return !sized.font->file()->intact(); });
 }
 
 std::shared_ptr<const Font> FontBook::font(std::uint32_t slot, float size) {
@@ -289,6 +301,7 @@ std::shared_ptr<const Font> FontBook::font(std::uint32_t slot, float size) {
 
 std::optional<std::uint32_t> FontBook::first_usable(const FontQuery &query, bool colored) {
     const auto sources = finder_.match(query);
+    check_files(coarse_time());
     if (finder_.busy())
         return std::nullopt;
     for (const auto &source : sources) {
@@ -377,6 +390,7 @@ std::shared_ptr<const Font> FontBook::fallback(FontFamily &family, float size, c
                                            .weight = family.weight,
                                            .italic = family.italic},
                                           character);
+        check_files(coarse_time());
         if (answer.ranges.empty())
             return nullptr;
         // Keep what was known before, so that a character never changes its font.

@@ -8,8 +8,6 @@
 #include <iterator>
 #include <limits>
 
-#include <time.h>
-
 namespace minnow::text {
 
 namespace {
@@ -85,13 +83,6 @@ float place(const FinishedLayout::Piece &piece, float distance) {
 }
 
 } // namespace
-
-std::uint64_t coarse_time() noexcept {
-    timespec now{};
-    clock_gettime(CLOCK_MONOTONIC_COARSE, &now);
-    return static_cast<std::uint64_t>(now.tv_sec) * 1000 +
-           static_cast<std::uint64_t>(now.tv_nsec) / 1'000'000;
-}
 
 void FinishedLayout::draw(paint::Canvas &canvas, paint::Point top_left, paint::Color color) {
     shared_->fonts.finish_search();
