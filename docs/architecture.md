@@ -127,6 +127,8 @@ Two things may look odd, and both save memory:
 
 If anything goes wrong before the third step, the old config stays as it is, and a message says what to fix. Only at the start, a config with a small mistake is shown anyway.
 
+**An activation token** proves to the compositor that a program may take the focus, because the user has just clicked. Minnow asks for one with each click and key press, so that it is already there when a handler starts a program or clicks a tray icon. The only exception is the first key press in a panel that has just opened: its token may come too late, and then the window of the program may open behind others.
+
 **`minnowctl`** writes a line of JSON to `$XDG_RUNTIME_DIR/minnow/$WAYLAND_DISPLAY.sock` and reads one back:
 
 ```json
