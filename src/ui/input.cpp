@@ -14,6 +14,8 @@ using namespace std::chrono_literals;
 constexpr auto long_press_time = 500ms;
 constexpr auto double_click_time = 400ms;
 constexpr auto tooltip_delay = 500ms;
+// How often handlers may move the focus before it stays where it is.
+constexpr int most_focus_moves = 8;
 // How far a pointer or finger may move and still click, in logical pixels.
 constexpr float drag_distance = 4;
 constexpr float touch_distance = 8;
@@ -795,9 +797,9 @@ bool Tree::slider_key(Node &node, Key key) {
 
 // --- Keyboard ---
 
-void Tree::set_focus(Node *node, bool visible) {
+bool Tree::set_focus(Node *node, bool visible) {
     if (node != nullptr && (!node->enabled() || node->tree_ != this || node->gone())) {
-        return;
+        return true;
     }
     Node *old = focused();
     if (node == old) {
@@ -805,12 +807,24 @@ void Tree::set_focus(Node *node, bool visible) {
             focus_visible_ = true;
             node->set_state(State::focused, true);
         }
-        return;
+        return true;
     }
+    if (node != nullptr && focus_moves_ >= most_focus_moves) {
+        return false;
+    }
+    const bool first = focus_moves_ == 0;
+    ++focus_moves_;
     const Handle before = move_focus(node, visible);
+    const Handle after = focus_;
     run_ended();
     emit(before, {.handler = Prop::on_blur});
-    emit(focus_, {.handler = Prop::on_focus});
+    if (focus_ == after) {
+        emit(after, {.handler = Prop::on_focus});
+    }
+    if (first) {
+        focus_moves_ = 0;
+    }
+    return true;
 }
 
 // Runs no handlers. Returns what had the focus before.

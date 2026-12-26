@@ -444,9 +444,25 @@ void Engine::finish(int status, const Origin &origin, std::string message) {
     } else {
         explain(problem, text);
     }
-    if (!origin.repeats || is_new(problem)) {
+    if ((!origin.repeats || is_new(problem)) && (!origin.event || !was_recent(problem))) {
         report(std::move(problem));
     }
+}
+
+bool Engine::was_recent(const Problem &problem) {
+    constexpr std::size_t most = 32;
+    const auto now = std::chrono::steady_clock::now();
+    std::erase_if(recent_,
+                  [&](const Recent &entry) { return now - entry.time >= options_.same_problem; });
+    const auto hash = std::hash<std::string>{}(problem.text());
+    if (std::ranges::contains(recent_, hash, &Recent::hash)) {
+        return true;
+    }
+    if (recent_.size() == most) {
+        recent_.erase(recent_.begin());
+    }
+    recent_.push_back({hash, now});
+    return false;
 }
 
 bool Engine::is_new(const Problem &problem) {

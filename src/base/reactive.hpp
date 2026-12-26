@@ -109,6 +109,7 @@ class Owned {
     friend class Scope;
     friend detail::Graph;
     Owned *next_ = nullptr;
+    Owned **place_ = nullptr; // what points to this in the list of its scope
 };
 
 // Owns effects, timers and other scopes. They end with it, newest first.
@@ -143,6 +144,7 @@ class Scope : public Owned {
 
   private:
     void adopt(std::unique_ptr<Owned> owned) noexcept;
+    static void end(Owned &owned) noexcept;
     Owned *first_ = nullptr;
     bool paused_ = false;
 };

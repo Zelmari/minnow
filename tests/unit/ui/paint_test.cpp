@@ -352,6 +352,24 @@ TEST(Paint, CoverFillsAndIsCutOff) {
     EXPECT_EQ(window.canvas.at(51, 25).alpha, 0);
 }
 
+TEST(Paint, BordersHaveTheColorOfTheText) {
+    for (const Type type : {Type::row, Type::box, Type::button}) {
+        Window window;
+        Node *node = window.add(type);
+        node->set(Prop::height, px(40));
+        node->set(Prop::border_width, px(4));
+        node->set(Prop::color, Value::color({0, 0, 255, 255}));
+        node->set(Prop::color, Value::color({255, 0, 0, 255}), State::hover);
+        window.frame();
+        EXPECT_EQ(window.canvas.at(1, 1).red, 0);
+        window.move(20, 20);
+        ASSERT_TRUE(window.frame_wanted);
+        window.frame();
+        EXPECT_EQ(window.canvas.at(1, 1).red, 255) << name(type);
+        window.check_picture();
+    }
+}
+
 TEST(Paint, BordersAndFocusRing) {
     Card card(1.25F);
     Window &window = card.window;

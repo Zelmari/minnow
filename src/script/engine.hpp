@@ -32,6 +32,7 @@ struct Origin {
     std::uint16_t file = 0;        // a number from Engine::file_number()
     std::uint32_t line = 0;
     bool repeats = false; // runs by itself, so the same problem is only reported once
+    bool event = false;   // can come very often, so the same problem waits a while
     std::string text(const class Engine &engine) const;
 };
 
@@ -108,6 +109,8 @@ class Engine {
         } missing = Missing::nothing;
         // Everything the config does wrong ends up here, and nothing is thrown.
         std::function<void(const Problem &)> problem = {};
+        // How long the same problem of a handler is not reported again.
+        std::chrono::milliseconds same_problem = std::chrono::seconds(5);
         // What print() and minnow.log() write.
         std::function<void(Level, std::string_view)> log = {};
         // What minnow.reload() and minnow.quit() do. They run inside Lua, so they
@@ -267,6 +270,7 @@ class Engine {
                           std::size_t new_size) noexcept;
     void finish(int status, const Origin &origin, std::string message);
     bool is_new(const Problem &problem);
+    bool was_recent(const Problem &problem);
     bool run(std::string_view text, const std::string &name);
     // Leaves the function or an error on the stack. An empty error has been
     // reported already.
@@ -296,7 +300,12 @@ class Engine {
     std::vector<std::function<void()>> rehearsals_;
     std::shared_ptr<Engine *> self_;
     std::vector<std::size_t> reported_; // hashes of problems from code that repeats
-    int calls_ = 0;                     // how many call() are running
+    struct Recent {
+        std::size_t hash;
+        std::chrono::steady_clock::time_point time;
+    };
+    std::vector<Recent> recent_; // problems of handlers
+    int calls_ = 0;              // how many call() are running
     bool read_only_ = false;
     bool doubt_ = false;
     bool loading_ = false;
