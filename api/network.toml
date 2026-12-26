@@ -313,5 +313,6 @@ value = [
   { name = "no_address", summary = "It gave the computer no address." },
   { name = "denied", summary = "The user may not do this." },
   { name = "cancelled", summary = "Another attempt or the user ended it." },
+  { name = "unavailable", summary = "NetworkManager is not running." },
   { name = "failed", summary = "Anything else. See the message." },
 ]

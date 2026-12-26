@@ -203,6 +203,26 @@ TEST_F(NetworkTest, SurvivesNetworkManagerComingAndGoing) {
     }
 }
 
+TEST_F(NetworkTest, SaysWhyItCannotDisconnect) {
+    const Source::Hold hold(network);
+    settle();
+    std::string log;
+    const auto note = [&](const std::expected<void, BusError> &result) {
+        log += result ? "ok " : std::string(to_string(wifi_problem(result.error()))) + " ";
+    };
+    network.disconnect(note);
+    until([&] { return !log.empty(); });
+    EXPECT_EQ(log, "unavailable ");
+    // It is there, but not connected.
+    start_manager();
+    peer->objects[root][nm::manager]["PrimaryConnection"] = value("o", "/");
+    peer->objects[root][nm::manager]["ActiveConnections"] = paths({});
+    until([&] { return network.available(); });
+    network.disconnect(note);
+    until([&] { return log != "unavailable "; });
+    EXPECT_EQ(log, "unavailable failed ");
+}
+
 TEST_F(NetworkTest, ChangesTheRadioAndDisconnects) {
     start_manager();
     const Source::Hold hold(network);
@@ -617,6 +637,13 @@ TEST_F(WifiTest, SurvivesNetworkManagerVanishingWhileConnecting) {
     peer.reset();
     until([&] { return wifi.networks().empty() && !result.empty(); });
     EXPECT_EQ(wifi.connecting(), "");
+    // Whoever still has one of the networks hears why nothing works.
+    result.clear();
+    wifi.forget("personal-486f6d65", [&](const std::expected<void, BusError> &answer) {
+        result = answer ? "ok" : std::string(to_string(wifi_problem(answer.error())));
+    });
+    until([&] { return !result.empty(); });
+    EXPECT_EQ(result, "unavailable");
 }
 
 } // namespace

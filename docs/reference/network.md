@@ -197,4 +197,5 @@ Why something with a network did not work.
 - `"no_address"`: It gave the computer no address.
 - `"denied"`: The user may not do this.
 - `"cancelled"`: Another attempt or the user ended it.
+- `"unavailable"`: NetworkManager is not running.
 - `"failed"`: Anything else. See the message.
