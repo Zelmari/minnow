@@ -15,20 +15,14 @@ gpu = declare_dependency(
   dependencies: [base, paint, wayland],
 )
 
-# A library with unique symbols cannot be unloaded. These keep them out, also those
-# from other parts.
-unloadable = {
-  'cpp_args': ['-fno-gnu-unique'],
-  'link_args': ['-Wl,--exclude-libs,ALL'],
-}
-
 # The module itself, loaded with dlopen when something needs it.
 gpu_module = shared_module('minnow-gpu', 'module/canvas.cpp', 'module/egl.cpp', 'module/gl.cpp',
   'module/module.cpp', 'module/textures.cpp',
   name_prefix: '',
   include_directories: include,
-  cpp_args: gpu_args + unloadable['cpp_args'],
-  link_args: unloadable['link_args'],
+  cpp_args: gpu_args,
+  link_args: '-Wl,--version-script,' + meson.current_source_dir() / 'module/exports.map',
+  link_depends: 'module/exports.map',
   dependencies: [base, paint, dependency('egl', version: '>=1.5'), dependency('glesv2'),
     dependency('gbm', version: '>=21.1')],
   install: true,

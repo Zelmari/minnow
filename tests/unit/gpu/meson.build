@@ -4,8 +4,9 @@ foreach name, version : {'fake-gpu': meson.project_version(), 'old-gpu': '0.0.0'
   fake_modules += shared_module(name, 'fake_module.cpp',
     name_prefix: '',
     dependencies: gpu,
-    link_args: unloadable['link_args'],
-    cpp_args: unloadable['cpp_args'] + ['-DFAKE_VERSION="@0@"'.format(version)],
+    link_args: '-Wl,--version-script,' + meson.current_source_dir() / 'fake_module.map',
+    link_depends: 'fake_module.map',
+    cpp_args: '-DFAKE_VERSION="@0@"'.format(version),
   )
 endforeach
 fake_args = [
