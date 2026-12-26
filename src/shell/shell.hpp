@@ -48,6 +48,8 @@ class Shell {
 
     // Null before the first config has worked.
     Config *config() const noexcept { return config_.get(); }
+    // The compositor is gone or has thrown Minnow out, which has ended the loop.
+    bool lost() const noexcept { return !connection_->display(); }
     // How many attempts to reload have ended.
     int reloads() const noexcept { return reloads_; }
     // What is wrong with the config, as far as the user has been told.

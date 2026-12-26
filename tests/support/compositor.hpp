@@ -196,6 +196,10 @@ class Compositor {
 
     // The client's end of a new connection.
     Fd connect();
+    // Takes the compositor's end of a connection, from a socket.
+    void accept(Fd client);
+    // Ends all connections, as after a request that is not allowed.
+    void throw_out();
     // Stops reading and writing, as if it hangs.
     void freeze(bool frozen);
     // Ends as if it crashed.

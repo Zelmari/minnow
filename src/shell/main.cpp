@@ -10,6 +10,7 @@
 #include "shell/shot.hpp"
 
 #include <charconv>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
@@ -48,6 +49,9 @@ values and without showing anything.
   --monitor SIZE   The size of the monitor. 1280x720 if it is not given
   --scale NUMBER   Pixels for each logical pixel, to look closer. 1 to 4
 )";
+
+// If the compositor throws Minnow out twice in this time, a third try is useless.
+constexpr auto restart_pause = std::chrono::minutes(1);
 
 enum Code : int { success = 0, failed = 1, wrong_usage = 2 };
 
@@ -94,7 +98,7 @@ Result<std::unique_ptr<Control>> listen(Loop &loop, Shell &shell) {
 }
 
 int run(const std::string &config) {
-    auto file = open_config(config);
+    const auto file = open_config(config);
     if (!file) {
         return fail(file.error().message);
     }
@@ -110,18 +114,37 @@ int run(const std::string &config) {
     if (!connection) {
         return fail(connection.error().message);
     }
-    const auto shell = Shell::create(**loop, std::move(*connection),
-                                     {.config = std::move(*file),
-                                      .images = {.helper = place("MINNOW_IMAGE", "")},
-                                      .program = "/proc/self/exe"});
-    if (!shell) {
-        return fail(shell.error().message);
+    std::optional<Loop::Clock::time_point> restarted;
+    for (;;) {
+        const auto shell = Shell::create(**loop, std::move(*connection),
+                                         {.config = *file,
+                                          .images = {.helper = place("MINNOW_IMAGE", "")},
+                                          .program = "/proc/self/exe"});
+        if (!shell) {
+            return fail(shell.error().message);
+        }
+        const auto control = listen(**loop, **shell);
+        if (!control) {
+            return fail(control.error().message);
+        }
+        const int code = (*loop)->run();
+        if (!(*shell)->lost()) {
+            return code;
+        }
+        // A compositor also ends the connection over a single wrong request. Not
+        // everybody has something that starts Minnow again then. If the
+        // compositor has quit, there is nothing to connect to.
+        const auto now = Loop::Clock::now();
+        if (restarted && now - *restarted < restart_pause) {
+            return code;
+        }
+        restarted = now;
+        connection = wayland::Connection::connect(**loop);
+        if (!connection) {
+            return code;
+        }
+        std::fputs("minnow: Starting again\n", stderr);
     }
-    const auto control = listen(**loop, **shell);
-    if (!control) {
-        return fail(control.error().message);
-    }
-    return (*loop)->run();
 }
 
 int check(std::span<const std::string> arguments) {

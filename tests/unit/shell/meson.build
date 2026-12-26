@@ -10,6 +10,14 @@ foreach name : ['windows', 'popups', 'reload', 'control', 'modules', 'activation
     timeout: 120,
   )
 endforeach
+test('shell-restart',
+  executable('test-shell-restart', 'restart_test.cpp',
+    dependencies: [base, test_compositor, gtest],
+    cpp_args: '-DMINNOW="@0@"'.format(minnow.full_path()),
+  ),
+  depends: minnow,
+  suite: 'unit',
+)
 test('shell-ending',
   executable('test-shell-ending', 'ending_test.cpp', dependencies: [shell, gtest]),
   suite: 'unit',

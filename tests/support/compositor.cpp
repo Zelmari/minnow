@@ -1416,6 +1416,17 @@ void Compositor::freeze(bool frozen) {
         }));
 }
 
+void Compositor::accept(Fd client) {
+    wl_client_create(display_, client.release());
+}
+
+void Compositor::throw_out() {
+    wl_client *client = nullptr;
+    wl_client_for_each(client, wl_display_get_client_list(display_)) {
+        wl_client_post_implementation_error(client, "not allowed");
+    }
+}
+
 Fd Compositor::connect() {
     int ends[2];
     if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, ends) != 0) {

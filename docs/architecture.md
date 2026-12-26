@@ -129,6 +129,8 @@ If anything goes wrong before the third step, the old config stays as it is, and
 
 **Reloads do not leak, but the heap settles.** During the first 1000, Minnow grows by about 80 KiB, for example from 852 to 936 KiB, and after 2000 it is still at 936. For a moment the heap holds two configs, and the gaps that the old one leaves behind do not fit the next one exactly.
 
+**A lost connection:** a compositor ends the connection of a program that sends one wrong request. Then `minnow` starts over by itself, but only once in a minute. If the compositor has quit, `minnow` ends as well. Crashes are left to systemd, which gives up after five of them in a minute.
+
 **An activation token** proves to the compositor that a program may take the focus, because the user has just clicked. If a config requires a module that starts or tells programs, Minnow asks for a token with each click and key press, so that it is already there when a handler starts a program or clicks a tray icon. The only exception is the first key press in a panel that has just opened: its token may come too late, and then the window of the program may open behind others.
 
 **`minnowctl`** writes a line of JSON to `$XDG_RUNTIME_DIR/minnow/$WAYLAND_DISPLAY.sock` and reads one back:
