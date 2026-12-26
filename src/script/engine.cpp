@@ -235,10 +235,19 @@ bool Engine::has_file(const std::string &name) const {
     return stat((options_.folder + "/" + name).c_str(), &info) == 0 && S_ISREG(info.st_mode);
 }
 
-void Engine::push_file(lua_State *state, const std::string &name) {
+Result<std::string> Engine::read(const std::string &name) const {
     const auto given = std::ranges::find(texts_, name, &std::pair<std::string, std::string>::first);
-    const auto text = given != texts_.end() ? Result<std::string>(given->second)
-                                            : read_file(options_.folder + "/" + name, name);
+    if (given != texts_.end()) {
+        return given->second;
+    }
+    if (options_.reading) {
+        options_.reading(name);
+    }
+    return read_file(options_.folder + "/" + name, name);
+}
+
+void Engine::push_file(lua_State *state, const std::string &name) {
+    const auto text = read(name);
     if (!text) {
         raise(state, {.message = text.error().message});
     }
@@ -251,9 +260,7 @@ void Engine::push_file(lua_State *state, const std::string &name) {
 }
 
 bool Engine::run_file(const std::string &name) {
-    const auto given = std::ranges::find(texts_, name, &std::pair<std::string, std::string>::first);
-    const auto text = given != texts_.end() ? Result<std::string>(given->second)
-                                            : read_file(options_.folder + "/" + name, name);
+    const auto text = read(name);
     if (!text) {
         report({.file = {}, .message = text.error().message, .suggestion = {}, .trace = {}});
         return false;
