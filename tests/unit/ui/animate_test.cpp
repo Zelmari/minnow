@@ -209,6 +209,40 @@ TEST(Animate, StoppedTransitionDoesNotKeepARemovedElement) {
     EXPECT_EQ(window.canvas.at(10, 10).alpha, 0);
 }
 
+// While it still fades in, leaving can begin where it ends.
+TEST(Animate, LeavingInTheFirstFramesEnds) {
+    enum class Way : std::uint8_t { removed, hidden, closed };
+    for (const Way way : {Way::removed, Way::hidden, Way::closed}) {
+        for (int frames = 0; frames < 4; ++frames) {
+            Window window;
+            Node *first = window.add(Type::box);
+            first->set(Prop::height, px(30));
+            Node *next = window.add(Type::box);
+            next->set(Prop::height, px(10));
+            Node &leaves = way == Way::closed ? window.tree.root() : *first;
+            Transition all;
+            all.duration = 0.1F;
+            leaves.set(Prop::transition, Value::transitions({&all, 1}));
+            leaves.set(Prop::opacity, px(0), State::enter);
+            leaves.set(Prop::opacity, px(0), State::leave);
+            for (int i = 0; i < frames; ++i) {
+                window.frame(16ms);
+            }
+            if (way == Way::closed) {
+                window.tree.close();
+                window.settle();
+                EXPECT_EQ(window.times_closed, 1) << frames;
+                continue;
+            }
+            way == Way::removed ? first->remove()
+                                : void(first->set(Prop::visible, Value::boolean(false)));
+            window.settle();
+            window.check_picture();
+            EXPECT_EQ(next->box().y, 0) << frames;
+        }
+    }
+}
+
 TEST(Animate, CurvesThatGoTooFarStayInRange) {
     Box box(0);
     Window &window = box.window;

@@ -240,6 +240,7 @@ void Tree::close() {
     refresh_tooltip();
     set_focus(nullptr, false);
     if (!start_leave(*root_)) {
+        closing_ = false;
         host_.closed();
     }
 }
