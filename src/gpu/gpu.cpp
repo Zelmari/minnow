@@ -15,6 +15,11 @@ using namespace std::chrono_literals;
 
 // After this many resets, one of our own shaders is probably the cause.
 constexpr int most_losses = 3;
+// Loading a driver takes a few bytes of a small reserve that every process has for
+// variables of threads, and unloading does not give them back. Without any left, the
+// driver never starts again, which took 195 times with Mesa. So from some time on it
+// is only closed.
+constexpr int most_loads = 16;
 constexpr Loop::Duration longest_quiet = 1h;
 
 std::string last_error() {
@@ -74,6 +79,7 @@ Gpu::Gpu(Loop &loop, Options options)
 
 Gpu::~Gpu() {
     assert(users_ == 0);
+    load_ = 0; // so that nothing stays
     unload();
 }
 
@@ -129,7 +135,9 @@ Result<Device *> Gpu::load(Use &use) {
         mallopt(M_ARENA_MAX, 1);
         // Nothing of the module may be left when it is unloaded, and its names are of
         // no use to others.
-        library_ = dlopen(options_.module.c_str(), RTLD_NOW | RTLD_LOCAL);
+        if (library_ == nullptr) {
+            library_ = dlopen(options_.module.c_str(), RTLD_NOW | RTLD_LOCAL);
+        }
         if (library_ == nullptr) {
             return failure("Could not load the graphics driver: " + last_error());
         }
@@ -200,7 +208,9 @@ void Gpu::unload() noexcept {
     lost_ = false;
     if (library_ != nullptr) {
         unloaded_ = Loop::Clock::now();
-        dlclose(std::exchange(library_, nullptr));
+        if (load_ < most_loads) {
+            dlclose(std::exchange(library_, nullptr));
+        }
         malloc_trim(0);
     }
 }

@@ -91,9 +91,9 @@ A graphics driver costs more memory than the rest of a small bar, so Minnow draw
 
 - **There is always a reason.** Whoever needs the GPU holds a `Gpu::Use` with a feature and a place in the config. `Gpu::reasons()` and `explain()` answer why the driver is loaded: "a shader (bar.lua:12)".
 - **It comes with the first frame and goes when it is quiet.** A few seconds after the last change, `WindowBuffers` lets go of everything except the picture on the screen, which the compositor keeps. The driver follows 30 seconds later. If it is needed again soon after that, it stays longer the next time, up to an hour.
-- **Not everything can be unloaded.** AMD's driver uses LLVM, which stays in memory once it was there. That is about 6 MiB of the 22 to 33 MiB that the driver takes.
+- **Not everything can be unloaded.** AMD's driver takes 20 to 32 MiB. After unloading, about 4 MiB stay, mostly LLVM. After 16 times the module stays as well, which is 3 MiB more, and only the driver in it is closed. Each time takes a little of a reserve that a process has only once.
 - **The CPU can always take over.** Without a driver, after three resets of the GPU, or with a broken shader, the window is drawn without the effect and `Connection::on_problem` says why. If the compositor cannot use pictures of the GPU, it gets copies.
-- **Everything from a `Device` goes before its `Use`,** because its code is gone after unloading. Code in the module must not have unique symbols, or it can never be unloaded. `src/gpu/meson.build` takes care of that.
+- **Everything from a `Device` goes before its `Use`,** because its code is gone after unloading. The module exports a single name, see `module/exports.map`. Others could keep it from being unloaded.
 - **Blur reaches further than its box.** The result depends on `blur_reach()` pixels around it, so either all of that is damaged or nothing in it.
 
 The shaders repeat the formulas of `shade.hpp`, and every test picture is within 2 of 255 levels of `Raster`. Lines and arcs use the same code as `Raster`, which draws a mask for them.

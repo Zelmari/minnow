@@ -160,12 +160,33 @@ TEST_F(LoaderTest, StaysLoadedLongerWhenItIsNeededAgainSoon) {
     }
 }
 
+TEST_F(LoaderTest, KeepsTheModuleAfterManyLoads) {
+    {
+        Gpu gpu(*loop, options(1ns));
+        for (int i = 1; i <= 40; i++) {
+            Gpu::Use use = gpu.use(clock_shader);
+            const auto device = use.device();
+            ASSERT_TRUE(device) << device.error().message;
+            EXPECT_EQ(fake().devices, 1);
+            use = {};
+            until([&] { return !gpu.loaded(); });
+            if (i < 10) {
+                EXPECT_FALSE(is_mapped(FAKE_MODULE));
+            } else if (i > 30) {
+                EXPECT_EQ(fake().devices, 0);
+            }
+        }
+    }
+    EXPECT_FALSE(is_mapped(FAKE_MODULE));
+}
+
 TEST_F(LoaderTest, CanBeMoved) {
     Gpu gpu(*loop, options(1ms));
     Gpu::Use first = gpu.use(clock_shader);
     ASSERT_TRUE(first.device());
     Gpu::Use second = std::move(first);
-    EXPECT_FALSE(first.device()); // NOLINT(bugprone-use-after-move)
+    // NOLINTNEXTLINE(bugprone-use-after-move,clang-analyzer-cplusplus.Move)
+    EXPECT_FALSE(first.device());
     EXPECT_TRUE(second.device());
     first = std::move(second);
     EXPECT_TRUE(first.device());
