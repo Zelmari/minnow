@@ -209,6 +209,7 @@ A description without an implementation, or an implementation without a descript
 
 ### Style of the API
 
+- **The Lua of the user decides everything** about looks, layout, times and formats. The code never fixes a color, size, position, delay or text format. It is an option with its default in `src/ui/defaults.toml`, and `ui.defaults` can change it. Services give plain values such as numbers and states, and never finished text for people: a text comes from a format or a function in the config.
 - One word for one idea, everywhere. A monitor is never also a screen, output or display.
 - `snake_case` names. No abbreviations except `id`, `cpu` and `url`.
 - Sizes are logical pixels. Durations are seconds, as in Lua's own `os.time`. Levels such as volume, brightness and charge are `percent`, from 0 to 100. `opacity` is 0 to 1 as in CSS. Angles are degrees.
