@@ -111,6 +111,7 @@ void Config::show(Config *previous) {
     windows_.show(previous ? &previous->windows_ : nullptr);
     if (previous) {
         previous->windows_.end();
+        engine_->reset_settings_of(*previous->engine_);
     }
     engine_->collect_garbage();
 }

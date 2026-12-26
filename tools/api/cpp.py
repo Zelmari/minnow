@@ -77,6 +77,9 @@ def interface_members(members):
             continue
         text += comment(member.table["summary"], "    ")
         if member.kind == "field":
+            if "default" in member.table:
+                text += (f"    static constexpr {member.type.value()} {member.name}_default = "
+                         f"{cpp_value(member.type, member.table['default'])};\n")
             text += tidy(f"    virtual {member.type.value()} {member.cpp}() = 0;\n")
             if member.table.get("writable"):
                 text += tidy(f"    virtual Result<void> set_{member.name}"
@@ -295,7 +298,8 @@ def api_value(kind, value):
 def binding_type(owner, module, full):
     members = owner.members
     marks = {"field": "=", "function": ":", "event": ":"}
-    names = "|".join(("+" if member.table.get("writable") else marks[member.kind]) + member.name
+    names = "|".join(("*" if "default" in member.table else "+" if member.table.get("writable")
+                      else marks[member.kind]) + member.name
                      for member in members)
     synonyms = "|".join(f"{word}={member.name}" for member in members
                         for word in member.table.get("synonyms", []))
@@ -321,7 +325,7 @@ def binding_type(owner, module, full):
                              f"{api_name(member.type, sample_value(member.type, value))};\n")
                 body += "default:\n    return lua_pushnil(state);\n}\n"
             else:
-                body = f"return {api_name(member.type, sample_value(member.type, table.get('sample')))};\n"
+                body = f"return {api_name(member.type, sample_value(member.type, table.get('sample', table.get('default'))))};\n"
             missing = without_value(member)
             if missing:
                 body = f"if ((which & missing_sample) != 0) {{\n    return {missing};\n}}\n" + body
@@ -335,6 +339,13 @@ def binding_type(owner, module, full):
                         f"(state, 3, {expected(member, option=True)});\n"
                         f"if (self) {{\n    give(state, self->set_{member.name}(std::move(value)));\n}}\n"
                         "break;\n") for number, member in writable]) + "}\n\n"
+    settings = [(number, member) for number, member in writable if "default" in member.table]
+    if settings:
+        text += (f"static void {prefix}_reset(Source &source, unsigned member) {{\n"
+                 f"    auto &self = static_cast<api::{owner.cpp} &>(source);\n")
+        text += cases([(number, member.name,
+                        f"static_cast<void>(self.set_{member.name}(self.{member.name}_default));\n"
+                        "break;\n") for number, member in settings]) + "}\n\n"
     if calls:
         text += f"static int {prefix}_call(lua_State *state, Source *source, unsigned member, int first) {{\n"
         text += cast
@@ -353,6 +364,7 @@ def binding_type(owner, module, full):
     text += f"    .members = {quoted(names)},\n    .synonyms = {quoted(synonyms)},\n"
     text += f"    .get = {prefix + '_get' if fields else 'nullptr'},\n"
     text += f"    .set = {prefix + '_set' if writable else 'nullptr'},\n"
+    text += f"    .reset = {prefix + '_reset' if settings else 'nullptr'},\n"
     text += f"    .call = {prefix + '_call' if calls else 'nullptr'},\n"
     text += f"    .sample = {prefix + '_sample' if fields else 'nullptr'},\n"
     text += f"    .create = {create},\n    .always_real = {real},\n}};\n\n"

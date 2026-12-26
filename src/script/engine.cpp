@@ -516,6 +516,34 @@ bool Engine::add_command(const std::string &name, lua_State *state) {
     return true;
 }
 
+Engine::Setting *Engine::find_setting(const Type &type, unsigned member,
+                                      const Source &source) const noexcept {
+    const auto found = std::ranges::find_if(settings_, [&](const auto &setting) {
+        return setting->type == &type && setting->member == member && setting->source() == &source;
+    });
+    return found == settings_.end() ? nullptr : found->get();
+}
+
+void Engine::remember_setting(const Type &type, unsigned member, Source &source) {
+    if (find_setting(type, member, source)) {
+        return;
+    }
+    std::erase_if(settings_, [](const auto &setting) { return !setting->source(); });
+    settings_.push_back(std::unique_ptr<Setting>(
+        type.module
+            ? new Setting{&type, member, &source, Object::Handle()}
+            : new Setting{&type, member, nullptr, Object::Handle(&static_cast<Object &>(source))}));
+}
+
+void Engine::reset_settings_of(const Engine &previous) const {
+    for (const auto &setting : previous.settings_) {
+        auto *source = setting->source();
+        if (source && !find_setting(*setting->type, setting->member, *source)) {
+            setting->type->reset(*source, setting->member);
+        }
+    }
+}
+
 std::vector<std::string> Engine::command_names() const {
     std::vector<std::string> names;
     for (const auto &command : commands_) {

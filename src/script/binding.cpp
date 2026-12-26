@@ -209,12 +209,17 @@ int write_member(lua_State *state) {
     if (!member) {
         unknown_member(state, type, 2);
     }
-    if (member->kind != writable_mark) {
+    if (member->kind != writable_mark && member->kind != setting_mark) {
         raise(state,
               {.message = std::string(type.name) + "." + name + " can only be read", .word = name});
     }
-    Engine::from(state).check_may_change(state);
-    type.set(state, source_of(state, instance), member->number);
+    auto &engine = Engine::from(state);
+    engine.check_may_change(state);
+    auto *source = source_of(state, instance);
+    type.set(state, source, member->number);
+    if (source && member->kind == setting_mark) {
+        engine.remember_setting(type, member->number, *source);
+    }
     return 0;
 }
 

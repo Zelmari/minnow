@@ -36,6 +36,8 @@ struct Type {
     void (*get)(lua_State *state, Source &source, unsigned member);
     // The new value is at index 3. It only checks the value without a source.
     void (*set)(lua_State *state, Source *source, unsigned member);
+    // Gives a setting its default. Null if there are none.
+    void (*reset)(Source &source, unsigned member);
     int (*call)(lua_State *state, Source *source, unsigned member, int first);
     // which: the number of an object from 1, or 0 for a module. With the bit
     // missing_sample, a field that can have no value has none.
@@ -48,11 +50,15 @@ struct Type {
 
 inline constexpr unsigned missing_sample = 0x10000;
 
-// How members are marked in Type::members.
-inline constexpr char field_mark = '=', writable_mark = '+', function_mark = ':';
+// How members are marked in Type::members. A setting is a field that can be
+// written and has a default.
+inline constexpr char field_mark = '=', writable_mark = '+', setting_mark = '*',
+                      function_mark = ':';
 
 // The modules that are there, such as the battery. They are shared by all
-// configs, so a reload does not restart anything.
+// configs, so a reload does not restart anything. What the old config has set
+// goes back to its default if the new one does not set it, see
+// Engine::reset_settings_of().
 class Modules {
   public:
     // more: modules besides those in api/, for tests.
