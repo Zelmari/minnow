@@ -44,6 +44,9 @@ using Found = std::expected<std::string, Away>;
 // How long the shell waits for a drive before it goes on without the answer.
 // Tests that count on the answer set more.
 inline Loop::Duration drive_patience = std::chrono::milliseconds(100);
+// The same while the first config loads. Nothing is on the screen yet that could
+// freeze, and the config may ask only once, just when all disks are busy.
+inline Loop::Duration start_patience = std::chrono::seconds(1);
 
 // Work with files in a process of its own, a copy of this one that ends
 // afterwards. It costs about half a millisecond, so look at reach() first.

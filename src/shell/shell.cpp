@@ -1,5 +1,6 @@
 #include "shell/shell.hpp"
 
+#include "base/errand.hpp"
 #include "desktop/clipboard.hpp"
 #include "desktop/modules.hpp"
 #include "service/notifications.hpp"
@@ -167,6 +168,7 @@ void Shell::reload(std::function<void(bool)> done) {
 
 void Shell::load() {
     watcher_.add_folder(options_.config.folder);
+    const auto patience = std::exchange(drive_patience, config_ ? drive_patience : start_patience);
     auto loaded = Config::load(
         *screen_, *modules_, options_.config,
         {
@@ -183,6 +185,7 @@ void Shell::load() {
             .quit = [this] { loop_.quit(); },
         },
         config_.get());
+    drive_patience = patience;
     if (!loaded) {
         log(Level::error, loaded.error().message);
         finish_reload(false);
