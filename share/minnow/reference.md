@@ -1055,6 +1055,8 @@ When a window gets the keyboard.
 
 The battery of this computer, and those of mice, headsets and other devices.
 
+The numbers come from the program UPower. If the computer or a device connected to it has a battery, Minnow starts UPower when a config reads one of them. Without a battery it only uses UPower if that runs already. If UPower is not installed, there is no battery.
+
 ```lua
 local minnow = require("minnow")
 local ui = require("minnow.ui")
