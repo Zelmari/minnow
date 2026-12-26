@@ -1,5 +1,7 @@
 #include "shell/shell.hpp"
 
+#include "desktop/modules.hpp"
+
 #include <algorithm>
 #include <cstdio>
 #include <span>
@@ -63,9 +65,12 @@ Result<void> Shell::start() {
         return std::unexpected(std::move(text.error()));
     }
     text_ = std::move(*text);
-    // A module that needs more than the loop, such as the connection, gets it here
-    // with modules_->provide().
+    // Modules that need more than the loop. They are created when a config
+    // requires them for the first time, and stay for the next one.
     modules_ = std::make_unique<script::Modules>(loop_);
+    modules_->provide(script::Windows_type, [this] { return desktop::make_windows(desktop()); });
+    modules_->provide(script::Workspaces_type,
+                      [this] { return desktop::make_workspaces(desktop()); });
     toolkit_ = std::make_unique<Toolkit>(
         loop_, *text_, options_.images,
         [this](const std::string &message) { log(Level::warning, message); });
@@ -84,6 +89,14 @@ Result<void> Shell::start() {
         ready_ = connection_->on_ready.listen([this] { ready(); });
     }
     return {};
+}
+
+desktop::Desktop &Shell::desktop() {
+    if (!desktop_) {
+        desktop_ = std::make_unique<desktop::Desktop>(loop_);
+        desktop_backend_ = std::make_unique<desktop::WaylandBackend>(*desktop_, *connection_);
+    }
+    return *desktop_;
 }
 
 void Shell::ready() {
