@@ -171,7 +171,7 @@ void Apps::scan() {
     apps_.clear();
     items_.clear();
     watches_.clear();
-    std::vector<std::string> seen;
+    Seen seen;
     for (const auto &folder : options_.folders) {
         scan_folder(folder, "", 0, seen);
     }
@@ -179,7 +179,12 @@ void Apps::scan() {
 }
 
 void Apps::scan_folder(const std::string &folder, const std::string &prefix, int depth,
-                       std::vector<std::string> &seen) {
+                       Seen &seen) {
+    struct stat info{};
+    if (stat(folder.c_str(), &info) == 0 &&
+        !seen.folders.emplace(info.st_dev, info.st_ino).second) {
+        return;
+    }
     // Watch first, so that nothing is missed in between.
     auto watch = watcher_.folder(folder, [this] {
         scan();
@@ -199,11 +204,11 @@ void Apps::scan_folder(const std::string &folder, const std::string &prefix, int
             }
             continue;
         }
-        const auto place = std::ranges::lower_bound(seen, id);
-        if (seen.size() >= most_apps || (place != seen.end() && *place == id)) {
+        const auto place = std::ranges::lower_bound(seen.ids, id);
+        if (seen.ids.size() >= most_apps || (place != seen.ids.end() && *place == id)) {
             continue;
         }
-        seen.insert(place, id);
+        seen.ids.insert(place, id);
         const auto found = read_entry(std::move(id), path);
         if (found && !found->entry.hidden && !found->entry.no_display &&
             (found->entry.try_exec.empty() || has_program(found->entry.try_exec))) {
