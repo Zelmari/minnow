@@ -1,4 +1,6 @@
+# Only linked by tests. Minnow loads it with the first bus, see systemd.hpp.
 systemd = dependency('libsystemd')
+systemd_headers = systemd.partial_dependency(compile_args: true, includes: true)
 yyjson = dependency('yyjson')
 service_library = static_library(
   'minnow-service',
@@ -17,13 +19,14 @@ service_library = static_library(
   'power.cpp',
   'power_module.cpp',
   'settings.cpp',
+  'systemd.cpp',
   'tray.cpp',
   'wifi.cpp',
   include_directories: include,
-  dependencies: [base, api, systemd, yyjson],
+  dependencies: [base, api, systemd_headers, yyjson],
 )
 service = declare_dependency(
   include_directories: include,
-  dependencies: [base, api, systemd, yyjson],
+  dependencies: [base, api, systemd_headers, yyjson],
   link_with: service_library,
 )
