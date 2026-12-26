@@ -83,6 +83,17 @@ TEST_F(ComputerTest, RunsPrograms) {
     expect("true\tnil\t15");
 }
 
+TEST_F(ComputerTest, LetsProgramsPrintALot) {
+    start("local process = require('minnow.process')\n"
+          "process.run { shell = 'head -c 5000000 /dev/zero; echo end >&2', on_exit = function(r)\n"
+          "  print(r.ok, #r.output, r.too_much_output, r.errors) end }\n");
+    expect("true\t4194304\ttrue\tend\n");
+    start("local process = require('minnow.process')\n"
+          "process.run { shell = 'head -c 5000000 /dev/zero', keep_output = false,\n"
+          "  on_exit = function(r) print(r.ok, r.output == '', r.too_much_output) end }\n");
+    expect("true\ttrue\tfalse");
+}
+
 TEST_F(ComputerTest, TalksToPrograms) {
     start("local process = require('minnow.process')\n"
           "local p p = process.run { command = 'cat', keep_input = true, on_line = print,\n"

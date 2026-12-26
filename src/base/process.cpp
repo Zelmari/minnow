@@ -303,10 +303,7 @@ struct Process::Child : std::enable_shared_from_this<Child> {
             auto &text = exit.*stream.collected;
             const auto room = output_limit - text.size();
             text += data.substr(0, room);
-            if (data.size() > room && !exit.too_much_output) {
-                exit.too_much_output = true;
-                stop(default_patience);
-            }
+            exit.too_much_output |= data.size() > room;
         }
         while (stream.on_line && !released) {
             const auto end = data.find('\n');

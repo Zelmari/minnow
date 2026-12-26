@@ -133,11 +133,13 @@ TEST_F(ProcessTest, CutsLongLines) {
     EXPECT_EQ(sizes, (std::vector<std::size_t>{limits::command_line, 5}));
 }
 
-TEST_F(ProcessTest, StopsAProgramThatWritesTooMuch) {
-    const auto exit = run("yes", {.output_limit = 100000});
+TEST_F(ProcessTest, ThrowsAwayWhatIsTooMuch) {
+    const auto exit =
+        run("head -c 1000000 /dev/zero; echo end >&2; exit 3", {.output_limit = 100000});
     EXPECT_TRUE(exit.too_much_output);
     EXPECT_EQ(exit.output.size(), 100000U);
-    EXPECT_FALSE(exit.ok());
+    EXPECT_EQ(exit.errors, "end\n");
+    EXPECT_EQ(exit.code, 3) << "it was not stopped";
 
     const auto exact = run("head -c 1000 /dev/zero", {.output_limit = 1000});
     EXPECT_FALSE(exact.too_much_output);

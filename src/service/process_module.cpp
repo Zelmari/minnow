@@ -139,7 +139,8 @@ class ProcessModule final : public api::Process {
                         hear(convert(std::move(exit)));
                     }
                 },
-            .collect = options.on_exit && !options.on_line && !options.on_error_line,
+            .collect = options.on_exit && options.keep_output && !options.on_line &&
+                       !options.on_error_line,
             .input = options.input || options.keep_input,
             .time_limit = std::chrono::duration_cast<Loop::Duration>(
                 std::chrono::duration<double>(options.time_limit.value_or(0)))};
@@ -181,6 +182,7 @@ class ProcessModule final : public api::Process {
                          .code = exit.code,
                          .signal = exit.signal,
                          .timed_out = exit.timed_out,
+                         .too_much_output = exit.too_much_output,
                          .output = std::move(exit.output),
                          .errors = std::move(exit.errors)};
         (exit.signal == 0 ? result.signal : result.code).reset();
