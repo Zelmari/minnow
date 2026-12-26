@@ -86,8 +86,8 @@ Guard::Guard(lua_State *state, std::chrono::milliseconds limit) noexcept
     : previous_(running.load()) {
     if (depth++ == 0) {
         call_number = call_number + 1;
-        limit_ms = limit.count();
-        if (prepare() && !armed.exchange(true)) {
+        const bool same_limit = limit_ms.exchange(limit.count()) == limit.count();
+        if (prepare() && (!armed.exchange(true) || !same_limit)) {
             timed_call = call_number.load();
             arm();
         }
