@@ -6,9 +6,11 @@
 
 #include <yoga/Yoga.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -125,6 +127,25 @@ struct EditPart : Part {
 
 // In a button, `justify` places the text as it would place an element.
 text::Align text_alignment(const Node &node) noexcept;
+
+// Moves numbers into the range of the property. Returns false for values that
+// make no sense, such as NaN.
+bool tidy(const PropInfo &row, Value &value);
+
+template <typename Function> void Node::each_value(Function function) const {
+    if (tree_ != nullptr && tree_->defaults_ != nullptr) {
+        if (const auto own = group()) {
+            if (parent_ != nullptr) {
+                std::ranges::for_each(tree_->defaults_->values(Defaults::Group::all()), function);
+            }
+            std::ranges::for_each(tree_->defaults_->values(*own), function);
+        }
+    }
+    std::ranges::for_each(values_, function);
+}
+
+// The transition that a value says for a property, or nothing if there is none.
+std::optional<Transition> transition_of(const Value &value, Prop prop, const Parts &parts);
 
 inline bool is_scroller(Type type) noexcept {
     return type == Type::scroll || type == Type::list;

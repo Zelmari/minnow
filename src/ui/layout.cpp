@@ -406,16 +406,23 @@ void Tree::push_style(Node &node) {
     // The value that counts for each property that has one, found in one pass.
     std::array<const Value *, prop_count> own{};
     const unsigned states = node.states_ | 1U << running;
-    for (const Value &value : node.values_) {
+    node.each_value([&](const Value &value) {
         const Value *&best = own[static_cast<std::size_t>(value.prop_)];
         if ((states >> value.state_ & 1U) != 0 &&
-            (best == nullptr || value.state_ > best->state_)) {
+            (best == nullptr || value.state_ >= best->state_)) {
             best = &value;
         }
-    }
+    });
     const auto get = [&](Prop prop) -> const Value & {
-        const Value *value = own[static_cast<std::size_t>(prop)];
-        return value != nullptr ? *value : initial_value(node.type_, prop);
+        if (const Value *value = own[static_cast<std::size_t>(prop)]) {
+            return *value;
+        }
+        if (node.parent_ == nullptr && surface_) {
+            if (const Value &value = initial_value(*surface_, prop)) {
+                return value;
+            }
+        }
+        return initial_value(node.type_, prop);
     };
     const YGNodeRef yoga = node.yoga_;
     const float scale = scale_;

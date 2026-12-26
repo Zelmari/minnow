@@ -1,0 +1,162 @@
+#include "support.hpp"
+
+#include "ui/defaults.hpp"
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cmath>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <utility>
+
+namespace minnow::ui {
+namespace {
+
+using namespace test;
+using Group = Defaults::Group;
+
+constexpr paint::Color red{255, 0, 0, 255};
+constexpr paint::Color green{0, 255, 0, 255};
+constexpr paint::Color blue{0, 0, 255, 255};
+
+struct WithDefaults : testing::Test {
+    // Uses what is in defaults from now on.
+    void use(std::optional<Surface> surface = Surface::bar) {
+        window.tree.use(std::make_shared<Defaults>(defaults), surface);
+    }
+    // Whether this text was shaped since the last question.
+    bool shaped(std::string_view text) {
+        return std::ranges::contains(std::exchange(window.text.seen, {}), text);
+    }
+    Window window{200, 100};
+    Defaults defaults;
+};
+
+TEST_F(WithDefaults, TheNearestOneCounts) {
+    Node *row = window.add(Type::row);
+    Node *text = window.add(Type::text, row);
+    const auto size = [&] { return text->get(Prop::size).number(); };
+    EXPECT_EQ(size(), 13); // Minnow's own
+    ASSERT_TRUE(defaults.set(Group::all(), Prop::size, px(20)));
+    use();
+    EXPECT_EQ(size(), 20);
+    ASSERT_TRUE(defaults.set(Surface::bar, Prop::size, px(21)));
+    use();
+    EXPECT_EQ(size(), 21);
+    use(Surface::panel); // another kind of window
+    EXPECT_EQ(size(), 20);
+    use();
+    ASSERT_TRUE(defaults.set(Type::row, Prop::size, px(22)));
+    use();
+    EXPECT_EQ(size(), 22);
+    ASSERT_TRUE(defaults.set(Type::text, Prop::size, px(23)));
+    use();
+    EXPECT_EQ(size(), 23);
+    // What an element says beats every default, also for what is inside of it.
+    window.tree.root().set(Prop::size, px(24));
+    EXPECT_EQ(size(), 24);
+    row->set(Prop::size, px(25));
+    EXPECT_EQ(size(), 25);
+    text->set(Prop::size, px(26));
+    EXPECT_EQ(size(), 26);
+    text->unset(Prop::size);
+    row->unset(Prop::size);
+    window.tree.root().unset(Prop::size);
+    EXPECT_EQ(size(), 23);
+    ASSERT_TRUE(defaults.set(Type::text, Prop::size, {}));
+    use();
+    EXPECT_EQ(size(), 22);
+    window.tree.use(nullptr, Surface::bar);
+    EXPECT_EQ(size(), 13);
+}
+
+TEST_F(WithDefaults, StatesCountAsIfTheElementSaidThem) {
+    Node *button = window.add(Type::button);
+    button->set(Prop::width, px(50));
+    button->set(Prop::height, px(50));
+    window.tree.root().set(Prop::color, Value::color(red));
+    defaults.set(Type::button, Prop::color, Value::color(green), State::hover);
+    defaults.set(Group::all(), Prop::radius, px(9), State::hover);
+    defaults.set(Group::all(), Prop::color, Value::color(blue), State::pressed);
+    use();
+    window.frame();
+    EXPECT_EQ(button->get(Prop::color).color(), red);
+    window.move(10, 10);
+    EXPECT_EQ(button->get(Prop::color).color(), green);
+    EXPECT_EQ(button->get(Prop::radius).number(), 9);
+    window.frame();
+    window.check_picture();
+    // The later state counts, whichever group it is from.
+    window.button(true);
+    EXPECT_EQ(button->get(Prop::color).color(), blue);
+    window.button(false);
+    button->set(Prop::color, Value::color(red), State::hover);
+    EXPECT_EQ(button->get(Prop::color).color(), red);
+}
+
+TEST_F(WithDefaults, StatesMakeAnElementReact) {
+    Node *box = window.add(Type::box);
+    box->set(Prop::width, px(50));
+    box->set(Prop::height, px(50));
+    window.frame();
+    EXPECT_EQ(window.tree.hit({10, 10}), nullptr);
+    defaults.set(Type::box, Prop::background, Value::color(red), State::hover);
+    use();
+    window.frame();
+    EXPECT_EQ(window.tree.hit({10, 10}), box);
+    window.move(10, 10);
+    EXPECT_EQ(box->get(Prop::background).color(), red);
+    // Also for those that come later.
+    Node *late = window.add(Type::box);
+    late->set(Prop::width, px(50));
+    late->set(Prop::height, px(20));
+    window.frame();
+    EXPECT_EQ(window.tree.hit({10, 60}), late);
+}
+
+TEST_F(WithDefaults, AreForWhatAConfigMakes) {
+    // The root is a column, and so are the rows of a list, but no config wrote them.
+    Node *list = window.add(Type::list);
+    list->set(Prop::grow, px(1));
+    list->set(Prop::count, px(2));
+    window.fill = [&](Node &, std::size_t, Node &row) {
+        row.append(window.context.create(Type::column));
+    };
+    list->set(Prop::on_row, window.note());
+    defaults.set(Type::column, Prop::padding, px(5));
+    defaults.set(Group::all(), Prop::padding_left, px(3));
+    use();
+    window.frame();
+    EXPECT_EQ(window.tree.root().get(Prop::padding).number(), 0);
+    EXPECT_FALSE(window.tree.root().get(Prop::padding_left));
+    ASSERT_EQ(list->child_count(), 2U);
+    EXPECT_EQ(list->child(0)->get(Prop::padding).number(), 0);
+    EXPECT_EQ(list->child(0)->child(0)->get(Prop::padding).number(), 5);
+    EXPECT_EQ(list->child(0)->child(0)->box().height, 10);
+    EXPECT_EQ(list->box().x, 0);
+}
+
+TEST_F(WithDefaults, ReachTheLayoutAtOnce) {
+    Node *row = window.add(Type::row);
+    Node *first = window.add(Type::box, row);
+    Node *second = window.add(Type::box, row);
+    first->set(Prop::width, px(10));
+    second->set(Prop::width, px(10));
+    window.frame();
+    EXPECT_EQ(second->box().x, 10);
+    defaults.set(Type::row, Prop::gap, px(7));
+    defaults.set(Surface::bar, Prop::padding, px(4));
+    use();
+    window.frame();
+    EXPECT_EQ(first->box().x, 4);
+    EXPECT_EQ(second->box().x, 21);
+    window.check_picture();
+    row->set(Prop::gap, px(0));
+    window.frame();
+    EXPECT_EQ(second->box().x, 14);
+}
+
+} // namespace
+} // namespace minnow::ui

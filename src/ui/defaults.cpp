@@ -1,8 +1,9 @@
 #include "ui/defaults.hpp"
 
-#include <array>
-#include <cstdint>
-#include <iterator>
+#include "ui/parts.hpp"
+
+#include <algorithm>
+#include <utility>
 
 namespace minnow::ui {
 namespace {
@@ -25,6 +26,40 @@ const Value &initial_value(Type type, Prop prop) noexcept {
 const Value &initial_value(Surface surface, Prop prop) noexcept {
     return value_at(
         window_values[static_cast<std::size_t>(surface)][static_cast<std::size_t>(prop)]);
+}
+
+bool Defaults::set(Group group, Prop prop, Value value, State state) {
+    const PropInfo &row = info(prop);
+    if (!is_common(prop) || (state != State::normal && !has_states(prop))) {
+        return false;
+    }
+    if (group.number() < type_count && !row.accepts(static_cast<Type>(group.number()))) {
+        return false;
+    }
+    if (value && (!row.accepts(value.kind()) || !tidy(row, value))) {
+        return false;
+    }
+    auto &values = values_[group.number()];
+    std::erase_if(values, [&](const Value &old) {
+        return old.prop_ == prop && old.state_ == static_cast<std::uint8_t>(state);
+    });
+    if (value) {
+        value.prop_ = prop;
+        value.state_ = static_cast<std::uint8_t>(state);
+        values.push_back(std::move(value));
+    }
+    return true;
+}
+
+const Value *Defaults::find(Group group, Prop prop, unsigned states) const noexcept {
+    const Value *best = nullptr;
+    for (const Value &value : values_[group.number()]) {
+        if (value.prop_ == prop && (states >> value.state_ & 1U) != 0 &&
+            (best == nullptr || value.state_ > best->state_)) {
+            best = &value;
+        }
+    }
+    return best;
 }
 
 } // namespace minnow::ui

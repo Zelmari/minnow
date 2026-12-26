@@ -129,6 +129,24 @@ Tree::~Tree() {
     std::erase(context_.trees_, this);
 }
 
+void Tree::use(std::shared_ptr<const Defaults> defaults, std::optional<Surface> surface) {
+    defaults_ = std::move(defaults);
+    surface_ = surface;
+    const auto refresh = [](const auto &self, Node &node) -> void {
+        node.refresh_input();
+        for (const NodePtr &child : node.children_) {
+            self(self, *child);
+        }
+    };
+    refresh(refresh, *root_);
+    sync_everything(*root_);
+    content_known_ = false;
+    resized_ = true;
+    tooltip_stale_ = true;
+    pending_.add({0, 0, width_, height_});
+    request_frame();
+}
+
 Node *Tree::focused() const noexcept {
     return context_.find(focus_);
 }
@@ -537,7 +555,7 @@ void Tree::damage_color(const Node &node) {
         damage(node);
     }
     for (const NodePtr &child : node.children_) {
-        if (child->effective(Prop::color, child->states_ | 1U << running) == nullptr) {
+        if (child->given(Prop::color, child->states_ | 1U << running) == nullptr) {
             damage_color(*child);
         }
     }

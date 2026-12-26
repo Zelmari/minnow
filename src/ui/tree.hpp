@@ -3,6 +3,7 @@
 #include "paint/canvas.hpp"
 #include "text/text.hpp"
 #include "ui/damage.hpp"
+#include "ui/defaults.hpp"
 #include "ui/node.hpp"
 
 #include <array>
@@ -238,6 +239,10 @@ class Tree {
 
     // A column that fills the window.
     Node &root() const noexcept { return *root_; }
+    // What counts for properties that nobody set. surface: what the root is the
+    // content of. Call it again when the defaults have changed.
+    void use(std::shared_ptr<const Defaults> defaults, std::optional<Surface> surface);
+    const std::shared_ptr<const Defaults> &defaults() const noexcept { return defaults_; }
     Node *focused() const noexcept;
 
     // --- Size and frames ---
@@ -337,6 +342,7 @@ class Tree {
 
     // tree.cpp
     void request_frame();
+    const Parts &parts() const noexcept { return defaults_ ? defaults_->parts : first_parts; }
     void mark(Node &node, std::uint32_t self, std::uint32_t above);
     void invalidate(Node &node, Prop prop, const Value &before);
     void forget(Node &node) noexcept;
@@ -441,6 +447,8 @@ class Tree {
 
     Context &context_;
     Host &host_;
+    std::shared_ptr<const Defaults> defaults_; // null if there are none
+    std::optional<Surface> surface_;
     NodePtr root_;
     std::vector<Animation> animations_;
     std::vector<Handle> scrolling_; // areas that glide

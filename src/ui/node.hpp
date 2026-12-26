@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -60,7 +61,7 @@ class Node {
     // small are moved to the nearest allowed one. Runs the property's
     // transition if the element is on screen.
     bool set(Prop prop, Value value, State state = State::normal);
-    // Back to the initial value.
+    // Back to the default, see defaults.hpp.
     void unset(Prop prop, State state = State::normal);
     // What counts right now: with states, inheritance and running transitions.
     const Value &get(Prop prop) const noexcept;
@@ -123,8 +124,21 @@ class Node {
     friend struct Yoga;
     using Flags = std::uint32_t;
 
+    // Its own value.
     const Value *effective(Prop prop, unsigned states) const noexcept;
+    bool inherits(Prop prop) const noexcept;
+    // Its own value, or the default of the config for one of these states.
+    const Value *given(Prop prop, unsigned states) const noexcept;
+    // What the config says for this element or for its kind, or null.
+    const Value *special(Prop prop, unsigned states) const noexcept;
+    // What the config says in any way, or null.
+    const Value *configured(Prop prop, unsigned states) const noexcept;
     const Value &resolved(Prop prop, unsigned states) const noexcept;
+    // Calls it with every default of the config and then every value of its own.
+    // If two are for the same property and state, the later one counts.
+    template <typename Function> void each_value(Function function) const;
+    bool has_values_for(State state) const noexcept;
+    std::optional<Defaults::Group> group() const noexcept;
     void store(Prop prop, std::uint8_t state, Value value);
     bool discard(Prop prop, std::uint8_t state) noexcept;
     void set_state(State state, bool on);

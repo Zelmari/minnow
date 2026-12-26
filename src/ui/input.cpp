@@ -185,13 +185,16 @@ void Tree::set_hover(Node *next) {
 }
 
 void Tree::refresh_cursor() {
-    Cursor cursor = Cursor::default_;
+    // Without one for all elements, some have a cursor of their own.
+    const Value *all =
+        defaults_ ? defaults_->find(Defaults::Group::all(), Prop::cursor, 1) : nullptr;
+    Cursor cursor = all != nullptr ? all->choice<Cursor>() : Cursor::default_;
     for (const Node *node = context_.find(hovered_); node != nullptr; node = node->parent_) {
-        if (const Value *own = node->effective(Prop::cursor, node->states_)) {
+        if (const Value *own = node->special(Prop::cursor, node->states_)) {
             cursor = own->choice<Cursor>();
             break;
         }
-        if (!node->enabled()) {
+        if (all != nullptr || !node->enabled()) {
             continue;
         }
         if (node->type_ == Type::entry) {
@@ -384,7 +387,7 @@ void Tree::press(Button button, Modifiers modifiers, Time now) {
         node->set_state(State::pressed, true);
         // Clicking a button leaves the focus where it is, so a search entry
         // keeps the keyboard.
-        const Value *focusable = node->effective(Prop::focusable, node->states_);
+        const Value *focusable = node->configured(Prop::focusable, node->states_);
         if (focusable != nullptr ? focusable->boolean() : node->type_ == Type::entry) {
             set_focus(node, false);
         }
@@ -805,7 +808,7 @@ bool Tree::focus_next(bool backwards) {
         if (!node.has(flag::placed) || node.has(flag::leaving | flag::hiding)) {
             return;
         }
-        const Value *own = node.effective(Prop::focusable, node.states_);
+        const Value *own = node.configured(Prop::focusable, node.states_);
         const bool stop = own != nullptr
                               ? own->boolean()
                               : node.get(Prop::focusable).boolean() || node.target(Prop::on_click);

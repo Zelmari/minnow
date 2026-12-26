@@ -161,6 +161,7 @@ class Value {
     paint::Fill fill() const noexcept;
 
   private:
+    friend class Defaults;
     friend class Node;
     friend class Tree;
     struct Block;

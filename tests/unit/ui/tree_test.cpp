@@ -330,7 +330,7 @@ class Random : public testing::TestWithParam<std::uint32_t> {
 
     void change(Window &window) {
         Node *node = pick(window);
-        switch (next(10)) {
+        switch (next(11)) {
         case 0:
             if (node->parent() != nullptr && next(2) == 0) {
                 note("remove", *node);
@@ -346,6 +346,22 @@ class Random : public testing::TestWithParam<std::uint32_t> {
                 node->append(window.context.create(type));
             }
             break;
+        case 10: {
+            const Defaults::Group group =
+                next(3) == 0   ? Defaults::Group::all()
+                : next(3) == 0 ? Defaults::Group(static_cast<Surface>(next(surface_count)))
+                               : Defaults::Group(static_cast<Type>(next(type_count)));
+            const auto prop = static_cast<Prop>(next(prop_count));
+            const auto state = next(2) == 0 ? static_cast<State>(next(state_count)) : State::normal;
+            if (prop < Prop::on_click && defaults_.set(group, prop, value(window, prop), state)) {
+                happened += "default " + std::string(info(prop).name) + " in state " +
+                            std::to_string(static_cast<int>(state)) + " for group " +
+                            std::to_string(group.number()) + "\n";
+                window.tree.use(std::make_shared<Defaults>(defaults_),
+                                static_cast<Surface>(next(surface_count)));
+            }
+            break;
+        }
         case 4:
             note("move", *node);
             node->move_to(next(4));
@@ -432,6 +448,7 @@ class Random : public testing::TestWithParam<std::uint32_t> {
 
   private:
     std::uint32_t seed_ = GetParam();
+    Defaults defaults_;
     Handle last_node_;
     Prop last_prop_ = Prop::width;
 };
