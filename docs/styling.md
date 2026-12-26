@@ -81,7 +81,7 @@ ui.defaults {
 }
 ```
 
-Every value can be a function, so a theme can change while Minnow runs. Call `ui.defaults` once at the top of `init.lua`. If you call it again, the new values are added.
+Every option can be a function, so a theme can change while Minnow runs. Only the tables `shadow`, `gradient` and `change` need plain values, because they are used when another value is read. For a shadow that changes, give `shadow` of an element or its kind a function that returns the whole shadow. Call `ui.defaults` once at the top of `init.lua`. If you call it again, the new values are added.
 
 **The nearest one counts.** Minnow looks for an option in this order and takes the first it finds:
 

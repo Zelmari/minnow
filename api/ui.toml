@@ -560,7 +560,7 @@ There is one table for each kind of element or window, with the options it has: 
 - `mistakes`: the message that appears when a config has a mistake.
 - `shadow`, `gradient` and `change`: the entries of a `shadow`, of a gradient and of a `transition` that are left out.
 
-The nearest one counts: what an element says itself or gets from what is around it, then the default for its kind, then `all`, then what Minnow does. A value can be a function, as everywhere. If you call `ui.defaults` again, the new values are added to the ones before.
+The nearest one counts: what an element says itself or gets from what is around it, then the default for its kind, then `all`, then what Minnow does. An option can be a function, as everywhere, except in `shadow`, `gradient` and `change`. If you call `ui.defaults` again, the new values are added to the ones before.
 """
 parameters = [
   { name = "defaults", type = "data", summary = "One table with options for each kind of element or window." },
