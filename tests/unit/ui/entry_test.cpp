@@ -159,6 +159,27 @@ TEST(Entry, EnterSubmitsAndTheTextCanBeSet) {
     EXPECT_EQ(entry.node->text(), "");
 }
 
+TEST(Entry, UndoWorksIfTheConfigKeepsTheText) {
+    Window window;
+    Node *entry = window.add(Type::entry);
+    entry->set(Prop::on_change, window.on([](Node &node, const Event &event) {
+        node.set(Prop::text, Value::text(std::string(event.text)));
+        return true;
+    }));
+    window.frame();
+    entry->focus();
+    window.type("one two");
+    EXPECT_EQ(entry->text(), "one two");
+    window.key(Key::z, {.control = true});
+    EXPECT_EQ(entry->text(), "one");
+    window.key(Key::z, {.shift = true, .control = true});
+    EXPECT_EQ(entry->text(), "one two");
+    // Another text is a new beginning.
+    entry->set(Prop::text, Value::text("three"));
+    window.key(Key::z, {.control = true});
+    EXPECT_EQ(entry->text(), "three");
+}
+
 TEST(Entry, PlaceholderShowsWhileEmpty) {
     Entry entry;
     Window &window = entry.window;
