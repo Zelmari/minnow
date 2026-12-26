@@ -4,6 +4,9 @@
 #include "script/binding.hpp"
 #include "script/problem.hpp"
 
+#include <chrono>
+#include <cstddef>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -12,7 +15,8 @@
 // The config runs with the sample values from api/. Every window is filled, open
 // or not, both sides of each ui.when are made, and handlers and timers run once.
 // Then it runs again without a battery, without open windows and so on, which
-// finds places that forget that something can be nil.
+// finds places that forget that something can be nil. A config that needs too much
+// processor time is not tried to the end, and the result says so.
 namespace minnow::script {
 
 struct Check {
@@ -38,5 +42,16 @@ struct SourceFile {
 };
 Check check_text(Loop &loop, const std::string &text, std::span<const SourceFile> files = {},
                  std::span<const Type *const> extra = {});
+
+// Runs a check in a process of its own. If a config manages to crash Minnow, to
+// keep it busy forever or to take all memory, the result is a problem that names
+// the place where that happened. print gets the result, in that process if all
+// went well. Returns whether the config has no errors.
+struct ApartLimits {
+    std::chrono::seconds processor_time{10}, time{15};
+    std::size_t memory = std::size_t{1} << 30;
+};
+bool check_apart(const std::function<Check()> &check,
+                 const std::function<void(const Check &)> &print, ApartLimits limits = {});
 
 } // namespace minnow::script

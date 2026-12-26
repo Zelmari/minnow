@@ -144,9 +144,10 @@ int check(std::span<const std::string> arguments) {
     if (!loop) {
         return fail(loop.error().message);
     }
-    const auto result = script::check_file(**loop, file->folder, file->name);
-    print(json ? result.json() : result.text());
-    return result.failed() ? failed : success;
+    const bool fine = script::check_apart(
+        [&] { return script::check_file(**loop, file->folder, file->name); },
+        [&](const script::Check &result) { print(json ? result.json() : result.text()); });
+    return fine ? success : failed;
 }
 
 // "1920x1080"

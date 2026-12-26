@@ -111,6 +111,16 @@ bool expired() noexcept {
     return is_expired;
 }
 
+lua_State *running_code() noexcept {
+    return running;
+}
+
+std::chrono::nanoseconds processor_time() noexcept {
+    timespec time{};
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time);
+    return std::chrono::seconds(time.tv_sec) + std::chrono::nanoseconds(time.tv_nsec);
+}
+
 Coroutine::Coroutine(lua_State *coroutine) noexcept : previous_(running.exchange(coroutine)) {
     lua_sethook(coroutine, is_expired ? stop_script : nullptr, LUA_MASKCOUNT, 1);
 }

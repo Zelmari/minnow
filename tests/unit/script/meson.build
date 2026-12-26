@@ -2,7 +2,7 @@
 subdir('api')
 test_lamp = declare_dependency(
   sources: [test_api[0], test_api[1]],
-  include_directories: include_directories('.'),
+  include_directories: [include_directories('.'), test_include],
   dependencies: script,
   link_with: static_library('test-lamp', 'lamp.cpp', test_api,
     include_directories: include_directories('.'), dependencies: script),
@@ -11,6 +11,7 @@ foreach name : ['engine', 'binding', 'state', 'shelf', 'time', 'ui', 'check', 'm
   test('script-' + name,
     executable('test-script-' + name, name + '_test.cpp', dependencies: [test_lamp, gtest]),
     suite: 'unit',
+    timeout: 120,
   )
 endforeach
 
