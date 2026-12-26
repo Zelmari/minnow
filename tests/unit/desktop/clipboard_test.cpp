@@ -272,18 +272,21 @@ TEST_F(LargeClipboardTest, KeepsAtMostSoManyBytes) {
 // Sanitizers keep freed memory on purpose.
 #ifndef __SANITIZE_ADDRESS__
 TEST_F(LargeClipboardTest, GivesMemoryBack) {
-    // Only what belongs to this process alone.
+    // Without the pages of the program itself, which count as private or as shared
+    // depending on whether another test runs the same program.
     const auto used = [] {
         std::ifstream file("/proc/self/smaps_rollup");
         std::size_t total = 0;
         for (std::string line; std::getline(file, line);) {
-            if (line.starts_with("Private_Dirty:")) {
+            if (line.starts_with("Anonymous:")) {
                 total += std::stoul(line.substr(line.find_first_of("0123456789"))) * 1024;
             }
         }
         return total;
     };
     constexpr std::size_t megabyte = std::size_t{1} << 20, size = 10 * megabyte;
+    // The kernel may use a huge page of 2 MiB at each end of the heap.
+    constexpr std::size_t margin = 4 * megabyte;
     read();
     // The C library learns from this that such sizes are usual, and keeps them.
     copy("image/png", filled(limits::clipboard_picture, 'x'));
@@ -298,16 +301,16 @@ TEST_F(LargeClipboardTest, GivesMemoryBack) {
     }
     ASSERT_EQ(history->entries().size(), 3U);
     malloc_trim(0); // for what the test itself has used
-    EXPECT_LT(used(), before + 3 * size + 2 * megabyte);
+    EXPECT_LT(used(), before + 3 * size + margin);
     history->entries()[1]->remove();
-    EXPECT_LT(used(), before + 2 * size + 2 * megabyte);
+    EXPECT_LT(used(), before + 2 * size + margin);
     history->clear();
     settle();
-    EXPECT_LT(used(), before + 2 * megabyte);
+    EXPECT_LT(used(), before + margin);
     copy("image/png", filled(size, 'e'));
     malloc_trim(0);
     stop_reading();
-    EXPECT_LT(used(), before + 2 * megabyte);
+    EXPECT_LT(used(), before + margin);
 }
 #endif
 
