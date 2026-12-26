@@ -218,8 +218,8 @@ bool breaks_lines(Prop prop) noexcept {
 }
 
 bool for_tooltip(Prop prop) noexcept {
-    return breaks_lines(prop) ||
-           (is_common(prop) && allowed_in(prop, State::tooltip) && info(prop).accepts(Type::column));
+    return breaks_lines(prop) || (is_common(prop) && allowed_in(prop, State::tooltip) &&
+                                  info(prop).accepts(Type::column));
 }
 
 bool animatable(Prop prop) noexcept {

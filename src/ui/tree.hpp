@@ -472,7 +472,6 @@ class Tree {
     Context &context_;
     Host &host_;
     std::shared_ptr<const Defaults> defaults_; // null if there are none
-    std::optional<Surface> surface_;
     NodePtr root_;
     std::vector<Animation> animations_;
     std::vector<Handle> scrolling_; // areas that glide
@@ -487,6 +486,7 @@ class Tree {
     bool autofocus_ = false;
     bool closing_ = false;
     bool content_known_ = false; // content_size_ is still right
+    std::optional<Surface> surface_;
     paint::Point content_limit_, content_size_;
 
     Time now_{}; // of the last input or frame
