@@ -250,11 +250,14 @@ std::shared_ptr<FontFile> FontBook::file(std::uint32_t slot) {
         return nullptr;
     auto file = FontFile::open(known.source);
     known.file = file;
-    known.broken.reset();
-    if (file)
+    if (file) {
         files_.push_back(file);
-    else
+        if (known.broken)
+            tell();
+        known.broken.reset();
+    } else {
         known.broken = change;
+    }
     return file;
 }
 
@@ -273,7 +276,26 @@ void FontBook::check_files(std::uint64_t now) noexcept {
     if (!changed)
         return;
     ++changes_;
+    tell();
     std::erase_if(fonts_, [](const Sized &sized) { return !sized.font->file()->intact(); });
+}
+
+void FontBook::watch(Loop &loop, std::function<void()> outdated) {
+    loop_ = &loop;
+    outdated_ = std::make_shared<std::function<void()>>(std::move(outdated));
+    telling_ = false;
+}
+
+void FontBook::tell() {
+    if (!outdated_ || std::exchange(telling_, true))
+        return;
+    // Later, because this can come in the middle of drawing.
+    loop_->defer([this, weak = std::weak_ptr(outdated_)] {
+        if (const auto outdated = weak.lock()) {
+            telling_ = false;
+            (*outdated)();
+        }
+    });
 }
 
 std::shared_ptr<const Font> FontBook::font(std::uint32_t slot, float size) {

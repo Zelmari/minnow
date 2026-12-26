@@ -1,5 +1,7 @@
 #include "fixture.hpp"
 
+#include "text/finder.hpp"
+
 namespace minnow::shell {
 namespace {
 
@@ -131,6 +133,71 @@ TEST_F(ShellTest, DrawsOnlyWhatChanged) {
     command("color", "#0000ff");
     EXPECT_EQ(bar.commits, before);
     EXPECT_GT(before, commits);
+}
+
+// Fontconfig finds only one font in this test, which is written to while it is used.
+class ShellFontTest : public ShellTest {
+  protected:
+    ShellFontTest() {
+        std::filesystem::create_directory(folder / "fonts");
+        std::ofstream(folder / "fonts.conf")
+            << "<?xml version=\"1.0\"?><!DOCTYPE fontconfig SYSTEM \"fonts.dtd\"><fontconfig><dir>"
+            << (folder / "fonts").string() << "</dir><cachedir>" << (folder / "cache").string()
+            << "</cachedir></fontconfig>";
+        text::FontFinder finder;
+        sans = finder.match({.family = "sans-serif", .language = {}}).at(0).path;
+        mono = finder.match({.family = "monospace", .language = {}}).at(0).path;
+        setenv("FONTCONFIG_FILE", (folder / "fonts.conf").c_str(), 1);
+    }
+    ~ShellFontTest() override { unsetenv("FONTCONFIG_FILE"); }
+
+    void write_font(const std::string &from) const {
+        std::ifstream input(from, std::ios::binary);
+        std::ofstream(folder / "fonts" / "font.ttf", std::ios::binary) << input.rdbuf();
+    }
+    std::vector<std::uint32_t> picture() const {
+        const auto &bar = window("minnow-main");
+        std::vector<std::uint32_t> result;
+        for (int y = 0; y < bar.pixels.height; ++y) {
+            for (int x = 0; x < 500; ++x) {
+                result.push_back(bar.pixel(x, y));
+            }
+        }
+        return result;
+    }
+
+    std::string sans, mono;
+    static constexpr const char *config = R"(
+        local ui = require("minnow.ui")
+        local minnow = require("minnow")
+        local state = minnow.state { text = "a" }
+        ui.bar { id = "main", height = 90, background = "#000000", content = function()
+          return ui.row {
+            ui.text { width = 200, wrap = true, "A long text is laid out only once, and kept." },
+            ui.text { "label" },
+            ui.entry { width = 80, placeholder = "entry" },
+            ui.text { function() return state.text end },
+          }
+        end }
+        minnow.command("text", function(text) state.text = text end)
+    )";
+};
+
+TEST_F(ShellFontTest, TextsAreMadeAgainWhenAFontChanges) {
+    write_font(mono);
+    start(config);
+    command("text", "b");
+    const auto expected = picture();
+    shell.reset();
+    compositor = std::make_unique<test::Compositor>(*loop);
+    seat().keymap = keymap();
+
+    write_font(sans);
+    start(config);
+    EXPECT_NE(picture(), expected);
+    write_font(mono);
+    command("text", "b"); // something has to be drawn to notice it
+    until([&] { return picture() == expected; });
 }
 
 TEST_F(ShellTest, FollowsTheScaleOfTheMonitor) {

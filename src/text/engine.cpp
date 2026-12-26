@@ -46,6 +46,11 @@ bool hangs(char32_t c) {
 
 class TextEngine final : public Engine {
   public:
+    TextEngine() = default;
+    ~TextEngine() override { shared_->fonts.stop_watching(); } // layouts may outlive it
+    TextEngine(const TextEngine &) = delete;
+    TextEngine &operator=(const TextEngine &) = delete;
+
     bool ready() { return shared_->fonts.ready(); }
 
     std::unique_ptr<Layout> layout(std::string_view text, const Style &style,
@@ -64,6 +69,10 @@ class TextEngine final : public Engine {
         release_memory();
         shared_->glyphs.clear();
         shared_->fonts.forget();
+    }
+
+    void on_outdated(Loop &loop, std::function<void()> changed) override {
+        shared_->fonts.watch(loop, std::move(changed));
     }
 
   private:

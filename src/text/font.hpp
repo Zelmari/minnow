@@ -1,10 +1,12 @@
 #pragma once
 
 #include "base/fd.hpp"
+#include "base/loop.hpp"
 #include "text/finder.hpp"
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -138,6 +140,10 @@ class FontBook {
     // Goes up when check_files() has closed something. That can also happen while
     // fonts are used, after waiting for Fontconfig. Then the text has to start again.
     std::uint32_t changes() const noexcept { return changes_; }
+    // Calls outdated from the loop when texts have to be made again, because a font
+    // has changed, or can be used again.
+    void watch(Loop &loop, std::function<void()> outdated);
+    void stop_watching() noexcept { outdated_.reset(); }
     // Closes fonts nobody uses, and frees most of those that no new text used
     // since the last call.
     void shrink() noexcept;
@@ -161,6 +167,7 @@ class FontBook {
     std::optional<std::uint32_t> first_usable(const FontQuery &query, bool colored);
     std::optional<std::uint32_t> first_usable(const FontFamily &family);
     void choose_primary(FontFamily &family);
+    void tell();
 
     FontFinder finder_;
     std::vector<Slot> slots_;
@@ -176,6 +183,9 @@ class FontBook {
     std::vector<std::weak_ptr<FontFile>> files_; // all that are open
     std::uint64_t checked_ = 0;
     std::uint32_t changes_ = 0;
+    Loop *loop_ = nullptr;
+    std::shared_ptr<std::function<void()>> outdated_; // null if nobody wants to know
+    bool telling_ = false;
 };
 
 // The user's language from the environment, such as "pt-br". Empty if unknown.

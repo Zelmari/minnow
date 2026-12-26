@@ -1,10 +1,12 @@
 #pragma once
 
 #include "base/error.hpp"
+#include "base/loop.hpp"
 #include "paint/canvas.hpp"
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <span>
 #include <string>
@@ -68,7 +70,7 @@ struct Options {
 };
 
 // A text that is ready to draw. It stays valid when the engine drops caches or
-// is gone.
+// is gone. Only letters can go missing, see Engine::on_outdated().
 class Layout {
   public:
     virtual ~Layout() = default;
@@ -125,6 +127,10 @@ class Engine {
     // Tells it to look for fonts again, after some were installed or removed. As in
     // create(), the next text may have to wait for Fontconfig.
     virtual void fonts_changed() = 0;
+    // Calls changed from the loop when layouts should be made again, because the file
+    // of a font was written to and they miss letters. Only drawing or making a layout
+    // notices that. Nothing is called after the engine is gone.
+    virtual void on_outdated(Loop & /*loop*/, std::function<void()> /*changed*/) {}
 };
 
 } // namespace minnow::text
