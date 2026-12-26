@@ -4,6 +4,7 @@
 #include "shell/config.hpp"
 
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -18,6 +19,8 @@ struct ShotOptions {
     std::string window{};
     wayland::Size monitor{1280, 720};
     double scale = 1;
+    // Behind the windows. Without it there are two shades of gray in squares.
+    std::optional<paint::Color> background{};
 };
 
 struct Shot {
