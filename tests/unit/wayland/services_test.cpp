@@ -6,6 +6,7 @@
 #include "wayland/clipboard.hpp"
 #include "wayland/idle.hpp"
 #include "wayland/session_lock.hpp"
+#include "wlr-data-control-unstable-v1-server.h"
 
 #include "base/limits.hpp"
 
@@ -405,6 +406,11 @@ TEST_F(ClipboardTest, DoesNotWaitForeverForOthers) {
     clipboard->read("text/plain", [](const Result<std::string> &) { FAIL(); });
     clipboard->read("text/plain", [](const Result<std::string> &) { FAIL(); });
     settle();
+    clipboard->cancel_read();
+    compositor->stalled.clear();
+    settle();
+    clipboard->read("text/plain", [](const Result<std::string> &) { FAIL(); });
+    settle();
     clipboard.reset();
     settle();
 }
@@ -436,6 +442,94 @@ TEST_F(ClipboardTest, TakesWhatFitsAndRefusesMore) {
             EXPECT_TRUE(**answer == data);
         } else {
             EXPECT_FALSE(*answer);
+        }
+    }
+}
+
+TEST_F(ClipboardTest, OffersAnyData) {
+    open();
+    const auto bytes = std::make_shared<const std::string>("\x89PNG\0data", 9);
+    clipboard->write({{"image/png", "application/x-test"}, *bytes, bytes});
+    EXPECT_TRUE(clipboard->owns());
+    settle();
+    // The compositor tells us what we have copied, too.
+    EXPECT_EQ(clipboard->types(), (std::vector<std::string>{"image/png", "application/x-test"}));
+    EXPECT_FALSE(clipboard->has_text());
+    EXPECT_EQ(*read("application/x-test"), *bytes);
+    compositor->offer({{"text/plain", "other"}});
+    settle();
+    EXPECT_FALSE(clipboard->owns());
+}
+
+TEST_F(ClipboardTest, ReadsWithItsOwnLimit) {
+    open();
+    compositor->offer({{"text/plain", "12345"}});
+    settle();
+    for (const std::size_t limit : {4, 5}) {
+        std::optional<bool> worked;
+        clipboard->read(
+            "text/plain", [&](const Result<std::string> &data) { worked = data.has_value(); },
+            limit);
+        until([&] { return worked.has_value(); });
+        EXPECT_EQ(*worked, limit == 5);
+    }
+}
+
+TEST_F(ClipboardTest, WorksWithTheFormerProtocol) {
+    start({.without = {"ext_data_control_manager_v1"}});
+    EXPECT_FALSE(connection->supports(Protocol::clipboard));
+    compositor->announce("zwlr_data_control_manager_v1");
+    settle();
+    EXPECT_TRUE(connection->supports(Protocol::clipboard));
+    open();
+    compositor->offer({{"text/plain", "Hello"}});
+    settle();
+    EXPECT_EQ(*read("text/plain"), "Hello");
+    clipboard->write_text("from Minnow");
+    settle();
+    EXPECT_EQ(*read("text/plain"), "from Minnow");
+    compositor->withdraw("zwlr_data_control_manager_v1");
+    settle();
+    EXPECT_FALSE(connection->supports(Protocol::clipboard));
+}
+
+TEST_F(ClipboardTest, PrefersTheStandardProtocol) {
+    start({.without = {"ext_data_control_manager_v1"}});
+    compositor->announce("zwlr_data_control_manager_v1");
+    compositor->announce("ext_data_control_manager_v1");
+    settle();
+    compositor->withdraw("zwlr_data_control_manager_v1");
+    settle();
+    EXPECT_TRUE(connection->supports(Protocol::clipboard));
+    open();
+    compositor->offer({{"text/plain", "Hello"}});
+    settle();
+    EXPECT_EQ(*read("text/plain"), "Hello");
+}
+
+// The same code speaks both, so every message must be the same.
+TEST(FormerClipboardProtocol, HasTheSameMessages) {
+    const std::pair<const wl_interface *, const wl_interface *> pairs[] = {
+        {&ext_data_control_manager_v1_interface, &zwlr_data_control_manager_v1_interface},
+        {&ext_data_control_device_v1_interface, &zwlr_data_control_device_v1_interface},
+        {&ext_data_control_source_v1_interface, &zwlr_data_control_source_v1_interface},
+        {&ext_data_control_offer_v1_interface, &zwlr_data_control_offer_v1_interface},
+    };
+    // Messages that were added later start with a version.
+    const auto arguments = [](const wl_message &message) {
+        const std::string_view all = message.signature;
+        return all.substr(std::min(all.find_first_not_of("0123456789"), all.size()));
+    };
+    for (const auto &[standard, former] : pairs) {
+        ASSERT_EQ(standard->method_count, former->method_count);
+        ASSERT_EQ(standard->event_count, former->event_count);
+        for (int i = 0; i < standard->method_count; ++i) {
+            EXPECT_STREQ(standard->methods[i].name, former->methods[i].name);
+            EXPECT_EQ(arguments(standard->methods[i]), arguments(former->methods[i]));
+        }
+        for (int i = 0; i < standard->event_count; ++i) {
+            EXPECT_STREQ(standard->events[i].name, former->events[i].name);
+            EXPECT_EQ(arguments(standard->events[i]), arguments(former->events[i]));
         }
     }
 }

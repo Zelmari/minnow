@@ -27,7 +27,8 @@
 namespace minnow::script {
 namespace {
 
-// How long all of a check may take, in processor time.
+// How long all of a check may take, in processor time. Before a reload, Minnow
+// waits for the result, but not for more than five seconds.
 constexpr std::chrono::seconds most_time(3);
 
 // What a process that checks a config leaves behind for the one that waits for it,

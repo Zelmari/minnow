@@ -78,7 +78,6 @@ local calendar = ui.popup {
     return ui.column {
       gap = 8,
       ui.row {
-        align = "center",
         ui.button { "‹", style = arrow, on_click = function() shown.offset = shown.offset - 1 end },
         ui.text { function() return os.date("%B %Y", first_of_month()) end, grow = 1, text_align = "center", weight = 700 },
         ui.button { "›", style = arrow, on_click = function() shown.offset = shown.offset + 1 end },
@@ -93,7 +92,7 @@ ui.bar {
   height = 32, background = "#1e1e2e", color = "#cdd6f4",
   content = function()
     return ui.row {
-      align = "center", justify = "center",
+      justify = "center",
       ui.button { function() return time.format("%a %d %b  %H:%M") end, style = arrow, on_click = function() calendar:toggle() end },
     }
   end,
@@ -161,7 +160,6 @@ ui.bar {
   height = 36, background = "#1e1e2e", color = "#cdd6f4", padding = { x = 8 },
   content = function(monitor)
     return ui.row {
-      align = "center",
       ui.row { grow = 1, basis = 0, workspace_buttons(monitor) },
       ui.text { function() return time.format("%H:%M") end, weight = 700 },
       ui.row { grow = 1, basis = 0, gap = 8, justify = "end", volume(), battery_level() },
@@ -293,7 +291,7 @@ local popup = ui.panel {
   transition = 0.2, enter = { opacity = 0 }, leave = { opacity = 0 },
   content = function()
     return ui.row {
-      gap = 12, align = "center",
+      gap = 12,
       ui.icon { name = "audio-volume-high-symbolic", size = 20 },
       ui.progress {
         width = 200, thickness = 6, fill_color = "#89b4fa", track_color = "#ffffff20",
@@ -352,7 +350,7 @@ ui.bar {
   height = 32, background = "#1e1e2e", color = "#cdd6f4", padding = { x = 8 },
   content = function()
     return ui.row {
-      align = "center", justify = "end",
+      justify = "end",
       ui.button { ui.icon { name = "system-shutdown-symbolic" }, label = "Power menu", on_click = function() menu:toggle() end },
     }
   end,
@@ -379,12 +377,12 @@ ui.bar {
   height = 36, background = "#1e1e2e", color = "#cdd6f4", padding = { x = 8 },
   content = function()
     return ui.row {
-      align = "center", gap = 4,
+      gap = 4,
       ui.when {
         condition = function() return media.active ~= nil end,
         function()
           return ui.row {
-            align = "center", gap = 4,
+            gap = 4,
             control("media-skip-backward-symbolic", "Previous", function(player) player:previous() end),
             control("media-playback-start-symbolic", "Play or pause", function(player) player:toggle() end),
             control("media-skip-forward-symbolic", "Next", function(player) player:next() end),
@@ -424,7 +422,7 @@ ui.bar {
       history.cpu = points
     end)
     return ui.row {
-      align = "center", gap = 12,
+      gap = 12,
       ui.graph {
         width = 120, height = 24, min = 0, max = 100, thickness = 1.5,
         color = "#89b4fa", fill_color = "#89b4fa40",
@@ -528,7 +526,7 @@ process.run {
 ui.bar {
   height = 32, padding = { x = 12 },
   content = function()
-    return ui.row { align = "center", ui.text { function() return state.layout end } }
+    return ui.row { ui.text { function() return state.layout end } }
   end,
 }
 ```

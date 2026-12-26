@@ -26,7 +26,7 @@ ui.bar {
   position = "top", height = 32, background = "#181820e6", color = "#e0e0e8",
   content = function(monitor)
     return ui.row {
-      padding = { 0, 12 }, gap = 8, align = "center",
+      padding = { 0, 12 }, gap = 8,
       ui.button {
         function() return "Clicked " .. state.clicks .. " times" end,
         padding = { 2, 8 }, radius = 6, hover = { background = "#ffffff20" },
@@ -64,7 +64,14 @@ ui.bar {
 <!-- modules -->
 - `minnow`: Values that update what is shown, timers, and control over Minnow itself.
 - `minnow.ui`: Windows, and the elements inside them.
+- `minnow.battery`: The battery of this computer, and those of mice, headsets and other devices.
+- `minnow.bluetooth`: The Bluetooth radio and the devices that are paired with it.
+- `minnow.clipboard`: What was copied: text and pictures, with a history.
+- `minnow.media`: What music and video players are playing, and buttons to control them.
+- `minnow.network`: The connection in use, Wi-Fi networks, VPNs and airplane mode.
+- `minnow.power`: Suspend, restart, turn off, and how the computer trades speed for power.
 - `minnow.time`: The time and date, updated by one clock for the whole shell.
+- `minnow.tray`: Icons that running programs put into the bar, and their menus.
 - `minnow.windows`: The open windows of all apps, the same on every compositor.
 - `minnow.workspaces`: The workspaces of the compositor, the same on every compositor.
 <!-- /modules -->

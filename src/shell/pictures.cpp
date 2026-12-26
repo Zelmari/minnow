@@ -10,6 +10,9 @@
 namespace minnow::shell {
 namespace {
 
+// The names of pictures from other programs start with this.
+constexpr std::string_view from_programs = "memory:";
+
 std::string home() {
     const char *folder = std::getenv("HOME");
     return folder ? folder : "";
@@ -84,7 +87,8 @@ std::unique_ptr<ui::Picture> Pictures::request(const Request &request, ui::Handl
     std::string source(request.source);
     if (source.starts_with("~/")) {
         source.replace(0, 1, home());
-    } else if (!request.icon && !source.starts_with('/') && !source.starts_with("file:")) {
+    } else if (!request.icon && !source.starts_with('/') && !source.starts_with("file:") &&
+               !source.starts_with(from_programs)) {
         source.insert(0, folder_ + "/");
     }
     const bool own_size = !request.icon && request.fit == ui::Fit::none;
@@ -110,6 +114,10 @@ std::unique_ptr<ui::Picture> Pictures::request(const Request &request, ui::Handl
 void Pictures::complain(std::string_view source, const Shown &shown, bool icon) {
     const auto state = shown.handle.state();
     if (state != image::State::missing && state != image::State::failed) {
+        return;
+    }
+    // Its program may be gone, which is no mistake in the config.
+    if (state == image::State::missing && source.starts_with(from_programs)) {
         return;
     }
     const auto hash = std::hash<std::string_view>{}(source);

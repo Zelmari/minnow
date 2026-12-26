@@ -47,6 +47,7 @@ constexpr std::size_t cached_bytes = std::size_t{256} << 10;
 struct Request {
     wire::Request wire;
     std::string source, theme, folder;
+    Fd file; // instead of a source
 };
 
 // What a decoding process reports, in memory it shares with this one.
@@ -164,9 +165,9 @@ class Service {
     int run() {
         while (receive()) {
             while (jobs_.size() < process_limit && !waiting_.empty()) {
-                const auto request = std::move(waiting_.front());
+                auto request = std::move(waiting_.front());
                 waiting_.pop_front();
-                begin(request);
+                begin(std::move(request));
             }
             if (jobs_.empty()) {
                 // By the next request, icons may have been installed.
@@ -188,11 +189,28 @@ class Service {
     bool receive() {
         for (;;) {
             std::array<char, wire::request_limit> buffer;
-            const auto size = recv(shell, buffer.data(), buffer.size(), MSG_DONTWAIT);
+            alignas(cmsghdr) std::array<char, CMSG_SPACE(sizeof(int))> control;
+            iovec data{.iov_base = buffer.data(), .iov_len = buffer.size()};
+            msghdr message{};
+            message.msg_iov = &data;
+            message.msg_iovlen = 1;
+            message.msg_control = control.data();
+            message.msg_controllen = control.size();
+            const auto size = recvmsg(shell, &message, MSG_DONTWAIT | MSG_CMSG_CLOEXEC);
             if (size < 0 && (errno == EAGAIN || errno == EINTR)) {
                 return true;
             }
             Request request;
+            if (size > 0) {
+                for (auto *part = CMSG_FIRSTHDR(&message); part != nullptr;
+                     part = CMSG_NXTHDR(&message, part)) {
+                    if (part->cmsg_level == SOL_SOCKET && part->cmsg_type == SCM_RIGHTS) {
+                        int fd = -1;
+                        std::memcpy(&fd, CMSG_DATA(part), sizeof(fd));
+                        request.file.reset(fd);
+                    }
+                }
+            }
             if (size < static_cast<ssize_t>(sizeof(request.wire))) {
                 return false;
             }
@@ -249,9 +267,10 @@ class Service {
         });
     }
 
-    void begin(const Request &request) {
+    void begin(Request request) {
         const auto &wire = request.wire;
-        const bool by_name = !request.source.starts_with('/');
+        const bool attached = (wire.flags & wire::Request::attached) != 0;
+        const bool by_name = !attached && !request.source.starts_with('/');
         auto path = request.source;
         if (by_name) {
             if (!themes_) {
@@ -271,7 +290,9 @@ class Service {
             path = std::move(*found);
         }
         // Without waiting for the other end of a pipe that has the name of a picture.
-        const Fd file(open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOCTTY));
+        const Fd file = attached
+                            ? std::move(request.file)
+                            : Fd(open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOCTTY));
         struct stat info;
         if (!file || fstat(file.get(), &info) != 0) {
             if (errno == ENOENT) {
@@ -304,7 +325,8 @@ class Service {
         if ((wire.flags & wire::Request::with_color) != 0 && job.flags == 0) {
             color = wire.color;
         }
-        if (wire.fit == Fit::icon && (format == Format::svg || info.st_size > ssize_t{16} << 10)) {
+        if (!attached && wire.fit == Fit::icon &&
+            (format == Format::svg || info.st_size > ssize_t{16} << 10)) {
             // Small bitmaps decode as quickly as a cached file loads.
             job.key = path + '\0' + std::to_string(info.st_mtim.tv_sec) + '.' +
                       std::to_string(info.st_mtim.tv_nsec) + ' ' + std::to_string(info.st_size) +

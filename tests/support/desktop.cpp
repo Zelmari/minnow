@@ -150,6 +150,9 @@ std::unique_ptr<Desktop> Desktop::start(const std::string &compositor, int monit
                << " 0\n";
     }
     config.close();
+    std::ofstream(self->folder_ / "rc.xml")
+        << "<labwc_config><desktops><popupTime>0</popupTime>"
+           "<names><name>first</name><name>second</name></names></desktops></labwc_config>\n";
 
     self->launch(compositor, monitors);
 

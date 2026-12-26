@@ -48,7 +48,7 @@ Check check_text(Loop &loop, const std::string &text, std::span<const SourceFile
 // the place where that happened. print gets the result, in that process if all
 // went well. Returns whether the config has no errors.
 struct ApartLimits {
-    std::chrono::seconds processor_time{10}, time{15};
+    std::chrono::seconds processor_time{8}, time{15};
     std::size_t memory = std::size_t{1} << 30;
 };
 bool check_apart(const std::function<Check()> &check,

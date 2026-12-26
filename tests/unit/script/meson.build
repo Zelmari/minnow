@@ -7,13 +7,31 @@ test_lamp = declare_dependency(
   link_with: static_library('test-lamp', 'lamp.cpp', test_api,
     include_directories: include_directories('.'), dependencies: script),
 )
-foreach name : ['engine', 'binding', 'state', 'shelf', 'time', 'ui', 'check', 'memory', 'desktop']
-  test('script-' + name,
-    executable('test-script-' + name, name + '_test.cpp', dependencies: [test_lamp, gtest]),
-    suite: 'unit',
-    timeout: 120,
-  )
+foreach name : [
+  'binding',
+  'check',
+  'desktop',
+  'engine',
+  'memory',
+  'services',
+  'shelf',
+  'state',
+  'time',
+  'ui',
+]
+  program = executable('test-script-' + name, name + '_test.cpp',
+    dependencies: [test_lamp, systemd, gtest])
+  test('script-' + name, program, suite: 'unit', timeout: 120)
+  if name == 'services' and dbus_broker.found()
+    test('script-services-broker', program, suite: 'unit', env: ['MINNOW_TEST_BROKER=1'])
+  endif
 endforeach
+test('script-clipboard',
+  executable('test-script-clipboard', 'clipboard_test.cpp',
+    dependencies: [test_lamp, desktop, gtest, test_compositor],
+  ),
+  suite: 'unit',
+)
 
 # Runs all Lua code in the docs.
 script_examples = custom_target('script-examples',

@@ -32,13 +32,14 @@ class Store;
 
 struct Request {
     // The name of an icon, such as "firefox", or a file: "/home/me/cat.webp" or
-    // "file:///home/me/cat.webp".
+    // "file:///home/me/cat.webp". Or a picture from another program, which has a
+    // name such as "memory:5". See base/picture.hpp.
     std::string_view source = {};
     // The size on screen, before the monitor's scale. Icons are square and only
     // use the width. For pictures, 0 leaves a side free.
     int width = 0, height = 0;
     float scale = 1;
-    // Names are always Fit::icon.
+    // Names of icons are always Fit::icon.
     Fit fit = Fit::icon;
     // The color of the text around it, for icons that adapt to it, as many of
     // Breeze's do. All others ignore it and share the same pixels, also symbolic
