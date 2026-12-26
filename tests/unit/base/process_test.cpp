@@ -62,7 +62,8 @@ class ProcessTest : public testing::LoopFixture {
 
 TEST_F(ProcessTest, NoDriveHoldsUpAStart) {
     testing::with_drives(folder, [&](testing::Drives &drives) {
-        const std::string before = std::getenv("PATH");
+        const char *const path_before = std::getenv("PATH");
+        const std::string before = path_before ? path_before : "/usr/bin";
         const auto program = drives.live + "/hello";
         std::ofstream(program) << "#!/bin/sh\necho hello > " << path("said") << "\n";
         chmod(program.c_str(), 0755);
@@ -93,7 +94,8 @@ TEST_F(ProcessTest, NoDriveHoldsUpAStart) {
 }
 
 TEST_F(ProcessTest, FindsProgramsLikeAShell) {
-    const std::string before = std::getenv("PATH");
+    const char *const path_before = std::getenv("PATH");
+    const std::string before = path_before ? path_before : "/usr/bin";
     for (const std::string name : {"a/tool", "b/tool", "b/other", "own"}) {
         chmod(put(name, "#!/bin/sh\n").c_str(), 0755);
     }
