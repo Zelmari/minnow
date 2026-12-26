@@ -380,6 +380,7 @@ They are internal libraries in this repo (`src/paint` and `src/text`), not separ
 
 | Do | Don't |
 |---|---|
+| Let the user's Lua decide every look, layout, timing and format. Defaults only fill in what a config does not say, and `ui.defaults` changes them | Fix a color, size, position, delay or text format in the code |
 | Draw on the CPU first | Create a graphics context at startup |
 | Make popups the size of their content | Cover the screen with a see-through window. It wastes memory and can stop tearing in games |
 | Free a window's buffers when it hides | Keep hidden windows ready "just in case" |
@@ -392,6 +393,7 @@ They are internal libraries in this repo (`src/paint` and `src/text`), not separ
 | Turn a dead object into a clear Lua error | Give Lua raw C++ pointers. This is a leading cause of Quickshell's crashes |
 | Check a new config fully, then swap | Reload while locked, or exit because of a typo |
 | Match windows on reload by ID and monitor | Match by position in the file |
+| Let services give plain values, such as numbers and times | Let them give finished text that a config cannot format its own way |
 | Limit the size of everything other apps send | Trust notification images, tray menus or titles |
 | Reject unknown options and suggest the right one | Ignore a misspelling |
 | Describe each function once and generate the rest | Write docs by hand beside the code |
@@ -422,7 +424,7 @@ Starts after Part 1. **A feature is finished only when** it has a description, a
 
 **Where it stands**
 - **In `main`:** the event loop, the CPU painter, icons and pictures through `minnow-image`, the text layer, the elements with their layout, Wayland windows and input, and the Lua engine with its generated docs. Tests run on real compositors without a screen.
-- **Next:** the shell itself, which puts these together into the first real bar and completes steps 2, 3 and 4. After it the window list, the services, notifications, the GPU module and the lock screen. They are built at the same time, each on its own branch, and merged when their tests and a review by someone else have passed.
+- **Next:** the shell itself, which puts these together into the first real bar and completes steps 2, 3 and 4. After it the window list, the services, notifications, the GPU module and the lock screen. They are built at the same time, each on its own branch, and merged when their tests pass. Someone other than the author reviews every part, at the latest before the first release.
 - **Memory of their own:** the empty program needs about 0.2 MiB and a small Lua config without a window about 0.45 MiB.
 - [`docs/architecture.md`](docs/architecture.md) says what each part of the code does and what it may use. Read it before changing Minnow.
 - **Still open:** the checks for every push are written but have never run, because nothing is pushed.
@@ -785,7 +787,13 @@ We have reported nothing. The strongest candidates are the two lock-screen reloa
 10. Lock screen and idle
 11. More compositors and services (**1.0**)
 
+## Everything comes from your Lua
+- **Nothing about looks is built in.** Alignment, colors, sizes, fonts, spacing, positions, animations, timings and text formats are all options
+- **Defaults only fill the gaps** when your config says nothing. `ui.defaults` changes them for all elements at once (**being built**)
+- This includes tooltips, scroll bars and the window that shows mistakes in a config
+
 ## Minnow: don't
+- Fix a look or a format in the code
 - Load the GPU, or any service, at startup
 - Start a system service just because a config reads its value
 - Let a mistake in a config crash or freeze the shell
