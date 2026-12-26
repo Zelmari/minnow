@@ -224,6 +224,20 @@ TEST_F(FolderTest, ExplainsWhatIsMissing) {
     }
 }
 
+TEST_F(FolderTest, OnlyReadsPlainFiles) {
+    // Reading a pipe would wait for someone to write into it.
+    ASSERT_EQ(mkfifo((folder + "/pipe.lua").c_str(), 0600), 0);
+    EXPECT_FALSE(engine->run_file("pipe.lua"));
+    std::filesystem::create_directory(folder + "/folder.lua");
+    EXPECT_FALSE(engine->run_file("folder.lua"));
+    write("large.lua", std::string((std::size_t{4} << 20) + 1, ' '));
+    EXPECT_FALSE(engine->run_file("large.lua"));
+    ASSERT_EQ(problems.size(), 3U) << all_problems();
+    EXPECT_EQ(problems[0].message, "Could not read pipe.lua: it is not a file");
+    EXPECT_EQ(problems[1].message, "Could not read folder.lua: it is not a file");
+    EXPECT_EQ(problems[2].message, "Could not read large.lua: it is larger than 4 MiB");
+}
+
 TEST_F(FolderTest, ReportsMistakesInOtherFiles) {
     write("bar.lua", "local x = 1\nreturn undefined_name");
     EXPECT_FALSE(run("require('bar')"));

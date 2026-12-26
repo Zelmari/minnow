@@ -1,5 +1,6 @@
 #include "script/engine.hpp"
 
+#include "base/files.hpp"
 #include "script/binding.hpp"
 #include "script/element.hpp"
 #include "script/sandbox.hpp"
@@ -22,25 +23,14 @@ namespace minnow::script {
 
 namespace {
 
-constexpr off_t max_file_size = off_t{4} << 20;
+constexpr std::size_t max_file_size = std::size_t{4} << 20;
 
+// An error has the name that a config uses, without the folder.
 Result<std::string> read_file(const std::string &path, const std::string &name) {
-    const std::unique_ptr<std::FILE, int (*)(std::FILE *)> file(std::fopen(path.c_str(), "rbe"),
-                                                                std::fclose);
-    struct stat info{};
-    if (!file || fstat(fileno(file.get()), &info) != 0) {
-        return system_failure("Could not read " + name, errno);
-    }
-    if (!S_ISREG(info.st_mode)) {
-        return failure("Could not read " + name + ": it is not a file");
-    }
-    if (info.st_size > max_file_size) {
-        return failure("Could not read " + name + ": it is larger than 4 MiB");
-    }
-    std::string text(static_cast<std::size_t>(info.st_size), '\0');
-    text.resize(std::fread(text.data(), 1, text.size(), file.get()));
-    if (std::ferror(file.get()) != 0) {
-        return system_failure("Could not read " + name, errno);
+    auto text = minnow::read_file(path, max_file_size);
+    if (!text) {
+        auto &message = text.error().message;
+        message.replace(message.find(path), path.size(), name);
     }
     return text;
 }
