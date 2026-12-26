@@ -198,8 +198,10 @@ class WifiNetworks::Attempt {
 
   private:
     void forget_password() noexcept {
-        explicit_bzero(password_.data(), password_.size());
-        password_.clear();
+        for (auto *password : {&password_, &old_password_}) {
+            explicit_bzero(password->data(), password->size());
+            password->clear();
+        }
     }
 
     void add_profile() {
@@ -224,28 +226,63 @@ class WifiNetworks::Attempt {
     }
 
     void read_profile() {
-        call_ = bus_.call(
-            bus_.method(target_.owner, target_.profile, nm::profile, "GetSettings"), Bus::patient,
-            [this](const Bus::Reply &reply) {
-                if (!reply) {
+        call_ = bus_.call(bus_.method(target_.owner, target_.profile, nm::profile, "GetSettings"),
+                          Bus::patient, [this](const Bus::Reply &reply) {
+                              if (!reply) {
+                                  fail(wifi_error(reply.error()));
+                                  return;
+                              }
+                              settings_ = *reply;
+                              read_old_password();
+                          });
+    }
+
+    // To put it back if the new one does not work.
+    void read_old_password() {
+        call_ = bus_.call(bus_.method(target_.owner, target_.profile, nm::profile, "GetSecrets")
+                              .may_ask()
+                              .add("s", security_section),
+                          connect_limit, [this](const Bus::Reply &reply) {
+                              if (reply) {
+                                  Message(*reply).secret();
+                                  auto reader = reply->read();
+                                  reader.dictionary([&](std::string_view, Reader &) {
+                                      reader.dictionary([&](std::string_view key, Reader &) {
+                                          if (key == password_key(target_.security)) {
+                                              reader.read(old_password_);
+                                          }
+                                      });
+                                  });
+                              } else if (auto error = wifi_error(reply.error());
+                                         error.problem == WifiProblem::denied) {
+                                  fail(std::move(error));
+                                  return;
+                              }
+                              // Without an old one there is nothing to lose.
+                              change_profile();
+                          });
+    }
+
+    void change_profile() {
+        constexpr std::uint32_t in_memory = 0x2;
+        call_ =
+            bus_.call(update(password_, in_memory), connect_limit, [this](const Bus::Reply &reply) {
+                if (reply) {
+                    changed_ = true;
+                    activate();
+                } else {
                     fail(wifi_error(reply.error()));
-                    return;
                 }
-                auto message = bus_.method(target_.owner, target_.profile, nm::profile, "Update2");
-                message.secret().may_ask();
-                copy_settings(*reply, message, password_key(target_.security), password_);
-                constexpr std::uint32_t in_memory = 0x2;
-                message.add("u", in_memory).add("a{sv}", 0);
-                call_ =
-                    bus_.call(std::move(message), connect_limit, [this](const Bus::Reply &updated) {
-                        if (updated) {
-                            changed_ = true;
-                            activate();
-                        } else {
-                            fail(wifi_error(updated.error()));
-                        }
-                    });
             });
+    }
+
+    // Changes the password in the profile.
+    Message update(const std::string &password, std::uint32_t where) {
+        auto message = bus_.method(target_.owner, target_.profile, nm::profile, "Update2");
+        message.secret().may_ask();
+        copy_settings(settings_, message, password_key(target_.security), password);
+        message.add("u", where).add("a{sv}", 0);
+        return message;
     }
 
     void activate() {
@@ -333,8 +370,8 @@ class WifiNetworks::Attempt {
 
     void finish(std::expected<void, WifiError> result) {
         const bool known = nm::is_object(target_.profile);
+        constexpr std::uint32_t to_disk = 0x1;
         if (result && known && (added_ || changed_)) {
-            constexpr std::uint32_t to_disk = 0x1;
             bus_.run(bus_.method(target_.owner, target_.profile, nm::profile, "Update2")
                          .add("a{sa{sv}}", 0)
                          .add("u", to_disk)
@@ -343,6 +380,8 @@ class WifiNetworks::Attempt {
         } else if (!result && known && added_) {
             bus_.run(bus_.method(target_.owner, target_.profile, nm::profile, "Delete"),
                      Bus::patient, nullptr);
+        } else if (!result && changed_ && !old_password_.empty()) {
+            bus_.run(update(old_password_, to_disk), Bus::patient, nullptr);
         }
         // This destroys the attempt.
         const auto done = std::move(done_);
@@ -353,6 +392,9 @@ class WifiNetworks::Attempt {
     Bus &bus_;
     Target target_;
     std::string password_;
+    // Of the saved profile, before it was changed.
+    Message settings_;
+    std::string old_password_;
     Done done_;
     Loop::Timer limit_;
     std::string connection_;

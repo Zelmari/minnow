@@ -262,6 +262,15 @@ class WifiTest : public NetworkTest {
             auto reply = Bus::answer(call);
             Peer::append(reply, profiles[path]);
             peer->send(reply);
+        } else if (member == "GetSecrets") {
+            if (old_password.empty()) {
+                peer->refuse(call, "org.freedesktop.NetworkManager.AgentManager.NoSecrets");
+                return true;
+            }
+            auto reply = Bus::answer(call);
+            Peer::append(reply,
+                         {{"802-11-wireless-security", {{"psk", value("s", old_password)}}}});
+            peer->send(reply);
         } else if (member == "RequestScan") {
             ++scans;
             peer->answer(call);
@@ -310,6 +319,19 @@ class WifiTest : public NetworkTest {
         const auto found = std::ranges::find(list, name, &WifiNetwork::name);
         return found == list.end() ? nullptr : &*found;
     }
+    // A setting about security in a call of Update2.
+    static std::string setting(const Message &update, std::string_view name) {
+        std::string text;
+        auto reader = update.read();
+        reader.dictionary([&](std::string_view section, Reader &) {
+            reader.dictionary([&](std::string_view key, Reader &) {
+                if (section == "802-11-wireless-security" && key == name) {
+                    reader.read(text);
+                }
+            });
+        });
+        return text;
+    }
     // Connects and gives the result as text.
     void connect(const std::string &name, const std::string &secret) {
         result.clear();
@@ -323,7 +345,7 @@ class WifiTest : public NetworkTest {
 
     std::map<std::string, std::map<std::string, Properties>> profiles;
     const std::string attempt = root + "/ActiveConnection/7";
-    std::string password, chosen, activated, result;
+    std::string password, old_password, chosen, activated, result;
     std::vector<Message> updates;
     int scans = 0;
     WifiNetworks wifi{bus};
@@ -533,6 +555,34 @@ TEST_F(WifiTest, AnswersEveryAttemptEvenIfOneStartsTheNext) {
     until([&] { return log == "first cancelled, other cancelled, "; });
     outcome(2, 1);
     until([&] { return log == "first cancelled, other cancelled, again connected, "; });
+}
+
+TEST_F(WifiTest, PutsAnOldPasswordBackIfTheNewOneFails) {
+    start_everything();
+    const auto profile = root + "/Settings/1";
+    old_password = "old one";
+    const Source::Hold hold(wifi);
+    until([&] { return find("Holiday") != nullptr; });
+    connect("Home", "wrong");
+    until([&] { return !chosen.empty(); });
+    ASSERT_EQ(updates.size(), 1U);
+    EXPECT_EQ(setting(updates[0], "psk"), "wrong");
+    outcome(4, 9);
+    until([&] { return result == "password_rejected" && updates.size() == 2; });
+    EXPECT_EQ(updates[1].member(), "Update2");
+    EXPECT_EQ(updates[1].path(), profile);
+    EXPECT_EQ(setting(updates[1], "psk"), "old one");
+    EXPECT_EQ(setting(updates[1], "leap-username"), "kept");
+
+    // If there is none, there is nothing to put back.
+    old_password.clear();
+    updates.clear();
+    connect("Home", "wrong");
+    until([&] { return !chosen.empty(); });
+    outcome(4, 9);
+    until([&] { return result == "password_rejected"; });
+    settle();
+    EXPECT_EQ(updates.size(), 1U);
 }
 
 TEST_F(WifiTest, SurvivesNetworkManagerVanishingWhileConnecting) {
