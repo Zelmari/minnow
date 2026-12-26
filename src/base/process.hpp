@@ -1,5 +1,6 @@
 #pragma once
 
+#include "base/error.hpp"
 #include "base/limits.hpp"
 #include "base/loop.hpp"
 
@@ -29,6 +30,11 @@ struct Command {
 
     static Command shell(std::string line);
 };
+
+// Where a program is that a command names. Without a slash in it, that is the
+// first in PATH, except in folders whose drive does not answer. Relative paths
+// start in the folder that the program will run in.
+Result<std::string> find_program(const std::string &name, const std::string &folder = {});
 
 // How a program ended.
 struct Exit {

@@ -1,13 +1,16 @@
 #include "base/process.hpp"
 
 #include "../support/loop_fixture.hpp"
+#include "base/errand.hpp"
 #include "base/files.hpp"
+#include "support/drives.hpp"
 
 #include <algorithm>
 #include <charconv>
 #include <csignal>
 #include <fcntl.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -56,6 +59,57 @@ class ProcessTest : public testing::LoopFixture {
 
     Commands commands{*loop};
 };
+
+TEST_F(ProcessTest, NoDriveHoldsUpAStart) {
+    testing::with_drives(folder, [&](testing::Drives &drives) {
+        const std::string before = std::getenv("PATH");
+        const auto program = drives.live + "/hello";
+        std::ofstream(program) << "#!/bin/sh\necho hello > " << path("said") << "\n";
+        chmod(program.c_str(), 0755);
+        const auto message = [&](const Command &command) {
+            const auto result = commands.launch(command);
+            return result ? "it started" : result.error().message;
+        };
+        const std::string answer = " does not answer";
+
+        drive_patience = 20s;
+        setenv("PATH", (drives.live + ":" + before).c_str(), 1);
+        ASSERT_EQ(message({.arguments = {"hello"}, .folder = drives.live}), "it started");
+        ASSERT_TRUE(until([&] { return text_of(path("said")) == "hello\n"; }));
+
+        drive_patience = 100ms;
+        setenv("PATH", (drives.dead + "/bin:" + before).c_str(), 1);
+        EXPECT_EQ(message({.arguments = {"true"}}), "it started");
+        EXPECT_EQ(message({.arguments = {"no-such-program"}}),
+                  "Could not start no-such-program: The drive with " + drives.dead +
+                      "/bin/no-such-program" + answer);
+        EXPECT_EQ(message({.arguments = {drives.dead + "/a"}}), "Could not start " + drives.dead +
+                                                                    "/a: The drive with " +
+                                                                    drives.dead + "/a" + answer);
+        EXPECT_EQ(message({.arguments = {"true"}, .folder = drives.dead}),
+                  "Could not start true in " + drives.dead + ": The drive with " + drives.dead +
+                      answer);
+    });
+}
+
+TEST_F(ProcessTest, FindsProgramsLikeAShell) {
+    const std::string before = std::getenv("PATH");
+    for (const std::string name : {"a/tool", "b/tool", "b/other", "own"}) {
+        chmod(put(name, "#!/bin/sh\n").c_str(), 0755);
+    }
+    put("a/other", "not a program");
+    std::filesystem::create_directories(path("a/folder"));
+    setenv("PATH", (path("a") + "::" + path("b")).c_str(), 1);
+    EXPECT_EQ(find_program("tool"), path("a/tool"));
+    EXPECT_EQ(find_program("other"), path("b/other"));
+    EXPECT_EQ(find_program("own", folder), "./own");
+    EXPECT_EQ(find_program("a/tool", folder), "a/tool");
+    EXPECT_EQ(find_program(path("a/tool")), path("a/tool"));
+    for (const std::string name : {"none", "folder", "own", "a/none", ""}) {
+        EXPECT_FALSE(find_program(name)) << name;
+    }
+    setenv("PATH", before.c_str(), 1);
+}
 
 TEST_F(ProcessTest, CollectsOutputErrorsAndExitCode) {
     const auto exit = run("echo out; echo err >&2; exit 3");
