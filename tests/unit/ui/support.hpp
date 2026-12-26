@@ -120,6 +120,7 @@ class FakeLayout final : public text::Layout {
         }
     }
 
+    int span_at(paint::Point /*point*/) const noexcept override { return -1; }
     std::size_t offset_at(paint::Point point) const override {
         const auto &line = lines_[std::min(static_cast<std::size_t>(std::max(point.y / line_, 0.F)),
                                            lines_.size() - 1)];

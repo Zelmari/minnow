@@ -88,7 +88,8 @@ class TextEngine final : public Engine {
 
     void read_text(std::string_view text);
     void read_styles(const Style &style, std::span<const Span> spans);
-    std::uint16_t add_style(const Style &style, const Span *span);
+    // number: of the span
+    std::uint16_t add_style(const Style &style, const Span *span = nullptr, int number = 0);
     void read_paragraph(std::uint32_t begin, std::uint32_t end);
     void find_clusters(std::uint32_t begin, std::uint32_t end);
     void break_paragraph(std::uint32_t begin, std::uint32_t end, bool more);
@@ -183,7 +184,7 @@ void TextEngine::read_text(std::string_view text) {
         levels_.resize(characters_.size());
 }
 
-std::uint16_t TextEngine::add_style(const Style &style, const Span *span) {
+std::uint16_t TextEngine::add_style(const Style &style, const Span *span, int number) {
     TextStyle added;
     added.size = std::round(finite(style.size, smallest_size, largest_size, 13) * 64) / 64;
     added.spacing = finite(style.letter_spacing, -added.size, 16 * added.size, 0);
@@ -205,6 +206,10 @@ std::uint16_t TextEngine::add_style(const Style &style, const Span *span) {
         look.strikethrough_y = metrics.strikethrough;
         look.strikethrough_size = metrics.strikethrough_size;
     }
+    if (span != nullptr) {
+        const auto metrics = added.font ? added.font->metrics() : FontMetrics{};
+        result_->spans_->push_back({span->background, metrics.ascent, metrics.descent, number});
+    }
     styles_.push_back(std::move(added));
     result_->looks_.push_back(look);
     return static_cast<std::uint16_t>(styles_.size() - 1);
@@ -214,7 +219,9 @@ void TextEngine::read_styles(const Style &style, std::span<const Span> spans) {
     styles_.clear();
     style_of_.clear();
     result_->looks_.reserve(1 + spans.size());
-    add_style(style, nullptr);
+    add_style(style);
+    if (!spans.empty())
+        result_->spans_ = std::make_unique<std::vector<FinishedLayout::SpanLook>>();
     for (const auto &span : spans) {
         const auto place = [&](std::size_t offset) {
             return std::ranges::lower_bound(offsets_, offset) - offsets_.begin();
@@ -226,7 +233,8 @@ void TextEngine::read_styles(const Style &style, std::span<const Span> spans) {
             continue;
         if (style_of_.empty())
             style_of_.resize(characters_.size());
-        std::fill(style_of_.begin() + begin, style_of_.begin() + end, add_style(span.style, &span));
+        std::fill(style_of_.begin() + begin, style_of_.begin() + end,
+                  add_style(span.style, &span, static_cast<int>(&span - spans.data())));
     }
 }
 

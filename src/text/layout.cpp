@@ -88,6 +88,8 @@ void FinishedLayout::draw(paint::Canvas &canvas, paint::Point top_left, paint::C
     shared_->fonts.finish_search();
     if (!(std::abs(top_left.x) < farthest) || !(std::abs(top_left.y) < farthest))
         return;
+    if (spans_)
+        draw_backgrounds(canvas, top_left);
     Batch batch(canvas);
     for (const auto &line : lines_) {
         const float baseline = std::round(top_left.y + line.baseline);
@@ -137,6 +139,45 @@ void FinishedLayout::draw(paint::Canvas &canvas, paint::Point top_left, paint::C
     }
     batch.flush();
     shared_->glyphs.finish_drawing();
+}
+
+// Before all letters, because those can reach into the part next to them.
+void FinishedLayout::draw_backgrounds(paint::Canvas &canvas, paint::Point top_left) const {
+    for (const auto &line : lines_) {
+        const float baseline = std::round(top_left.y + line.baseline);
+        if (!(std::abs(baseline) < farthest) || !(std::abs(line.x) < farthest))
+            break;
+        const auto on_line = pieces(line);
+        for (std::size_t i = 0; i < on_line.size();) {
+            const auto look = on_line[i].look;
+            const float begin = top_left.x + line.x + on_line[i].x;
+            float end = begin;
+            for (; i < on_line.size() && on_line[i].look == look; ++i)
+                end += on_line[i].width;
+            if (look == 0 || (*spans_)[look - 1U].background.alpha == 0)
+                continue;
+            // Whole pixels, so that nothing shines through between two parts.
+            const auto &span = (*spans_)[look - 1U];
+            const float left = std::round(begin), top = std::round(baseline - span.ascent);
+            paint::Fill fill;
+            fill.kind = paint::Fill::Kind::solid;
+            fill.color = span.background;
+            canvas.box(
+                {left, top, std::round(end) - left, std::round(baseline + span.descent) - top}, {},
+                fill);
+        }
+    }
+}
+
+int FinishedLayout::span_at(paint::Point point) const noexcept {
+    if (!spans_ || !(point.y >= 0) || point.y >= height_)
+        return -1;
+    const auto &line = lines_[line_at(point.y)];
+    const float x = point.x - line.x;
+    for (const auto &piece : pieces(line))
+        if (x >= piece.x && x < piece.x + piece.width)
+            return piece.look == 0 ? -1 : (*spans_)[piece.look - 1U].span;
+    return -1;
 }
 
 // Where the characters of a line start that can have the caret before them. The
