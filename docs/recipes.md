@@ -6,7 +6,7 @@ Each recipe is a whole config. Copy it into `~/.config/minnow/init.lua`, or into
 - [A bar with workspaces, volume and battery](#a-bar-with-workspaces-volume-and-battery)
 - [A taskbar](#a-taskbar)
 - [An app launcher](#an-app-launcher)
-- [A popup when the volume changes](#a-popup-when-the-volume-changes)
+- [Popups for volume and brightness](#popups-for-volume-and-brightness)
 - [Notifications](#notifications)
 - [A power menu](#a-power-menu)
 - [Music in the bar](#music-in-the-bar)
@@ -277,40 +277,195 @@ launcher = ui.panel {
 minnow.command("launcher", function() launcher:toggle() end)
 ```
 
-## A popup when the volume changes
+## Popups for volume and brightness
 
-It appears at the bottom of the screen, ignores the mouse, and goes away after two seconds.
+One small window for the volume, the microphone, the monitor and the light under the keys. It appears when one of them changes, whoever changed it, and goes away a moment later. It ignores the mouse and never takes the keyboard. It stays away when Minnow starts, and when you only plug in headphones.
+
+Everything about it is in the table at the top. `window`, `icon`, `bar` and `number` are options of [`ui.panel`](reference/ui.md#uipanel), `ui.icon`, `ui.progress` and `ui.text`, so you can add any other option of these.
 
 ```lua
 local minnow = require("minnow")
 local ui = require("minnow.ui")
 local audio = require("minnow.audio")
+local brightness = require("minnow.brightness")
 
-local popup = ui.panel {
-  id = "volume", position = "bottom", margin = 60, layer = "overlay", click_through = true,
-  background = "#1e1e2ee0", color = "#cdd6f4", radius = 99, padding = { x = 20, y = 12 },
-  transition = 0.2, enter = { opacity = 0 }, leave = { opacity = 0 },
-  content = function()
-    return ui.row {
-      gap = 12,
-      ui.icon { name = "audio-volume-high-symbolic", size = 20 },
-      ui.progress {
-        width = 200, thickness = 6, fill_color = "#89b4fa", track_color = "#ffffff20",
-        value = function() return audio.output.muted and 0 or audio.output.percent or 0 end,
-      },
-    }
-  end,
+local look = {
+  -- What it appears for.
+  shows = { volume = true, microphone = true, brightness = true, keyboard = true },
+  seconds = 1.5, -- how long it stays after the last change
+  window = {
+    id = "levels", position = "bottom", margin = 60, monitor = "focused",
+    layer = "top", -- "overlay" is also in front of fullscreen windows
+    click_through = true,
+    background = "#1e1e2ef0", color = "#cdd6f4", radius = 16, padding = { x = 20, y = 14 },
+    border_width = 1, border_color = "#ffffff20",
+    transition = 0.15, enter = { opacity = 0, translate_y = 12 }, leave = { opacity = 0 },
+  },
+  -- What is in it. Without one of these lines, that part is not there.
+  icon = { size = 22 },
+  bar = { width = 200, thickness = 6, max = 100, track_color = "#ffffff20", transition = 0.1 },
+  number = { width = 48, text_align = "end", weight = 600 },
+  arrange = ui.row, gap = 14, -- ui.column puts them below each other
+  text = function(percent, muted) return muted and "Muted" or math.floor(percent) .. "%" end,
+  colors = { normal = "#89b4fa", muted = "#6c7086", loud = "#fab387" }, -- loud: more than bar.max
+  -- From low to high, as many as you like.
+  icons = {
+    volume = {
+      "audio-volume-low-symbolic", "audio-volume-medium-symbolic", "audio-volume-high-symbolic",
+      muted = "audio-volume-muted-symbolic",
+    },
+    microphone = {
+      "microphone-sensitivity-low-symbolic", "microphone-sensitivity-medium-symbolic",
+      "microphone-sensitivity-high-symbolic", muted = "microphone-sensitivity-muted-symbolic",
+    },
+    brightness = { "display-brightness-symbolic" },
+    keyboard = { "keyboard-brightness-symbolic" },
+  },
+  -- For the commands at the end.
+  step = 5, loudest = 100, -- up to 150
+  -- A new device sets its own volume at first. Changes in these seconds are not shown.
+  settle = 1,
 }
 
-local hide = minnow.after(2, function() popup:close() end)
+-- Each gives the percent, whether it is muted, and which device it is about.
+local function sound(name)
+  return function()
+    local device = audio[name]
+    return device.percent, device.muted, device.id .. " " .. device.detail
+  end
+end
+local levels = {
+  volume = sound("output"),
+  microphone = sound("input"),
+  brightness = function() return brightness.percent, false, "monitor" end,
+  keyboard = function() return brightness.keyboard_percent, false, "keyboard" end,
+}
 
-minnow.watch(
-  function() return tostring(audio.output.percent) .. tostring(audio.output.muted) end,
-  function()
-    popup:open()
+local state = minnow.state { open = false, kind = "volume" }
+local hide = minnow.after(look.seconds, function() state.open = false end)
+
+local function show(kind)
+  if look.shows[kind] then
+    state.kind, state.open = kind, true
     hide:restart()
   end
-)
+end
+
+local function level()
+  local percent, muted = levels[state.kind]()
+  return percent or 0, muted
+end
+
+local function icon()
+  local percent, muted = level()
+  local names = look.icons[state.kind]
+  local place = math.ceil(percent / 100 * #names)
+  return muted and names.muted or names[math.max(1, math.min(place, #names))]
+end
+
+local function color()
+  local percent, muted = level()
+  if muted then return look.colors.muted end
+  return percent > (look.bar.max or 100) and look.colors.loud or look.colors.normal
+end
+
+look.window.open = function() return state.open end
+look.window.content = function()
+  return look.arrange {
+    gap = look.gap, align = "center",
+    look.icon and ui.icon { style = look.icon, name = icon },
+    look.bar and ui.progress { style = look.bar, value = level, fill_color = color },
+    look.number and ui.text { style = look.number, function() return look.text(level()) end },
+  }
+end
+ui.panel(look.window)
+
+for kind, read in pairs(levels) do
+  if look.shows[kind] then
+    local settling = minnow.after(look.settle, function() end)
+    local old = {}
+    minnow.watch(function()
+      local percent, muted, device = read()
+      if device ~= old.device then
+        settling:restart()
+      elseif old.percent and percent and not settling.running
+        and (percent ~= old.percent or muted ~= old.muted) then
+        show(kind)
+      end
+      old = { percent = percent, muted = muted, device = device }
+    end)
+  end
+end
+
+-- For keys. These show the popup also if nothing changes, such as at 100 %.
+local function command(name, kind, change)
+  minnow.command(name, function()
+    change()
+    show(kind)
+  end)
+end
+command("louder", "volume", function() audio.output:change(look.step, look.loudest) end)
+command("quieter", "volume", function() audio.output:change(-look.step) end)
+command("mute", "volume", function() audio.output.muted = not audio.output.muted end)
+command("mute-microphone", "microphone", function() audio.input.muted = not audio.input.muted end)
+command("brighter", "brightness", function() brightness.change(look.step) end)
+command("darker", "brightness", function() brightness.change(-look.step) end)
+```
+
+Some changes to the table:
+
+- **Upright, on the right:** `position = "right"` in `window`, `arrange = ui.column`, `text_align = "center"` in `number`, and `vertical = true, width = 6, height = 160` in `bar`.
+- **Only the number:** remove the lines `icon` and `bar`, and `width` in `number`.
+- **A bar up to 150 %:** `max = 150` in `bar`, and `loudest = 150`.
+- **On all monitors:** `monitor = "all"` in `window`.
+- **Over fullscreen windows:** `layer = "overlay"` in `window`. Seaside also has to allow it: `seasidectl settings set render.overlays_over_fullscreen true`.
+
+### Keys
+
+The popup appears whatever changes the volume, so keys that run `wpctl` or `brightnessctl` can stay as they are. The commands of this config do the same and need no other program. They also show the popup when there is nothing left to change.
+
+Seaside, in `[keybinds]` of `~/.config/seaside/config.toml`:
+
+```toml
+"XF86AudioRaiseVolume" = "exec minnowctl call louder"
+"XF86AudioLowerVolume" = "exec minnowctl call quieter"
+"XF86AudioMute" = "exec minnowctl call mute"
+"XF86AudioMicMute" = "exec minnowctl call mute-microphone"
+"XF86MonBrightnessUp" = "exec minnowctl call brighter"
+"XF86MonBrightnessDown" = "exec minnowctl call darker"
+```
+
+sway, in `~/.config/sway/config`:
+
+```
+bindsym --locked XF86AudioRaiseVolume exec minnowctl call louder
+bindsym --locked XF86AudioLowerVolume exec minnowctl call quieter
+bindsym --locked XF86AudioMute exec minnowctl call mute
+bindsym --locked XF86AudioMicMute exec minnowctl call mute-microphone
+bindsym --locked XF86MonBrightnessUp exec minnowctl call brighter
+bindsym --locked XF86MonBrightnessDown exec minnowctl call darker
+```
+
+Hyprland, in `~/.config/hypr/hyprland.lua`:
+
+```
+hl.bind("XF86AudioRaiseVolume", hl.dsp.exec_cmd("minnowctl call louder"), { locked = true, repeating = true })
+hl.bind("XF86AudioLowerVolume", hl.dsp.exec_cmd("minnowctl call quieter"), { locked = true, repeating = true })
+hl.bind("XF86AudioMute", hl.dsp.exec_cmd("minnowctl call mute"), { locked = true })
+hl.bind("XF86AudioMicMute", hl.dsp.exec_cmd("minnowctl call mute-microphone"), { locked = true })
+hl.bind("XF86MonBrightnessUp", hl.dsp.exec_cmd("minnowctl call brighter"), { locked = true, repeating = true })
+hl.bind("XF86MonBrightnessDown", hl.dsp.exec_cmd("minnowctl call darker"), { locked = true, repeating = true })
+```
+
+niri, in `binds` of `~/.config/niri/config.kdl`:
+
+```kdl
+XF86AudioRaiseVolume  allow-when-locked=true { spawn "minnowctl" "call" "louder"; }
+XF86AudioLowerVolume  allow-when-locked=true { spawn "minnowctl" "call" "quieter"; }
+XF86AudioMute         allow-when-locked=true repeat=false { spawn "minnowctl" "call" "mute"; }
+XF86AudioMicMute      allow-when-locked=true repeat=false { spawn "minnowctl" "call" "mute-microphone"; }
+XF86MonBrightnessUp   allow-when-locked=true { spawn "minnowctl" "call" "brighter"; }
+XF86MonBrightnessDown allow-when-locked=true { spawn "minnowctl" "call" "darker"; }
 ```
 
 ## Notifications
