@@ -153,6 +153,34 @@ TEST_F(BusCallTest, AnswersMayDestroyTheirHandleAndStartOthers) {
     EXPECT_EQ(answers, 11);
 }
 
+TEST_F(BusCallTest, BelievesOnlyTheProgramThatWasCalled) {
+    Peer peer(*loop, daemon.address());
+    Peer other(*loop, daemon.address());
+    Message open;
+    peer.on_call = [&](const Message &call) {
+        open = call;
+        return true;
+    };
+    std::string text;
+    const auto call = bus.call(bus.method(peer.name(), thing_path, thing, "Ask"), 20s,
+                               [&](const Bus::Reply &reply) {
+                                   ASSERT_TRUE(reply);
+                                   reply->read().read(text);
+                               });
+    until([&] { return static_cast<bool>(open); });
+    other.send(Bus::answer(open).add("s", "forged"));
+    // Whatever the other program sent is here before this.
+    bool passed = false;
+    other.call(other.method("org.freedesktop.DBus", "/", "org.freedesktop.DBus", "GetId"),
+               [&](const Message &) { passed = true; });
+    until([&] { return passed; });
+    settle();
+    EXPECT_EQ(text, "");
+    peer.send(Bus::answer(open).add("s", "real"));
+    until([&] { return !text.empty(); });
+    EXPECT_EQ(text, "real");
+}
+
 TEST_F(BusCallTest, FailsEverythingWhenTheBusGoesAway) {
     Peer peer(*loop, daemon.address(), {thing});
     peer.on_call = [](const Message &) { return true; };

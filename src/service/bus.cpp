@@ -403,6 +403,12 @@ struct Bus::Call final : Entry {
 
     // The bus answers its own calls at once, so they do not count.
     bool counts() const { return service != daemon_name; }
+    // Whether an answer is real. dbus-daemon lets every program send one. The
+    // bus itself answers if the service cannot. Who owns a name that is not
+    // unique is not known here.
+    bool accepts(std::string_view sender) const {
+        return sender == service || sender == daemon_name || !service.starts_with(':');
+    }
 };
 
 struct Bus::Match final : Entry {
@@ -718,8 +724,11 @@ void Bus::dispatch(const Message &message) {
     } else if (std::uint64_t cookie = 0;
                sd_bus_message_get_reply_cookie(message.get(), &cookie) >= 0 && cookie != 0) {
         const auto found = std::ranges::find_if(entries_, [&](const auto &entry) {
-            return entry->type == Call::kind && !entry->stopped &&
-                   static_cast<const Call &>(*entry).cookie == cookie;
+            if (entry->type != Call::kind || entry->stopped) {
+                return false;
+            }
+            const auto &call = static_cast<const Call &>(*entry);
+            return call.cookie == cookie && call.accepts(message.sender());
         });
         if (found != entries_.end()) {
             auto &call = static_cast<Call &>(**found);
