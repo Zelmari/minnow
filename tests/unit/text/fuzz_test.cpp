@@ -461,8 +461,10 @@ void check_size(const FinishedLayout &layout, const Options &options, const Styl
             if (blank || (!piece.run && first == '\t'))
                 continue;
             width += piece.width;
-            clusters.insert(piece.begin);
-            if (piece.run && !piece.ellipsis)
+            // A color can change in the middle of a ligature, where no glyph starts.
+            if (!piece.run || piece.ellipsis)
+                clusters.insert(piece.begin);
+            else
                 for (auto j = piece.first_glyph; j < piece.last_glyph; ++j)
                     clusters.insert(piece.run_begin + piece.run->glyphs[j].cluster);
         }
@@ -470,15 +472,14 @@ void check_size(const FinishedLayout &layout, const Options &options, const Styl
             continue;
         // Spaces at the end of the last line keep their width for the caret.
         const auto stops = expected_stops(layout, line);
-        // A line can only be cut where both a letter and a cluster of glyphs start.
-        if (std::ranges::none_of(stops, [&](std::size_t stop) {
-                return stop > line.begin && stop < line.end && clusters.contains(stop);
-            }))
-            continue;
         auto last = stops.size() - 1;
         while (last > 0 && is_hanging_space(decode(layout.text_ + ' ', stops[last - 1]).character))
             --last;
-        if (last <= 1)
+        // A line can only be cut where both a letter and a cluster of glyphs start.
+        // Before the spaces at its end, that does not make it narrower.
+        if (std::ranges::none_of(stops, [&](std::size_t stop) {
+                return stop > line.begin && stop < stops[last] && clusters.contains(stop);
+            }))
             continue;
         const float visible = std::abs(layout.caret(stops[last]).x - layout.caret(line.begin).x);
         ASSERT_LE(visible, options.max_width + slack)

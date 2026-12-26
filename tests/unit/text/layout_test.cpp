@@ -617,6 +617,20 @@ TEST_F(LayoutTest, DrawsOnlyWhatCanBeSeen) {
     }
 }
 
+TEST_F(LayoutTest, NothingHasANegativeWidth) {
+    // The invisible character at the end of the first line belongs to the Bengali one
+    // before it, but runs in the other direction.
+    const std::string text = "\u062c\u09f7\u200c\"";
+    const auto layout = lay(text, {.max_width = 1, .wrap = Wrap::anywhere}, {.letter_spacing = -1});
+    ASSERT_EQ(layout->lines(), 3);
+    float widest = 0;
+    for (const auto &part : layout->selection(0, text.size()))
+        widest = std::max(widest, part.x + part.width);
+    EXPECT_LE(widest, layout->width() + 1) << "wider than the text and its spacing";
+    const auto line = layout->selection(2, 8);
+    ASSERT_EQ(line.size(), 1U) << "the invisible character has no part of its own";
+}
+
 TEST_F(LayoutTest, MovesByQuartersOfAPixel) {
     const auto layout = lay("l", {}, {.size = 20});
     std::set<std::vector<std::uint32_t>> pictures;

@@ -518,6 +518,9 @@ FinishedLayout::Piece TextEngine::make_piece(Segment &segment) const {
     }
     for (auto i = piece.first_glyph; i < piece.last_glyph; ++i)
         piece.width += glyphs[i].advance;
+    // Less space between letters is taken from the last glyph of a character. That
+    // can be a mark that has no width and stands alone at the end of a line.
+    piece.width = std::max(piece.width, 0.0F);
     piece.run = std::move(segment.run);
     return piece;
 }
