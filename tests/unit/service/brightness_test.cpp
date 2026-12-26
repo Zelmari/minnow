@@ -252,6 +252,22 @@ TEST_F(BrightnessTest, SurvivesTheDeviceGoingAway) {
     EXPECT_EQ(brightness->monitor(), 50);
 }
 
+TEST_F(BrightnessTest, NoticesAnotherLightWithTheSameName) {
+    start_login();
+    add("backlight/amdgpu_bl0", 128, 255, "raw");
+    add("leds/kbd_backlight", 1, 2);
+    const Source::Hold hold(*brightness);
+    EXPECT_EQ(brightness->monitor(), 50);
+    // Another driver takes over, before anybody hears of it.
+    fs::remove_all(sys + "/class/backlight/amdgpu_bl0");
+    add("backlight/amdgpu_bl0", 16384, 65535, "raw");
+    announce(backlight_hash);
+    until([&] { return brightness->monitor() == 25; });
+    ASSERT_TRUE(brightness->set_monitor(100));
+    until([&] { return get("backlight/amdgpu_bl0/brightness") == "65535"; });
+    EXPECT_EQ(brightness->keyboard(), 50);
+}
+
 TEST_F(BrightnessTest, SurvivesNonsense) {
     put("backlight/a/brightness", "many");
     put("backlight/a/max_brightness", "100");

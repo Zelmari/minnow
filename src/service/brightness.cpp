@@ -12,6 +12,7 @@
 #include <fcntl.h>
 #include <memory>
 #include <sys/epoll.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 namespace minnow {
@@ -131,26 +132,30 @@ void Brightness::add_devices(const char *kind, std::vector<Device> &found) {
         opendir(folder.c_str()));
     while (const auto *entry = entries ? readdir(entries.get()) : nullptr) {
         const std::string_view name(entry->d_name);
-        if (name.starts_with('.') || found.size() >= 64) {
+        if (name.starts_with('.') || found.size() >= 64 ||
+            // Other lights are for keys such as caps lock.
+            (std::string_view(kind) == "leds" && !name.contains("kbd_backlight"))) {
             continue;
         }
-        const auto known = std::ranges::find_if(devices_, [&](const Device &device) {
-            return device.kind == kind && device.name == name;
+        Device device;
+        device.kind = kind;
+        device.name = name;
+        device.folder = folder + '/' + device.name;
+        struct stat info{};
+        if (stat(device.folder.c_str(), &info) == 0) {
+            device.number = {info.st_dev, info.st_ino};
+        }
+        device.most = read_number(device.folder + "/max_brightness").value_or(0);
+        // A driver that is loaded again can bring another light with the same name.
+        const auto known = std::ranges::find_if(devices_, [&](const Device &old) {
+            return old.kind == kind && old.name == name && old.number == device.number &&
+                   old.most == device.most;
         });
         if (known != devices_.end()) {
             found.push_back(std::move(*known));
             devices_.erase(known);
             continue;
         }
-        Device device;
-        device.kind = kind;
-        device.name = name;
-        // Other lights are for keys such as caps lock.
-        if (device.keyboard() && !name.contains("kbd_backlight")) {
-            continue;
-        }
-        device.folder = folder + '/' + device.name;
-        device.most = read_number(device.folder + "/max_brightness").value_or(0);
         if (device.most == 0) {
             continue;
         }
