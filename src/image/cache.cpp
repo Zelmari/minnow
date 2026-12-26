@@ -108,6 +108,9 @@ struct Entry {
     bool memory = false;
     // It has the name of an icon to try first, and that is what is loading.
     bool themed = false, trying_icon = false;
+    // An answer is due, but only on whether the file has changed. Until then,
+    // everything stays as it is.
+    bool checking = false;
     bool symbolic = false;
     // The pixels are the same for any color.
     bool any_color = false;
@@ -151,7 +154,7 @@ class Store {
     Handle use(Entry &entry, std::function<void()> changed);
     void load(Entry &entry);
     void send(Entry &entry, wire::Request request, std::string_view source, std::string_view folder,
-              Fd file = {});
+              Fd file = {}, bool check = false);
     void load_icon(Entry &entry, const Picture &picture);
     void load_content(Entry &entry, const Picture &picture);
     void fail(Entry &entry, std::string message);
@@ -257,11 +260,19 @@ Handle Store::request(const Request &request, std::function<void()> changed) {
     }
     if (found != nullptr) {
         const auto age = Clock::now() - found->decided;
-        const auto enough = found->state == State::failed ? options_.missing : recently;
-        const bool gone = found->state == State::missing || found->state == State::failed;
-        if (known == Known::State::unsure
-                ? found->state != State::loading && age >= enough
-                : known == Known::State::file && gone && age >= options_.missing) {
+        const bool failed = found->state == State::failed;
+        const bool gone = failed || found->state == State::missing;
+        const bool busy = found->state == State::loading || found->checking;
+        if (known == Known::State::unsure && !busy) {
+            // It is known which version was shown or failed.
+            const bool can_check =
+                found->stamp != wire::Stamp{} && !(gone && age >= options_.missing);
+            if (can_check && age >= recently) {
+                send(*found, found->wire, found->source(), {}, {}, true);
+            } else if (!can_check && age >= (failed ? options_.missing : recently)) {
+                load(*found);
+            }
+        } else if (known == Known::State::file && gone && age >= options_.missing) {
             load(*found);
         }
         return use(*found, std::move(changed));
@@ -303,16 +314,22 @@ void Store::load(Entry &entry) {
 }
 
 void Store::send(Entry &entry, wire::Request request, std::string_view source,
-                 std::string_view folder, Fd file) {
+                 std::string_view folder, Fd file, bool check) {
     if (entry.wire.id != 0) {
         helper_.cancel(entry.wire.id);
     }
-    entry.state = State::loading;
+    entry.checking = check;
+    if (!check) {
+        entry.state = State::loading;
+    }
     last_id_ = std::max(last_id_ + 1, 1U);
     entry.wire.id = last_id_;
     request.id = last_id_;
     const auto theme =
         file || source.starts_with('/') ? std::string_view() : std::string_view(theme_);
+    if (check) {
+        request.flags |= wire::Request::known;
+    }
     request.source_size = static_cast<std::uint16_t>(source.size());
     request.theme_size = static_cast<std::uint16_t>(theme.size());
     request.folder_size = static_cast<std::uint16_t>(folder.size());
@@ -320,6 +337,9 @@ void Store::send(Entry &entry, wire::Request request, std::string_view source,
     message += source;
     message += theme;
     message += folder;
+    if (check) {
+        message.append(reinterpret_cast<const char *>(&entry.stamp), sizeof(entry.stamp));
+    }
     helper_.send(request.id, std::move(message), std::move(file));
 }
 
@@ -448,6 +468,12 @@ void Store::arrived(std::uint32_t id, Helper::Answer answer) {
     auto &entry = **found;
     entry.wire.id = 0;
     entry.decided = Clock::now();
+    const bool unreachable =
+        answer.reply.status == wire::Status::failed && answer.reply.stamp == wire::Stamp{};
+    if (std::exchange(entry.checking, false) &&
+        (answer.reply.status == wire::Status::unchanged || unreachable)) {
+        return;
+    }
     entry.error.clear();
     entry.natural_width = entry.natural_height = 0;
     entry.symbolic = entry.any_color = false;
@@ -509,8 +535,12 @@ void Store::drop(Entry &entry, std::uint32_t user) noexcept {
     if (!entry.users.empty()) {
         return;
     }
+    const bool cancelled = entry.wire.id != 0 && helper_.cancel(entry.wire.id);
+    if (cancelled) {
+        entry.wire.id = 0;
+    }
     // Names of pictures in memory are never used twice.
-    if (entry.unshared || (entry.wire.id != 0 && helper_.cancel(entry.wire.id)) ||
+    if (entry.unshared || (cancelled && !std::exchange(entry.checking, false)) ||
         (entry.memory && !Picture::find(entry.texts))) {
         erase(entry);
         return;

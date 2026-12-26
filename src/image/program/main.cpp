@@ -76,6 +76,8 @@ struct Request {
     wire::Request wire;
     std::string source, theme, folder;
     Fd file; // instead of a source
+    // The version of the file that the shell has.
+    std::optional<wire::Stamp> known;
     // What the icon theme has for the source, if no other folder came with it.
     std::string found;
     // librsvg was loaded for it.
@@ -108,6 +110,8 @@ enum class End : std::uint8_t {
     failed,
     // Loading librsvg is worth it only once, in the main process.
     needs_svg,
+    // The shell has this version of the file.
+    unchanged,
     // Too many wait for its drive already.
     held,
 };
@@ -304,6 +308,9 @@ Result<End> make_picture(const Request &request, IconThemes *themes, const DiskC
                      .size = static_cast<std::uint64_t>(info.st_size),
                      .inode = info.st_ino,
                      .nanoseconds = static_cast<std::uint32_t>(info.st_mtim.tv_nsec)};
+    if (request.known == outcome.stamp) {
+        return End::unchanged;
+    }
     if (!S_ISREG(info.st_mode)) {
         return failure("It is not a file");
     }
@@ -451,9 +458,11 @@ class Service {
             std::memcpy(&wire, buffer.data(), sizeof(wire));
             std::string_view texts(buffer.data() + sizeof(wire),
                                    static_cast<std::size_t>(size) - sizeof(wire));
-            if (wire.version != wire::version || texts.size() != std::size_t{wire.source_size} +
-                                                                     wire.theme_size +
-                                                                     wire.folder_size) {
+            const std::size_t stamp_size =
+                (wire.flags & wire::Request::known) != 0 ? sizeof(wire::Stamp) : 0;
+            if (wire.version != wire::version ||
+                texts.size() != std::size_t{wire.source_size} + wire.theme_size + wire.folder_size +
+                                    stamp_size) {
                 // The shell understands this much of any version.
                 reply({.id = wire.id});
                 return false;
@@ -466,6 +475,9 @@ class Service {
             request.source = take(wire.source_size);
             request.theme = take(wire.theme_size);
             request.folder = take(wire.folder_size);
+            if (stamp_size != 0) {
+                std::memcpy(&request.known.emplace(), texts.data(), stamp_size);
+            }
             waiting_.push_back(std::move(request));
         }
     }
@@ -748,6 +760,9 @@ class Service {
                 job.request.again = true;
                 waiting_.push_front(std::move(job.request));
             }
+            return;
+        case End::unchanged:
+            reply({.id = id, .stamp = stamp, .status = wire::Status::unchanged});
             return;
         case End::held:
             tell(job.request);

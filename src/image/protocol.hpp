@@ -25,6 +25,9 @@ struct Request {
     static constexpr std::uint8_t generic_names = 2;
     // The file comes with the request, which has no source then.
     static constexpr std::uint8_t attached = 4;
+    // After the texts comes the Stamp of the file as the shell knows it. If the
+    // file still has it, the answer is `unchanged`.
+    static constexpr std::uint8_t known = 8;
 
     std::uint32_t version = wire::version;
     std::uint32_t id = 0;
@@ -37,8 +40,6 @@ struct Request {
     std::uint16_t source_size = 0, theme_size = 0, folder_size = 0;
 };
 
-inline constexpr std::size_t request_limit = sizeof(Request) + 3 * path_limit;
-
 // Tells one version of a file from the next.
 struct Stamp {
     std::int64_t seconds = 0;
@@ -48,10 +49,13 @@ struct Stamp {
     bool operator==(const Stamp &) const = default;
 };
 
+inline constexpr std::size_t request_limit = sizeof(Request) + 3 * path_limit + sizeof(Stamp);
+
 enum class Status : std::uint8_t {
     ready,
     missing,
     failed,
+    unchanged,
     // Not the answer yet. Its drive takes long, so the shell should not wait for
     // this one before it sends others.
     waiting,

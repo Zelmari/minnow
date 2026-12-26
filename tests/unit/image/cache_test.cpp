@@ -376,6 +376,28 @@ TEST_F(CacheTest, FilesTheKernelIsUnsureAboutAreCheckedOutside) {
     until([&] { return middle(request(file)) == 0xff00ff00U; });
 }
 
+TEST_F(CacheTest, FilesTheKernelIsUnsureAboutAreNotDecodedAgain) {
+    const auto good = "/proc/self/root" + files.write("a.png", make_png(8, 8, 0xffff0000));
+    const auto bad = "/proc/self/root" + files.write("b.png", "nonsense");
+    const auto first = request(good);
+    const auto second = request(bad);
+    until([&] { return changes == 2; });
+    const auto id = first.picture()->id;
+    for (int round = 1; round <= 2; ++round) {
+        const auto start = Loop::Clock::now();
+        until([&] { return Loop::Clock::now() - start >= 1050ms; });
+        until_helper_gone();
+        const auto again = request(good);
+        const auto still_bad = request(bad);
+        EXPECT_EQ(again.state(), State::ready);
+        EXPECT_EQ(still_bad.state(), State::failed);
+        until([&] { return starts() == round + 1; });
+        until_helper_gone();
+        EXPECT_EQ(changes, 2);
+        EXPECT_EQ(first.picture()->id, id);
+    }
+}
+
 // Runs in a process of its own, where the folder is on a file system that never answers.
 template <typename Action> void with_dead_drive(const std::string &folder, const Action &action) {
     std::filesystem::create_directories(folder);
@@ -494,6 +516,30 @@ TEST_F(CacheTest, ManyPicturesOnADeadDriveDoNotHoldUpOthers) {
         connection.reset();
         until_helper_gone();
         EXPECT_EQ(processes(), 0);
+    });
+}
+
+TEST_F(CacheTest, PicturesStayWhenTheirDriveGoes) {
+    const auto folder = files.path() + "/drive";
+    with_dead_drive(folder, [&](Fd &connection) {
+        std::optional<SlowDrive> drive(
+            std::in_place, connection.get(),
+            std::map<std::string, std::string>{{"a.png", make_png(8, 8, 0xffff0000)}},
+            SlowDrive::Mode::answer);
+        const auto shown = request(folder + "/a.png");
+        until_loaded(shown);
+        ASSERT_EQ(shown.state(), State::ready) << shown.error();
+        until_helper_gone();
+        drive.reset();
+        connection.reset();
+        const auto start = Loop::Clock::now();
+        until([&] { return Loop::Clock::now() - start >= 1050ms; });
+        const auto again = request(folder + "/a.png");
+        until([&] { return starts() == 2; });
+        until_helper_gone();
+        EXPECT_EQ(again.state(), State::ready);
+        EXPECT_EQ(middle(shown), 0xffff0000U);
+        EXPECT_EQ(changes, 1);
     });
 }
 
