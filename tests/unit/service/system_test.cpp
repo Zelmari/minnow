@@ -272,6 +272,19 @@ TEST_F(SystemTest, LeavesSleepingCardsAlone) {
     EXPECT_EQ(system->gpu(), 42);
 }
 
+TEST_F(SystemTest, AsksACardAgainAfterItFailed) {
+    put("sys/class/drm/card0/device/gpu_busy_percent", "90\n");
+    std::optional<int> value;
+    readers.add<Watch>([&] { value = system->gpu(500ms); });
+    EXPECT_EQ(value, 90);
+    put("sys/class/drm/card0/device/gpu_busy_percent", "");
+    ASSERT_TRUE(until([&] { return value != 90; }));
+    EXPECT_FALSE(value);
+    put("sys/class/drm/card0/device/gpu_busy_percent", "50\n");
+    ASSERT_TRUE(until([&] { return value.has_value(); }));
+    EXPECT_EQ(value, 50);
+}
+
 TEST_F(SystemTest, ListsDisks) {
     std::filesystem::create_directories(path("boot"));
     std::filesystem::create_directories(path("my disk"));

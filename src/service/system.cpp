@@ -23,6 +23,7 @@ using namespace std::chrono_literals;
 constexpr auto early = 250ms;
 // Less time than this between two measurements says little about a rate.
 constexpr auto shortest = 100ms;
+constexpr const char *busy_file = "gpu_busy_percent";
 
 // Reads a file of the kernel, which stays open: that saves most of the work.
 std::string read_again(Fd &file, const std::string &path, std::size_t limit) {
@@ -766,10 +767,8 @@ void System::find_cards() {
         if (!name.starts_with("card") || name.contains('-')) {
             continue;
         }
-        const auto device = folder + name + "/device/";
-        Card card;
-        card.busy.reset(open((device + "gpu_busy_percent").c_str(), O_RDONLY | O_CLOEXEC));
-        card.power.reset(open((device + "power/runtime_status").c_str(), O_RDONLY | O_CLOEXEC));
+        Card card{.folder = folder + name + "/device/", .busy = {}, .power = {}};
+        card.busy.reset(open((card.folder + busy_file).c_str(), O_RDONLY | O_CLOEXEC));
         if (card.busy) {
             now_.cards.push_back(std::move(card));
         }
@@ -780,8 +779,9 @@ void System::measure_gpu() {
     std::optional<int> busiest;
     for (auto &card : now_.cards) {
         // Reading the load would switch the card on.
-        const bool off = card.power && read_again(card.power, {}, 32).starts_with("suspend");
-        const auto text = off || !card.busy ? std::string("0") : read_again(card.busy, {}, 32);
+        const bool off = sleeps(read_again(card.power, card.folder + "power/runtime_status", 32));
+        // This fails while a card starts again after a problem.
+        const auto text = off ? "0" : read_again(card.busy, card.folder + busy_file, 32);
         if (!text.empty()) {
             busiest = std::max(busiest.value_or(0), std::clamp(number<int>(text), 0, 100));
         }
