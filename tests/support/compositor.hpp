@@ -174,6 +174,16 @@ struct Lock {
     bool locked = false, unlocked = false, taken_back = false;
 };
 
+// A window of another program, filled with one color, that clients can capture.
+struct Program {
+    std::string identifier;
+    Size size;
+    std::uint32_t color = 0;
+    std::uint32_t format = 0x34325241;
+    enum class Fault : std::uint8_t { none, unknown, wrong_buffer } fault = Fault::none;
+    int captures = 0; // so far
+};
+
 class Compositor {
   public:
     struct Options {
@@ -216,6 +226,11 @@ class Compositor {
     Surface *window(std::size_t index = 0) const;
     std::size_t window_count() const;
 
+    Program &add_program(Program program);
+    // Shows something else in it.
+    void change_program(Program &program, std::uint32_t color, Size size);
+    void remove_program(Program &program);
+
     void set_blur(bool enabled);
     void finish_frames();
 
@@ -247,6 +262,7 @@ class Compositor {
     std::vector<std::unique_ptr<Seat>> seats;
     std::vector<std::unique_ptr<Surface>> surfaces;
     std::vector<std::unique_ptr<Idle>> idles;
+    std::vector<std::unique_ptr<Program>> programs;
     std::vector<std::string> activations; // tokens used
     std::vector<std::string> token_requests;
     std::string token = "token-1";
@@ -260,6 +276,8 @@ class Compositor {
   private:
     struct Binder;
     struct Held;
+    struct Capture;
+    struct ProgramObject;
     friend struct Surface;
     void offer_selection();
     Output *first_output() const;
@@ -273,6 +291,8 @@ class Compositor {
     std::map<std::string, wl_global *, std::less<>> globals_;
     std::vector<wl_resource *> effects_, data_devices_;
     std::vector<std::unique_ptr<Held>> held_;
+    std::vector<std::unique_ptr<Capture>> captures_;
+    std::vector<std::unique_ptr<ProgramObject>> program_objects_;
     std::vector<std::unique_ptr<Output>> removed_outputs_;
     std::vector<std::unique_ptr<Seat>> removed_seats_;
     bool dying_ = false; // objects vanish in no particular order

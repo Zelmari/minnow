@@ -4,7 +4,7 @@ gpu_args = ['-DMINNOW_VERSION="@0@"'.format(meson.project_version())]
 gpu = declare_dependency(
   include_directories: include,
   compile_args: gpu_args,
-  link_with: static_library('minnow-gpu', 'gpu.cpp', 'window.cpp',
+  link_with: static_library('minnow-gpu', 'gpu.cpp', 'live_window.cpp', 'window.cpp',
     include_directories: include,
     dependencies: [base, paint, wayland],
     cpp_args: gpu_args + [

@@ -1,6 +1,7 @@
 // Windows with a GPU that is only pretended, see fake_module.cpp, in a compositor
 // that knows which pictures it gets.
 #include "fake_module.hpp"
+#include "gpu/live_window.hpp"
 #include "gpu/window.hpp"
 #include "unit/wayland/fixture.hpp"
 
@@ -16,6 +17,9 @@ using namespace std::chrono_literals;
 using wayland::Area, wayland::Damage, wayland::Frame, wayland::LayerWindow, wayland::Size;
 
 const Reason wave{Feature::shader, "bar.lua:12"};
+
+// Where the owner shows another window.
+constexpr Area place{2, 2, 20, 26};
 
 // Draws its picture with the GPU if it can.
 class Owner final : public wayland::Owner {
@@ -41,12 +45,19 @@ class Owner final : public wayland::Owner {
                 canvas->shader({0, 0, 4, 4}, {}, **shader, {}, 1);
             }
         }
+        if (const Picture *other = live != nullptr ? live->picture() : nullptr) {
+            canvas->picture(*other,
+                            {static_cast<float>(place.x), static_cast<float>(place.y),
+                             static_cast<float>(place.width), static_cast<float>(place.height)},
+                            {}, 1);
+        }
         if (on_paint) {
             on_paint();
         }
     }
 
     WindowBuffers *buffers = nullptr;
+    LiveWindow *live = nullptr;
     bool with_gpu = false;
     std::string source, mistake;
 };
@@ -399,6 +410,189 @@ TEST_F(GpuWindowTest, SurvivesTheEndOfTheCompositor) {
     until([&] { return lost.has_value(); });
     window->hide();
     EXPECT_EQ(fake().pictures, 0);
+}
+
+// A window in a window.
+
+class LiveWindowTest : public GpuWindowTest {
+  protected:
+    // Shows another window at the left of a bar.
+    struct Preview {
+        Owner owner;
+        std::unique_ptr<LiveWindow> live;
+        std::unique_ptr<LayerWindow> window;
+        int changes = 0;
+    };
+    void show_preview(Preview &preview, std::uint32_t color = red,
+                      const std::string &identifier = "mail") {
+        preview.live = std::make_unique<LiveWindow>(*sharing, identifier, mail, [&preview] {
+            preview.changes++;
+            preview.owner.changes.damage.add(place);
+            preview.owner.window->request_frame();
+        });
+        preview.owner.live = preview.live.get();
+        preview.window = show(preview.owner);
+        until([&] { return shown() == color; });
+        settle();
+    }
+    // In the middle of the preview, once there is a bar.
+    std::uint32_t shown() {
+        const auto *bar = compositor->window_count() > 0 ? compositor->window() : nullptr;
+        return bar != nullptr && bar->mapped ? bar->pixel(8, 20) : 0;
+    }
+
+    static constexpr std::uint32_t red = 0xffff0000, green = 0xff00ff00, blue = 0xff0000ff;
+    static constexpr std::uint32_t nothing = 0xff202020;
+    const Reason mail{Feature::live_window, "tasks.lua:7"};
+};
+
+TEST_F(LiveWindowTest, FollowsTheOtherWindow) {
+    compositor->add_program({.identifier = "editor", .size = {30, 30}, .color = blue});
+    auto &program = compositor->add_program({.identifier = "mail", .size = {64, 48}, .color = red});
+    Preview preview;
+    show_preview(preview);
+    EXPECT_EQ(explain(gpu->reasons()),
+              "a shader (bar.lua:12) and a live picture of a window (tasks.lua:7)");
+    EXPECT_EQ(program.captures, 1);
+
+    // Nothing happens until there is something new.
+    const int painted = preview.owner.painted;
+    settle();
+    EXPECT_EQ(preview.owner.painted, painted);
+    for (const std::uint32_t color : {green, blue, red, green}) {
+        compositor->change_program(program, color, program.size);
+        until([&] { return shown() == color; });
+    }
+    settle();
+    EXPECT_EQ(program.captures, 5);
+    EXPECT_EQ(preview.changes, 5);
+    EXPECT_EQ(preview.owner.painted, painted + 4);
+    EXPECT_EQ(fake().pictures, 4) << "two for each window";
+}
+
+TEST_F(LiveWindowTest, CapturesNothingForAHiddenWindow) {
+    auto &program = compositor->add_program({.identifier = "mail", .size = {64, 48}, .color = red});
+    Preview preview;
+    show_preview(preview);
+    preview.window->hide();
+    settle();
+    for (int i = 0; i < 5; i++) {
+        compositor->change_program(program, green, program.size);
+        settle();
+    }
+    EXPECT_LE(program.captures, 2) << "the one that was asked for before";
+    ASSERT_TRUE(preview.window->show());
+    until([&] { return shown() == green; });
+}
+
+TEST_F(LiveWindowTest, TakesNewSizes) {
+    auto &program = compositor->add_program({.identifier = "mail", .size = {64, 48}, .color = red});
+    Preview preview;
+    show_preview(preview);
+    std::uint32_t color = green;
+    for (const Size size : {Size{65, 48}, {10, 200}, {1, 1}, {64, 48}}) {
+        compositor->change_program(program, color, size);
+        // The old picture is there until the new one comes.
+        until([&] {
+            EXPECT_NE(shown(), nothing);
+            return shown() == color;
+        });
+        color = color == green ? blue : green;
+        settle();
+    }
+    EXPECT_TRUE(problems.empty());
+}
+
+TEST_F(LiveWindowTest, WorksWithoutTransparency) {
+    compositor->add_program(
+        {.identifier = "mail", .size = {64, 48}, .color = red, .format = xrgb8888});
+    Preview preview;
+    show_preview(preview);
+}
+
+TEST_F(LiveWindowTest, EndsWithTheOtherWindow) {
+    auto &program = compositor->add_program({.identifier = "mail", .size = {64, 48}, .color = red});
+    Preview preview;
+    show_preview(preview);
+    compositor->remove_program(program);
+    until([&] { return shown() == nothing; });
+    settle();
+    EXPECT_EQ(preview.owner.live->picture(), nullptr);
+
+    preview.window.reset();
+    show_preview(preview, nothing, "browser"); // which does not exist
+    EXPECT_EQ(shown(), nothing);
+}
+
+TEST_F(LiveWindowTest, TriesAgainAfterAFailure) {
+    auto &program = compositor->add_program({.identifier = "mail",
+                                             .size = {64, 48},
+                                             .color = red,
+                                             .fault = test::Program::Fault::unknown});
+    Preview preview;
+    show_preview(preview, nothing);
+    // The next time anything is painted.
+    preview.owner.draw({100, 0, 1, 1}, 0xffffffff);
+    until([&] { return shown() == red; });
+
+    // A size that is out of date is followed by the new one.
+    program.fault = test::Program::Fault::wrong_buffer;
+    compositor->change_program(program, green, program.size);
+    settle();
+    EXPECT_EQ(shown(), red);
+    compositor->change_program(program, blue, {65, 48});
+    until([&] { return shown() == blue; });
+}
+
+TEST_F(LiveWindowTest, ComesBackAfterAReset) {
+    compositor->add_program({.identifier = "mail", .size = {64, 48}, .color = red});
+    Preview preview;
+    show_preview(preview);
+    const int changes = preview.changes;
+    fake().lost = true;
+    preview.owner.draw({100, 0, 1, 1}, 0xffffffff);
+    until([&] { return preview.changes > changes && shown() == red; });
+    settle();
+    EXPECT_EQ(surface().pixel(100, 0), 0xffffffff);
+}
+
+TEST_F(LiveWindowTest, IsLeftOutIfItIsNotPossible) {
+    const std::string start = "Minnow leaves out a live picture of a window (tasks.lua:7): ";
+    for (const char *interface :
+         {"ext_foreign_toplevel_list_v1", "ext_foreign_toplevel_image_capture_source_manager_v1",
+          "ext_image_copy_capture_manager_v1"}) {
+        sharing.reset();
+        this->WaylandTest::start({.without = {interface}});
+        begin();
+        compositor->add_program({.identifier = "mail", .size = {64, 48}, .color = red});
+        Preview preview;
+        show_preview(preview, nothing);
+        expected_problems.push_back(start + "This compositor cannot show windows in other windows");
+    }
+    sharing.reset();
+    WaylandTest::start({});
+    begin();
+    compositor->add_program({.identifier = "mail", .size = {64, 48}, .color = red});
+    compositor->dmabufs.modifiers.clear();
+    Preview preview;
+    show_preview(preview, nothing);
+    expected_problems.push_back(start + "The compositor has no pictures of windows for the GPU");
+}
+
+TEST_F(LiveWindowTest, CanGoAwayAtAnyTime) {
+    compositor->add_program({.identifier = "mail", .size = {64, 48}, .color = red});
+    Preview preview;
+    preview.window = show(preview.owner);
+    for (int turns = 0; turns < 12; turns++) {
+        LiveWindow live(*sharing, "mail", mail, [] {});
+        live.picture();
+        for (int i = 0; i < turns; i++) {
+            loop->turn(1ms);
+        }
+    }
+    settle();
+    EXPECT_EQ(compositor->dmabufs.alive, 1);
+    EXPECT_EQ(fake().pictures, 1);
 }
 
 } // namespace

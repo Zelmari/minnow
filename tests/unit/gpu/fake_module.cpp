@@ -19,7 +19,8 @@ FakeModule fake{};
 
 class FakePicture final : public Picture {
   public:
-    FakePicture(int width, int height) : width_(width), height_(height) {
+    FakePicture(int width, int height, std::uint32_t format)
+        : width_(width), height_(height), format_(format) {
         file_.reset(memfd_create("fake-picture", MFD_CLOEXEC));
         void *memory =
             ftruncate(file_.get(), static_cast<off_t>(bytes())) == 0
@@ -41,11 +42,8 @@ class FakePicture final : public Picture {
     int width() const noexcept override { return width_; }
     int height() const noexcept override { return height_; }
     Result<Dmabuf> share() const override {
-        Dmabuf dmabuf{.width = width_,
-                      .height = height_,
-                      .format = argb8888,
-                      .modifier = 0,
-                      .plane_count = 1};
+        Dmabuf dmabuf{
+            .width = width_, .height = height_, .format = format_, .modifier = 0, .plane_count = 1};
         dmabuf.planes[0].fd.reset(dup(file_.get()));
         dmabuf.planes[0].stride = static_cast<std::uint32_t>(stride()) * 4;
         return dmabuf;
@@ -58,6 +56,7 @@ class FakePicture final : public Picture {
         return static_cast<std::size_t>(stride()) * static_cast<std::size_t>(height_) * 4;
     }
     int width_, height_;
+    std::uint32_t format_;
     Fd file_;
     std::uint32_t *pixels_ = nullptr;
 };
@@ -105,7 +104,12 @@ class FakeCanvas final : public gpu::Canvas {
         raster_.box(rect, corners, {.kind = Fill::Kind::solid, .color = {255, 255, 0}});
     }
     void blur(const Rect &, const Corners &, float) override {}
-    void picture(const Picture &, const Rect &, const Corners &, float) override {}
+    void picture(const Picture &picture, const Rect &rect, const Corners &corners,
+                 float opacity) override {
+        const Pixels from = static_cast<const FakePicture &>(picture).view();
+        raster_.image({from.data, from.width, from.height, from.stride}, rect, corners, opacity,
+                      nullptr);
+    }
 
     void push_clip(const Rect &rect, const Corners &corners) override {
         raster_.push_clip(rect, corners);
@@ -156,12 +160,12 @@ class FakeDevice final : public Device {
     const std::string &name() const noexcept override { return name_; }
     bool lost() const noexcept override { return fake.lost; }
     gpu::Canvas &canvas() noexcept override { return canvas_; }
-    Result<std::unique_ptr<Picture>> create(int width, int height, std::uint32_t,
+    Result<std::unique_ptr<Picture>> create(int width, int height, std::uint32_t format,
                                             std::span<const std::uint64_t> modifiers) override {
         if (software_ || !std::ranges::contains(modifiers, std::uint64_t{0})) {
             return failure("This graphics driver cannot share pictures with other programs");
         }
-        return std::make_unique<FakePicture>(width, height);
+        return std::make_unique<FakePicture>(width, height, format);
     }
     Result<std::unique_ptr<Shader>> compile(std::string_view source,
                                             std::string_view name) override {

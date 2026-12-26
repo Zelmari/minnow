@@ -18,6 +18,8 @@ protocol_files = [
   wayland_protocols / 'staging/ext-data-control/ext-data-control-v1.xml',
   wayland_protocols / 'staging/ext-foreign-toplevel-list/ext-foreign-toplevel-list-v1.xml',
   wayland_protocols / 'staging/ext-idle-notify/ext-idle-notify-v1.xml',
+  wayland_protocols / 'staging/ext-image-capture-source/ext-image-capture-source-v1.xml',
+  wayland_protocols / 'staging/ext-image-copy-capture/ext-image-copy-capture-v1.xml',
   wayland_protocols / 'staging/ext-session-lock/ext-session-lock-v1.xml',
   wayland_protocols / 'staging/ext-workspace/ext-workspace-v1.xml',
   wayland_protocols / 'staging/fractional-scale/fractional-scale-v1.xml',
