@@ -11,6 +11,7 @@
 #include <optional>
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
+#include <sys/file.h>
 #include <sys/inotify.h>
 #include <sys/stat.h>
 #include <system_error>
@@ -172,9 +173,35 @@ Result<void> write_file(const std::string &path, std::string_view text) {
     return {};
 }
 
+Result<void> update_file(const std::string &path, const FileChange &change, std::size_t limit,
+                         Loop::Duration patience) {
+    const std::string name = path + ".lock";
+    const auto open_lock = [&] {
+        return open(name.c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+    };
+    Fd lock(open_lock());
+    if (!lock && errno == ENOENT && make_folders(std::string(folder_of(path))) == 0) {
+        lock.reset(open_lock());
+    }
+    // Where locks are impossible, saving without one is better than not saving.
+    const auto start = Loop::Clock::now();
+    while (lock && flock(lock.get(), LOCK_EX | LOCK_NB) != 0) {
+        if (errno != EWOULDBLOCK && errno != EINTR) {
+            break;
+        }
+        if (Loop::Clock::now() - start >= patience) {
+            return failure("Could not write " + path + ": another program keeps it locked",
+                           EWOULDBLOCK);
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    const auto text = change(read_file(path, limit));
+    return text ? write_file(path, *text) : std::unexpected(text.error());
+}
+
 struct FileWriter::Job {
     std::string path;
-    std::string text;
+    std::function<Result<void>(const std::string &path)> work;
     std::vector<Done> done;
 };
 
@@ -199,12 +226,29 @@ FileWriter::~FileWriter() {
             state_->thread.join();
         }
         for (const auto &job : state_->waiting) {
-            static_cast<void>(write_file(job.path, job.text));
+            static_cast<void>(job.work(job.path));
         }
     }
 }
 
 void FileWriter::write(std::string path, std::string text, Done done) {
+    add(
+        std::move(path),
+        [text = std::move(text)](const std::string &where) { return write_file(where, text); },
+        std::move(done));
+}
+
+void FileWriter::update(std::string path, FileChange change, std::size_t limit, Done done) {
+    add(
+        std::move(path),
+        [change = std::move(change), limit](const std::string &where) {
+            return update_file(where, change, limit);
+        },
+        std::move(done));
+}
+
+void FileWriter::add(std::string path, std::function<Result<void>(const std::string &path)> work,
+                     Done done) {
     if (!state_) {
         state_ = std::make_unique<State>(*this);
     }
@@ -213,7 +257,7 @@ void FileWriter::write(std::string path, std::string text, Done done) {
         state_->waiting.push_back({std::move(path), {}, {}});
         job = std::prev(state_->waiting.end());
     }
-    job->text = std::move(text);
+    job->work = std::move(work);
     if (done) {
         job->done.push_back(std::move(done));
     }
@@ -226,9 +270,7 @@ void FileWriter::start_next() {
     auto &state = *state_;
     state.current = std::move(state.waiting.front());
     state.waiting.pop_front();
-    const auto work = [&state] {
-        state.result = write_file(state.current->path, state.current->text);
-    };
+    const auto work = [&state] { state.result = state.current->work(state.current->path); };
     state.finished.reset(eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK));
     if (state.finished) {
         if (auto watch = loop_.watch(state.finished.get(), EPOLLIN, [this](auto) { finished(); })) {
