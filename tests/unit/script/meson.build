@@ -13,6 +13,12 @@ foreach name : ['engine', 'binding', 'state', 'services', 'shelf', 'time', 'ui',
     suite: 'unit',
   )
 endforeach
+test('script-clipboard',
+  executable('test-script-clipboard', 'clipboard_test.cpp',
+    dependencies: [test_lamp, desktop, gtest, test_compositor],
+  ),
+  suite: 'unit',
+)
 
 # Runs all Lua code in the docs.
 script_examples = custom_target('script-examples',

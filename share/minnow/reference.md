@@ -55,6 +55,7 @@ ui.bar {
 - `minnow.ui`: Windows, and the elements inside them.
 - `minnow.battery`: The battery of this computer, and those of mice, headsets and other devices.
 - `minnow.bluetooth`: The Bluetooth radio and the devices that are paired with it.
+- `minnow.clipboard`: What was copied: text and pictures, with a history.
 - `minnow.media`: What music and video players are playing, and buttons to control them.
 - `minnow.network`: The connection in use, Wi-Fi networks, VPNs and airplane mode.
 - `minnow.power`: Suspend, restart, turn off, and how the computer trades speed for power.
@@ -1226,6 +1227,95 @@ Disconnects it.
 Ends the pairing.
 
 - `on_done`: `function(problem)`. Runs when it is over. Can be left out.
+
+# minnow.clipboard
+
+What was copied: text and pictures, with a history.
+
+Minnow notices what is copied as long as something reads this module. A closed panel reads nothing, so the example has a `minnow.watch` that keeps the history going.
+
+The history is only in memory, never on the disk. It is gone when nothing reads it any more, or when Minnow ends. What a password manager marks as secret is not kept and never shown here.
+
+```lua
+local minnow = require("minnow")
+local ui = require("minnow.ui")
+local clipboard = require("minnow.clipboard")
+
+-- Without this, only what is copied while the panel is open would be kept.
+minnow.watch(function() return clipboard.entries end)
+
+local history = ui.panel {
+  id = "clipboard", position = "right", width = 360,
+  content = function()
+    return ui.column {
+      padding = 12, gap = 4,
+      ui.each {
+        items = function() return clipboard.entries end,
+        key = "id",
+        function(entry)
+          return ui.button {
+            on_click = function() entry:copy() end,
+            on_right_click = function() entry:remove() end,
+            entry.picture and ui.image { source = entry.picture, height = 80, fit = "contain" }
+              or ui.text { entry.preview },
+          }
+        end,
+      },
+      ui.button { "Remove all", on_click = function() clipboard.clear() end },
+    }
+  end,
+}
+minnow.command("clipboard", function() history:toggle() end)
+```
+
+## Values of minnow.clipboard
+
+- `available`: true or false. Whether this compositor lets Minnow see what is copied.
+- `current`: `clipboard_entry` or `nil`. What would be pasted now. It is also the first of `entries`. `nil`: Nothing is copied, or it is secret, too large, or neither text nor a picture.
+- `entries`: list of `clipboard_entry`. What was copied, newest first. Copying the same again moves it to the front.
+- `limit`: whole number, 1 to 1000. How many entries to keep. All together they also take at most 32 MiB of memory. The oldest go first. **Can be set.**
+
+## `clipboard.copy(text)`
+
+Copies text, so that it can be pasted everywhere.
+
+- `text`: string. What to copy.
+
+Fails if: This compositor has no clipboard for Minnow.
+
+```lua
+minnow.command("copy-date", function() clipboard.copy(os.date("%Y-%m-%d")) end)
+```
+
+## `clipboard.clear()`
+
+Forgets all entries, and empties the clipboard itself.
+
+```lua
+minnow.command("forget-clipboard", function() clipboard.clear() end)
+```
+
+## clipboard_entry
+
+Something that was copied.
+
+- `id`: whole number. A number that stays the same and is never used again.
+- `preview`: string. The beginning of the text, on one line. Empty for a picture.
+- `text`: string or `nil`. All of the text, exactly as it was copied. It can be up to 4 MiB, so show `preview` in lists. `nil`: It is a picture.
+- `picture`: string or `nil`. A name for `ui.image`, such as `memory:5`. It works as long as the entry exists. `nil`: It is text.
+- `type`: string. What kind of data it is, such as `text/plain` or `image/png`.
+- `size`: whole number, bytes. How much memory it takes.
+- `time`: whole number, seconds. When it was copied last, as in Lua's `os.time()`.
+
+### `clipboard_entry:copy()`
+
+Copies it again, so that it can be pasted.
+
+Fails if: This compositor has no clipboard for Minnow.
+
+### `clipboard_entry:remove()`
+
+Forgets it. If it is what would be pasted now, the clipboard is empty after that.
 
 # minnow.media
 

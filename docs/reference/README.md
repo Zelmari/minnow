@@ -6,6 +6,7 @@
 - [minnow.ui](ui.md): Windows, and the elements inside them.
 - [minnow.battery](battery.md): The battery of this computer, and those of mice, headsets and other devices.
 - [minnow.bluetooth](bluetooth.md): The Bluetooth radio and the devices that are paired with it.
+- [minnow.clipboard](clipboard.md): What was copied: text and pictures, with a history.
 - [minnow.media](media.md): What music and video players are playing, and buttons to control them.
 - [minnow.network](network.md): The connection in use, Wi-Fi networks, VPNs and airplane mode.
 - [minnow.power](power.md): Suspend, restart, turn off, and how the computer trades speed for power.

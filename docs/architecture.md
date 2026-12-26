@@ -16,7 +16,7 @@ Each folder in `src/` is a library with a narrow job. A part may use only the pa
 | `image` | Asks `minnow-image` for icons and pictures and caches the pixels | `base`, `paint` |
 | `ui` | Element tree, layout with Yoga, styles, input, animation | `base`, `paint`, `text`, `image` |
 | `wayland` | Connection, monitors, windows, buffers, keyboard and pointer | `base` |
-| `desktop` | Open windows and workspaces, from protocols or a compositor's own socket | `base`, `wayland`, `api` |
+| `desktop` | Open windows and workspaces, from protocols or a compositor's own socket. Also the history of the clipboard | `base`, `wayland`, `api` |
 | `service` | Battery, sound, network and so on, each started by its first user | `base` |
 | `api` | C++ interfaces of the modules, generated from `api/`. `service` and `desktop` implement them, see [Adding a module](adding-a-module.md) | `base` |
 | `script` | Lua and the bindings generated from `api/` | all of the above |
