@@ -1928,10 +1928,10 @@ Elements::~Elements() {
     }
 }
 
-Content::Content(Elements &elements, ui::Node &root, const Reference &options,
+Content::Content(Elements &elements, const Window &window, ui::Node &root, const Reference &options,
                  std::string_view names, const Reference &content, const Origin &origin,
                  std::function<int(lua_State *)> push)
-    : elements_(&elements) {
+    : elements_(&elements), window_(&window) {
     auto &engine = elements.engine();
     auto *state = engine.state();
     elements.contents_.push_back(this);
@@ -1964,6 +1964,14 @@ void Elements::rehearse(std::uint32_t number) {
         const bool previous = set_rehearsing(true);
         found->rehearse();
         set_rehearsing(previous);
+    }
+}
+
+void Elements::pause(const Window &window, bool paused) {
+    for (auto *content : contents_) {
+        if (content->window_ == &window) {
+            paused ? content->scope_.pause() : content->scope_.resume();
+        }
     }
 }
 

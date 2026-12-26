@@ -99,7 +99,7 @@ class Stage : public ScriptTest, public WindowHost {
             Reactor::run_effects();
             for (auto *window : std::exchange(waiting, {})) {
                 const bool here = find(window->id()) != nullptr;
-                if (here && !window->is_open()) {
+                if (here && !window->is_open() && !fading_out) {
                     std::erase_if(shown,
                                   [&](const auto &entry) { return &entry->window == window; });
                 } else if (!here && window->is_open()) {
@@ -184,6 +184,7 @@ class Stage : public ScriptTest, public WindowHost {
     std::vector<Window *> waiting;
     std::vector<std::unique_ptr<Shown>> shown;
     std::string log;
+    bool fading_out = false; // closed windows stay for now
     ui::Time now = ui::Time() + std::chrono::seconds(1000);
 };
 

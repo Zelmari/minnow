@@ -200,6 +200,42 @@ TEST_F(ShellTest, HiddenWindowsLeaveNothingBehind) {
     EXPECT_EQ(compositor->surfaces.size(), 0U);
 }
 
+TEST_F(ShellTest, ClosingWindowsKeepWhatTheyShowed) {
+    start(R"(
+        local ui = require("minnow.ui")
+        local minnow = require("minnow")
+        local shared = minnow.state { song = { color = "#ff0000", width = 200 } }
+        ui.panel { id = "song", height = 100, leave = { opacity = 0 }, transition = { opacity = 60 },
+                   open = function() return shared.song ~= nil end,
+                   width = function() return shared.song.width end,
+                   background = function() return shared.song.color end,
+                   content = function()
+                       return ui.row { ui.box { width = 50, height = 50, background = shared.song.color } }
+                   end }
+        minnow.command("play", function(color) shared.song = { color = color, width = 300 } end)
+        minnow.command("stop", function() shared.song = nil end)
+    )");
+    // The background, and the box in the content. It has hardly begun to fade.
+    const auto shows = [&](std::uint32_t color) {
+        for (const auto pixel :
+             {window("minnow-song").pixel(150, 5), window("minnow-song").pixel(5, 50)}) {
+            if (((pixel ^ color) & 0xc0c0c0U) != 0) {
+                return testing::AssertionFailure() << std::hex << pixel;
+            }
+        }
+        return testing::AssertionSuccess();
+    };
+    EXPECT_TRUE(shows(red));
+    command("stop");
+    EXPECT_FALSE(shell->config()->windows().shown().empty()) << "it fades out slowly";
+    EXPECT_TRUE(shows(red));
+    command("play", "#0000ff");
+    until([&] { return static_cast<bool>(shows(blue)); });
+    EXPECT_EQ(window("minnow-song").pixels, (wayland::Size{300, 100}));
+    command("stop");
+    EXPECT_TRUE(shows(blue));
+}
+
 TEST_F(ShellTest, PanelsGoWhereTheyShould) {
     start(R"(
         local ui = require("minnow.ui")
