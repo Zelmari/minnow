@@ -300,6 +300,14 @@ std::unique_ptr<FinishedLayout> TextEngine::lay_out(std::string_view text, const
     result->pieces_.assign(std::make_move_iterator(pieces_.begin()),
                            std::make_move_iterator(pieces_.end()));
     result->lines_ = lines_;
+    // Tabs have lines but no glyphs.
+    for (const auto &look : result->looks_) {
+        if (look.underline)
+            result->reach_ = std::max(result->reach_, look.underline_y + look.underline_size);
+        if (look.strikethrough)
+            result->reach_ =
+                std::max(result->reach_, std::abs(look.strikethrough_y) + look.strikethrough_size);
+    }
     for (const auto &piece : result->pieces_)
         if (piece.run)
             result->reach_ =
