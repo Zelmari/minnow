@@ -313,6 +313,42 @@ TEST_F(TrayTest, SharesTheTrayWithAnotherWatcher) {
     until([&] { return find("late") != nullptr; });
 }
 
+TEST_F(TrayTest, KeepsIconsOfProgramsThatRestartQuickly) {
+    settle();
+    const std::string name = "org.kde.StatusNotifierItem-1-1";
+    const auto app = start_app("one", {}, {name});
+    app->show(name);
+    until([&] { return find("one") != nullptr; });
+    // All of this arrives at once.
+    const auto daemon_method = [&](const char *member) {
+        return app->method("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                           member);
+    };
+    app->registered.clear();
+    app->send(daemon_method("ReleaseName").add("s", name.c_str()));
+    app->send(daemon_method("RequestName").add("su", name.c_str(), 0U));
+    app->show(name);
+    until([&] { return app->registered == "yes "; });
+    wakeups(200ms);
+    EXPECT_TRUE(find("one"));
+    EXPECT_EQ(registered(*app), name + item_path + " ");
+
+    // The same with a watcher that is not ours.
+    hold.reset();
+    Reactor::stop_unused_services();
+    settle();
+    Peer foreign(*loop, daemon.address(), {watcher});
+    foreign.objects[watcher_path][watcher] = {
+        {"RegisteredStatusNotifierItems", value("as", 1, name.c_str())}};
+    hold.emplace(tray);
+    until([&] { return find("one") != nullptr; });
+    for (const char *signal : {"StatusNotifierItemUnregistered", "StatusNotifierItemRegistered"}) {
+        foreign.send(foreign.signal(watcher_path, watcher, signal).add("s", name.c_str()));
+    }
+    wakeups(200ms);
+    EXPECT_TRUE(find("one"));
+}
+
 TEST_F(TrayTest, ShowsWhatProgramsSay) {
     settle();
     const auto app = show("one", {{"ToolTip", tooltip("Title", "<b>3</b> new &amp; <br/>unread")},
@@ -534,6 +570,39 @@ TEST_F(TrayTest, LoadsAMenuWhileItIsShown) {
     EXPECT_EQ(app->layouts, 2);
 }
 
+TEST_F(TrayTest, KeepsASubmenuThatIsShownAlone) {
+    settle();
+    const auto app = show("one");
+    auto *item = find("one");
+    std::string outer;
+    std::string inner;
+    int runs = 0;
+    auto &popup = effects.add<Scope>();
+    popup.add<Watch>(runs, [&] { outer = labels(item->menu()); });
+    until([&] { return outer == "Open --- Mute More "; });
+    const Object::Handle more(item->menu()[3]);
+    const auto opened = [&] { return static_cast<api::MenuEntry *>(more.get()); };
+    auto &submenu = effects.add<Scope>();
+    submenu.add<Watch>(runs, [&] { inner = opened() ? labels(opened()->menu()) : "gone"; });
+    until([&] { return inner == "Inner "; });
+
+    // The popup now shows the submenu instead.
+    effects.remove(popup);
+    Reactor::stop_unused_services();
+    settle();
+    ASSERT_TRUE(opened());
+    app->menu[4] = {{6, {{"label", value("s", "Other")}}}};
+    app->send(app->signal("/menu", menu_interface, "LayoutUpdated").add("ui", 2U, 4));
+    until([&] { return inner == "Other "; });
+
+    app->log.clear();
+    effects.remove(submenu);
+    Reactor::stop_unused_services();
+    settle();
+    EXPECT_EQ(app->log, "closed(4) closed(0) ");
+    EXPECT_FALSE(opened());
+}
+
 TEST_F(TrayTest, ChangesMenusInPlace) {
     settle();
     const auto app = show("one");
@@ -580,6 +649,25 @@ TEST_F(TrayTest, ChangesMenusInPlace) {
     const auto picture = Picture::find(item->menu()[2]->icon());
     ASSERT_TRUE(picture);
     EXPECT_EQ(picture->content().file, (std::vector<std::uint8_t>{1, 2, 3}));
+}
+
+TEST_F(TrayTest, ShowsTheMenuOfTheProgramThatHasTheNameNow) {
+    settle();
+    const std::string name = "org.example.Shared";
+    const auto first = start_app("one");
+    ASSERT_GT(sd_bus_request_name(first->bus(), name.c_str(), SD_BUS_NAME_ALLOW_REPLACEMENT), 0);
+    first->show(name);
+    until([&] { return find("one") != nullptr; });
+    const auto second = start_app("two");
+    second->menu[0] = {{1, {{"label", value("s", "Second")}}}};
+    ASSERT_GT(sd_bus_request_name(second->bus(), name.c_str(), SD_BUS_NAME_REPLACE_EXISTING), 0);
+    until([&] { return find("two") != nullptr; });
+    std::string seen;
+    int runs = 0;
+    effects.add<Watch>(runs, [&] { seen = labels(find("two")->menu()); });
+    until([&] { return !seen.empty(); });
+    EXPECT_EQ(seen, "Second ");
+    EXPECT_EQ(first->log, "");
 }
 
 TEST_F(TrayTest, ShowsAMenuThatIsNotPrepared) {
@@ -638,6 +726,71 @@ TEST_F(TrayTest, SurvivesProgramsThatVanish) {
     until([&] { return tray.items().empty(); });
 }
 
+TEST_F(TrayTest, OneProgramCannotTakeAllPlaces) {
+    settle();
+    Peer watching(*loop, daemon.address());
+    std::optional<Peer> greedy(std::in_place, *loop, daemon.address());
+    // These names never vanish, so nothing says that the icons are not there.
+    for (std::size_t i = 0; i < Tray::max_items; ++i) {
+        greedy->send(greedy->method(watcher, watcher_path, watcher, "RegisterStatusNotifierItem")
+                         .add("s", ("org.freedesktop.DBus/icon" + std::to_string(i)).c_str()));
+    }
+    settle();
+    const auto app = show("one");
+    // This one is real, so it stays when the program that registered it leaves.
+    const auto other = start_app("two");
+    greedy->send(greedy->method(watcher, watcher_path, watcher, "RegisterStatusNotifierItem")
+                     .add("s", other->name().c_str()));
+    until([&] { return find("two") != nullptr; });
+    greedy.reset();
+    until([&] {
+        return registered(watching) ==
+               app->name() + item_path + " " + other->name() + item_path + " ";
+    });
+    EXPECT_TRUE(find("one"));
+    EXPECT_TRUE(find("two"));
+}
+
+TEST_F(TrayTest, MakesRoomForNewIcons) {
+    settle();
+    // This program has a new path for each icon and does not say when one is gone.
+    const auto app = start_app("one");
+    for (std::size_t i = 0; i < Tray::max_items + 5; ++i) {
+        const auto path = "/icon/" + std::to_string(i);
+        app->objects[path] = app->objects[item_path];
+        app->show(path);
+        until([&] { return find("one") && find("one")->id() == app->name() + path; });
+        app->objects.erase(path);
+        app->send(app->signal(path, item_interface, "NewStatus").add("s", "Passive"));
+        until([&] { return tray.items().empty(); });
+    }
+}
+
+TEST_F(TrayTest, MakesRoomInTheListOfAnotherWatcher) {
+    hold.reset();
+    Reactor::stop_unused_services();
+    settle();
+    Peer foreign(*loop, daemon.address(), {watcher});
+    foreign.objects[watcher_path][watcher] = {
+        {"RegisteredStatusNotifierItems", [](sd_bus_message *message) {
+             sd_bus_message_open_container(message, 'v', "as");
+             sd_bus_message_open_container(message, 'a', "s");
+             for (std::size_t i = 0; i < Tray::max_items; ++i) {
+                 const auto text = "org.freedesktop.DBus/icon" + std::to_string(i);
+                 sd_bus_message_append(message, "s", text.c_str());
+             }
+             sd_bus_message_close_container(message);
+             sd_bus_message_close_container(message);
+         }}};
+    hold.emplace(tray);
+    until([&] { return foreign.count("Get " + std::string(watcher_path)) == 1; });
+    settle();
+    const auto app = start_app("one");
+    foreign.send(foreign.signal(watcher_path, watcher, "StatusNotifierItemRegistered")
+                     .add("s", app->name().c_str()));
+    until([&] { return find("one") != nullptr; });
+}
+
 TEST_F(TrayTest, HasLimits) {
     settle();
     const auto app = start_app("one", {{"Id", value("s", std::string(5000, 'i'))},
@@ -645,19 +798,41 @@ TEST_F(TrayTest, HasLimits) {
                                        {"IconPixmap", value("s", "none")},
                                        {"ToolTip", value("(ss)", "a", "b")},
                                        {"Menu", value("s", "menu")}});
-    for (std::size_t i = 0; i < Tray::max_items + 50; ++i) {
-        const auto path = "/icon/" + std::to_string(i);
-        app->objects[path] = app->objects[item_path];
-        app->show(path);
-        // The app may not ask everything at once either.
-        until([&] { return app->registered.size() + 40 > 4 * i; });
-    }
-    until([&] { return tray.items().size() == Tray::max_items; });
+    const auto add = [](App &owner, std::size_t count) {
+        for (std::size_t i = 0; i < count; ++i) {
+            const auto path = "/icon/" + std::to_string(i);
+            owner.objects[path] = owner.objects[item_path];
+            owner.show(path);
+        }
+    };
+    // The newest ones of a program stay.
+    const std::size_t last = Tray::max_items_of_one + 5;
+    add(*app, last);
+    const auto has = [&](std::size_t i) {
+        return std::ranges::contains(tray.items(), app->name() + "/icon/" + std::to_string(i),
+                                     [](auto *item) { return item->id(); });
+    };
+    until([&] { return tray.items().size() == Tray::max_items_of_one && has(last - 1); });
     settle();
-    ASSERT_EQ(tray.items().size(), Tray::max_items);
+    EXPECT_EQ(tray.items().size(), Tray::max_items_of_one);
+    EXPECT_TRUE(has(5));
+    EXPECT_FALSE(has(4));
     EXPECT_EQ(tray.items()[0]->app_id().size(), limits::app_id);
     EXPECT_EQ(tray.items()[0]->name().size(), limits::name);
     EXPECT_FALSE(tray.items()[0]->has_menu());
+
+    // All programs together.
+    std::vector<std::unique_ptr<App>> others;
+    for (std::size_t all = Tray::max_items_of_one; all < Tray::max_items;) {
+        add(*others.emplace_back(start_app("other")), Tray::max_items_of_one);
+        all += Tray::max_items_of_one;
+        until([&] { return tray.items().size() == all; });
+    }
+    others.front()->registered.clear();
+    const auto late = start_app("late");
+    late->show(late->name());
+    until([&] { return late->registered == "no "; });
+    EXPECT_EQ(find("late"), nullptr);
 }
 
 } // namespace

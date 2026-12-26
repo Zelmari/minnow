@@ -87,6 +87,22 @@ TEST(Damage, RingGoesWhenTheConfigSaysHowFocusLooks) {
     window.check_picture();
 }
 
+TEST(Damage, PictureOnePixelTooLargeStaysInside) {
+    Window window(200, 100, 2);
+    window.pictures.natural = {24, 12};
+    Node *image = window.add(Type::image);
+    image->set(Prop::align_self, Value::choice(Align::start));
+    image->set(Prop::source, Value::text("cat.png"));
+    // 47 real pixels for a picture of 48.
+    image->set(Prop::width, px(23.5F));
+    window.settle();
+    ASSERT_EQ(window.canvas.images.back().width, 48);
+    window.check_picture();
+    image->set(Prop::margin_left, px(40));
+    window.frame();
+    window.check_picture();
+}
+
 TEST(Damage, OldShadowIsRemoved) {
     Card card(1.5F);
     Window &window = card.window;

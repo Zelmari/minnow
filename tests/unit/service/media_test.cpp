@@ -155,6 +155,23 @@ TEST_F(MediaTest, ReportsANewTrackOnce) {
     until([&] { return media.active()->track == track + 2; });
 }
 
+TEST_F(MediaTest, KeepsUpWithAPlayerThatNeverStopsChanging) {
+    const auto noisy = start_player("noisy", "Paused", "Noise");
+    const auto good = start_player("good", "Playing", "Old");
+    const Source::Hold hold(media);
+    until([&] { return media.players().size() == 2 && active_title() == "Old"; });
+    int step = 0;
+    const auto during_changes = [&](Peer &peer, const std::function<bool()> &condition) {
+        until([&] {
+            peer.change(path, player_interface, {{"Volume", value("d", ++step % 100 / 1000.0)}});
+            return condition();
+        });
+    };
+    good->change(path, player_interface, {{"Metadata", song("New")}});
+    during_changes(*noisy, [&] { return active_title() == "New"; });
+    during_changes(*good, [&] { return media.active()->volume.value_or(99) < 10; });
+}
+
 TEST_F(MediaTest, WorksOutThePositionByItself) {
     const auto peer = start_player("one", "Playing", "First");
     const Source::Hold hold(media);
@@ -298,6 +315,21 @@ TEST_F(MediaTest, TheClockTicksOnlyWhilePlaying) {
     settle();
     EXPECT_EQ(wakeups(1500ms), 0);
     EXPECT_EQ(clock.position(), 13);
+}
+
+TEST_F(MediaTest, TheClockSurvivesAStrangeRate) {
+    int runs = 0;
+    for (const double rate : {1e-300, 1e-12, 1e300}) {
+        const auto peer = start_player("one", "Playing", "First");
+        peer->objects[path][player_interface]["Rate"] = value("d", rate);
+        auto &scope = effects.add<Scope>();
+        scope.add<Watch>(runs, [&] { clock.position(); });
+        until([&] { return clock.position() == 10; });
+        wakeups(300ms);
+        EXPECT_LT(wakeups(1s), 10) << rate;
+        effects.remove(scope);
+        Reactor::stop_unused_services();
+    }
 }
 
 } // namespace

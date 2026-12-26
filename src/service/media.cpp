@@ -24,6 +24,9 @@ constexpr auto settle_time = 150ms;
 constexpr auto collect_time = 40ms;
 // No track is longer than a year.
 constexpr double max_length = 366.0 * 24 * 3600;
+// What players can do. Other rates are mistakes and count as 1.
+constexpr double min_rate = 0.01;
+constexpr double max_rate = 100;
 
 using Clock = Loop::Clock;
 
@@ -173,7 +176,7 @@ struct Media::Player {
     Player(Media &owner, std::string_view bus_name, std::string_view unique_name)
         : media(owner), name(bus_name), again(owner.bus_.loop(), [this] { ask_position(); }),
           root(owner.bus_, {std::string(unique_name), path, root_interface}, root_properties,
-               &raw_root, [this] { media.update_.start(collect_time); }),
+               &raw_root, [this] { media.update_soon(); }),
           player(owner.bus_, {std::string(unique_name), path, player_interface}, player_properties,
                  &raw, [this] { changed(); }),
           seeked(owner.bus_.match({.sender = std::string(unique_name),
@@ -255,7 +258,7 @@ struct Media::Player {
         shown.album = raw.metadata.album;
         shown.art_url = raw.metadata.art_url;
         shown.length = raw.metadata.length;
-        shown.rate = raw.rate > 0 && raw.rate < 100 ? raw.rate : 1;
+        shown.rate = raw.rate >= min_rate && raw.rate <= max_rate ? raw.rate : 1;
         shown.volume = raw.volume ? std::optional(static_cast<int>(
                                         std::lround(std::clamp(*raw.volume, 0.0, 10.0) * 100)))
                                   : std::nullopt;
@@ -271,7 +274,7 @@ struct Media::Player {
             again.start(settle_time);
         }
         if (only_track) {
-            media.update_.start(collect_time);
+            media.update_soon();
         } else {
             media.update();
         }
@@ -416,6 +419,13 @@ Media::Player *Media::find(std::string_view id) const {
         return std::string_view(player->name).substr(std::string_view(prefix).size() + 1);
     });
     return found == players_.end() ? nullptr : found->get();
+}
+
+void Media::update_soon() {
+    // More changes do not push it back, or a busy player could do that forever.
+    if (!update_.running()) {
+        update_.start(collect_time);
+    }
 }
 
 void Media::update() {

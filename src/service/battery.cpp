@@ -1,10 +1,12 @@
 #include "service/battery.hpp"
 
+#include "base/files.hpp"
 #include "service/set_field.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <filesystem>
 
 namespace minnow {
 
@@ -89,6 +91,21 @@ std::optional<int> minutes(std::int64_t seconds) {
     return static_cast<int>(std::max<std::int64_t>(seconds / 60, 1) * 60);
 }
 
+// UPower only runs when a program asks for it. Without a battery there is no
+// reason to do that.
+bool kernel_has_battery(const std::string &folder) {
+    std::error_code error;
+    const std::filesystem::directory_iterator end;
+    for (std::filesystem::directory_iterator entry(folder, error); !error && entry != end;
+         entry.increment(error)) {
+        const auto type = read_file(entry->path() / "type");
+        if (type && type->starts_with("Battery")) {
+            return true;
+        }
+    }
+    return false;
+}
+
 } // namespace
 
 std::string_view to_string(ChargeState state) noexcept {
@@ -140,7 +157,8 @@ bool Battery::plugged_in() {
 }
 
 void Battery::start() {
-    service_.emplace(bus_, upower_name, true, [this](const std::string &owner) {
+    const bool wanted = kernel_has_battery(supplies_);
+    service_.emplace(bus_, upower_name, wanted, [this](const std::string &owner) {
         total_.reset();
         source_.reset();
         raw_ = {};
@@ -206,7 +224,8 @@ const std::vector<BatteryDevice> &BatteryDevices::devices() {
 }
 
 void BatteryDevices::start() {
-    service_.emplace(bus_, upower_name, true, [this](const std::string &owner) {
+    const bool wanted = kernel_has_battery(supplies_);
+    service_.emplace(bus_, upower_name, wanted, [this](const std::string &owner) {
         clear();
         if (!owner.empty()) {
             signals_ =

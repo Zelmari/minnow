@@ -17,7 +17,7 @@ ui.bar {
   position = "top", height = 32, background = "#181820e6", color = "#e0e0e8",
   content = function(monitor)
     return ui.row {
-      padding = { 0, 12 }, gap = 8, align = "center",
+      padding = { 0, 12 }, gap = 8,
       ui.button {
         function() return "Clicked " .. state.clicks .. " times" end,
         padding = { 2, 8 }, radius = 6, hover = { background = "#ffffff20" },
@@ -301,7 +301,7 @@ ui.bar {
   background = "#181820e6",
   content = function(monitor)
     return ui.row {
-      padding = { 0, 12 }, gap = 8, align = "center",
+      padding = { 0, 12 }, gap = 8,
       ui.text { "Hello" },
       ui.spacer(),
       ui.text { function() return time.format("%H:%M") end },
@@ -422,7 +422,7 @@ Places elements side by side.
 Options that not all elements have: `gap`, `row_gap`, `column_gap`, `align`, `justify`, `overflow`.
 
 ```lua
-ui.row { gap = 8, align = "center", ui.icon { name = "audio-volume-high" }, ui.text { "Sound" } }
+ui.row { gap = 8, ui.icon { name = "audio-volume-high" }, ui.text { "Sound" } }
 ```
 
 ### ui.column
@@ -671,7 +671,7 @@ How the elements inside are placed. For `row`, `column`, `box`, `button`, `scrol
 - `gap`: number. Space between the elements inside.
 - `row_gap`: number. Only between elements below each other.
 - `column_gap`: number. Only between elements side by side.
-- `align`: `"stretch"`, `"start"`, `"center"`, `"end"`, `"baseline"`. Where elements are across the direction: up and down in a row, left and right in a column. Without it, `"stretch"`, and `"center"` in a button.
+- `align`: `"stretch"`, `"start"`, `"center"`, `"end"`, `"baseline"`. Where elements are across the direction: up and down in a row, left and right in a column. Without it, `"center"` in a row or button, and `"stretch"` in a column.
 - `justify`: `"start"`, `"center"`, `"end"`, `"space_between"`, `"space_around"`, `"space_evenly"`. Where elements are along the direction, if there is room left. Without it, `"start"`, and `"center"` in a button.
 - `overflow`: `"visible"`, `"hidden"`, default `"visible"`. `"hidden"` cuts off what is too large, also at round corners.
 
@@ -713,7 +713,7 @@ Except for `text`, `max_lines` and `shorten`, elements inside use these too, unl
 Icons are 16 high and wide, unless `size` is set on them or around them.
 
 - `name`: string. The name of an icon, such as `"firefox"`, or the path of a picture. For `icon`.
-- `source`: string. The path of a picture. `~` is your home folder. For `image`.
+- `source`: string. The path of a picture, or a picture from another program, such as `item.icon` of a tray icon. `~` is your home folder. For `image`.
 - `fit`: `"contain"`, `"cover"`, `"fill"`, `"none"`, default `"contain"`. `"contain"` shows all of it, `"cover"` fills the space and cuts off the rest, `"fill"` stretches it. For `image`.
 
 ### Values
@@ -1057,6 +1057,8 @@ When a window gets the keyboard.
 # minnow.battery
 
 The battery of this computer, and those of mice, headsets and other devices.
+
+The numbers come from the program UPower. If the computer or a device connected to it has a battery, Minnow starts UPower when a config reads one of them. Without a battery it only uses UPower if that runs already. If UPower is not installed, there is no battery.
 
 ```lua
 local minnow = require("minnow")
@@ -1649,6 +1651,8 @@ Suspend, restart, turn off, and how the computer trades speed for power.
 
 The system may ask the user for a password first. That needs a polkit agent.
 
+Profiles come from `power-profiles-daemon`. Reading them never starts it, because that would stop other programs that save power, such as TLP. Setting `profile` does start it.
+
 ```lua
 local ui = require("minnow.ui")
 local power = require("minnow.power")
@@ -1692,7 +1696,7 @@ ui.popup {
 - `can_restart`: true or false. Whether `restart` can work.
 - `can_shut_down`: true or false. Whether `shut_down` can work.
 - `lid_closed`: true or false. Whether the lid of the laptop is closed.
-- `profiles`: list of string. What `profile` can be. Empty if the computer has no profiles.
+- `profiles`: list of string. What `profile` can be. Empty if the computer has no profiles, or `power-profiles-daemon` is not running.
 - `profile`: string or `nil`. The profile in use, usually `"power-saver"`, `"balanced"` or `"performance"`. Set it to choose another. `nil`: The computer has no profiles, or `power-profiles-daemon` is not running. **Can be set.**
 - `slowed`: string or `nil`. Why the computer is slower than the profile allows, such as `"high-operating-temperature"`. `nil`: It is as fast as it can be.
 

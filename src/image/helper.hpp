@@ -39,7 +39,8 @@ class Helper {
     Helper &operator=(const Helper &) = delete;
 
     // The message is a wire::Request with its texts. It goes out on the next turn.
-    void send(std::uint32_t id, std::string message);
+    // The file goes with it, if there is one.
+    void send(std::uint32_t id, std::string message, Fd file = {});
     // Forgets a request that has not gone out yet. Returns whether it had not.
     bool cancel(std::uint32_t id);
     // Whether a helper process exists.
@@ -50,6 +51,7 @@ class Helper {
     struct Item {
         std::uint32_t id;
         std::string message;
+        Fd file;
     };
 
     Result<void> start();

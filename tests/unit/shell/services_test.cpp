@@ -1,6 +1,8 @@
 #include "fixture.hpp"
 #include "unit/service/fake_bus.hpp"
 
+#include <functional>
+
 namespace minnow::shell {
 namespace {
 
@@ -63,10 +65,19 @@ TEST_F(ServicesTest, TrayIconsGetATokenWithTheClick) {
             end } }
         end }
     )");
-    app.call(app.method("org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher",
-                        "org.kde.StatusNotifierWatcher", "RegisterStatusNotifierItem")
-                 .add("s", app.name().c_str()),
-             [](const Message &) {});
+    // Like real programs, it waits until something can show its icon.
+    static constexpr const char *watcher = "org.kde.StatusNotifierWatcher";
+    const std::function<void()> enroll = [&] {
+        app.call(
+            app.method(watcher, "/StatusNotifierWatcher", watcher, "RegisterStatusNotifierItem")
+                .add("s", app.name().c_str()),
+            [&](const Message &answer) {
+                if (sd_bus_message_is_method_error(answer.get(), nullptr)) {
+                    enroll();
+                }
+            });
+    };
+    enroll();
     until([this] { return shows("mail"); });
     settle();
     auto &bar = window("minnow-main");
