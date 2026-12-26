@@ -3,6 +3,7 @@
 #include "files.hpp"
 #include "image/cache.hpp"
 #include "image/protocol.hpp"
+#include "slow_drive.hpp"
 
 #include <algorithm>
 #include <cerrno>
@@ -569,7 +570,7 @@ TEST_F(CacheTest, BrokenAndEndlessFilesDoNotHoldUpOthers) {
 }
 
 #ifndef __SANITIZE_ADDRESS__
-// The memory of the helper and the processes it has started.
+// The memory that belongs only to the helper and the processes it has started.
 std::size_t helpers_memory() {
     std::map<pid_t, pid_t> parents;
     std::error_code gone;
@@ -587,16 +588,16 @@ std::size_t helpers_memory() {
             std::ifstream file("/proc/" + std::to_string(pid) + "/statm");
             std::size_t total = 0;
             std::size_t used = 0;
-            file >> total >> used;
-            pages += used;
+            std::size_t shared = 0;
+            file >> total >> used >> shared;
+            pages += used - shared;
         }
     }
     return pages * static_cast<std::size_t>(sysconf(_SC_PAGESIZE));
 }
 
-TEST_F(CacheTest, PicturesThatUnpackToALotTakeTurns) {
-    // A few KiB on the disk, 137 MiB in memory.
-    constexpr int side = 6000;
+// A few KiB on the disk, 4 bytes for each pixel in memory.
+std::string make_bomb(unsigned side) {
     png_image image{};
     image.version = PNG_IMAGE_VERSION;
     image.width = image.height = side;
@@ -604,10 +605,14 @@ TEST_F(CacheTest, PicturesThatUnpackToALotTakeTurns) {
     const std::vector<std::uint8_t> black(std::size_t{side} * side);
     std::string bomb(std::size_t{1} << 20, '\0');
     png_alloc_size_t size = bomb.size();
-    ASSERT_NE(png_image_write_to_memory(&image, bomb.data(), &size, 0, black.data(), 0, nullptr),
+    EXPECT_NE(png_image_write_to_memory(&image, bomb.data(), &size, 0, black.data(), 0, nullptr),
               0);
     bomb.resize(size);
+    return bomb;
+}
 
+TEST_F(CacheTest, PicturesThatUnpackToALotTakeTurns) {
+    const auto bomb = make_bomb(6000);
     std::vector<Handle> bombs;
     for (int i = 0; i < 5; ++i) {
         bombs.push_back(request(files.write("bomb" + std::to_string(i) + ".png", bomb)));
@@ -632,6 +637,63 @@ TEST_F(CacheTest, PicturesThatUnpackToALotTakeTurns) {
         EXPECT_EQ(handle.state(), State::ready) << handle.error();
         EXPECT_EQ(middle(handle), 0xff000000U);
     }
+}
+
+// All files arrive in the same moment, after everybody has waited for a while.
+// Returns the most memory the helpers had.
+std::size_t memory_after_a_wait(Loop &loop, Cache &cache, const std::string &folder, Fd &connection,
+                                const std::string &content, std::size_t count) {
+    std::map<std::string, std::string> pictures;
+    for (std::size_t i = 0; i < count; ++i) {
+        pictures[std::to_string(i) + ".png"] = content;
+    }
+    std::size_t most = 0;
+    {
+        SlowDrive drive(connection.get(), pictures, SlowDrive::Mode::keep_content);
+        std::vector<Handle> handles;
+        for (const auto &[name, unused] : pictures) {
+            handles.push_back(cache.request({.source = folder + "/" + name, .width = 24}, {}));
+        }
+        const auto deadline = Loop::Clock::now() + 9s;
+        while (drive.files_waited_for() < count && Loop::Clock::now() < deadline) {
+            loop.turn(20ms);
+        }
+        EXPECT_EQ(drive.files_waited_for(), count);
+        drive.answer_all();
+        while (std::ranges::any_of(
+            handles, [](const Handle &handle) { return handle.state() == State::loading; })) {
+            loop.turn(1ms);
+            most = std::max(most, helpers_memory());
+        }
+        for (const auto &handle : handles) {
+            EXPECT_EQ(handle.state(), State::ready) << handle.error();
+        }
+    }
+    connection.reset();
+    return most;
+}
+
+TEST_F(CacheTest, PicturesFromASlowDriveTakeTurnsToo) {
+    const auto folder = files.path() + "/slow";
+    with_dead_drive(folder, [&](Fd &connection) {
+        const auto most =
+            memory_after_a_wait(*loop, cache(), folder, connection, make_bomb(4800), 8);
+        EXPECT_GT(most, std::size_t{100} << 20) << "or there is nothing to test";
+        EXPECT_LT(most, std::size_t{450} << 20);
+        until_helper_gone();
+    });
+}
+
+TEST_F(CacheTest, LargeFilesDoNotWaitForTheirTurnInMemory) {
+    // Followed by 40 MiB that no decoder looks at.
+    auto file = make_png(8, 8, 0xffff0000);
+    file.resize(std::size_t{40} << 20);
+    const auto folder = files.path() + "/slow";
+    with_dead_drive(folder, [&](Fd &connection) {
+        const auto most = memory_after_a_wait(*loop, cache(), folder, connection, file, 8);
+        EXPECT_LT(most, std::size_t{160} << 20);
+        until_helper_gone();
+    });
 }
 #endif
 
