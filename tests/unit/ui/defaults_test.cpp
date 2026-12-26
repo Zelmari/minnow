@@ -494,6 +494,15 @@ TEST_F(WithDefaults, StepsOfASliderWithoutASize) {
     EXPECT_FLOAT_EQ(slider->target(Prop::value).number(), 13.5F);
 }
 
+TEST_F(WithDefaults, TabsAreAsWideAsTheConfigLikes) {
+    window.add(Type::text)->set(Prop::text, Value::text("a\tb"));
+    window.frame();
+    EXPECT_EQ(window.text.tab_width, 8);
+    window.tree.root().set(Prop::tab_width, px(4));
+    window.frame();
+    EXPECT_EQ(window.text.tab_width, 4);
+}
+
 TEST_F(WithDefaults, SeparatorsStretchUnlessTheConfigSaysNo) {
     Node *row = window.add(Type::row);
     row->set(Prop::height, px(30));

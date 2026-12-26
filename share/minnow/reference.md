@@ -763,6 +763,7 @@ Except for `text`, `max_lines`, `shorten` and `shorten_text`, elements inside us
 - `strikethrough`: true or false. A line through the text.
 - `letter_spacing`: number, -100 to 1000. More or less space between letters.
 - `line_height`: number, 0 to 100. The height of a line as a multiple of the size, such as `1.5`. 0 leaves it to the font.
+- `tab_width`: number, 0 to 100, default `8`. How far apart the places are where a text goes on after a tab, in spaces.
 - `text_align`: `"start"`, `"center"`, `"end"`, `"left"`, `"right"`, default `"start"`. Where lines are if there is room left. `"start"` is the right side for Arabic and Hebrew.
 - `wrap`: true or false, `"none"`, `"word"`, `"anywhere"`. `true` or `"word"` starts a new line when the text is too wide, `"anywhere"` also inside of words.
 - `max_lines`: number. The most lines, and 0 for any number. For `button`, `text`.

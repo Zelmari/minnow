@@ -343,6 +343,8 @@ Options any_options(Random &random) {
     options.align = static_cast<Align>(random.below(5));
     if (random.one_in(4))
         options.line_height = any_number(random, 0.5F, 3);
+    if (random.one_in(4))
+        options.tab_width = any_number(random, 0, 12);
     return options;
 }
 

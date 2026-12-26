@@ -292,6 +292,7 @@ properties = [
   { name = "strikethrough", summary = "A line through the text.", synonyms = ["strikeout", "line_through"] },
   { name = "letter_spacing", summary = "More or less space between letters.", synonyms = ["tracking"] },
   { name = "line_height", summary = "The height of a line as a multiple of the size, such as `1.5`. 0 leaves it to the font." },
+  { name = "tab_width", summary = "How far apart the places are where a text goes on after a tab, in spaces.", synonyms = ["tab_size", "tab_stops"] },
   { name = "text_align", summary = "Where lines are if there is room left. `\"start\"` is the right side for Arabic and Hebrew.", synonyms = ["halignment", "horizontal_alignment", "xalign"] },
   { name = "wrap", summary = "`true` or `\"word\"` starts a new line when the text is too wide, `\"anywhere\"` also inside of words.", synonyms = ["word_wrap", "wrap_mode", "white_space"] },
   { name = "max_lines", summary = "The most lines, and 0 for any number.", synonyms = ["lines", "line_clamp", "maximum_line_count"] },
@@ -674,7 +675,7 @@ Windows also take the options from "Looks" and "Text", `padding`, `gap`, `enter`
 properties = [
   "background", "radius", "border_width", "border_color", "shadow", "opacity", "transition",
   "color", "font", "size", "weight", "italic", "underline", "strikethrough", "letter_spacing",
-  "line_height", "text_align", "wrap", "padding", "padding_top", "padding_right",
+  "line_height", "tab_width", "text_align", "wrap", "padding", "padding_top", "padding_right",
   "padding_bottom", "padding_left", "gap", "align", "justify", "overflow", "enter", "leave",
   "style", "on_key",
 ]

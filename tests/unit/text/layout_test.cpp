@@ -414,6 +414,10 @@ TEST_F(LayoutTest, Tabs) {
     EXPECT_NEAR(layout->caret(2).x, 8 * space, 0.1F);
     EXPECT_NEAR(layout->caret(4).x, 16 * space, 0.1F);
     EXPECT_NEAR(lay("\t\t")->width(), 16 * space, 0.1F);
+    EXPECT_NEAR(lay("a\tb", {.tab_width = 4})->caret(2).x, 4 * space, 0.1F);
+    EXPECT_NEAR(lay("\t", {.tab_width = 0})->width(), 0, 0.1F);
+    EXPECT_NEAR(lay("\t", {.tab_width = std::numeric_limits<float>::infinity()})->width(),
+                8 * space, 0.1F);
     EXPECT_LE(lay("a\tb\tc\td", {.max_width = 100, .shorten = Shorten::middle})->width(), 100.1F);
 }
 

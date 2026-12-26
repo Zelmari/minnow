@@ -197,6 +197,7 @@ class FakeText final : public text::Engine {
                                          std::span<const text::Span> /*spans*/) override {
         ++layouts;
         seen.emplace_back(text);
+        tab_width = options.tab_width;
         return std::make_unique<FakeLayout>(text, style, options);
     }
     void shrink() noexcept override {}
@@ -204,6 +205,7 @@ class FakeText final : public text::Engine {
 
     int layouts = 0;
     std::vector<std::string> seen;
+    float tab_width = 0; // of the last one
 };
 
 // Draws without smoothing. Good enough to see whether two pictures are equal.

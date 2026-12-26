@@ -24,7 +24,6 @@ constexpr float unlimited = std::numeric_limits<float>::infinity();
 constexpr float widest = 100'000;
 // Widths that were rounded on the way must still fit.
 constexpr float tolerance = 1.0F / 32;
-constexpr int spaces_per_tab = 8;
 
 // In addition to the flags in unicode.hpp: a glyph starts at this character.
 constexpr std::uint8_t cluster_bound = 0x80;
@@ -119,7 +118,7 @@ class TextEngine final : public Engine {
         return font ? font->metrics().space : 0;
     }
     float tab_width(float x) const {
-        const float every = space_width() * spaces_per_tab;
+        const float every = space_width() * options_.tab_width;
         return every > 0 ? every - std::fmod(x, every) : 0;
     }
 
@@ -245,6 +244,7 @@ std::unique_ptr<Layout> TextEngine::layout(std::string_view text, const Style &s
     result->text_ = text;
     options_ = options;
     options_.line_height = finite(options.line_height, 0, 16, 0);
+    options_.tab_width = finite(options.tab_width, 0, 100, 8);
     max_width_ = options.max_width == 0 || !(options.max_width < widest)
                      ? unlimited
                      : std::max(options.max_width, 0.0F);

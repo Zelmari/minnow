@@ -306,6 +306,7 @@ All defaults of Minnow are in these tables. To change one for everything, write 
 | `strikethrough` | `false` |
 | `letter_spacing` | `0` |
 | `line_height` | `0` |
+| `tab_width` | `8` |
 | `text_align` | `"start"` |
 | `wrap` | `false` |
 | `max_lines` | `0` |

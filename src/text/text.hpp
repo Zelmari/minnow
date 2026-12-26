@@ -68,6 +68,7 @@ struct Options {
     // A factor of the size. 0: from the font, and more if a character from another
     // font needs it.
     float line_height = 0;
+    float tab_width = 8; // in spaces
 };
 
 // A text that is ready to draw. It stays valid when the engine drops caches or

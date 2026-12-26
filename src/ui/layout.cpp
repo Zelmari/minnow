@@ -297,6 +297,7 @@ std::unique_ptr<text::Layout> Tree::make_layout(const Node &node, float width) c
     options.ellipsis = node.get(Prop::shorten_text).text();
     options.align = text_alignment(node);
     options.line_height = node.get(Prop::line_height).number();
+    options.tab_width = node.get(Prop::tab_width).number();
     return context_.text().layout(node.text(), text_style(node), options);
 }
 

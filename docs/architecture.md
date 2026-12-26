@@ -323,6 +323,8 @@ Looks, layout, times that can be seen and formats belong to the config: `src/ui/
 | 5 attempts, 1 second apart, to show a window that the compositor closed. They count anew after 60 seconds | Minnow and the compositor must not fight |
 | 8 moves of the focus by handlers that answer each other | They would never end |
 | A shortened text ends in at most 16 characters of `shorten_text` | It is made again for each text that does not fit |
+| At most 32 bytes of `password_character` | They are repeated for each letter of a password |
+| In the order of the apps, a start counts half as much after 14 days | It only decides which app comes first |
 | How long a program may take to answer: 2 to 90 seconds | One that hangs must not hold up the others. `on_done` gets `"timed_out"`, `"no_answer"` or `"unavailable"` |
 | Changes of other programs are collected for 10 to 150 milliseconds | One that changes something all the time must not keep the processor busy |
 | A list keeps 4 rows out of sight, and letters are made 64 pixels before they are seen | It saves work and does not change the picture |

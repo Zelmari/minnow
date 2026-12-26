@@ -117,6 +117,7 @@
 ---@field strikethrough? (boolean|fun(): any) A line through the text.
 ---@field letter_spacing? (number|fun(): any) More or less space between letters.
 ---@field line_height? (number|fun(): any) The height of a line as a multiple of the size, such as `1.5`. 0 leaves it to the font.
+---@field tab_width? (number|fun(): any) How far apart the places are where a text goes on after a tab, in spaces.
 ---@field text_align? ("start"|"center"|"end"|"left"|"right"|fun(): any) Where lines are if there is room left. `"start"` is the right side for Arabic and Hebrew.
 ---@field wrap? (boolean|"none"|"word"|"anywhere"|fun(): any) `true` or `"word"` starts a new line when the text is too wide, `"anywhere"` also inside of words.
 ---@field id? (string|fun(): any) A name for `ui.find` and for `attach_to` of a popup.
@@ -357,6 +358,7 @@
 ---@field strikethrough? (boolean|fun(): any) A line through the text.
 ---@field letter_spacing? (number|fun(): any) More or less space between letters.
 ---@field line_height? (number|fun(): any) The height of a line as a multiple of the size, such as `1.5`. 0 leaves it to the font.
+---@field tab_width? (number|fun(): any) How far apart the places are where a text goes on after a tab, in spaces.
 ---@field text_align? ("start"|"center"|"end"|"left"|"right"|fun(): any) Where lines are if there is room left. `"start"` is the right side for Arabic and Hebrew.
 ---@field wrap? (boolean|"none"|"word"|"anywhere"|fun(): any) `true` or `"word"` starts a new line when the text is too wide, `"anywhere"` also inside of words.
 ---@field padding? (number|string|number[]|table|fun(): any) Empty space inside, around its content. Written like `margin`.
