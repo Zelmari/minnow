@@ -479,7 +479,7 @@ TEST_F(LiveWindowTest, CapturesNothingForAHiddenWindow) {
     preview.window->hide();
     settle();
     for (int i = 0; i < 5; i++) {
-        compositor->change_program(program, green, program.size);
+        compositor->change_program(program, green, {64 + i, 48});
         settle();
     }
     EXPECT_LE(program.captures, 2) << "the one that was asked for before";
