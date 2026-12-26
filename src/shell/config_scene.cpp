@@ -41,4 +41,8 @@ void ConfigScene::fill_row(ui::Node &list, std::uint32_t callback, std::size_t i
     }
 }
 
+std::shared_ptr<void> ConfigScene::fill_tooltip(std::uint32_t callback, ui::Node &box) {
+    return content_ ? engine_.elements()->fill_tooltip(callback, box) : nullptr;
+}
+
 } // namespace minnow::shell

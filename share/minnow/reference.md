@@ -788,7 +788,9 @@ Pointer, keyboard and accessibility.
 - `focusable`: true or false, default `true` for `button`, `slider`, `switch`, `entry`. Whether the Tab key reaches it.
 - `autofocus`: true or false. It gets the keyboard when the window opens.
 - `cursor`: `"default"`, `"none"`, `"pointer"`, `"text"`, `"vertical_text"`, `"crosshair"`, `"move"`, `"grab"`, `"grabbing"`, `"not_allowed"`, `"no_drop"`, `"copy"`, `"alias"`, `"wait"`, `"progress"`, `"help"`, `"context_menu"`, `"cell"`, `"all_scroll"`, `"zoom_in"`, `"zoom_out"`, `"ew_resize"`, `"ns_resize"`, `"nesw_resize"`, `"nwse_resize"`, `"col_resize"`, `"row_resize"`. What the pointer looks like here. Without it, elements with `on_click` show a hand.
-- `tooltip`: string. A text that appears when the pointer stays here.
+- `tooltip`: string, function that returns an element. A text that appears when the pointer stays here. If it is a function, it runs when the tooltip appears, and can return a text, any element, or `nil` for no tooltip.
+- `tooltip_side`: `"auto"`, `"top"`, `"bottom"`, `"left"`, `"right"`, default `"bottom"`. Where the tooltip appears. `"auto"` is away from the edge the bar is at.
+- `tooltip_distance`: number, -1000 to 1000, default `4`. Space between the tooltip and the element.
 - `tooltip_delay`: number, 0 to 60, default `0.5`. How long the pointer has to stay, in seconds.
 - `long_press_time`: number, 0 to 60, default `0.5`. After how many seconds `on_long_press` runs.
 - `double_click_time`: number, 0 to 60, default `0.4`. The most seconds between the two clicks of a double click.
@@ -807,6 +809,7 @@ Tables with other values for options while something is true: `hover = { backgro
 - `disabled`: table of options. While `enabled` is false.
 - `enter`: table of options. Where it starts when it appears, such as `{ opacity = 0 }`.
 - `leave`: table of options. Where it goes before it disappears.
+- `tooltip_style`: table of options. How its tooltip looks, such as `{ background = "#303040", padding = 8 }`.
 
 ### Handlers
 

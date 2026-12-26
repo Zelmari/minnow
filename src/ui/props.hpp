@@ -93,6 +93,10 @@ bool has_states(Prop prop) noexcept;
 // Whether it can have a default for all elements of a kind. The others say what
 // one element shows or does, such as its text.
 bool is_common(Prop prop) noexcept;
+// Whether it says how a text is broken into lines and cut off.
+bool breaks_lines(Prop prop) noexcept;
+// Whether the box around a tooltip can have it.
+bool for_tooltip(Prop prop) noexcept;
 // Whether a transition can go through values in between.
 bool animatable(Prop prop) noexcept;
 

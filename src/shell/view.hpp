@@ -1,6 +1,7 @@
 #pragma once
 
 #include "paint/raster.hpp"
+#include "shell/placement.hpp"
 #include "shell/scene.hpp"
 #include "wayland/clipboard.hpp"
 #include "wayland/connection.hpp"
@@ -45,7 +46,8 @@ class Screen {
 
     void copy(std::string_view text);
     void paste(View &view);
-    void show_tooltip(View &view, const ui::Node *node, std::string_view text);
+    // node: the element it belongs to, or null to hide it.
+    void show_tooltip(View &view, const ui::Node *node);
     // Destroys it a little later, when nothing of it is running any more.
     void retire(std::unique_ptr<View> view);
     // Gives back memory that was only needed for a moment, once it was quiet for
@@ -59,6 +61,7 @@ class Screen {
     void acted(const View &view, const wayland::UserAction &action);
     bool open_clipboard();
     void read_clipboard();
+    void hide_tooltip();
     void empty();
 
     Toolkit &toolkit_;
@@ -103,6 +106,8 @@ class View : public wayland::WindowOwner {
 
     // The name of its monitor, or empty if that is not known.
     virtual std::string monitor() const { return {}; }
+    // The side that leads away from the edge of the monitor it is at.
+    virtual Side inward() const { return Side::bottom; }
     // What its content may be as large as, in logical pixels.
     wayland::Size room() const;
 
@@ -134,7 +139,7 @@ class View : public wayland::WindowOwner {
     void edit_text(const wayland::TextEdit &edit) final;
 
     void show_cursor(ui::Cursor cursor);
-    void show_tooltip(const ui::Node *node, std::string_view text);
+    void show_tooltip(const ui::Node *node) { screen_.show_tooltip(*this, node); }
     void show_text_input(const ui::TextInput &input);
     void faded_out();
     void left() noexcept;

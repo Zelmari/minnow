@@ -594,8 +594,9 @@ class Window final : public Host {
         }
     }
     void cursor_changed(Cursor next) override { cursor = next; }
-    void tooltip_changed(Node *node, std::string_view shown) override {
-        tooltip = node != nullptr ? std::optional(std::string(shown)) : std::nullopt;
+    void tooltip_changed(Node *node) override {
+        tooltip = node != nullptr ? std::optional(std::string(node->get(Prop::tooltip).text()))
+                                  : std::nullopt;
     }
     void copy(std::string_view copied, bool to_primary) override {
         (to_primary ? primary : clipboard) = copied;

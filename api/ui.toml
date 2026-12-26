@@ -377,7 +377,9 @@ properties = [
   { name = "focusable", summary = "Whether the Tab key reaches it.", synonyms = ["can_focus"] },
   { name = "autofocus", summary = "It gets the keyboard when the window opens.", synonyms = ["auto_focus", "focus"] },
   { name = "cursor", summary = "What the pointer looks like here. Without it, elements with `on_click` show a hand.", synonyms = ["cursor_shape", "pointer"] },
-  { name = "tooltip", summary = "A text that appears when the pointer stays here.", synonyms = ["tooltip_text"] },
+  { name = "tooltip", summary = "A text that appears when the pointer stays here. If it is a function, it runs when the tooltip appears, and can return a text, any element, or `nil` for no tooltip.", synonyms = ["tooltip_text"] },
+  { name = "tooltip_side", summary = "Where the tooltip appears. `\"auto\"` is away from the edge the bar is at.", synonyms = ["tooltip_position"] },
+  { name = "tooltip_distance", summary = "Space between the tooltip and the element." },
   { name = "tooltip_delay", summary = "How long the pointer has to stay, in seconds.", synonyms = ["tooltip_timeout"] },
   { name = "long_press_time", summary = "After how many seconds `on_long_press` runs." },
   { name = "double_click_time", summary = "The most seconds between the two clicks of a double click." },
@@ -399,6 +401,7 @@ properties = [
   { name = "disabled", summary = "While `enabled` is false." },
   { name = "enter", summary = "Where it starts when it appears, such as `{ opacity = 0 }`.", synonyms = ["enter_animation", "initial"] },
   { name = "leave", summary = "Where it goes before it disappears.", synonyms = ["exit", "exit_animation", "leave_animation"] },
+  { name = "tooltip_style", summary = "How its tooltip looks, such as `{ background = \"#303040\", padding = 8 }`." },
 ]
 
 [[group]]

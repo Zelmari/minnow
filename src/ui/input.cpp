@@ -21,6 +21,11 @@ Clock::duration seconds(const Value &value) {
         std::chrono::duration<float>(value.number()));
 }
 
+bool has_tooltip(const Node &node) noexcept {
+    const Value &tooltip = node.get(Prop::tooltip);
+    return tooltip.kind() == Value::Kind::callback || !tooltip.text().empty();
+}
+
 float distance(paint::Point a, paint::Point b) noexcept {
     return std::hypot(a.x - b.x, a.y - b.y);
 }
@@ -245,7 +250,7 @@ void Tree::wake(Time now) {
     if (tooltip_ && tooltip_state_ == Tooltip::waiting && now >= tooltip_time_) {
         if (Node *node = context_.find(tooltip_)) {
             tooltip_state_ = Tooltip::shown;
-            host_.tooltip_changed(node, node->get(Prop::tooltip).text());
+            host_.tooltip_changed(node);
         } else {
             tooltip_ = {};
         }
@@ -256,7 +261,7 @@ void Tree::wake(Time now) {
 // Shows the tooltip of what is under the pointer, after a moment.
 void Tree::refresh_tooltip() {
     Node *node = context_.find(hovered_);
-    while (node != nullptr && node->get(Prop::tooltip).text().empty()) {
+    while (node != nullptr && !has_tooltip(*node)) {
         node = node->parent_;
     }
     const Handle next = node != nullptr && pointer_inside_ ? node->handle() : Handle{};
@@ -264,7 +269,7 @@ void Tree::refresh_tooltip() {
     const bool shown = tooltip_state_ == Tooltip::shown;
     if (next == tooltip_) {
         if (next && shown && stale) {
-            host_.tooltip_changed(node, node->get(Prop::tooltip).text());
+            host_.tooltip_changed(node);
         }
         return;
     }
@@ -273,7 +278,7 @@ void Tree::refresh_tooltip() {
     tooltip_time_ = next ? now_ + seconds(node->get(Prop::tooltip_delay)) : now_;
     refresh_timer();
     if (shown) {
-        host_.tooltip_changed(nullptr, {});
+        host_.tooltip_changed(nullptr);
     }
 }
 
@@ -309,7 +314,7 @@ void Tree::pointer_button(Button button, bool pressed, Modifiers modifiers, Time
         const Tooltip before = std::exchange(tooltip_state_, Tooltip::dismissed);
         refresh_timer();
         if (before == Tooltip::shown) {
-            host_.tooltip_changed(nullptr, {});
+            host_.tooltip_changed(nullptr);
         }
     }
     if (pressed) {

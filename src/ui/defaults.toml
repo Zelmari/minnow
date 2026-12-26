@@ -97,6 +97,8 @@ row_height_varies = false
 enabled = true
 focusable = false
 autofocus = false
+tooltip_side = "bottom"
+tooltip_distance = 4
 tooltip_delay = 0.5
 long_press_time = 0.5
 double_click_time = 0.4
@@ -209,6 +211,14 @@ blur = false
 title = "Minnow"
 resizable = true
 blur = false
+
+[tooltip]
+background = "#202028f0"
+color = "#f0f0f4"
+radius = 6
+padding = [4, 8]
+max_width = 416
+wrap = "word"
 
 # --------------------------------------------------------------------- Values
 

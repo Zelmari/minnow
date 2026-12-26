@@ -323,7 +323,8 @@ void Tree::invalidate(Node &node, Prop prop, const Value &before) {
         if (prop == Prop::focusable && focused() == &node && !node.get(prop).boolean()) {
             set_focus(nullptr, false);
         }
-        tooltip_stale_ |= prop == Prop::tooltip;
+        tooltip_stale_ |=
+            prop == Prop::tooltip || prop == Prop::tooltip_side || prop == Prop::tooltip_distance;
         hover_stale_ = true;
         request_frame();
         return;

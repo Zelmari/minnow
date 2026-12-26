@@ -190,8 +190,14 @@ const Value *Node::special(Prop prop, unsigned states) const noexcept {
     return own ? tree_->defaults_->find(*own, prop, 1) : nullptr;
 }
 
+// Whether it uses what the elements around it say. The text in a tooltip also
+// takes from the box how it is broken into lines.
 bool Node::inherits(Prop prop) const noexcept {
-    return inherited(prop) && (type_ != Type::icon || prop != Prop::size);
+    if (inherited(prop)) {
+        return type_ != Type::icon || prop != Prop::size;
+    }
+    return type_ == Type::text && breaks_lines(prop) && tree_ != nullptr &&
+           tree_->surface_ == Surface::tooltip && parent_ == tree_->root_.get();
 }
 
 // First what elements say themselves, from here to the root. Then the defaults,
@@ -271,7 +277,7 @@ bool Node::discard(Prop prop, std::uint8_t state) noexcept {
 
 bool Node::set(Prop prop, Value value, State state) {
     const PropInfo &row = info(prop);
-    if (!row.accepts(type_)) {
+    if (state == State::tooltip ? !for_tooltip(prop) : !row.accepts(type_)) {
         return false;
     }
     if (!value) {
@@ -308,6 +314,7 @@ bool Node::set(Prop prop, Value value, State state) {
         changed(prop, before);
         refresh_ring(state);
     }
+    refresh_tooltip(state);
     return true;
 }
 
@@ -330,6 +337,7 @@ void Node::unset(Prop prop, State state) {
         changed(prop, before);
         refresh_ring(state);
     }
+    refresh_tooltip(state);
 }
 
 // Properties that also change something outside of the list of values.
@@ -387,6 +395,13 @@ void Node::set_state(State state, bool on) {
 void Node::refresh_ring(State state) {
     if (state == State::focused && tree_ != nullptr) {
         tree_->damage(*this);
+        tree_->request_frame();
+    }
+}
+
+void Node::refresh_tooltip(State state) {
+    if (state == State::tooltip && tree_ != nullptr) {
+        tree_->tooltip_stale_ = true;
         tree_->request_frame();
     }
 }
@@ -563,6 +578,15 @@ bool Node::shown() const noexcept {
         }
     }
     return true;
+}
+
+void Node::style_tooltip(Node &box) const {
+    box.values_.clear();
+    each_value([&](const Value &value) {
+        if (value.state_ == static_cast<std::uint8_t>(State::tooltip)) {
+            box.store(value.prop_, 0, value);
+        }
+    });
 }
 
 void Node::focus() {

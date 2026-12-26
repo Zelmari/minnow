@@ -33,7 +33,11 @@ bool Defaults::set(Group group, Prop prop, Value value, State state) {
     if (!is_common(prop) || (state != State::normal && !has_states(prop))) {
         return false;
     }
-    if (group.number() < type_count && !row.accepts(static_cast<Type>(group.number()))) {
+    if (state == State::tooltip) {
+        if (!for_tooltip(prop)) {
+            return false;
+        }
+    } else if (group.number() < type_count && !row.accepts(static_cast<Type>(group.number()))) {
         return false;
     }
     if (value && (!row.accepts(value.kind()) || !tidy(row, value))) {

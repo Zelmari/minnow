@@ -142,8 +142,9 @@ class Host {
     virtual void fill_row(Node & /*list*/, std::uint32_t /*callback*/, std::size_t /*index*/,
                           Node & /*row*/) {}
     virtual void cursor_changed(Cursor /*cursor*/) {}
-    // Show this text next to the element, or hide the tooltip if it is null.
-    virtual void tooltip_changed(Node * /*node*/, std::string_view /*text*/) {}
+    // Show the tooltip of this element, or show it again because something about
+    // it has changed. Null: hide it.
+    virtual void tooltip_changed(Node * /*node*/) {}
     // Put this on the clipboard, or into the primary selection.
     virtual void copy(std::string_view /*text*/, bool /*primary*/) {}
     // Wants the clipboard. Answer with Tree::paste(), now or later.

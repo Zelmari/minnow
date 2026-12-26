@@ -55,6 +55,11 @@ class LayerView final : public ConfigView {
         }
     }
 
+    Side inward() const override {
+        const auto *bar =
+            described() ? std::get_if<api::BarOptions>(&described()->options()) : nullptr;
+        return bar ? shell::inward(bar->position) : Side::bottom;
+    }
     void escaped() override {
         const auto *panel =
             described() ? std::get_if<api::PanelOptions>(&described()->options()) : nullptr;
@@ -107,13 +112,9 @@ class PopupView final : public ConfigView {
         if (const auto *element = described()->anchor(); element && element->shown()) {
             element_ = element->box();
         }
-        const auto *parent = dynamic_cast<const ConfigView *>(&parent_);
-        const auto *bar = parent && parent->described()
-                              ? std::get_if<api::BarOptions>(&parent->described()->options())
-                              : nullptr;
         const auto before = popup_->options();
         auto now = place(std::get<api::PopupOptions>(described()->options()), element_,
-                         bar ? inward(bar->position) : Side::bottom, room(), measure());
+                         parent_.inward(), room(), measure());
         now.grab = before.grab;
         if (now == before) {
             return false;

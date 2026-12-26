@@ -506,7 +506,9 @@ void Tree::push_style(Node &node) {
         return;
     }
     YGNodeStyleSetFlexDirection(yoga, is_row(node) ? YGFlexDirectionRow : YGFlexDirectionColumn);
-    YGNodeStyleSetFlexWrap(yoga, wraps(get(Prop::wrap)) ? YGWrapWrap : YGWrapNoWrap);
+    // At the root, it is for the text of a tooltip.
+    const bool lines = node.parent_ != nullptr && wraps(get(Prop::wrap));
+    YGNodeStyleSetFlexWrap(yoga, lines ? YGWrapWrap : YGWrapNoWrap);
     YGNodeStyleSetAlignItems(yoga, align_of(get(Prop::align)));
     YGNodeStyleSetJustifyContent(yoga, justify_of(get(Prop::justify)));
     YGNodeStyleSetOverflow(yoga, node.type_ == Type::scroll ? YGOverflowScroll

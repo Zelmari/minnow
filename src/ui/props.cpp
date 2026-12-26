@@ -205,6 +205,15 @@ bool is_common(Prop prop) noexcept {
     }
 }
 
+bool breaks_lines(Prop prop) noexcept {
+    return prop == Prop::wrap || prop == Prop::max_lines || prop == Prop::shorten;
+}
+
+bool for_tooltip(Prop prop) noexcept {
+    return breaks_lines(prop) ||
+           (is_common(prop) && has_states(prop) && info(prop).accepts(Type::column));
+}
+
 bool animatable(Prop prop) noexcept {
     if (prop == Prop::checked) {
         return true;

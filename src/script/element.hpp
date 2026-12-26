@@ -5,6 +5,7 @@
 #include "script/engine.hpp"
 #include "ui/tree.hpp"
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <lua.hpp>
@@ -34,6 +35,27 @@ enum class WindowKind : std::uint8_t;
 // "ui.bar" and so on.
 std::string_view window_name(WindowKind kind) noexcept;
 
+// The options whose value is a table with other options, for one state.
+struct StateName {
+    ui::Prop prop;
+    ui::State state;
+};
+inline constexpr std::array state_names{
+    StateName{ui::Prop::hover, ui::State::hover},
+    StateName{ui::Prop::pressed, ui::State::pressed},
+    StateName{ui::Prop::focused, ui::State::focused},
+    StateName{ui::Prop::disabled, ui::State::disabled},
+    StateName{ui::Prop::enter, ui::State::enter},
+    StateName{ui::Prop::leave, ui::State::leave},
+    StateName{ui::Prop::tooltip_style, ui::State::tooltip},
+};
+// Properties that a config cannot set.
+constexpr bool is_internal(ui::Prop prop) noexcept {
+    return prop == ui::Prop::count || prop == ui::Prop::on_row;
+}
+// Whether an element can have a property in this state.
+bool accepts(ui::Prop prop, ui::Type type, ui::State state) noexcept;
+
 class Elements {
   public:
     Elements(Engine &engine, ui::Context &context) noexcept : engine_(engine), context_(context) {}
@@ -44,6 +66,9 @@ class Elements {
     // For ui::Host. Runs a handler of the config.
     bool handle(ui::Node &node, std::uint32_t callback, const ui::Event &event);
     void fill_row(ui::Node &list, std::uint32_t callback, std::size_t index, ui::Node &row);
+    // Makes what the tooltip of an element shows, if a function decides that. It
+    // stays up to date for as long as the result exists.
+    std::unique_ptr<Content> fill_tooltip(std::uint32_t callback, ui::Node &box);
     // The element whose handler is running.
     ui::Handle current() const noexcept { return current_; }
     bool in_handler() const noexcept { return current_ || rehearsing_; }
@@ -101,6 +126,8 @@ class Content {
     Content(Elements &elements, ui::Node &root, const Reference &options, std::string_view names,
             const Reference &content, const Origin &origin,
             std::function<int(lua_State *)> push = {});
+    // The same for a tooltip. The function of the handler may also return a text.
+    Content(Elements &elements, ui::Node &box, const Handler &tooltip);
     ~Content();
     Content(const Content &) = delete;
     Content &operator=(const Content &) = delete;

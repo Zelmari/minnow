@@ -125,7 +125,9 @@
 ---@field focusable? (boolean|fun(): any) Whether the Tab key reaches it.
 ---@field autofocus? (boolean|fun(): any) It gets the keyboard when the window opens.
 ---@field cursor? ("default"|"none"|"pointer"|"text"|"vertical_text"|"crosshair"|"move"|"grab"|"grabbing"|"not_allowed"|"no_drop"|"copy"|"alias"|"wait"|"progress"|"help"|"context_menu"|"cell"|"all_scroll"|"zoom_in"|"zoom_out"|"ew_resize"|"ns_resize"|"nesw_resize"|"nwse_resize"|"col_resize"|"row_resize"|fun(): any) What the pointer looks like here. Without it, elements with `on_click` show a hand.
----@field tooltip? (string|fun(): any) A text that appears when the pointer stays here.
+---@field tooltip? (string|table|fun(): any) A text that appears when the pointer stays here. If it is a function, it runs when the tooltip appears, and can return a text, any element, or `nil` for no tooltip.
+---@field tooltip_side? ("auto"|"top"|"bottom"|"left"|"right"|fun(): any) Where the tooltip appears. `"auto"` is away from the edge the bar is at.
+---@field tooltip_distance? (number|fun(): any) Space between the tooltip and the element.
 ---@field tooltip_delay? (number|fun(): any) How long the pointer has to stay, in seconds.
 ---@field long_press_time? (number|fun(): any) After how many seconds `on_long_press` runs.
 ---@field double_click_time? (number|fun(): any) The most seconds between the two clicks of a double click.
@@ -139,6 +141,7 @@
 ---@field disabled? minnow.style While `enabled` is false.
 ---@field enter? minnow.style Where it starts when it appears, such as `{ opacity = 0 }`.
 ---@field leave? minnow.style Where it goes before it disappears.
+---@field tooltip_style? minnow.style How its tooltip looks, such as `{ background = "#303040", padding = 8 }`.
 ---@field on_click? (fun(event: minnow.pointer_event)) A click, a tap, or Enter or Space while it has the focus.
 ---@field on_double_click? (fun(event: minnow.pointer_event)) The second click of a double click.
 ---@field on_right_click? (fun(event: minnow.pointer_event)) The right mouse button.

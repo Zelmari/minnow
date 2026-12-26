@@ -96,6 +96,9 @@ class Node {
         return (states_ >> static_cast<unsigned>(state) & 1U) != 0;
     }
 
+    // Gives the box of its tooltip the looks that this element wants for it. Call
+    // Tree::use() for the tooltip afterwards.
+    void style_tooltip(Node &box) const;
     // Whether anybody said what this property is: the element or a default of the
     // config. Then Minnow must not choose anything itself.
     bool is_set(Prop prop) const noexcept { return configured(prop, states_) != nullptr; }
@@ -147,6 +150,7 @@ class Node {
     bool discard(Prop prop, std::uint8_t state) noexcept;
     void set_state(State state, bool on);
     void refresh_ring(State state);
+    void refresh_tooltip(State state);
     void changed(Prop prop, const Value &before);
     void follow(Prop prop);
     void refresh_input() noexcept;

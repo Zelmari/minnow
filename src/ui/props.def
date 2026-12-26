@@ -52,6 +52,7 @@ CHOICES(TextAlign, start, center, end, left, right)
 CHOICES(Wrap, none, word, anywhere)
 CHOICES(Shorten, none, end, middle, start)
 CHOICES(Fit, contain, cover, fill, none)
+CHOICES(TooltipSide, auto_, top, bottom, left, right)
 CHOICES(Cursor, default_, none, pointer, text, vertical_text, crosshair, move, grab, grabbing,
         not_allowed, no_drop, copy, alias, wait, progress, help, context_menu, cell, all_scroll,
         zoom_in, zoom_out, ew_resize, ns_resize, nesw_resize, nwse_resize, col_resize, row_resize)
@@ -84,6 +85,7 @@ WINDOW(bar)
 WINDOW(panel)
 WINDOW(popup)
 WINDOW(window)
+WINDOW(tooltip)
 
 // Size and position
 PROPERTY(width, number | percent | automatic, layout, all, 0, 32768, none)
@@ -213,7 +215,9 @@ PROPERTY(enabled, boolean, input, all, 0, 0, none)
 PROPERTY(focusable, boolean, input, all, 0, 0, none)
 PROPERTY(autofocus, boolean, input, all, 0, 0, none)
 PROPERTY(cursor, choice, input, all, 0, 0, Cursor)
-PROPERTY(tooltip, text, input, all, 0, 0, none)
+PROPERTY(tooltip, text | callback, input, all, 0, 0, none)
+PROPERTY(tooltip_side, choice, input, all, 0, 0, TooltipSide)
+PROPERTY(tooltip_distance, number, input, all, -1000, 1000, none)
 PROPERTY(tooltip_delay, number, none, all, 0, 60, none)
 PROPERTY(long_press_time, number, none, all, 0, 60, none)
 PROPERTY(double_click_time, number, none, all, 0, 60, none)
@@ -232,6 +236,8 @@ PROPERTY(focused, style, none, all, 0, 0, none)
 PROPERTY(disabled, style, none, all, 0, 0, none)
 PROPERTY(enter, style, none, all, 0, 0, none)
 PROPERTY(leave, style, none, all, 0, 0, none)
+// The same for the box around its tooltip.
+PROPERTY(tooltip_style, style, none, all, 0, 0, none)
 
 // Handlers. See Event in tree.hpp for what each one gets.
 PROPERTY(on_click, callback, input, all, 0, 0, none)
