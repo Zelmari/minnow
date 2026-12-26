@@ -1,4 +1,6 @@
 #include "fixture.hpp"
+#include "script/types.hpp"
+#include "service/apps_module.hpp"
 
 #include <cstdlib>
 #include <filesystem>
@@ -311,6 +313,28 @@ TEST_F(ComputerTest, FindsAndStartsApps) {
     wait_for([&] { return get("started") == "new\n"; });
     EXPECT_EQ(message("require('minnow.apps').launch { id = 'dog' }"),
               "There is no app called dog");
+}
+
+TEST_F(ComputerTest, LetsAppsComeToTheFront) {
+    engine.reset();
+    modules->provide(Apps_type, [this] {
+        auto apps = api::Apps::create(*loop);
+        static_cast<AppsModule &>(*apps).activation_token = [count = 0]() mutable {
+            return ++count == 1 ? "token-1" : "";
+        };
+        return apps;
+    });
+    restart();
+    put("share/applications/fox.desktop",
+        "[Desktop Entry]\nType=Application\nName=Fox\nExec=sh -c \"echo "
+        "[\\$XDG_ACTIVATION_TOKEN] >> '" +
+            home + "/started'\"\n");
+    start("local apps = require('minnow.apps')\n"
+          "minnow.command('open', function() apps.launch { id = 'fox' } end)\n");
+    ASSERT_TRUE(engine->run_command("open", {})) << all_problems();
+    wait_for([&] { return get("started") == "[token-1]\n"; });
+    ASSERT_TRUE(engine->run_command("open", {})) << all_problems();
+    wait_for([&] { return get("started") == "[token-1]\n[]\n"; });
 }
 
 TEST_F(ComputerTest, MeasuresTheComputer) {
