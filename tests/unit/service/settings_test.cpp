@@ -2,6 +2,7 @@
 
 #include "../support/loop_fixture.hpp"
 #include "base/fd.hpp"
+#include "support/drives.hpp"
 
 #include <fcntl.h>
 #include <filesystem>
@@ -71,6 +72,48 @@ TEST_F(SettingsTest, DoesNothingUntilItIsUsed) {
     EXPECT_TRUE(problems.empty());
     static_cast<void>(settings->get("x"));
     EXPECT_EQ(problems.size(), 1U);
+}
+
+TEST_F(SettingsTest, GoesOnWithoutADriveThatDoesNotAnswer) {
+    testing::with_drives(folder, [&](testing::Drives &drives) {
+        FileWatcher own_watcher(*loop);
+        const auto open_at = [&](const std::string &file) {
+            settings = std::make_unique<Settings>(*loop, *writer, own_watcher, file);
+            settings->on_problem = [&](const Error &error) { problems.push_back(error.message); };
+        };
+        const auto file = drives.live + "/settings.json";
+        std::ofstream(file) << R"({"theme": "dark", "size": 1, "old": 2})";
+        // It is there at once if the drive answers in time.
+        drive_patience = 20s;
+        open_at(file);
+        EXPECT_EQ(value("theme"), "\"dark\"");
+
+        // What is changed before the answer counts, also if it was removed.
+        drive_patience = 0ms;
+        open_at(file);
+        std::string seen;
+        Reactor reactor(*loop);
+        std::optional<Scope> scope(std::in_place);
+        scope->add<Reader>([&] { seen = value("theme"); });
+        settings->remove("old");
+        ASSERT_TRUE(settings->set("size", "5"));
+        ASSERT_TRUE(until([&] { return seen == "\"dark\""; }));
+        EXPECT_EQ(value("size") + value("old"), "5nothing");
+        ASSERT_TRUE(until(
+            [&] { return text_of(file) == "{\n  \"theme\": \"dark\",\n  \"size\": 5\n}\n"; }));
+
+        scope.reset();
+        open_at(drives.dead + "/settings.json");
+        EXPECT_EQ(value("theme"), "nothing");
+        ASSERT_TRUE(settings->set("theme", "\"light\""));
+        EXPECT_EQ(value("theme"), "\"light\"");
+        EXPECT_TRUE(problems.empty());
+        drive_patience = 100ms;
+        // Or this would wait for a few seconds before it gives up.
+        drives.connection.reset();
+        settings.reset();
+        writer.reset();
+    });
 }
 
 TEST_F(SettingsTest, WritesOnceSomeTimeAfterTheFirstChange) {

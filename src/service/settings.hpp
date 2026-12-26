@@ -1,5 +1,6 @@
 #pragma once
 
+#include "base/errand.hpp"
 #include "base/files.hpp"
 #include "base/reactive.hpp"
 
@@ -19,7 +20,8 @@ namespace minnow {
 //
 // Values are JSON text, for example `"dark"` or `[1,2]`. Changes to the file
 // show up at once. If somebody else changes the file at the same time, only the
-// values that were changed here are written over.
+// values that were changed here are written over. If its drive does not answer,
+// there are no values until it does.
 class Settings : public Source {
   public:
     // The writer and the watcher must outlive this.
@@ -57,7 +59,7 @@ class Settings : public Source {
     void load();
     void put(Entry &entry, std::string json);
     void take(Entries file);
-    void read_again();
+    void take_text(const Result<std::string> &text);
     void save();
     void saved(std::uint32_t change, const Result<void> &result);
     void report(const Error &error) const;
@@ -71,6 +73,7 @@ class Settings : public Source {
     std::vector<Entry> entries_;
     std::uint32_t last_change_ = 0;
     std::shared_ptr<Settings *> self_; // lets the writer notice that this is gone
+    Inquiry inquiry_;
     bool loaded_ = false;
 };
 

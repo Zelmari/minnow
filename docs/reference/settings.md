@@ -4,7 +4,7 @@
 
 Values that your config remembers after a restart.
 
-They are saved in `~/.local/state/minnow/settings.json`, which you can edit while Minnow is running. If the file has a mistake, Minnow keeps a copy of it and starts without saved values.
+They are saved in `~/.local/state/minnow/settings.json`, which you can edit while Minnow is running. If the file has a mistake, Minnow keeps a copy of it and starts without saved values. If the drive with the file does not answer, `get` returns the fallback until it does.
 
 ```lua
 local ui = require("minnow.ui")

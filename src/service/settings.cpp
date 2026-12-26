@@ -1,5 +1,7 @@
 #include "service/settings.hpp"
 
+#include "base/pack.hpp"
+
 #include <algorithm>
 #include <cerrno>
 #include <cstdlib>
@@ -75,7 +77,10 @@ Result<void> keep_copy(const std::string &original, std::string_view text) {
 
 Settings::Settings(Loop &loop, FileWriter &writer, FileWatcher &watcher, std::string path)
     : writer_(writer), watcher_(watcher), timer_(loop, [this] { save(); }), path_(std::move(path)),
-      self_(std::make_shared<Settings *>(this)) {}
+      self_(std::make_shared<Settings *>(this)),
+      inquiry_(
+          loop, path_, [file = path_] { return pack(read_file(file, limits::settings)); },
+          [this](const std::string &found) { take_text(unpack_result(found)); }) {}
 
 Settings::~Settings() {
     save();
@@ -153,9 +158,14 @@ Result<void> Settings::set(std::string_view name, std::string_view json) {
 
 void Settings::remove(std::string_view name) {
     load();
-    if (auto *entry = find(name); entry && !entry->json.empty()) {
-        put(*entry, {});
+    auto *entry = find(name);
+    if (!entry && inquiry_.waiting()) {
+        // The file may still turn out to have it.
+        entry = &entries_.emplace_back(std::string(name), std::string(), 0);
+    } else if (!entry || entry->json.empty()) {
+        return;
     }
+    put(*entry, {});
 }
 
 void Settings::put(Entry &entry, std::string json) {
@@ -175,14 +185,13 @@ void Settings::load() {
         return;
     }
     // Watch first, so that no change is missed. Without a watch, settings still work.
-    if (auto watch = watcher_.file(path_, [this] { read_again(); })) {
+    if (auto watch = watcher_.file(path_, [this] { inquiry_.look(); })) {
         watch_ = std::move(*watch);
     }
-    read_again();
+    inquiry_.look();
 }
 
-void Settings::read_again() {
-    const auto text = read_file(path_, limits::settings);
+void Settings::take_text(const Result<std::string> &text) {
     if (!text && text.error().code == ENOENT) {
         take({});
     } else if (!text) {
@@ -336,7 +345,7 @@ void Settings::saved(std::uint32_t change, const Result<void> &result) {
     std::erase_if(entries_,
                   [](const Entry &entry) { return entry.unsaved == 0 && entry.json.empty(); });
     if (!watch_) {
-        read_again();
+        inquiry_.look();
     }
 }
 

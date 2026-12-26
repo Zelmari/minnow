@@ -67,7 +67,7 @@ Replaces a file, or creates it and the folders it is in.
 
 Fails if: The path starts with something else.
 
-Other programs see the old text or the new one, never half of it. The file is written shortly after the call. If its drive does not answer for 30 seconds, `on_done` hears about a problem. The file is still written if the drive comes back while Minnow is running.
+Other programs see the old text or the new one, never half of it. The file is written shortly after the call. If its drive does not answer for 30 seconds, `on_done` hears about a problem. The file is still written if the drive comes back.
 
 ```lua
 local files = require("minnow.files")
