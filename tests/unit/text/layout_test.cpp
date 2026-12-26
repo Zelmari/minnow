@@ -307,6 +307,28 @@ TEST_F(LayoutTest, NothingIsDrawnWithoutRoomForTheEllipsis) {
     EXPECT_EQ(lay("some text", {.max_width = -5})->width(), 0);
 }
 
+TEST_F(LayoutTest, AnyTextCanStandForTheRest) {
+    const std::string text = "one two three four five";
+    const auto usual = lay(text, {.max_width = 80});
+    const auto longer = lay(text, {.max_width = 80, .ellipsis = " [more]"});
+    EXPECT_TRUE(longer->shortened());
+    EXPECT_LE(longer->width(), 80.1F);
+    // Where the first character that is not shown would begin.
+    const auto shown = [](const Layout &layout) { return walk(layout, 0, Move::right).size(); };
+    EXPECT_LT(shown(*longer), shown(*usual));
+    const auto nothing = lay(text, {.max_width = 80, .ellipsis = ""});
+    EXPECT_TRUE(nothing->shortened());
+    EXPECT_GE(shown(*nothing), shown(*usual));
+    EXPECT_LE(nothing->width(), 80.1F);
+    EXPECT_GT(nothing->width(), 40);
+    // The font of the tests does not have this one, and nobody needs so many.
+    EXPECT_EQ(lay(text, {.max_width = 80, .ellipsis = "\U0010fffd"})->width(),
+              lay(text, {.max_width = 80, .ellipsis = "..."})->width());
+    EXPECT_EQ(lay(text, {.max_width = 200, .ellipsis = std::string(17, 'i')})->width(),
+              lay(text, {.max_width = 200, .ellipsis = std::string(16, 'i')})->width());
+    EXPECT_GT(lay(text, {.max_width = 80, .ellipsis = "\xff"})->width(), 0);
+}
+
 TEST_F(LayoutTest, MostLines) {
     const std::string text = "one two three four five six seven eight nine ten";
     const auto layout = wrapped(text, 80, Wrap::word, 2);

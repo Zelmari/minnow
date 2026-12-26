@@ -307,6 +307,7 @@ All defaults of Minnow are in these tables. To change one for everything, write 
 | `wrap` | `false` |
 | `max_lines` | `0` |
 | `shorten` | `"end"` |
+| `shorten_text` | `"…"` |
 | `fit` | `"contain"` |
 | `value` | `0` |
 | `min` | `0` |

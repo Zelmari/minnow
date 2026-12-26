@@ -213,7 +213,8 @@ bool is_common(Prop prop) noexcept {
 }
 
 bool breaks_lines(Prop prop) noexcept {
-    return prop == Prop::wrap || prop == Prop::max_lines || prop == Prop::shorten;
+    return prop == Prop::wrap || prop == Prop::max_lines || prop == Prop::shorten ||
+           prop == Prop::shorten_text;
 }
 
 bool for_tooltip(Prop prop) noexcept {

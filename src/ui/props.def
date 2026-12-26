@@ -156,6 +156,7 @@ PROPERTY(text, text, text, labels | of(Type::entry), 0, 0, none)
 PROPERTY(wrap, boolean | choice, text, all, 0, 0, Wrap)
 PROPERTY(max_lines, number, text, labels, 0, 10000, none)
 PROPERTY(shorten, choice, text, labels, 0, 0, Shorten)
+PROPERTY(shorten_text, text, text, labels, 0, 0, none)
 
 // Icons and pictures. An icon's size is its width and height.
 PROPERTY(name, text, layout, of(Type::icon), 0, 0, none)

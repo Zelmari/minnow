@@ -225,7 +225,7 @@ ui.box {
 
 Reacts to clicks, and to Enter and Space while it has the focus. It can have a text, or other elements in a row.
 
-Options that not all elements have: `gap`, `row_gap`, `column_gap`, `align`, `justify`, `overflow`, `text`, `max_lines`, `shorten`.
+Options that not all elements have: `gap`, `row_gap`, `column_gap`, `align`, `justify`, `overflow`, `text`, `max_lines`, `shorten`, `shorten_text`.
 
 ```lua
 ui.button {
@@ -272,7 +272,7 @@ return ui.list {
 
 Shows a text.
 
-Options that not all elements have: `text`, `max_lines`, `shorten`.
+Options that not all elements have: `text`, `max_lines`, `shorten`, `shorten_text`.
 
 ```lua
 ui.text { "Hello", size = 16, weight = 700, color = "#ffd080" }
@@ -469,7 +469,7 @@ A gradient is a list of colors: `{ "#ff0000", "#0000ff", angle = 90 }`. An angle
 
 ### Text
 
-Except for `text`, `max_lines` and `shorten`, elements inside use these too, unless they have their own. So a color can be set once for a whole bar.
+Except for `text`, `max_lines`, `shorten` and `shorten_text`, elements inside use these too, unless they have their own. So a color can be set once for a whole bar.
 
 - `text`: string. What it shows. The same as an entry without a name: `ui.text { "Hello" }`. For `button`, `text`, `entry`.
 - `color`: color, default `"#ffffff"`. The color of texts and symbolic icons.
@@ -484,7 +484,8 @@ Except for `text`, `max_lines` and `shorten`, elements inside use these too, unl
 - `text_align`: `"start"`, `"center"`, `"end"`, `"left"`, `"right"`, default `"start"`. Where lines are if there is room left. `"start"` is the right side for Arabic and Hebrew.
 - `wrap`: true or false, `"none"`, `"word"`, `"anywhere"`. `true` or `"word"` starts a new line when the text is too wide, `"anywhere"` also inside of words.
 - `max_lines`: number. The most lines, and 0 for any number. For `button`, `text`.
-- `shorten`: `"none"`, `"end"`, `"middle"`, `"start"`, default `"end"`. Where the `…` goes if the text does not fit. For `button`, `text`.
+- `shorten`: `"none"`, `"end"`, `"middle"`, `"start"`, default `"end"`. Where `shorten_text` goes if the text does not fit. For `button`, `text`.
+- `shorten_text`: string, default `"…"`. What stands for the part that is not shown, up to 16 letters. `""` only cuts it off. For `button`, `text`.
 
 ### Icons and pictures
 

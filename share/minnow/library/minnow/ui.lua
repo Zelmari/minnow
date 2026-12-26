@@ -191,7 +191,8 @@
 ---@field overflow? ("visible"|"hidden"|fun(): any) `"hidden"` cuts off what is too large, also at round corners.
 ---@field text? (string|fun(): any) What it shows. The same as an entry without a name: `ui.text { "Hello" }`.
 ---@field max_lines? (number|fun(): any) The most lines, and 0 for any number.
----@field shorten? ("none"|"end"|"middle"|"start"|fun(): any) Where the `…` goes if the text does not fit.
+---@field shorten? ("none"|"end"|"middle"|"start"|fun(): any) Where `shorten_text` goes if the text does not fit.
+---@field shorten_text? (string|fun(): any) What stands for the part that is not shown, up to 16 letters. `""` only cuts it off.
 
 ---@class minnow.scroll_options: minnow.style
 ---@field gap? (number|fun(): any) Space between the elements inside.
@@ -238,7 +239,8 @@
 ---@class minnow.text_options: minnow.style
 ---@field text? (string|fun(): any) What it shows. The same as an entry without a name: `ui.text { "Hello" }`.
 ---@field max_lines? (number|fun(): any) The most lines, and 0 for any number.
----@field shorten? ("none"|"end"|"middle"|"start"|fun(): any) Where the `…` goes if the text does not fit.
+---@field shorten? ("none"|"end"|"middle"|"start"|fun(): any) Where `shorten_text` goes if the text does not fit.
+---@field shorten_text? (string|fun(): any) What stands for the part that is not shown, up to 16 letters. `""` only cuts it off.
 
 ---@class minnow.icon_options: minnow.style
 ---@field name? (string|fun(): any) The name of an icon, such as `"firefox"`, or the path of a picture.

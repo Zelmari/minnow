@@ -53,6 +53,7 @@ text_align = "start"
 wrap = false
 max_lines = 0
 shorten = "end"
+shorten_text = "…"
 # Pictures
 fit = "contain"
 # Values
