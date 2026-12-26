@@ -5,6 +5,7 @@ yyjson = dependency('yyjson')
 service_library = static_library(
   'minnow-service',
   'admin.cpp',
+  'admin_module.cpp',
   'airplane.cpp',
   'battery.cpp',
   'battery_module.cpp',

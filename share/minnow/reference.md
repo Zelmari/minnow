@@ -53,6 +53,7 @@ ui.bar {
 
 - `minnow`: Values that update what is shown, timers, and control over Minnow itself.
 - `minnow.ui`: Windows, and the elements inside them.
+- `minnow.admin`: Asks for a password when a program needs one, for example to install updates.
 - `minnow.battery`: The battery of this computer, and those of mice, headsets and other devices.
 - `minnow.bluetooth`: The Bluetooth radio and the devices that are paired with it.
 - `minnow.clipboard`: What was copied: text and pictures, with a history.
@@ -1053,6 +1054,129 @@ When a window gets the keyboard.
 - `"none"`: Never.
 - `"on_click"`: After the user clicked it.
 - `"always"`: As long as it is open.
+
+# minnow.admin
+
+Asks for a password when a program needs one, for example to install updates.
+
+Programs ask polkit, and polkit asks the one program in your session that shows such prompts. Minnow is that program while something in your config reads `prompt`, for example in the `open` of a window. If another one was there first, `taken` is `true`, and Minnow takes over when it ends.
+
+Your config never sees the password. Pass on what `on_submit` of an entry with `password = true` gives you.
+
+Always offer a way to cancel, because the other program waits until then.
+
+```lua
+local minnow = require("minnow")
+local ui = require("minnow.ui")
+local admin = require("minnow.admin")
+
+local function problem(prompt)
+  if prompt.problem == "rejected" then return "That did not work (" .. prompt.rejected .. ")" end
+  if prompt.problem == "failed" then return "The password could not be checked" end
+  return ""
+end
+
+ui.panel {
+  id = "admin", position = "center", keyboard = "always",
+  open = function() return admin.prompt ~= nil end,
+  content = function()
+    return ui.column {
+      ui.each {
+        items = function() return { admin.prompt } end,
+        key = "id",
+        function(prompt)
+          return ui.column {
+            ui.icon { name = prompt.icon ~= "" and prompt.icon or "dialog-password" },
+            ui.text { prompt.message },
+            ui.text { prompt.program .. " " .. prompt.path .. " " .. prompt.command, tooltip = prompt.action },
+            ui.each {
+              items = function() return prompt.users end,
+              function(user)
+                return ui.button { user, on_click = function() prompt.user = user end }
+              end,
+            },
+            ui.entry {
+              autofocus = true,
+              password = function() return prompt.hidden end,
+              placeholder = function() return prompt.question or prompt.user end,
+              enabled = function() return not prompt.checking end,
+              on_submit = function(password) prompt:answer(password) end,
+            },
+            ui.text { function() return problem(prompt) .. prompt.info end },
+            ui.button { "Cancel", on_click = function() prompt:cancel() end },
+          }
+        end,
+      },
+    }
+  end,
+}
+
+ui.bar {
+  id = "prompts",
+  content = function()
+    return ui.text {
+      function()
+        if admin.taken then return "Another program asks for passwords" end
+        return admin.available and admin.waiting .. " more" or "No polkit"
+      end,
+    }
+  end,
+}
+
+-- `minnowctl call cancel-prompt` does the same as the button.
+minnow.command("cancel-prompt", function()
+  local prompt = admin.prompt
+  if not prompt then return "No program asks" end
+  prompt:cancel()
+  return "Cancelled " .. prompt.id
+end)
+```
+
+## Values of minnow.admin
+
+- `prompt`: `admin_prompt` or `nil`. What to ask the user. If several programs need a password, they come one after the other. `nil`: No program needs a password.
+- `waiting`: whole number. How many more prompts come after this one.
+- `available`: true or false. Whether prompts come to Minnow. Always `false` while nothing reads `prompt`.
+- `taken`: true or false. Whether another program shows the prompts, so Minnow does not get any.
+
+## admin_prompt
+
+A program that needs a password.
+
+- `id`: string. Different for each prompt.
+- `message`: string. What it is about, in the user's language.
+- `action`: string. polkit's name for what the program wants to do.
+- `icon`: string. The name of an icon that fits, or empty.
+- `program`: string. The program that wants it, or empty if that is not known.
+- `path`: string. The file of that program. Empty for programs of other users.
+- `command`: string. What will run with more rights, if someone used `pkexec`. Otherwise empty.
+- `users`: list of string. The names of the users whose password is good enough.
+- `user`: string. The user whose password is needed: you, if that is good enough. Set it to one of `users` to pick another one. **Can be set.**
+- `question`: string or `nil`. What the system asks, such as `Password:`. An answer may come before it. `nil`: Nothing needs to be typed right now.
+- `hidden`: true or false. Whether the answer must not be shown. Use it for `password` of the entry.
+- `checking`: true or false. Whether an answer is being checked. Others are ignored until then.
+- `rejected`: whole number. How many answers were wrong so far.
+- `problem`: one of `"rejected"`, `"failed"` or `nil`. What went wrong. The user can simply try again. `nil`: Nothing went wrong since the last answer.
+- `info`: string. The last thing the system said, such as `Place your finger on the reader`, or empty.
+
+### `admin_prompt:answer(password)`
+
+Answers the question with what was typed. After a problem it tries again.
+
+- `password`: a password from `ui.entry`, or a string. What `on_submit` of an entry with `password = true` got.
+
+Fails if: It is too long, or it is an ordinary string although the question is `hidden`.
+
+### `admin_prompt:cancel()`
+
+Tells the program that it does not get what it wants.
+
+## admin_problem
+
+Why a password did not help.
+
+- `"rejected"`: It was wrong, or this user may not do it.
+- `"failed"`: It could not be checked. `info` may say why.
 
 # minnow.battery
 

@@ -8,6 +8,7 @@ Each recipe is a whole config. Copy it into `~/.config/minnow/init.lua`, or into
 - [An app launcher](#an-app-launcher)
 - [A popup when the volume changes](#a-popup-when-the-volume-changes)
 - [A power menu](#a-power-menu)
+- [A window that asks for passwords](#a-window-that-asks-for-passwords)
 - [Music in the bar](#music-in-the-bar)
 - [How busy the computer is](#how-busy-the-computer-is)
 - [A timer](#a-timer)
@@ -354,6 +355,73 @@ ui.bar {
     return ui.row {
       align = "center", justify = "end",
       ui.button { ui.icon { name = "system-shutdown-symbolic" }, label = "Power menu", on_click = function() menu:toggle() end },
+    }
+  end,
+}
+```
+
+## A window that asks for passwords
+
+Programs that need more rights, for example to install updates, ask for your password here. The config never sees it: `on_submit` gets a value that it can only pass on. If another program such as polkit-gnome does this already, the window stays closed until that program ends.
+
+```lua
+local ui = require("minnow.ui")
+local admin = require("minnow.admin")
+
+local function text(prompt)
+  if prompt.checking then return "Checking…" end
+  if prompt.info ~= "" then return prompt.info end
+  if prompt.problem == "rejected" then return "That was not right. Try again." end
+  if prompt.problem == "failed" then return "The password could not be checked." end
+  return ""
+end
+
+local function button(name, action)
+  return ui.button {
+    name, padding = { x = 14, y = 6 }, radius = 6, background = "#ffffff14",
+    hover = { background = "#ffffff28" }, on_click = action,
+  }
+end
+
+local function ask(prompt)
+  return ui.column {
+    gap = 12,
+    ui.text { prompt.message, size = 15, weight = 700, wrap = true },
+    ui.text { prompt.command ~= "" and prompt.command or prompt.program, opacity = 0.6, wrap = true },
+    ui.row {
+      gap = 6, visible = #prompt.users > 1,
+      ui.each {
+        items = prompt.users,
+        function(user)
+          return ui.button {
+            user, padding = { x = 10, y = 4 }, radius = 6,
+            background = function() return prompt.user == user and "#89b4fa40" or "#ffffff14" end,
+            on_click = function() prompt.user = user end,
+          }
+        end,
+      },
+    },
+    ui.entry {
+      autofocus = true, padding = { x = 10, y = 8 }, radius = 6, background = "#11111b",
+      password = function() return prompt.hidden end,
+      placeholder = function() return prompt.question or "Password" end,
+      on_submit = function(password) prompt:answer(password) end,
+    },
+    ui.text { function() return text(prompt) end, color = "#f9e2af", wrap = true },
+    ui.row { gap = 8, justify = "end", button("Cancel", function() prompt:cancel() end) },
+  }
+end
+
+ui.panel {
+  id = "admin", layer = "overlay", position = "center", keyboard = "always", width = 380,
+  background = "#1e1e2e", color = "#cdd6f4", radius = 12, padding = 20,
+  open = function() return admin.prompt ~= nil end,
+  -- Escape.
+  on_close = function() if admin.prompt then admin.prompt:cancel() end end,
+  content = function()
+    return ui.column {
+      -- A new prompt gets new elements, so that nothing typed for one ends up in another.
+      ui.each { items = function() return { admin.prompt } end, key = "id", ask },
     }
   end,
 }

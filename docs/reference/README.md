@@ -4,6 +4,7 @@
 
 - [minnow](minnow.md): Values that update what is shown, timers, and control over Minnow itself.
 - [minnow.ui](ui.md): Windows, and the elements inside them.
+- [minnow.admin](admin.md): Asks for a password when a program needs one, for example to install updates.
 - [minnow.battery](battery.md): The battery of this computer, and those of mice, headsets and other devices.
 - [minnow.bluetooth](bluetooth.md): The Bluetooth radio and the devices that are paired with it.
 - [minnow.clipboard](clipboard.md): What was copied: text and pictures, with a history.

@@ -1,0 +1,226 @@
+name = "minnow.admin"
+summary = "Asks for a password when a program needs one, for example to install updates."
+description = """
+Programs ask polkit, and polkit asks the one program in your session that shows such prompts. Minnow is that program while something in your config reads `prompt`, for example in the `open` of a window. If another one was there first, `taken` is `true`, and Minnow takes over when it ends.
+
+Your config never sees the password. Pass on what `on_submit` of an entry with `password = true` gives you.
+
+Always offer a way to cancel, because the other program waits until then.
+"""
+example = '''
+local minnow = require("minnow")
+local ui = require("minnow.ui")
+local admin = require("minnow.admin")
+
+local function problem(prompt)
+  if prompt.problem == "rejected" then return "That did not work (" .. prompt.rejected .. ")" end
+  if prompt.problem == "failed" then return "The password could not be checked" end
+  return ""
+end
+
+ui.panel {
+  id = "admin", position = "center", keyboard = "always",
+  open = function() return admin.prompt ~= nil end,
+  content = function()
+    return ui.column {
+      ui.each {
+        items = function() return { admin.prompt } end,
+        key = "id",
+        function(prompt)
+          return ui.column {
+            ui.icon { name = prompt.icon ~= "" and prompt.icon or "dialog-password" },
+            ui.text { prompt.message },
+            ui.text { prompt.program .. " " .. prompt.path .. " " .. prompt.command, tooltip = prompt.action },
+            ui.each {
+              items = function() return prompt.users end,
+              function(user)
+                return ui.button { user, on_click = function() prompt.user = user end }
+              end,
+            },
+            ui.entry {
+              autofocus = true,
+              password = function() return prompt.hidden end,
+              placeholder = function() return prompt.question or prompt.user end,
+              enabled = function() return not prompt.checking end,
+              on_submit = function(password) prompt:answer(password) end,
+            },
+            ui.text { function() return problem(prompt) .. prompt.info end },
+            ui.button { "Cancel", on_click = function() prompt:cancel() end },
+          }
+        end,
+      },
+    }
+  end,
+}
+
+ui.bar {
+  id = "prompts",
+  content = function()
+    return ui.text {
+      function()
+        if admin.taken then return "Another program asks for passwords" end
+        return admin.available and admin.waiting .. " more" or "No polkit"
+      end,
+    }
+  end,
+}
+
+-- `minnowctl call cancel-prompt` does the same as the button.
+minnow.command("cancel-prompt", function()
+  local prompt = admin.prompt
+  if not prompt then return "No program asks" end
+  prompt:cancel()
+  return "Cancelled " .. prompt.id
+end)
+'''
+
+[[field]]
+name = "prompt"
+type = "admin_prompt?"
+absent = "No program needs a password."
+summary = "What to ask the user. If several programs need a password, they come one after the other."
+synonyms = ["request", "current"]
+
+[[field]]
+name = "waiting"
+type = "integer"
+summary = "How many more prompts come after this one."
+sample = 0
+
+[[field]]
+name = "available"
+type = "boolean"
+summary = "Whether prompts come to Minnow. Always `false` while nothing reads `prompt`."
+sample = true
+
+[[field]]
+name = "taken"
+type = "boolean"
+summary = "Whether another program shows the prompts, so Minnow does not get any."
+sample = false
+
+[[object]]
+name = "admin_prompt"
+summary = "A program that needs a password."
+samples = 1
+
+[[object.field]]
+name = "id"
+type = "string"
+summary = "Different for each prompt."
+sample = "1"
+
+[[object.field]]
+name = "message"
+type = "string"
+summary = "What it is about, in the user's language."
+synonyms = ["text", "description"]
+sample = "Authentication is required to install software"
+
+[[object.field]]
+name = "action"
+type = "string"
+summary = "polkit's name for what the program wants to do."
+synonyms = ["action_id"]
+sample = "org.freedesktop.packagekit.package-install"
+
+[[object.field]]
+name = "icon"
+type = "string"
+summary = "The name of an icon that fits, or empty."
+synonyms = ["icon_name"]
+sample = "system-software-install"
+
+[[object.field]]
+name = "program"
+type = "string"
+summary = "The program that wants it, or empty if that is not known."
+synonyms = ["app", "process"]
+sample = "gnome-software"
+
+[[object.field]]
+name = "path"
+type = "string"
+summary = "The file of that program. Empty for programs of other users."
+sample = "/usr/bin/gnome-software"
+
+[[object.field]]
+name = "command"
+type = "string"
+summary = "What will run with more rights, if someone used `pkexec`. Otherwise empty."
+synonyms = ["command_line"]
+sample = ""
+
+[[object.field]]
+name = "users"
+type = "string[]"
+summary = "The names of the users whose password is good enough."
+synonyms = ["identities"]
+sample = ["anna", "root"]
+
+[[object.field]]
+name = "user"
+type = "string"
+writable = true
+summary = "The user whose password is needed: you, if that is good enough. Set it to one of `users` to pick another one."
+synonyms = ["identity"]
+sample = "anna"
+
+[[object.field]]
+name = "question"
+type = "string?"
+absent = "Nothing needs to be typed right now."
+summary = "What the system asks, such as `Password:`. An answer may come before it."
+sample = "Password:"
+
+[[object.field]]
+name = "hidden"
+type = "boolean"
+summary = "Whether the answer must not be shown. Use it for `password` of the entry."
+sample = true
+
+[[object.field]]
+name = "checking"
+type = "boolean"
+summary = "Whether an answer is being checked. Others are ignored until then."
+synonyms = ["busy"]
+sample = false
+
+[[object.field]]
+name = "rejected"
+type = "integer"
+summary = "How many answers were wrong so far."
+synonyms = ["tries", "attempts"]
+sample = 0
+
+[[object.field]]
+name = "problem"
+type = "admin_problem?"
+absent = "Nothing went wrong since the last answer."
+summary = "What went wrong. The user can simply try again."
+synonyms = ["error"]
+sample = "rejected"
+
+[[object.field]]
+name = "info"
+type = "string"
+summary = "The last thing the system said, such as `Place your finger on the reader`, or empty."
+sample = ""
+
+[[object.function]]
+name = "answer"
+summary = "Answers the question with what was typed. After a problem it tries again."
+errors = "It is too long, or it is an ordinary string although the question is `hidden`."
+parameters = [{ name = "password", type = "password", summary = "What `on_submit` of an entry with `password = true` got." }]
+
+[[object.function]]
+name = "cancel"
+summary = "Tells the program that it does not get what it wants."
+
+[[enum]]
+name = "admin_problem"
+summary = "Why a password did not help."
+value = [
+  { name = "rejected", summary = "It was wrong, or this user may not do it." },
+  { name = "failed", summary = "It could not be checked. `info` may say why." },
+]
