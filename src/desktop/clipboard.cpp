@@ -54,6 +54,10 @@ class ClipboardHistory::Entry final : public api::ClipboardEntry {
     std::int64_t time() override { return time_; }
 
     Result<void> copy() override {
+        // Its owner may offer it in more formats than Minnow has kept.
+        if (history_.current_ == this && !history_.arriving_) {
+            return {};
+        }
         if (auto opened = history_.open(); !opened) {
             return opened;
         }
@@ -62,6 +66,7 @@ class ClipboardHistory::Entry final : public api::ClipboardEntry {
         } else {
             history_.clipboard_->write({{type_}, data(), picture_});
         }
+        history_.arriving_ = true;
         return {};
     }
     // Destroys this.
@@ -91,20 +96,20 @@ class ClipboardHistory::Entry final : public api::ClipboardEntry {
 };
 
 ClipboardHistory::ClipboardHistory(wayland::Connection &connection)
-    : connection_(connection), closing_(connection.loop(), [this] { close(); }) {
-    const auto retry = [this] {
-        if (running_ && !clipboard_) {
-            (void)open();
-        }
-    };
+    : connection_(connection), closing_(connection.loop(), [this] {
+          const bool worked = std::exchange(worked_, false);
+          close();
+          // Not if the compositor ends each one at once.
+          if (worked) {
+              renew();
+          }
+      }) {
+    const auto retry = [this] { renew(); };
     ready_ = connection.on_ready.listen(retry);
     support_changed_ = connection.on_support_changed.listen(retry);
     // It also needs an input device, which can come later.
-    global_added_ = connection.on_global_added.listen([this, retry](const auto &) {
-        if (connection_.ready()) {
-            retry();
-        }
-    });
+    global_added_ = connection.on_global_added.listen([this](const auto &) { renew(); });
+    global_removed_ = connection.on_global_removed.listen([this](const auto &) { renew(); });
     lost_ = connection.on_lost.listen([this](const Error &) {
         close();
         set_current(nullptr);
@@ -139,6 +144,7 @@ Result<void> ClipboardHistory::copy(std::string_view text) {
     auto opened = open();
     if (opened) {
         clipboard_->write_text(std::string(text));
+        arriving_ = true;
     }
     return opened;
 }
@@ -166,6 +172,7 @@ void ClipboardHistory::start() {
 
 void ClipboardHistory::stop() noexcept {
     running_ = false;
+    arriving_ = false;
     current_ = nullptr;
     if (!clipboard_ || !clipboard_->owns()) {
         close();
@@ -180,6 +187,7 @@ Result<void> ClipboardHistory::open() {
     }
     auto created = wayland::Clipboard::create(connection_, [this] { selection_changed(); });
     if (!created) {
+        close();
         return std::unexpected(std::move(created.error()));
     }
     clipboard_ = std::move(*created);
@@ -187,6 +195,12 @@ Result<void> ClipboardHistory::open() {
         changed(available_field);
     }
     return {};
+}
+
+void ClipboardHistory::renew() {
+    if (connection_.ready() && running_ && !(clipboard_ && clipboard_->usable())) {
+        (void)open();
+    }
 }
 
 void ClipboardHistory::close() noexcept {
@@ -197,6 +211,7 @@ void ClipboardHistory::close() noexcept {
 }
 
 void ClipboardHistory::selection_changed() {
+    worked_ = worked_ || clipboard_->usable();
     if (!clipboard_->usable() || (!running_ && !clipboard_->owns())) {
         set_current(nullptr);
         closing_.start({});
@@ -208,17 +223,21 @@ void ClipboardHistory::selection_changed() {
 void ClipboardHistory::look() {
     // It would answer with what is not on the clipboard any more.
     clipboard_->cancel_read();
+    arriving_ = true;
     if (!std::ranges::contains(clipboard_->types(), password_hint)) {
         read_content();
         return;
     }
     // Until it is clear that this is no secret, it counts as one.
     set_current(nullptr);
+    arriving_ = true;
     clipboard_->read(
         password_hint,
         [this](const Result<std::string> &hint) {
             if (hint && !hint->empty() && !hint->starts_with("secret")) {
                 read_content();
+            } else {
+                set_current(nullptr);
             }
         },
         limits::name);
@@ -279,6 +298,7 @@ void ClipboardHistory::keep(std::string type, std::string data) {
 }
 
 void ClipboardHistory::set_current(Entry *entry) {
+    arriving_ = false;
     if (std::exchange(current_, entry) != entry) {
         changed(current_field);
     }
@@ -286,9 +306,12 @@ void ClipboardHistory::set_current(Entry *entry) {
 
 void ClipboardHistory::forget(Entry &entry) {
     if (&entry == current_) {
-        clipboard_->cancel_read();
-        clipboard_->clear();
-        set_current(nullptr);
+        // Something newer that is on its way is not what was removed.
+        if (!arriving_) {
+            clipboard_->clear();
+        }
+        current_ = nullptr;
+        changed(current_field);
     }
     const auto size = entry.data().size();
     std::erase_if(entries_, [&](const auto &item) { return item.get() == &entry; });

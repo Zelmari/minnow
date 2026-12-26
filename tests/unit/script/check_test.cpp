@@ -156,6 +156,14 @@ minnow.command("menu", function() menu:open() end))"),
 )");
 }
 
+// The click on a tray icon can raise the event.
+TEST_F(CheckTest, PopupsMayOpenInEvents) {
+    EXPECT_EQ(problems(std::string(start) + R"(
+local menu = ui.popup { content = function() return ui.text { "x" } end }
+require("minnow.tray").on_menu(function() menu:open() end))"),
+              "");
+}
+
 TEST_F(CheckTest, StopsConfigsThatNeverEnd) {
     const auto result = check(std::string(start) + "while true do end");
     ASSERT_EQ(result.problems.size(), 1U) << result.text();

@@ -55,7 +55,7 @@ Timers need no file descriptor. `WallTimer` follows the clock on the wall, inclu
 
 `Canvas` in `src/paint/canvas.hpp` is the only way to draw. `Raster` implements it on the CPU, the GPU module implements it with OpenGL ES, and the same test pictures check both. Coordinates are real pixels: whoever calls the canvas has already applied the monitor's scale. Pixels are premultiplied ARGB, 8 bits each, blended in sRGB like browsers do.
 
-The formulas for edges, gradients, shadows and scaled images are in `src/paint/shade.hpp`, for both of them. `Raster` has its inner loops in `kernels.cpp`, which is compiled once for every kind of processor and gives the same pixels on all of them.
+The formulas for edges, gradients, shadows and scaled images are in `src/paint/shade.hpp`, for both of them. `Raster` has its inner loops in `kernels.cpp`, which is compiled once for every kind of processor and gives the same pixels on all of them. Almost everything else is compiled for size (`-Os`), because it hardly ever runs, and code that was read once stays in memory.
 
 A window redraws only the area that changed. The UI collects damage in pixels, clips the canvas to it, and tells the compositor the same area.
 
@@ -126,6 +126,10 @@ Two things may look odd, and both save memory:
 3. If both went well, the windows of the new config take over those of the old one with the same `id`, kind and monitor. They keep their place on the screen and draw once. Panels that the user has opened stay open.
 
 If anything goes wrong before the third step, the old config stays as it is, and a message says what to fix. Only at the start, a config with a small mistake is shown anyway.
+
+**Reloads do not leak, but the heap settles.** During the first 1000, Minnow grows by about 80 KiB, for example from 852 to 936 KiB, and after 2000 it is still at 936. For a moment the heap holds two configs, and the gaps that the old one leaves behind do not fit the next one exactly.
+
+**An activation token** proves to the compositor that a program may take the focus, because the user has just clicked. Minnow asks for one with each click and key press, so that it is already there when a handler starts a program or clicks a tray icon. The only exception is the first key press in a panel that has just opened: its token may come too late, and then the window of the program may open behind others.
 
 **`minnowctl`** writes a line of JSON to `$XDG_RUNTIME_DIR/minnow/$WAYLAND_DISPLAY.sock` and reads one back:
 
@@ -315,4 +319,4 @@ A C++ function that loops as often as a config says must have a limit too, becau
 - **Integration tests** in `tests/integration` run real compositors without a screen: sway and labwc through wlroots' headless backend, and niri inside a headless sway. `tests/support/desktop.hpp` starts them, moves the pointer, changes monitors and takes pictures.
 - **A compositor inside the test**, in `tests/support/compositor.hpp`, for everything that needs exact control. It checks clients as strictly as real ones, and also finds wrong damage and writes to buffers that are in use.
 - **Budgets**: `tools/measure` runs a program for a while and reports its own memory, threads, open files and wakeups. Pages of files, such as fonts, are listed separately and have no limit, because the kernel can drop them. `tests/budget/budget.json` holds the accepted numbers. A higher number fails the test until the file is changed, together with the reason in the commit message.
-- **On Seaside**, in a virtual machine: see [`tools/vm`](../tools/vm/README.md).
+- **On Seaside**, in a [virtual machine](../tools/vm/README.md): `tests/vm/run N` installs a release build in machine N, starts it as a service, and uses it like a person would: clicks, keys, two monitors with different scales, a tray icon, blur. It leaves pictures in `build-release/tests/vm/pictures`. Look at them, because a bar can pass every check and still look wrong.

@@ -23,8 +23,7 @@ namespace minnow::desktop {
 // still be pasted.
 class ClipboardHistory final : public api::Clipboard {
   public:
-    // Password managers offer this kind of data next to the password.
-    static constexpr const char *password_hint = "x-kde-passwordManagerHint";
+    static constexpr const char *password_hint = wayland::Clipboard::password_hint;
     // How much of a text is on its one line.
     static constexpr std::size_t preview_size = 256;
 
@@ -49,6 +48,8 @@ class ClipboardHistory final : public api::Clipboard {
     // Gets the clipboard if there is one now.
     Result<void> open();
     void close() noexcept;
+    // Gets another one if the input device is gone.
+    void renew();
     // Something else is on the clipboard, or nothing.
     void selection_changed();
     void look();
@@ -68,11 +69,17 @@ class ClipboardHistory final : public api::Clipboard {
     std::size_t limit_ = 50;
     bool running_ = false;
     bool available_ = false;
+    // What is on the clipboard now is not known yet. The current entry is the
+    // one before it.
+    bool arriving_ = false;
+    // The compositor has told what is on this clipboard.
+    bool worked_ = false;
     // The clipboard cannot be destroyed while it tells us something.
     Loop::Timer closing_;
     Signal<>::Listener ready_, support_changed_;
     Signal<const wayland::Connection::Global &>::Listener global_added_;
     Signal<const Error &>::Listener lost_;
+    Signal<const wayland::Connection::Global &>::Listener global_removed_;
 };
 
 } // namespace minnow::desktop

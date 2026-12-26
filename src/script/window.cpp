@@ -334,13 +334,6 @@ void Window::update() {
     bool open = open_;
     {
         const Engine::ReadOnly read_only(engine);
-        for (const auto &[member, function] : dynamic_) {
-            function.push(state);
-            if (engine.call(0, 1, origin())) {
-                read(state, member, next);
-                lua_pop(state, 1);
-            }
-        }
         if (open_function_) {
             Source::read(dismissed_field);
             open_function_.push(state);
@@ -351,9 +344,23 @@ void Window::update() {
         } else {
             Source::read(open_field);
         }
+        // What a closed window shows may not exist any more.
+        if (open || engine.simulated()) {
+            for (const auto &[member, function] : dynamic_) {
+                function.push(state);
+                if (engine.call(0, 1, origin())) {
+                    read(state, member, next);
+                    lua_pop(state, 1);
+                }
+            }
+        }
     }
     auto &host = *engine.options().windows;
     const bool was_open = std::exchange(shown_, open);
+    if (was_open != open) {
+        // The host closes it later, and it may fade out for a while.
+        elements_.pause(*this, !open);
+    }
     if (std::exchange(open_, open) != open) {
         changed(open_field);
     }
@@ -374,8 +381,8 @@ void Window::update() {
 
 std::unique_ptr<Content> Window::fill(ui::Node &root,
                                       std::function<int(lua_State *)> push_monitor) const {
-    return std::make_unique<Content>(elements_, root, table_, window_properties, content_, origin(),
-                                     std::move(push_monitor));
+    return std::make_unique<Content>(elements_, *this, root, table_, window_properties, content_,
+                                     origin(), std::move(push_monitor));
 }
 
 int make_window(lua_State *state, WindowKind kind) {

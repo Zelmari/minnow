@@ -48,6 +48,8 @@ class Elements {
     // The element whose handler is running.
     ui::Handle current() const noexcept { return current_; }
     bool in_handler() const noexcept { return current_ || rehearsing_; }
+    // Acts as if one were running. Returns whether it did before.
+    bool set_rehearsing(bool rehearsing) noexcept { return std::exchange(rehearsing_, rehearsing); }
 
     // An element with this id in any window, or null.
     ui::Node *find(std::string_view id) const;
@@ -59,6 +61,8 @@ class Elements {
     // All windows of the config, also closed ones.
     std::vector<Window *> windows;
     Window *find_window(std::string_view id) const;
+    // Stops everything that updates the content of a window, or starts it again.
+    void pause(const Window &window, bool paused);
 
     ui::Context &context() const noexcept { return context_; }
     Engine &engine() const noexcept { return engine_; }
@@ -94,25 +98,23 @@ class Elements {
 // updates the elements. The elements themselves belong to their tree.
 class Content {
   public:
+    // window: whose content it is.
     // root: a column, usually Tree::root(). options: a table whose entries from
     // names, such as "background|", are for the root. content: a function that
     // returns the element, or the element itself. push adds the arguments of the
     // function and returns how many.
     // origin: the call that made the window, whose element is "ui.bar" or so.
-    Content(Elements &elements, ui::Node &root, const Reference &options, std::string_view names,
-            const Reference &content, const Origin &origin,
+    Content(Elements &elements, const Window &window, ui::Node &root, const Reference &options,
+            std::string_view names, const Reference &content, const Origin &origin,
             std::function<int(lua_State *)> push = {});
     ~Content();
     Content(const Content &) = delete;
     Content &operator=(const Content &) = delete;
 
-    // While the window cannot be seen, but should come back as it was.
-    void pause() noexcept { scope_.pause(); }
-    void resume() { scope_.resume(); }
-
   private:
     friend Elements;
     Elements *elements_; // null once the config is gone
+    const Window *window_;
     ui::Handle root_;
     std::unique_ptr<Block> block_;
     Scope scope_;

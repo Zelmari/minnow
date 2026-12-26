@@ -138,9 +138,12 @@ TEST_F(ControlTest, AnswersQuestions) {
 TEST_F(ControlTest, TellsWhyAReloadFailed) {
     start(config);
     listen();
+    const int before = shell->reloads();
     write("nonsense");
     const auto answer = ask("reload");
     EXPECT_TRUE(answer.contains("broken-config") && answer.contains("init.lua:1")) << answer;
+    // Minnow notices the change by itself as well, a little later.
+    until([&] { return shell->reloads() == before + 2; });
     expected = messages;
 }
 

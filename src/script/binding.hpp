@@ -98,6 +98,7 @@ struct Expected {
     double high = std::numeric_limits<double>::infinity();
     bool option = false; // written as name = value, so an error can point to it
     int entry = 0;       // the position in a list
+    bool event = false;  // a function that a module calls when something happens
 };
 // "time.format: 'format' must be a string, got nil"
 [[noreturn]] void wrong_type(lua_State *state, int index, const Expected &expected,
@@ -282,6 +283,20 @@ template <typename T> struct Convert<std::vector<T>> {
     }
 };
 
+// An event can come from a handler, such as on_menu from the click on a tray icon.
+// So while a check tries its function, a popup may open as in a handler.
+class MaybeInHandler {
+  public:
+    MaybeInHandler(Engine &engine, bool event) noexcept;
+    ~MaybeInHandler();
+    MaybeInHandler(const MaybeInHandler &) = delete;
+    MaybeInHandler &operator=(const MaybeInHandler &) = delete;
+
+  private:
+    Elements *elements_;
+    bool previous_ = false;
+};
+
 template <typename... Arguments> struct Convert<std::function<void(Arguments...)>> {
     static std::function<void(Arguments...)> get(lua_State *state, int index,
                                                  const Expected &expected) {
@@ -290,7 +305,8 @@ template <typename... Arguments> struct Convert<std::function<void(Arguments...)
         }
         auto callback = std::make_shared<Callback>(state, index, expected.name);
         if (auto &engine = Engine::from(state); engine.simulated()) {
-            engine.rehearse([callback] {
+            engine.rehearse([callback, &engine, event = expected.event] {
+                const MaybeInHandler maybe(engine, event);
                 callback->call([]([[maybe_unused]] lua_State *to) {
                     (Convert<std::remove_cvref_t<Arguments>>::sample(to), ...);
                     return static_cast<int>(sizeof...(Arguments));

@@ -621,6 +621,48 @@ TEST_F(Ui, OpenCanBeAFunction) {
     EXPECT_NE(problems[0].message.find("it alone decides"), std::string::npos);
 }
 
+TEST_F(Ui, WhatIsGoingAwayIsNotMadeAgain) {
+    show(R"(
+shared = minnow.state { song = { name = "one", width = 10 } }
+local function there() return shared.song ~= nil end
+local function parts()
+    return ui.row { ui.text { shared.song.name }, ui.text { function() return shared.song.name end } }
+end
+ui.panel { id = "song", open = there, width = function() return shared.song.width end,
+           opacity = function() return shared.song.width / 20 end, content = parts }
+ui.panel { id = "bar", open = true, content = function()
+    return ui.column {
+        ui.row { visible = there, ui.text { function() return shared.song.name end },
+                 ui.each { items = function() return { shared.song.name } end,
+                           function(name) return ui.text { name } end } },
+        ui.when { condition = there, parts },
+        ui.each { items = function() return there() and { shared.song } or {} end, parts },
+    }
+end })");
+    EXPECT_EQ(content("song"), "row[text'one' text'one']");
+    EXPECT_EQ(content("bar"), "column[row[text'one' text'one'] row[text'one' text'one'] "
+                              "row[text'one' text'one']]");
+    // It fades out with what it had, and may come back before it is gone.
+    fading_out = true;
+    then("shared.song = nil");
+    EXPECT_EQ(content("song"), "row[text'one' text'one']");
+    EXPECT_EQ(content("bar"), "column[-row[text'one' text'one']]");
+    EXPECT_FALSE(find("song")->window.is_open());
+    then("shared.song = { name = 'two', width = 12 }");
+    EXPECT_EQ(content("song"), "row[text'two' text'two']");
+    EXPECT_TRUE(content("bar").starts_with("column[row[text'two' text'two'] row"));
+    const auto &options = std::get<api::PanelOptions>(find("song")->window.options());
+    EXPECT_EQ(options.width, (api::Length{.pixels = 12}));
+    fading_out = false;
+    then("shared.song = nil");
+    EXPECT_EQ(content("song"), "closed");
+    // While it is closed, nothing follows the song.
+    then("shared.song = { name = 'three', width = 14 }");
+    EXPECT_EQ(content("song"), "row[text'three' text'three']");
+    EXPECT_EQ(options.width, (api::Length{.pixels = 14}));
+    EXPECT_EQ(all_problems(), "");
+}
+
 TEST_F(Ui, PopupsAppearAtTheElementThatOpenedThem) {
     show(R"(
         helper = ui.popup { id = "menu", content = function() return ui.text { "menu" } end }
