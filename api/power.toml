@@ -98,16 +98,18 @@ summary = 'Why the computer is slower than the profile allows, such as `"high-op
 name = "suspend"
 summary = "Sleeps until a key is pressed or the lid is opened."
 synonyms = ["sleep"]
-parameters = [{ name = "on_done", type = "function(problem: string?)?", summary = "Runs when it is clear whether that works. The problem is `nil` if it does." }]
+parameters = [{ name = "on_done", type = "function(problem: power_problem?, message: string?)?", summary = "Runs when it is clear whether that works. `problem` is `nil` if it does. `message` explains it in English, for the log. Write your own words for each `problem`." }]
 example = '''
 local power = require("minnow.power")
-power.suspend(function(problem) if problem then print(problem) end end)
+power.suspend(function(problem)
+  if problem == "denied" then print("You may not do that") end
+end)
 '''
 
 [[function]]
 name = "hibernate"
 summary = "Saves everything to the disk and turns off."
-parameters = [{ name = "on_done", type = "function(problem: string?)?", summary = "Runs when it is clear whether that works." }]
+parameters = [{ name = "on_done", type = "function(problem: power_problem?, message: string?)?", summary = "Runs when it is clear whether that works." }]
 example = '''
 require("minnow.power").hibernate()
 '''
@@ -116,7 +118,7 @@ require("minnow.power").hibernate()
 name = "restart"
 summary = "Restarts the computer."
 synonyms = ["reboot"]
-parameters = [{ name = "on_done", type = "function(problem: string?)?", summary = "Runs when it is clear whether that works." }]
+parameters = [{ name = "on_done", type = "function(problem: power_problem?, message: string?)?", summary = "Runs when it is clear whether that works." }]
 example = '''
 require("minnow.power").restart()
 '''
@@ -125,7 +127,7 @@ require("minnow.power").restart()
 name = "shut_down"
 summary = "Turns the computer off."
 synonyms = ["poweroff", "power_off", "shutdown", "halt"]
-parameters = [{ name = "on_done", type = "function(problem: string?)?", summary = "Runs when it is clear whether that works." }]
+parameters = [{ name = "on_done", type = "function(problem: power_problem?, message: string?)?", summary = "Runs when it is clear whether that works." }]
 example = '''
 require("minnow.power").shut_down()
 '''
@@ -134,7 +136,7 @@ require("minnow.power").shut_down()
 name = "log_out"
 summary = "Ends the session with every program in it."
 synonyms = ["logout", "exit"]
-parameters = [{ name = "on_done", type = "function(problem: string?)?", summary = "Runs when it is clear whether that works." }]
+parameters = [{ name = "on_done", type = "function(problem: power_problem?, message: string?)?", summary = "Runs when it is clear whether that works." }]
 example = '''
 require("minnow.power").log_out()
 '''
@@ -153,3 +155,14 @@ example = '''
 local power = require("minnow.power")
 power.on_wake(function() if not power.lid_closed then print("good morning") end end)
 '''
+
+[[enum]]
+name = "power_problem"
+summary = "Why the computer did not do it."
+value = [
+  { name = "denied", summary = "The user may not do this, or gave no password." },
+  { name = "busy", summary = "Something else is going on, or a program does not allow it now." },
+  { name = "timed_out", summary = "There was no answer in time." },
+  { name = "unavailable", summary = "There is no program that could do it, such as logind." },
+  { name = "failed", summary = "Anything else. See the message." },
+]

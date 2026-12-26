@@ -1,6 +1,7 @@
 #pragma once
 
 #include "base/error.hpp"
+#include "base/object.hpp"
 #include "base/reactive.hpp"
 #include "script/problem.hpp"
 
@@ -24,6 +25,7 @@ namespace minnow::script {
 class Elements;
 class Modules;
 class WindowHost;
+struct Type;
 
 // Where a function came from, for error messages. Costs nothing until needed.
 struct Origin {
@@ -243,6 +245,12 @@ class Engine {
     // The place in the config that is calling a binding right now.
     std::pair<std::uint16_t, std::uint32_t> place(lua_State *state);
 
+    // The config has set a field that has a default.
+    void remember_setting(const Type &type, unsigned member, Source &source);
+    // After a reload: what the previous config has set, and this one has not,
+    // goes back to its default. Call it while both are there.
+    void reset_settings_of(const Engine &previous) const;
+
     // Property functions may only read, because they run at any time and as
     // often as needed. Raises an error if one is running.
     void check_may_change(lua_State *state) const;
@@ -310,6 +318,16 @@ class Engine {
         std::uint32_t line;
     };
     std::vector<Command> commands_;
+    struct Setting {
+        const Type *type;
+        unsigned member;
+        Source *module;
+        // Instead of a module. It may be gone.
+        Object::Handle object;
+        Source *source() const noexcept { return module ? module : object.get(); }
+    };
+    Setting *find_setting(const Type &type, unsigned member, const Source &source) const noexcept;
+    std::vector<std::unique_ptr<Setting>> settings_;
     std::vector<std::function<void()>> rehearsals_;
     std::shared_ptr<Engine *> self_;
     std::vector<std::size_t> reported_; // hashes of problems from code that repeats

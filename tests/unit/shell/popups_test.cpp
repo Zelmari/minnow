@@ -372,5 +372,55 @@ TEST_F(PopupTest, ShowsATooltip) {
     until([this] { return windows("minnow-main").size() == 1; });
 }
 
+TEST_F(PopupTest, ShowsATooltipAsTheConfigWants) {
+    start(R"(
+        local minnow = require("minnow")
+        local ui = require("minnow.ui")
+        local state = minnow.state { width = 40, side = "auto" }
+        ui.defaults { tooltip = { delay = 0.01, distance = 10, padding = 5, radius = 0,
+                                  background = "#00ff00", side = function() return state.side end } }
+        ui.bar { id = "main", position = "bottom", height = 30, content = function()
+          return ui.row {
+            ui.box { width = 100, height = 30, tooltip = function()
+              return state.width and ui.box { width = state.width, height = 20, background = "#0000ff" }
+            end },
+            ui.box { width = 100, height = 30, tooltip = "words", tooltip_distance = 3,
+                     tooltip_style = { background = "#ff0000", padding = { 0, 20 } } },
+          }
+        end }
+        minnow.command("wider", function() state.width = 80 end)
+        minnow.command("nothing", function() state.width = nil end)
+        minnow.command("right", function() state.side = "right" end)
+    )");
+    auto &bar = window("minnow-main");
+    seat().enter(bar, 50, 10);
+    until([this] { return popups().size() == 1; });
+    settle();
+    auto *tooltip = popups().front();
+    EXPECT_EQ(tooltip->pixels, (wayland::Size{50, 30}));
+    EXPECT_EQ(tooltip->pixel(2, 2), green);
+    EXPECT_EQ(tooltip->pixel(25, 15), blue);
+    // Above the bar, because that is at the bottom.
+    EXPECT_EQ(tooltip->positioner.place(), (wayland::Area{25, -40, 50, 30}));
+    command("wider");
+    settle();
+    EXPECT_EQ(popups().front()->pixels, (wayland::Size{90, 30}));
+    command("right");
+    settle();
+    EXPECT_EQ(popups().front()->positioner.place(), (wayland::Area{110, 0, 90, 30}));
+    seat().motion(150, 10);
+    const auto drawn = [this](std::uint32_t color) {
+        const auto found = popups();
+        return found.size() == 1 && found.front()->pixels.width > 2 &&
+               found.front()->pixel(2, 2) == color;
+    };
+    until([&] { return drawn(red); });
+    EXPECT_EQ(popups().front()->positioner.place().x, 203);
+    seat().motion(50, 10);
+    until([&] { return drawn(green); });
+    command("nothing");
+    until([this] { return popups().empty(); });
+}
+
 } // namespace
 } // namespace minnow::shell

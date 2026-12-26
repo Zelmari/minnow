@@ -3,6 +3,7 @@
 #include "ctl/protocol.hpp"
 #include "script/check.hpp"
 #include "script/doc.hpp"
+#include "script/value.hpp"
 #include "shell/config.hpp"
 #include "shell/control.hpp"
 #include "shell/ending.hpp"
@@ -48,6 +49,9 @@ values and without showing anything.
   --window ID      Only this window, also if it is closed
   --monitor SIZE   The size of the monitor. 1280x720 if it is not given
   --scale NUMBER   Pixels for each logical pixel, to look closer. 1 to 4
+  --background COLOR
+                   What is behind the windows, such as "#336699". Squares in
+                   two shades of gray if it is not given
 )";
 
 // If the compositor throws Minnow out twice in this time, a third try is useless.
@@ -216,6 +220,9 @@ int shot(std::span<const std::string> arguments) {
             const auto size = read_size(value);
             valid = valid && size;
             options.monitor = size.value_or(options.monitor);
+        } else if (argument == "--background") {
+            options.background = script::parse_color(value);
+            valid = valid && options.background;
         } else if (argument == "--scale") {
             const auto *end = value.data() + value.size();
             const auto read = std::from_chars(value.data(), end, options.scale);

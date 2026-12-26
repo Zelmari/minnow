@@ -97,15 +97,20 @@
 ---@field translate_y? (number|fun(): any) Moves it down without moving anything else. Cheap to animate.
 ---@field visible? (boolean|fun(): any) `false` removes it from the layout. While it is not visible, functions in it do not run.
 ---@field background? (string|table|fun(): any) A color or a gradient.
----@field radius? (number|number[]|table|fun(): any) How round the corners are. `8`, or `{ 8, 8, 0, 0 }` clockwise from the top left.
+---@field radius? (number|number[]|table|string|fun(): any) How round the corners are. `8`, or `{ 8, 8, 0, 0 }` clockwise from the top left. `"auto"` makes the ends of a slider, progress bar or switch round.
 ---@field border_width? (number|number[]|table|fun(): any) `1`, or different sides like `margin`.
 ---@field border_color? (string|fun(): any) The color of the border.
 ---@field shadow? (table|fun(): any) `{ y = 2, blur = 8, color = "#00000080" }`. It also takes `x`, `spread` and `inside = true`. A list of them draws several.
 ---@field opacity? (number|fun(): any) From 0, which cannot be seen, to 1.
 ---@field transition? (number|table|fun(): any) How long changes take. `0.2` seconds for everything, or `{ background = 0.2, width = { duration = 0.3, easing = "ease_out", delay = 0.1 } }`. Easings are `linear`, `ease`, `ease_in`, `ease_out`, `ease_in_out`, or the four numbers of a CSS `cubic-bezier`.
+---@field enter_transition? (number|table|fun(): any) How long `enter` takes if `transition` says nothing about it. Written like `transition`.
+---@field leave_transition? (number|table|fun(): any) The same for `leave`.
+---@field focus_color? (string|fun(): any) The color of the ring around the element that has the keyboard.
+---@field focus_width? (number|fun(): any) How thick this ring is. 0 draws none. Without this option, there is also none if the element has `focused`.
+---@field focus_offset? (number|fun(): any) Space between the element and the ring. Negative is inside.
 ---@field color? (string|fun(): any) The color of texts and symbolic icons.
 ---@field font? (string|fun(): any) The name of a font. A list such as `"Inter, sans-serif"` is tried in order.
----@field size? (number|fun(): any) The size of the letters, or of an icon. Without it, 13 for text and 16 for icons.
+---@field size? (number|fun(): any) The size of the letters, or of an icon.
 ---@field weight? (number|fun(): any) From 100 for thin to 900. 400 is normal and 700 is bold.
 ---@field italic? (boolean|fun(): any) Slanted letters.
 ---@field underline? (boolean|fun(): any) A line below the text.
@@ -120,7 +125,14 @@
 ---@field focusable? (boolean|fun(): any) Whether the Tab key reaches it.
 ---@field autofocus? (boolean|fun(): any) It gets the keyboard when the window opens.
 ---@field cursor? ("default"|"none"|"pointer"|"text"|"vertical_text"|"crosshair"|"move"|"grab"|"grabbing"|"not_allowed"|"no_drop"|"copy"|"alias"|"wait"|"progress"|"help"|"context_menu"|"cell"|"all_scroll"|"zoom_in"|"zoom_out"|"ew_resize"|"ns_resize"|"nesw_resize"|"nwse_resize"|"col_resize"|"row_resize"|fun(): any) What the pointer looks like here. Without it, elements with `on_click` show a hand.
----@field tooltip? (string|fun(): any) A text that appears when the pointer stays here.
+---@field tooltip? (string|table|fun(): any) A text that appears when the pointer stays here. If it is a function, it runs when the tooltip appears, and can return a text, any element, or `nil` for no tooltip.
+---@field tooltip_side? ("auto"|"top"|"bottom"|"left"|"right"|fun(): any) Where the tooltip appears. `"auto"` is away from the edge the bar is at.
+---@field tooltip_distance? (number|fun(): any) Space between the tooltip and the element.
+---@field tooltip_delay? (number|fun(): any) How long the pointer has to stay, in seconds.
+---@field long_press_time? (number|fun(): any) After how many seconds `on_long_press` runs.
+---@field double_click_time? (number|fun(): any) The most seconds between the two clicks of a double click.
+---@field drag_distance? (number|fun(): any) How far the pointer has to move with the button down until it is a drag and no click.
+---@field touch_drag_distance? (number|fun(): any) The same for a finger, which is less exact.
 ---@field role? ("none"|"alert"|"button"|"checkbox"|"dialog"|"group"|"heading"|"image"|"link"|"list"|"list_item"|"menu"|"menu_item"|"progress"|"radio"|"search"|"separator"|"slider"|"status"|"switch"|"tab"|"tab_list"|"text"|"text_entry"|"toolbar"|fun(): any) What it is, for programs that read the screen to the user.
 ---@field label? (string|fun(): any) What such programs read out, for example for a button that only has an icon.
 ---@field hover? minnow.style While the pointer is over it.
@@ -129,6 +141,7 @@
 ---@field disabled? minnow.style While `enabled` is false.
 ---@field enter? minnow.style Where it starts when it appears, such as `{ opacity = 0 }`.
 ---@field leave? minnow.style Where it goes before it disappears.
+---@field tooltip_style? minnow.style How its tooltip looks, such as `{ background = "#303040", padding = 8 }`.
 ---@field on_click? (fun(event: minnow.pointer_event)) A click, a tap, or Enter or Space while it has the focus.
 ---@field on_double_click? (fun(event: minnow.pointer_event)) The second click of a double click.
 ---@field on_right_click? (fun(event: minnow.pointer_event)) The right mouse button.
@@ -149,57 +162,84 @@
 ---@field gap? (number|fun(): any) Space between the elements inside.
 ---@field row_gap? (number|fun(): any) Only between elements below each other.
 ---@field column_gap? (number|fun(): any) Only between elements side by side.
----@field align? ("stretch"|"start"|"center"|"end"|"baseline"|fun(): any) Where elements are across the direction: up and down in a row, left and right in a column. Without it, `"center"` in a row or button, and `"stretch"` in a column.
----@field justify? ("start"|"center"|"end"|"space_between"|"space_around"|"space_evenly"|fun(): any) Where elements are along the direction, if there is room left. Without it, `"start"`, and `"center"` in a button.
+---@field align? ("stretch"|"start"|"center"|"end"|"baseline"|fun(): any) Where elements are across the direction: up and down in a row, left and right in a column.
+---@field justify? ("start"|"center"|"end"|"space_between"|"space_around"|"space_evenly"|fun(): any) Where elements are along the direction, if there is room left.
 ---@field overflow? ("visible"|"hidden"|fun(): any) `"hidden"` cuts off what is too large, also at round corners.
 
 ---@class minnow.column_options: minnow.style
 ---@field gap? (number|fun(): any) Space between the elements inside.
 ---@field row_gap? (number|fun(): any) Only between elements below each other.
 ---@field column_gap? (number|fun(): any) Only between elements side by side.
----@field align? ("stretch"|"start"|"center"|"end"|"baseline"|fun(): any) Where elements are across the direction: up and down in a row, left and right in a column. Without it, `"center"` in a row or button, and `"stretch"` in a column.
----@field justify? ("start"|"center"|"end"|"space_between"|"space_around"|"space_evenly"|fun(): any) Where elements are along the direction, if there is room left. Without it, `"start"`, and `"center"` in a button.
+---@field align? ("stretch"|"start"|"center"|"end"|"baseline"|fun(): any) Where elements are across the direction: up and down in a row, left and right in a column.
+---@field justify? ("start"|"center"|"end"|"space_between"|"space_around"|"space_evenly"|fun(): any) Where elements are along the direction, if there is room left.
 ---@field overflow? ("visible"|"hidden"|fun(): any) `"hidden"` cuts off what is too large, also at round corners.
 
 ---@class minnow.box_options: minnow.style
 ---@field gap? (number|fun(): any) Space between the elements inside.
 ---@field row_gap? (number|fun(): any) Only between elements below each other.
 ---@field column_gap? (number|fun(): any) Only between elements side by side.
----@field align? ("stretch"|"start"|"center"|"end"|"baseline"|fun(): any) Where elements are across the direction: up and down in a row, left and right in a column. Without it, `"center"` in a row or button, and `"stretch"` in a column.
----@field justify? ("start"|"center"|"end"|"space_between"|"space_around"|"space_evenly"|fun(): any) Where elements are along the direction, if there is room left. Without it, `"start"`, and `"center"` in a button.
+---@field align? ("stretch"|"start"|"center"|"end"|"baseline"|fun(): any) Where elements are across the direction: up and down in a row, left and right in a column.
+---@field justify? ("start"|"center"|"end"|"space_between"|"space_around"|"space_evenly"|fun(): any) Where elements are along the direction, if there is room left.
 ---@field overflow? ("visible"|"hidden"|fun(): any) `"hidden"` cuts off what is too large, also at round corners.
 
 ---@class minnow.button_options: minnow.style
 ---@field gap? (number|fun(): any) Space between the elements inside.
 ---@field row_gap? (number|fun(): any) Only between elements below each other.
 ---@field column_gap? (number|fun(): any) Only between elements side by side.
----@field align? ("stretch"|"start"|"center"|"end"|"baseline"|fun(): any) Where elements are across the direction: up and down in a row, left and right in a column. Without it, `"center"` in a row or button, and `"stretch"` in a column.
----@field justify? ("start"|"center"|"end"|"space_between"|"space_around"|"space_evenly"|fun(): any) Where elements are along the direction, if there is room left. Without it, `"start"`, and `"center"` in a button.
+---@field align? ("stretch"|"start"|"center"|"end"|"baseline"|fun(): any) Where elements are across the direction: up and down in a row, left and right in a column.
+---@field justify? ("start"|"center"|"end"|"space_between"|"space_around"|"space_evenly"|fun(): any) Where elements are along the direction, if there is room left.
 ---@field overflow? ("visible"|"hidden"|fun(): any) `"hidden"` cuts off what is too large, also at round corners.
 ---@field text? (string|fun(): any) What it shows. The same as an entry without a name: `ui.text { "Hello" }`.
 ---@field max_lines? (number|fun(): any) The most lines, and 0 for any number.
----@field shorten? ("none"|"end"|"middle"|"start"|fun(): any) Where the `…` goes if the text does not fit.
+---@field shorten? ("none"|"end"|"middle"|"start"|fun(): any) Where `shorten_text` goes if the text does not fit.
+---@field shorten_text? (string|fun(): any) What stands for the part that is not shown, up to 16 letters. `""` only cuts it off.
 
 ---@class minnow.scroll_options: minnow.style
 ---@field gap? (number|fun(): any) Space between the elements inside.
 ---@field row_gap? (number|fun(): any) Only between elements below each other.
 ---@field column_gap? (number|fun(): any) Only between elements side by side.
----@field align? ("stretch"|"start"|"center"|"end"|"baseline"|fun(): any) Where elements are across the direction: up and down in a row, left and right in a column. Without it, `"center"` in a row or button, and `"stretch"` in a column.
----@field justify? ("start"|"center"|"end"|"space_between"|"space_around"|"space_evenly"|fun(): any) Where elements are along the direction, if there is room left. Without it, `"start"`, and `"center"` in a button.
+---@field align? ("stretch"|"start"|"center"|"end"|"baseline"|fun(): any) Where elements are across the direction: up and down in a row, left and right in a column.
+---@field justify? ("start"|"center"|"end"|"space_between"|"space_around"|"space_evenly"|fun(): any) Where elements are along the direction, if there is room left.
 ---@field overflow? ("visible"|"hidden"|fun(): any) `"hidden"` cuts off what is too large, also at round corners.
 ---@field horizontal? (boolean|fun(): any) Scrolls to the side.
 ---@field scrollbar? (boolean|fun(): any) Whether to show where you are.
 ---@field scrollbar_color? (string|fun(): any) Its color.
+---@field scrollbar_width? (number|fun(): any) How thick it is.
+---@field scrollbar_min_length? (number|fun(): any) It never gets shorter than this, however much there is to scroll.
+---@field scrollbar_margin? (number|fun(): any) Space between it and the edges.
+---@field scrollbar_radius? (number|string|fun(): any) How round it is. `"auto"` makes its ends round.
+---@field scrollbar_grab? (number|fun(): any) How far around it a press still takes it.
+---@field scroll_speed? (number|fun(): any) 2 scrolls twice as far with the same movement.
+---@field scroll_transition? (number|table|fun(): any) How it moves after a notch of the wheel or a key. Written like `transition`, and 0 jumps.
+---@field flick_distance? (number|fun(): any) How far it goes on after a finger let go: for as many seconds as this at the speed of the finger. 0 stops at once.
+---@field flick_transition? (number|table|fun(): any) How long that takes. Written like `transition`.
+---@field flick_min_speed? (number|fun(): any) A finger that is slower than this does not make it go on. In pixels for each second.
+---@field flick_pause? (number|fun(): any) Nor one that rested for longer than this before it let go.
+---@field flick_smoothing? (number|fun(): any) Over how much time the speed of the finger is measured. More gives calmer flicks, less follows the last moment.
+---@field page_step? (number|string|fun(): any) How far the Page Up and Page Down keys go. In percent, it is a part of what can be seen, or of the range of a slider.
 
 ---@class minnow.list_options: minnow.style
 ---@field gap? (number|fun(): any) Space between the elements inside.
 ---@field row_gap? (number|fun(): any) Only between elements below each other.
 ---@field column_gap? (number|fun(): any) Only between elements side by side.
----@field align? ("stretch"|"start"|"center"|"end"|"baseline"|fun(): any) Where elements are across the direction: up and down in a row, left and right in a column. Without it, `"center"` in a row or button, and `"stretch"` in a column.
----@field justify? ("start"|"center"|"end"|"space_between"|"space_around"|"space_evenly"|fun(): any) Where elements are along the direction, if there is room left. Without it, `"start"`, and `"center"` in a button.
+---@field align? ("stretch"|"start"|"center"|"end"|"baseline"|fun(): any) Where elements are across the direction: up and down in a row, left and right in a column.
+---@field justify? ("start"|"center"|"end"|"space_between"|"space_around"|"space_evenly"|fun(): any) Where elements are along the direction, if there is room left.
 ---@field overflow? ("visible"|"hidden"|fun(): any) `"hidden"` cuts off what is too large, also at round corners.
 ---@field scrollbar? (boolean|fun(): any) Whether to show where you are.
 ---@field scrollbar_color? (string|fun(): any) Its color.
+---@field scrollbar_width? (number|fun(): any) How thick it is.
+---@field scrollbar_min_length? (number|fun(): any) It never gets shorter than this, however much there is to scroll.
+---@field scrollbar_margin? (number|fun(): any) Space between it and the edges.
+---@field scrollbar_radius? (number|string|fun(): any) How round it is. `"auto"` makes its ends round.
+---@field scrollbar_grab? (number|fun(): any) How far around it a press still takes it.
+---@field scroll_speed? (number|fun(): any) 2 scrolls twice as far with the same movement.
+---@field scroll_transition? (number|table|fun(): any) How it moves after a notch of the wheel or a key. Written like `transition`, and 0 jumps.
+---@field flick_distance? (number|fun(): any) How far it goes on after a finger let go: for as many seconds as this at the speed of the finger. 0 stops at once.
+---@field flick_transition? (number|table|fun(): any) How long that takes. Written like `transition`.
+---@field flick_min_speed? (number|fun(): any) A finger that is slower than this does not make it go on. In pixels for each second.
+---@field flick_pause? (number|fun(): any) Nor one that rested for longer than this before it let go.
+---@field flick_smoothing? (number|fun(): any) Over how much time the speed of the finger is measured. More gives calmer flicks, less follows the last moment.
+---@field page_step? (number|string|fun(): any) How far the Page Up and Page Down keys go. In percent, it is a part of what can be seen, or of the range of a slider.
 ---@field row_height? (number|fun(): any) The height of each row of a list.
 ---@field row_height_varies? (boolean|fun(): any) Rows are as high as their content, and `row_height` is only a guess for rows that were never seen.
 ---@field items table|fun(): any Returns the list of items. It runs again when something it read has changed.
@@ -207,7 +247,8 @@
 ---@class minnow.text_options: minnow.style
 ---@field text? (string|fun(): any) What it shows. The same as an entry without a name: `ui.text { "Hello" }`.
 ---@field max_lines? (number|fun(): any) The most lines, and 0 for any number.
----@field shorten? ("none"|"end"|"middle"|"start"|fun(): any) Where the `…` goes if the text does not fit.
+---@field shorten? ("none"|"end"|"middle"|"start"|fun(): any) Where `shorten_text` goes if the text does not fit.
+---@field shorten_text? (string|fun(): any) What stands for the part that is not shown, up to 16 letters. `""` only cuts it off.
 
 ---@class minnow.icon_options: minnow.style
 ---@field name? (string|fun(): any) The name of an icon, such as `"firefox"`, or the path of a picture.
@@ -229,6 +270,8 @@
 ---@field thickness? (number|fun(): any) How thick the line, bar or ring is.
 ---@field track_color? (string|table|fun(): any) The part that is not filled.
 ---@field fill_color? (string|table|fun(): any) The part that is filled. Without it, the color of the text.
+---@field natural_width? (number|fun(): any) Its width if nothing else decides: no `width`, no `grow` and nothing that stretches it.
+---@field natural_height? (number|fun(): any) The same for its height. A `vertical` slider or progress bar is this long.
 
 ---@class minnow.ring_options: minnow.style
 ---@field value? (number|fun(): any) The number that is shown.
@@ -240,6 +283,8 @@
 ---@field start_angle? (number|fun(): any) Where a ring begins, in degrees. 0 is the top.
 ---@field sweep_angle? (number|fun(): any) How far a full ring goes, in degrees. Negative goes the other way.
 ---@field round_ends? (boolean|fun(): any) Whether the ends of a ring are round.
+---@field natural_width? (number|fun(): any) Its width if nothing else decides: no `width`, no `grow` and nothing that stretches it.
+---@field natural_height? (number|fun(): any) The same for its height. A `vertical` slider or progress bar is this long.
 
 ---@class minnow.graph_options: minnow.style
 ---@field min? (number|fun(): any) The value at the start.
@@ -247,18 +292,25 @@
 ---@field points? (number[]|fun(): any) The numbers of a graph.
 ---@field thickness? (number|fun(): any) How thick the line, bar or ring is.
 ---@field fill_color? (string|table|fun(): any) The part that is filled. Without it, the color of the text.
+---@field natural_width? (number|fun(): any) Its width if nothing else decides: no `width`, no `grow` and nothing that stretches it.
+---@field natural_height? (number|fun(): any) The same for its height. A `vertical` slider or progress bar is this long.
 
 ---@class minnow.slider_options: minnow.style
 ---@field value? (number|fun(): any) The number that is shown.
 ---@field min? (number|fun(): any) The value at the start.
 ---@field max? (number|fun(): any) The value at the end.
----@field step? (number|fun(): any) How much one notch of the wheel or an arrow key changes. Values are multiples of it.
+---@field step? (number|fun(): any) How much an arrow key changes. Values are multiples of it, and 0 allows all values.
+---@field key_step? (number|string|fun(): any) How much an arrow key changes if `step` is 0. In percent, it is a part of the range.
 ---@field vertical? (boolean|fun(): any) From the bottom to the top.
 ---@field thickness? (number|fun(): any) How thick the line, bar or ring is.
 ---@field track_color? (string|table|fun(): any) The part that is not filled.
 ---@field fill_color? (string|table|fun(): any) The part that is filled. Without it, the color of the text.
 ---@field knob_color? (string|fun(): any) The part that moves.
 ---@field knob_size? (number|fun(): any) How large the part that moves is. 0 hides it.
+---@field knob_radius? (number|string|fun(): any) How round the knob is. `"auto"` is a circle.
+---@field natural_width? (number|fun(): any) Its width if nothing else decides: no `width`, no `grow` and nothing that stretches it.
+---@field natural_height? (number|fun(): any) The same for its height. A `vertical` slider or progress bar is this long.
+---@field page_step? (number|string|fun(): any) How far the Page Up and Page Down keys go. In percent, it is a part of what can be seen, or of the range of a slider.
 ---@field on_change? (fun(value: any)) The user changed it. The value is a number for `ui.slider`, `true` or `false` for `ui.switch`, and a text for `ui.entry`.
 
 ---@class minnow.switch_options: minnow.style
@@ -266,14 +318,21 @@
 ---@field track_color? (string|table|fun(): any) The part that is not filled.
 ---@field fill_color? (string|table|fun(): any) The part that is filled. Without it, the color of the text.
 ---@field knob_color? (string|fun(): any) The part that moves.
+---@field knob_margin? (number|fun(): any) Space between the knob of a switch and its edge.
+---@field knob_radius? (number|string|fun(): any) How round the knob is. `"auto"` is a circle.
+---@field natural_width? (number|fun(): any) Its width if nothing else decides: no `width`, no `grow` and nothing that stretches it.
+---@field natural_height? (number|fun(): any) The same for its height. A `vertical` slider or progress bar is this long.
 ---@field on_change? (fun(value: any)) The user changed it. The value is a number for `ui.slider`, `true` or `false` for `ui.switch`, and a text for `ui.entry`.
 
 ---@class minnow.entry_options: minnow.style
 ---@field text? (string|fun(): any) What it shows. The same as an entry without a name: `ui.text { "Hello" }`.
+---@field natural_width? (number|fun(): any) Its width if nothing else decides: no `width`, no `grow` and nothing that stretches it.
 ---@field placeholder? (string|fun(): any) Shown while it is empty.
 ---@field placeholder_color? (string|fun(): any) Without it, the color of the text, but fainter.
 ---@field selection_color? (string|fun(): any) Behind selected text.
 ---@field caret_color? (string|fun(): any) The line where you type.
+---@field caret_width? (number|fun(): any) How thick this line is.
+---@field password_character? (string|fun(): any) What a password entry shows for each letter. `""` shows nothing, so nobody can see how long it is.
 ---@field password? (boolean|fun(): any) Shows dots, and keeps the text in protected memory. `on_change` gets an empty text.
 ---@field read_only? (boolean|fun(): any) The text can be selected but not changed.
 ---@field max_length? (number|fun(): any) The most letters.
@@ -283,7 +342,7 @@
 ---Options that every window has.
 ---@class minnow.shared_window_options
 ---@field background? (string|table|fun(): any) A color or a gradient.
----@field radius? (number|number[]|table|fun(): any) How round the corners are. `8`, or `{ 8, 8, 0, 0 }` clockwise from the top left.
+---@field radius? (number|number[]|table|string|fun(): any) How round the corners are. `8`, or `{ 8, 8, 0, 0 }` clockwise from the top left. `"auto"` makes the ends of a slider, progress bar or switch round.
 ---@field border_width? (number|number[]|table|fun(): any) `1`, or different sides like `margin`.
 ---@field border_color? (string|fun(): any) The color of the border.
 ---@field shadow? (table|fun(): any) `{ y = 2, blur = 8, color = "#00000080" }`. It also takes `x`, `spread` and `inside = true`. A list of them draws several.
@@ -291,7 +350,7 @@
 ---@field transition? (number|table|fun(): any) How long changes take. `0.2` seconds for everything, or `{ background = 0.2, width = { duration = 0.3, easing = "ease_out", delay = 0.1 } }`. Easings are `linear`, `ease`, `ease_in`, `ease_out`, `ease_in_out`, or the four numbers of a CSS `cubic-bezier`.
 ---@field color? (string|fun(): any) The color of texts and symbolic icons.
 ---@field font? (string|fun(): any) The name of a font. A list such as `"Inter, sans-serif"` is tried in order.
----@field size? (number|fun(): any) The size of the letters, or of an icon. Without it, 13 for text and 16 for icons.
+---@field size? (number|fun(): any) The size of the letters, or of an icon.
 ---@field weight? (number|fun(): any) From 100 for thin to 900. 400 is normal and 700 is bold.
 ---@field italic? (boolean|fun(): any) Slanted letters.
 ---@field underline? (boolean|fun(): any) A line below the text.
@@ -306,8 +365,8 @@
 ---@field padding_bottom? (number|string|fun(): any) Only at the bottom.
 ---@field padding_left? (number|string|fun(): any) Only on the left.
 ---@field gap? (number|fun(): any) Space between the elements inside.
----@field align? ("stretch"|"start"|"center"|"end"|"baseline"|fun(): any) Where elements are across the direction: up and down in a row, left and right in a column. Without it, `"center"` in a row or button, and `"stretch"` in a column.
----@field justify? ("start"|"center"|"end"|"space_between"|"space_around"|"space_evenly"|fun(): any) Where elements are along the direction, if there is room left. Without it, `"start"`, and `"center"` in a button.
+---@field align? ("stretch"|"start"|"center"|"end"|"baseline"|fun(): any) Where elements are across the direction: up and down in a row, left and right in a column.
+---@field justify? ("start"|"center"|"end"|"space_between"|"space_around"|"space_evenly"|fun(): any) Where elements are along the direction, if there is room left.
 ---@field overflow? ("visible"|"hidden"|fun(): any) `"hidden"` cuts off what is too large, also at round corners.
 ---@field enter? minnow.style Where it starts when it appears, such as `{ opacity = 0 }`.
 ---@field leave? minnow.style Where it goes before it disappears.
@@ -358,6 +417,46 @@
 ---@field width? (number|fun(): any) Its width at first. Without it, as wide as its content.
 ---@field height? (number|fun(): any) Its height at first. Without it, as high as its content.
 ---@field resizable? (boolean|fun(): any) Whether the user can change its size.
+
+---@class minnow.mistakes_options: minnow.shared_window_options
+---@field visible? (boolean|fun(): any) Whether to show it at all.
+---@field position? (minnow.panel_position|fun(): any) Where on the monitor it is.
+---@field monitor? (string|string[]|fun(): any) Where to show it. If none of these is connected, it is where you work.
+---@field margin? (number|number[]|table|fun(): any) Space between it and the edges it is at.
+---@field layer? (minnow.layer|fun(): any) What it is in front of.
+---@field timeout? (number|fun(): any) How long it stays. With 0, until the mistake is corrected or you click it.
+---@field check_time? (number|fun(): any) How long checking a changed config may take until a message says so. With 0, there is none.
+---@field title_weight? (number|fun(): any) How bold the title is, if there is no `content`.
+
+---What ui.defaults takes.
+---@class minnow.defaults
+---@field all? minnow.style For every element.
+---@field row? minnow.row_options For every `ui.row`.
+---@field column? minnow.column_options For every `ui.column`.
+---@field box? minnow.box_options For every `ui.box`.
+---@field button? minnow.button_options For every `ui.button`.
+---@field scroll? minnow.scroll_options For every `ui.scroll`.
+---@field list? minnow.list_options For every `ui.list`.
+---@field text? minnow.text_options For every `ui.text`.
+---@field icon? minnow.icon_options For every `ui.icon`.
+---@field image? minnow.image_options For every `ui.image`.
+---@field spacer? minnow.spacer_options For every `ui.spacer`.
+---@field separator? minnow.separator_options For every `ui.separator`.
+---@field progress? minnow.progress_options For every `ui.progress`.
+---@field ring? minnow.ring_options For every `ui.ring`.
+---@field graph? minnow.graph_options For every `ui.graph`.
+---@field slider? minnow.slider_options For every `ui.slider`.
+---@field switch? minnow.switch_options For every `ui.switch`.
+---@field entry? minnow.entry_options For every `ui.entry`.
+---@field bar? minnow.bar_options For every `ui.bar`.
+---@field panel? minnow.panel_options For every `ui.panel`.
+---@field popup? minnow.popup_options For every `ui.popup`.
+---@field window? minnow.window_options For every `ui.window`.
+---@field mistakes? minnow.mistakes_options The message that appears when a config has a mistake. Minnow shows it by itself, so there is no function for it.
+---@field tooltip? minnow.style The box of tooltips, and their `delay`, `side` and `distance`.
+---@field shadow? table For the entries of `shadow`.
+---@field gradient? table For the entries of a gradient.
+---@field change? table For the entries of `transition`.
 
 ---An element on screen, from `ui.find`.
 ---@class minnow.element
@@ -426,6 +525,21 @@ function ui.each(options) end
 ---Put it inside a row, column or other element. When the condition changes, the element is removed or created again. To only hide something for a moment, `visible` is simpler and keeps the element.
 ---@param options minnow.ui.when_options
 function ui.when(options) end
+
+---Changes what elements and windows are like if they do not say it themselves.
+---
+---Everything Minnow does by itself is a default that you can change here: colors, sizes, places, times and distances. "What Minnow does if you say nothing" in the styling guide lists all of them.
+---
+---There is one table for each kind of element or window, with the options it has: `text`, `button`, `bar` and so on. States such as `hover` work as in `style`. The other tables are:
+---
+---- `all`: every element.
+---- `tooltip`: the box of tooltips. It also has `delay`, `side` and `distance`.
+---- `mistakes`: the message that appears when a config has a mistake.
+---- `shadow`, `gradient` and `change`: the entries of a `shadow`, of a gradient and of a `transition` that are left out.
+---
+---The nearest one counts: what an element says itself or gets from what is around it, then the default for its kind, then `all`, then what Minnow does. A value can be a function, as everywhere. If you call `ui.defaults` again, the new values are added to the ones before.
+---@type fun(defaults: minnow.defaults)
+ui.defaults = nil
 
 ---Finds an element that is on screen by its `id`.
 ---@param id string The `id` of the element.

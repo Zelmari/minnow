@@ -14,6 +14,8 @@ Minnow notices changed files and reloads by itself. If the new config has a mist
 <!-- guide -->
 Minnow draws bars, menus and popups on the CPU. It loads the graphics driver only when something on screen needs it, and `minnow check` tells you which line of your config caused that.
 
+**The config decides everything.** Colors, sizes, places, times and formats are never fixed in Minnow. Every element takes them as options, and `ui.defaults { text = { size = 14 }, button = { radius = 6 } }` changes what Minnow does if an option is missing.
+
 ## How a config works
 
 ```lua

@@ -199,18 +199,17 @@ struct Yoga {
         case Type::progress: {
             const float across = std::fmax(
                 number(Prop::thickness), node.type_ == Type::slider ? number(Prop::knob_size) : 0);
-            return node.get(Prop::vertical).boolean() ? paint::Point{across, 100 * scale}
-                                                      : paint::Point{100 * scale, across};
+            return node.get(Prop::vertical).boolean()
+                       ? paint::Point{across, number(Prop::natural_height)}
+                       : paint::Point{number(Prop::natural_width), across};
         }
         case Type::switch_:
-            return {36 * scale, 20 * scale};
         case Type::ring:
-            return {32 * scale, 32 * scale};
         case Type::graph:
-            return {100 * scale, 32 * scale};
+            return {number(Prop::natural_width), number(Prop::natural_height)};
         case Type::entry: {
             const auto text = tree.context_.text().layout("x", tree.text_style(node), {});
-            return {150 * scale, std::ceil(text->height() - 1.F / 64)};
+            return {number(Prop::natural_width), std::ceil(text->height() - 1.F / 64)};
         }
         case Type::separator: {
             const float line = tree.border(node.get(Prop::thickness).number());
@@ -295,6 +294,7 @@ std::unique_ptr<text::Layout> Tree::make_layout(const Node &node, float width) c
     options.max_lines = static_cast<int>(node.get(Prop::max_lines).number());
     options.wrap = text_wrap(node.get(Prop::wrap));
     options.shorten = static_cast<text::Shorten>(node.get(Prop::shorten).index());
+    options.ellipsis = node.get(Prop::shorten_text).text();
     options.align = text_alignment(node);
     options.line_height = node.get(Prop::line_height).number();
     return context_.text().layout(node.text(), text_style(node), options);
@@ -405,16 +405,23 @@ void Tree::push_style(Node &node) {
     // The value that counts for each property that has one, found in one pass.
     std::array<const Value *, prop_count> own{};
     const unsigned states = node.states_ | 1U << running;
-    for (const Value &value : node.values_) {
+    node.each_value([&](const Value &value) {
         const Value *&best = own[static_cast<std::size_t>(value.prop_)];
         if ((states >> value.state_ & 1U) != 0 &&
-            (best == nullptr || value.state_ > best->state_)) {
+            (best == nullptr || value.state_ >= best->state_)) {
             best = &value;
         }
-    }
+    });
     const auto get = [&](Prop prop) -> const Value & {
-        const Value *value = own[static_cast<std::size_t>(prop)];
-        return value != nullptr ? *value : initial_value(node.type_, prop);
+        if (const Value *value = own[static_cast<std::size_t>(prop)]) {
+            return *value;
+        }
+        if (node.parent_ == nullptr && surface_) {
+            if (const Value &value = initial_value(*surface_, prop)) {
+                return value;
+            }
+        }
+        return initial_value(node.type_, prop);
     };
     const YGNodeRef yoga = node.yoga_;
     const float scale = scale_;
@@ -499,7 +506,9 @@ void Tree::push_style(Node &node) {
         return;
     }
     YGNodeStyleSetFlexDirection(yoga, is_row(node) ? YGFlexDirectionRow : YGFlexDirectionColumn);
-    YGNodeStyleSetFlexWrap(yoga, wraps(get(Prop::wrap)) ? YGWrapWrap : YGWrapNoWrap);
+    // At the root, it is for the text of a tooltip.
+    const bool lines = node.parent_ != nullptr && wraps(get(Prop::wrap));
+    YGNodeStyleSetFlexWrap(yoga, lines ? YGWrapWrap : YGWrapNoWrap);
     YGNodeStyleSetAlignItems(yoga, align_of(get(Prop::align)));
     YGNodeStyleSetJustifyContent(yoga, justify_of(get(Prop::justify)));
     YGNodeStyleSetOverflow(yoga, node.type_ == Type::scroll ? YGOverflowScroll
@@ -702,10 +711,22 @@ paint::Point Tree::content_size(float max_width, float max_height) {
     }
     sync(*root_);
     const YGNodeRef yoga = root_->yoga_;
-    YGNodeStyleSetWidthAuto(yoga);
-    YGNodeStyleSetHeightAuto(yoga);
-    YGNodeStyleSetMaxWidth(yoga, limit.x > 0 ? limit.x * scale_ : undefined);
-    YGNodeStyleSetMaxHeight(yoga, limit.y > 0 ? limit.y * scale_ : undefined);
+    // What the root says about its own size, in real pixels.
+    const auto wanted = [&](Prop prop, float room) {
+        const Value &value = root_->get(prop);
+        return value.kind() == Kind::number                ? value.number() * scale_
+               : value.kind() == Kind::percent && room > 0 ? value.number() / 100 * room * scale_
+                                                           : undefined;
+    };
+    const auto most = [&](Prop prop, float room) {
+        return std::fmin(wanted(prop, room), room > 0 ? room * scale_ : undefined);
+    };
+    YGNodeStyleSetWidth(yoga, wanted(Prop::width, limit.x));
+    YGNodeStyleSetHeight(yoga, wanted(Prop::height, limit.y));
+    YGNodeStyleSetMinWidth(yoga, wanted(Prop::min_width, limit.x));
+    YGNodeStyleSetMinHeight(yoga, wanted(Prop::min_height, limit.y));
+    YGNodeStyleSetMaxWidth(yoga, most(Prop::max_width, limit.x));
+    YGNodeStyleSetMaxHeight(yoga, most(Prop::max_height, limit.y));
     YGNodeCalculateLayout(yoga, undefined, undefined, YGDirectionLTR);
     content_limit_ = limit;
     // Rounded up to whole logical pixels, which is what windows are made of.

@@ -21,6 +21,8 @@ enum class State : std::uint8_t {
     disabled,
     enter, // where it starts when it appears
     leave, // where it goes before it disappears
+    // Never counts for the element itself, but for the box of its tooltip.
+    tooltip = 8,
 };
 inline constexpr std::size_t state_count = 7;
 
@@ -161,6 +163,7 @@ class Value {
     paint::Fill fill() const noexcept;
 
   private:
+    friend class Defaults;
     friend class Node;
     friend class Tree;
     struct Block;

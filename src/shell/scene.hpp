@@ -6,6 +6,8 @@
 #include "ui/tree.hpp"
 #include "wayland/geometry.hpp"
 
+#include <cstdint>
+#include <memory>
 #include <optional>
 #include <string_view>
 
@@ -47,8 +49,13 @@ class Scene : public ui::Host {
                 const ui::Event & /*event*/) override {
         return false;
     }
+    // Makes what a tooltip shows, if a function of the config decides that. The
+    // result keeps it up to date.
+    virtual std::shared_ptr<void> fill_tooltip(std::uint32_t /*callback*/, ui::Node & /*box*/) {
+        return nullptr;
+    }
     void cursor_changed(ui::Cursor cursor) final;
-    void tooltip_changed(ui::Node *node, std::string_view text) final;
+    void tooltip_changed(ui::Node *node) final;
     void copy(std::string_view text, bool primary) final;
     void request_paste(bool primary) final;
     void text_input_changed(const ui::TextInput &input) final;

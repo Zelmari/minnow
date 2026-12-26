@@ -4,6 +4,8 @@
 
 Minnow draws bars, menus and popups on the CPU. It loads the graphics driver only when something on screen needs it, and `minnow check` tells you which line of your config caused that.
 
+**The config decides everything.** Colors, sizes, places, times and formats are never fixed in Minnow. Every element takes them as options, and `ui.defaults { text = { size = 14 }, button = { radius = 6 } }` changes what Minnow does if an option is missing.
+
 ## How a config works
 
 ```lua
@@ -415,6 +417,47 @@ minnow.command("settings", function() settings:open() end)
 - `height`: number, 1 to 16384. Its height at first. Without it, as high as its content.
 - `resizable`: true or false. Whether the user can change its size. Default: `true`.
 
+### `mistakes` in ui.defaults
+
+The message that appears when a config has a mistake. Minnow shows it by itself, so there is no function for it.
+
+It takes these options, and those that a tooltip has: colors, `radius`, `padding`, `max_width` and so on. They can be functions, which run when the message appears.
+
+`content` is a function that returns another message, as an element. It gets a table with:
+
+- `kind`: `"mistakes"`, or `"slow"` if checking a config takes long.
+- `mistakes`: a list. Each has a `message`, and `file`, `line`, `column` and `suggestion` if they are known. `text` has all of that in one text.
+- `title` and `text`: what Minnow would show, in English.
+
+A click closes the message, also one on a button in it.
+
+**A broken config cannot say how its own mistakes look.** What counts then is the last config that worked, because it is still running. If none has worked yet, or if `content` itself has a mistake, Minnow shows its own message. All mistakes are also in the log and in `minnowctl status`.
+
+```lua
+ui.defaults {
+  mistakes = {
+    position = "bottom", timeout = 20, background = "#1e1e2e", border_color = "#f38ba8",
+    content = function(message)
+      local first = message.mistakes[1]
+      return ui.column {
+        gap = 4,
+        ui.text { #message.mistakes .. " x oops", size = 16 },
+        ui.text { first and first.text or message.text, wrap = true },
+      }
+    end,
+  },
+}
+```
+
+- `visible`: true or false. Whether to show it at all. Default: `true`.
+- `position`: one of `"center"`, `"top"`, `"bottom"`, `"left"`, `"right"`, `"top_left"`, `"top_right"`, `"bottom_left"`, `"bottom_right"`. Where on the monitor it is. Default: `"top_right"`.
+- `monitor`: `"all"`, `"focused"`, a name such as `"DP-1"`, or a list of names. Where to show it. If none of these is connected, it is where you work. Default: `"focused"`.
+- `margin`: number, `{ 4, 8 }` or `{ x = 8 }`. Space between it and the edges it is at. Default: `12`.
+- `layer`: one of `"background"`, `"bottom"`, `"top"`, `"overlay"`. What it is in front of. Default: `"overlay"`.
+- `timeout`: number, 0 to 86400, seconds. How long it stays. With 0, until the mistake is corrected or you click it. Default: `0`.
+- `check_time`: number, 0 to 60, seconds. How long checking a changed config may take until a message says so. With 0, there is none. Default: `2`.
+- `title_weight`: number, 1 to 1000. How bold the title is, if there is no `content`. Default: `700`.
+
 ### Options of all windows
 
 Windows also take the options from "Looks" and "Text", `padding`, `gap`, `enter`, `leave`, `style` and `on_key`. They count for the whole window, and everything except `id`, `content` and handlers can be a function.
@@ -465,7 +508,7 @@ ui.box {
 
 Reacts to clicks, and to Enter and Space while it has the focus. It can have a text, or other elements in a row.
 
-Options that not all elements have: `gap`, `row_gap`, `column_gap`, `align`, `justify`, `overflow`, `text`, `max_lines`, `shorten`.
+Options that not all elements have: `gap`, `row_gap`, `column_gap`, `align`, `justify`, `overflow`, `text`, `max_lines`, `shorten`, `shorten_text`.
 
 ```lua
 ui.button {
@@ -480,7 +523,7 @@ ui.button {
 
 Shows a part of something larger. It scrolls with the wheel, the touchpad or a finger.
 
-Options that not all elements have: `gap`, `row_gap`, `column_gap`, `align`, `justify`, `overflow`, `horizontal`, `scrollbar`, `scrollbar_color`.
+Options that not all elements have: `gap`, `row_gap`, `column_gap`, `align`, `justify`, `overflow`, `horizontal`, `scrollbar`, `scrollbar_color`, `scrollbar_width`, `scrollbar_min_length`, `scrollbar_margin`, `scrollbar_radius`, `scrollbar_grab`, `scroll_speed`, `scroll_transition`, `flick_distance`, `flick_transition`, `flick_min_speed`, `flick_pause`, `flick_smoothing`, `page_step`.
 
 ```lua
 ui.scroll { height = 300, ui.column { ui.text { "A long text", wrap = true } } }
@@ -494,7 +537,7 @@ A long list that only creates the rows that can be seen. Use it for hundreds of 
 
 - `items`: `function()`. Returns the list of items. It runs again when something it read has changed.
 
-Options that not all elements have: `gap`, `row_gap`, `column_gap`, `align`, `justify`, `overflow`, `scrollbar`, `scrollbar_color`, `row_height`, `row_height_varies`.
+Options that not all elements have: `gap`, `row_gap`, `column_gap`, `align`, `justify`, `overflow`, `scrollbar`, `scrollbar_color`, `scrollbar_width`, `scrollbar_min_length`, `scrollbar_margin`, `scrollbar_radius`, `scrollbar_grab`, `scroll_speed`, `scroll_transition`, `flick_distance`, `flick_transition`, `flick_min_speed`, `flick_pause`, `flick_smoothing`, `page_step`, `row_height`, `row_height_varies`.
 
 ```lua
 local names = {}
@@ -512,7 +555,7 @@ return ui.list {
 
 Shows a text.
 
-Options that not all elements have: `text`, `max_lines`, `shorten`.
+Options that not all elements have: `text`, `max_lines`, `shorten`, `shorten_text`.
 
 ```lua
 ui.text { "Hello", size = 16, weight = 700, color = "#ffd080" }
@@ -560,7 +603,7 @@ ui.column { ui.text { "above" }, ui.separator { color = "#ffffff30" }, ui.text {
 
 A bar that is filled from `min` to `value`.
 
-Options that not all elements have: `value`, `min`, `max`, `vertical`, `thickness`, `track_color`, `fill_color`.
+Options that not all elements have: `value`, `min`, `max`, `vertical`, `thickness`, `track_color`, `fill_color`, `natural_width`, `natural_height`.
 
 ```lua
 ui.progress { value = 40, max = 100, width = 120, thickness = 6, fill_color = "#5080d0" }
@@ -570,7 +613,7 @@ ui.progress { value = 40, max = 100, width = 120, thickness = 6, fill_color = "#
 
 A ring that is filled from `min` to `value`. Put it in a `ui.box` to have something in its middle.
 
-Options that not all elements have: `value`, `min`, `max`, `thickness`, `track_color`, `fill_color`, `start_angle`, `sweep_angle`, `round_ends`.
+Options that not all elements have: `value`, `min`, `max`, `thickness`, `track_color`, `fill_color`, `start_angle`, `sweep_angle`, `round_ends`, `natural_width`, `natural_height`.
 
 ```lua
 ui.box {
@@ -584,7 +627,7 @@ ui.box {
 
 A line through a list of numbers, oldest first.
 
-Options that not all elements have: `min`, `max`, `points`, `thickness`, `fill_color`.
+Options that not all elements have: `min`, `max`, `points`, `thickness`, `fill_color`, `natural_width`, `natural_height`.
 
 ```lua
 ui.graph { points = { 1, 5, 3, 8, 6 }, min = 0, max = 10, width = 120, height = 40, fill_color = "#5080d060" }
@@ -594,7 +637,7 @@ ui.graph { points = { 1, 5, 3, 8, 6 }, min = 0, max = 10, width = 120, height = 
 
 Lets the user choose a number with the pointer, the wheel or the arrow keys.
 
-Options that not all elements have: `value`, `min`, `max`, `step`, `vertical`, `thickness`, `track_color`, `fill_color`, `knob_color`, `knob_size`, `on_change`.
+Options that not all elements have: `value`, `min`, `max`, `step`, `key_step`, `vertical`, `thickness`, `track_color`, `fill_color`, `knob_color`, `knob_size`, `knob_radius`, `natural_width`, `natural_height`, `page_step`, `on_change`.
 
 ```lua
 local sound = minnow.state { percent = 40 }
@@ -610,7 +653,7 @@ return ui.slider {
 
 Turns something on and off.
 
-Options that not all elements have: `checked`, `track_color`, `fill_color`, `knob_color`, `on_change`.
+Options that not all elements have: `checked`, `track_color`, `fill_color`, `knob_color`, `knob_margin`, `knob_radius`, `natural_width`, `natural_height`, `on_change`.
 
 ```lua
 local wifi = minnow.state { on = true }
@@ -627,7 +670,7 @@ A line of text that the user can edit.
 
 The window needs the keyboard: set `keyboard` of a `ui.panel` to `"always"` or `"on_click"`.
 
-Options that not all elements have: `text`, `placeholder`, `placeholder_color`, `selection_color`, `caret_color`, `password`, `read_only`, `max_length`, `on_change`, `on_submit`.
+Options that not all elements have: `text`, `natural_width`, `placeholder`, `placeholder_color`, `selection_color`, `caret_color`, `caret_width`, `password_character`, `password`, `read_only`, `max_length`, `on_change`, `on_submit`.
 
 ```lua
 local search = minnow.state { text = "" }
@@ -654,8 +697,8 @@ Sizes are logical pixels. A size can also be a part of what is around the elemen
 - `max_width`: number, `"50%"`. It never gets wider than this.
 - `max_height`: number, `"50%"`. It never gets higher than this.
 - `aspect_ratio`: number. Width divided by height, such as `16 / 9`, if only one of them is set.
-- `grow`: number. How much of the room that is left it takes, compared to its neighbours. 0 takes none.
-- `shrink`: number. How much it gives up when there is not enough room. 0 gives up nothing.
+- `grow`: number, default `1` for `spacer`. How much of the room that is left it takes, compared to its neighbours. 0 takes none.
+- `shrink`: number, default `1`, `0` for `icon`, `image`, `separator`, `ring`, `switch`. How much it gives up when there is not enough room. 0 gives up nothing.
 - `basis`: number, `"50%"`, `"auto"`. Its size in the direction of the row or column before growing and shrinking.
 - `margin`: number, `"50%"`, `"auto"`, `{ 4, 8 }`, `{ x = 8 }`. Empty space around it. `8`, `{ 4, 8 }` for top and bottom, then left and right, or `{ 1, 2, 3, 4 }` clockwise from the top. Or by name: `{ x = 8, y = 4 }`, `{ left = 8 }`.
 - `margin_top`: number, `"50%"`, `"auto"`. Only at the top.
@@ -684,8 +727,8 @@ How the elements inside are placed. For `row`, `column`, `box`, `button`, `scrol
 - `gap`: number. Space between the elements inside.
 - `row_gap`: number. Only between elements below each other.
 - `column_gap`: number. Only between elements side by side.
-- `align`: `"stretch"`, `"start"`, `"center"`, `"end"`, `"baseline"`. Where elements are across the direction: up and down in a row, left and right in a column. Without it, `"center"` in a row or button, and `"stretch"` in a column.
-- `justify`: `"start"`, `"center"`, `"end"`, `"space_between"`, `"space_around"`, `"space_evenly"`. Where elements are along the direction, if there is room left. Without it, `"start"`, and `"center"` in a button.
+- `align`: `"stretch"`, `"start"`, `"center"`, `"end"`, `"baseline"`, default `"stretch"`, `"center"` for `row`, `button`. Where elements are across the direction: up and down in a row, left and right in a column.
+- `justify`: `"start"`, `"center"`, `"end"`, `"space_between"`, `"space_around"`, `"space_evenly"`, default `"start"`, `"center"` for `button`. Where elements are along the direction, if there is room left.
 - `overflow`: `"visible"`, `"hidden"`, default `"visible"`. `"hidden"` cuts off what is too large, also at round corners.
 
 ### Looks
@@ -695,21 +738,26 @@ Colors are `"#rrggbb"` or `"#rrggbbaa"`, where `aa` is how opaque it is, from `0
 A gradient is a list of colors: `{ "#ff0000", "#0000ff", angle = 90 }`. An angle of 0 points up, and 90 to the right. Each color can be `{ "#ff0000", 25 }`, with its place in percent. `kind` can be `"linear"`, `"radial"` or `"conic"`.
 
 - `background`: color, gradient. A color or a gradient.
-- `radius`: number, list of 4. How round the corners are. `8`, or `{ 8, 8, 0, 0 }` clockwise from the top left.
+- `radius`: number, list of 4, `"auto"`, default `"auto"` for `progress`, `slider`, `switch`. How round the corners are. `8`, or `{ 8, 8, 0, 0 }` clockwise from the top left. `"auto"` makes the ends of a slider, progress bar or switch round.
 - `border_width`: number, `{ 4, 8 }`, `{ x = 8 }`, 0 to 1000. `1`, or different sides like `margin`.
 - `border_color`: color. The color of the border.
 - `shadow`: table. `{ y = 2, blur = 8, color = "#00000080" }`. It also takes `x`, `spread` and `inside = true`. A list of them draws several.
 - `opacity`: number, 0 to 1, default `1`. From 0, which cannot be seen, to 1.
 - `transition`: number, table, 0 to 60. How long changes take. `0.2` seconds for everything, or `{ background = 0.2, width = { duration = 0.3, easing = "ease_out", delay = 0.1 } }`. Easings are `linear`, `ease`, `ease_in`, `ease_out`, `ease_in_out`, or the four numbers of a CSS `cubic-bezier`.
+- `enter_transition`: number, table, 0 to 60, default `0.2`. How long `enter` takes if `transition` says nothing about it. Written like `transition`.
+- `leave_transition`: number, table, 0 to 60, default `0.2`. The same for `leave`.
+- `focus_color`: color, default `"#60a0ff"`. The color of the ring around the element that has the keyboard.
+- `focus_width`: number, 0 to 1000, default `2`, `0` for `entry`. How thick this ring is. 0 draws none. Without this option, there is also none if the element has `focused`.
+- `focus_offset`: number, -1000 to 1000, default `-2`. Space between the element and the ring. Negative is inside.
 
 ### Text
 
-Except for `text`, `max_lines` and `shorten`, elements inside use these too, unless they have their own. So a color can be set once for a whole bar.
+Except for `text`, `max_lines`, `shorten` and `shorten_text`, elements inside use these too, unless they have their own. So a color can be set once for a whole bar.
 
 - `text`: string. What it shows. The same as an entry without a name: `ui.text { "Hello" }`. For `button`, `text`, `entry`.
-- `color`: color. The color of texts and symbolic icons.
-- `font`: string. The name of a font. A list such as `"Inter, sans-serif"` is tried in order.
-- `size`: number, 1 to 1000. The size of the letters, or of an icon. Without it, 13 for text and 16 for icons.
+- `color`: color, default `"#ffffff"`. The color of texts and symbolic icons.
+- `font`: string, default `"sans-serif"`. The name of a font. A list such as `"Inter, sans-serif"` is tried in order.
+- `size`: number, 1 to 1000, default `13`, `16` for `icon`. The size of the letters, or of an icon.
 - `weight`: number, 100 to 900, default `400`. From 100 for thin to 900. 400 is normal and 700 is bold.
 - `italic`: true or false. Slanted letters.
 - `underline`: true or false. A line below the text.
@@ -719,11 +767,12 @@ Except for `text`, `max_lines` and `shorten`, elements inside use these too, unl
 - `text_align`: `"start"`, `"center"`, `"end"`, `"left"`, `"right"`, default `"start"`. Where lines are if there is room left. `"start"` is the right side for Arabic and Hebrew.
 - `wrap`: true or false, `"none"`, `"word"`, `"anywhere"`. `true` or `"word"` starts a new line when the text is too wide, `"anywhere"` also inside of words.
 - `max_lines`: number. The most lines, and 0 for any number. For `button`, `text`.
-- `shorten`: `"none"`, `"end"`, `"middle"`, `"start"`, default `"end"`. Where the `…` goes if the text does not fit. For `button`, `text`.
+- `shorten`: `"none"`, `"end"`, `"middle"`, `"start"`, default `"end"`. Where `shorten_text` goes if the text does not fit. For `button`, `text`.
+- `shorten_text`: string, default `"…"`. What stands for the part that is not shown, up to 16 letters. `""` only cuts it off. For `button`, `text`.
 
 ### Icons and pictures
 
-Icons are 16 high and wide, unless `size` is set on them or around them.
+Icons are as high and wide as their `size`.
 
 - `name`: string. The name of an icon, such as `"firefox"`, or the path of a picture. For `icon`.
 - `source`: string. The path of a picture, or a picture from another program, such as `item.icon` of a tray icon. `~` is your home folder. For `image`.
@@ -736,18 +785,23 @@ For sliders, progress bars, rings, graphs and switches.
 - `value`: number. The number that is shown. For `progress`, `ring`, `slider`.
 - `min`: number. The value at the start. For `progress`, `ring`, `graph`, `slider`.
 - `max`: number, default `100`. The value at the end. For `progress`, `ring`, `graph`, `slider`.
-- `step`: number, default `1`. How much one notch of the wheel or an arrow key changes. Values are multiples of it. For `slider`.
+- `step`: number, default `1`. How much an arrow key changes. Values are multiples of it, and 0 allows all values. For `slider`.
+- `key_step`: number, `"50%"`, default `"1%"`. How much an arrow key changes if `step` is 0. In percent, it is a part of the range. For `slider`.
 - `vertical`: true or false. From the bottom to the top. For `progress`, `slider`.
 - `points`: list of numbers. The numbers of a graph. For `graph`.
 - `checked`: true or false. Whether a switch is on. For `switch`.
-- `thickness`: number, 0 to 1000. How thick the line, bar or ring is. For `separator`, `progress`, `ring`, `graph`, `slider`.
-- `track_color`: color, gradient. The part that is not filled. For `progress`, `ring`, `slider`, `switch`.
-- `fill_color`: color, gradient. The part that is filled. Without it, the color of the text. For `progress`, `ring`, `graph`, `slider`, `switch`.
-- `knob_color`: color. The part that moves. For `slider`, `switch`.
-- `knob_size`: number, 0 to 1000. How large the part that moves is. 0 hides it. For `slider`.
+- `thickness`: number, 0 to 1000, default `4`, `1` for `separator`, `graph`. How thick the line, bar or ring is. For `separator`, `progress`, `ring`, `graph`, `slider`.
+- `track_color`: color, gradient, default `"#ffffff30"`. The part that is not filled. For `progress`, `ring`, `slider`, `switch`.
+- `fill_color`: color, gradient, default `"#4884f0"` for `switch`. The part that is filled. Without it, the color of the text. For `progress`, `ring`, `graph`, `slider`, `switch`.
+- `knob_color`: color, default `"#ffffff"`. The part that moves. For `slider`, `switch`.
+- `knob_size`: number, 0 to 1000, default `14`. How large the part that moves is. 0 hides it. For `slider`.
+- `knob_margin`: number, 0 to 1000, default `2` for `switch`. Space between the knob of a switch and its edge. For `switch`.
+- `knob_radius`: number, `"auto"`, 0 to 1000. How round the knob is. `"auto"` is a circle. For `slider`, `switch`.
 - `start_angle`: number, -360 to 360. Where a ring begins, in degrees. 0 is the top. For `ring`.
 - `sweep_angle`: number, -360 to 360, default `360`. How far a full ring goes, in degrees. Negative goes the other way. For `ring`.
 - `round_ends`: true or false, default `true`. Whether the ends of a ring are round. For `ring`.
+- `natural_width`: number, default `100` for `progress`, `graph`, `slider`, `32` for `ring`, `36` for `switch`, `150` for `entry`. Its width if nothing else decides: no `width`, no `grow` and nothing that stretches it. For `progress`, `ring`, `graph`, `slider`, `switch`, `entry`.
+- `natural_height`: number, default `100` for `progress`, `slider`, `32` for `ring`, `graph`, `20` for `switch`. The same for its height. A `vertical` slider or progress bar is this long. For `progress`, `ring`, `graph`, `slider`, `switch`.
 
 ### Text entry
 
@@ -755,8 +809,10 @@ A line that the user can edit. For `entry`.
 
 - `placeholder`: string. Shown while it is empty.
 - `placeholder_color`: color. Without it, the color of the text, but fainter.
-- `selection_color`: color. Behind selected text.
+- `selection_color`: color, default `"#5080d0a0"`. Behind selected text.
 - `caret_color`: color. The line where you type.
+- `caret_width`: number, 0 to 1000, default `1`. How thick this line is.
+- `password_character`: string, default `"•"`. What a password entry shows for each letter. `""` shows nothing, so nobody can see how long it is.
 - `password`: true or false. Shows dots, and keeps the text in protected memory. `on_change` gets an empty text.
 - `read_only`: true or false. The text can be selected but not changed.
 - `max_length`: number, default `4096`. The most letters.
@@ -767,7 +823,20 @@ Areas that are larger inside than outside.
 
 - `horizontal`: true or false. Scrolls to the side. For `scroll`.
 - `scrollbar`: true or false, default `true`. Whether to show where you are. For `scroll`, `list`.
-- `scrollbar_color`: color. Its color. For `scroll`, `list`.
+- `scrollbar_color`: color, default `"#ffffff60"`. Its color. For `scroll`, `list`.
+- `scrollbar_width`: number, 0 to 1000, default `4`. How thick it is. For `scroll`, `list`.
+- `scrollbar_min_length`: number, default `24`. It never gets shorter than this, however much there is to scroll. For `scroll`, `list`.
+- `scrollbar_margin`: number, 0 to 1000, default `2`. Space between it and the edges. For `scroll`, `list`.
+- `scrollbar_radius`: number, `"auto"`, 0 to 1000. How round it is. `"auto"` makes its ends round. For `scroll`, `list`.
+- `scrollbar_grab`: number, 0 to 1000, default `4`. How far around it a press still takes it. For `scroll`, `list`.
+- `scroll_speed`: number, 0 to 100, default `1`. 2 scrolls twice as far with the same movement. For `scroll`, `list`.
+- `scroll_transition`: number, table, 0 to 60, default `{ duration = 0.12, easing = "ease_out" }`. How it moves after a notch of the wheel or a key. Written like `transition`, and 0 jumps. For `scroll`, `list`.
+- `flick_distance`: number, 0 to 60, default `0.25`. How far it goes on after a finger let go: for as many seconds as this at the speed of the finger. 0 stops at once. For `scroll`, `list`.
+- `flick_transition`: number, table, 0 to 60, default `{ duration = 0.6, easing = "ease_out" }`. How long that takes. Written like `transition`. For `scroll`, `list`.
+- `flick_min_speed`: number, 0 to 1e+06, default `50`. A finger that is slower than this does not make it go on. In pixels for each second. For `scroll`, `list`.
+- `flick_pause`: number, 0 to 60, default `0.08`. Nor one that rested for longer than this before it let go. For `scroll`, `list`.
+- `flick_smoothing`: number, 0 to 60, default `0.04`. Over how much time the speed of the finger is measured. More gives calmer flicks, less follows the last moment. For `scroll`, `list`.
+- `page_step`: number, `"50%"`, default `"90%"`, `"10%"` for `slider`. How far the Page Up and Page Down keys go. In percent, it is a part of what can be seen, or of the range of a slider. For `scroll`, `list`, `slider`.
 - `row_height`: number, default `32`. The height of each row of a list. For `list`.
 - `row_height_varies`: true or false. Rows are as high as their content, and `row_height` is only a guess for rows that were never seen. For `list`.
 
@@ -778,11 +847,18 @@ Pointer, keyboard and accessibility.
 - `id`: string. A name for `ui.find` and for `attach_to` of a popup.
 - `style`: a table, or a list of tables. A table with options that several elements share, or a list of such tables. Options of the element itself win.
 - `enabled`: true or false, default `true`. `false` makes it and everything inside ignore the user.
-- `focusable`: true or false. Whether the Tab key reaches it.
+- `focusable`: true or false, default `true` for `button`, `slider`, `switch`, `entry`. Whether the Tab key reaches it.
 - `autofocus`: true or false. It gets the keyboard when the window opens.
 - `cursor`: `"default"`, `"none"`, `"pointer"`, `"text"`, `"vertical_text"`, `"crosshair"`, `"move"`, `"grab"`, `"grabbing"`, `"not_allowed"`, `"no_drop"`, `"copy"`, `"alias"`, `"wait"`, `"progress"`, `"help"`, `"context_menu"`, `"cell"`, `"all_scroll"`, `"zoom_in"`, `"zoom_out"`, `"ew_resize"`, `"ns_resize"`, `"nesw_resize"`, `"nwse_resize"`, `"col_resize"`, `"row_resize"`. What the pointer looks like here. Without it, elements with `on_click` show a hand.
-- `tooltip`: string. A text that appears when the pointer stays here.
-- `role`: `"none"`, `"alert"`, `"button"`, `"checkbox"`, `"dialog"`, `"group"`, `"heading"`, `"image"`, `"link"`, `"list"`, `"list_item"`, `"menu"`, `"menu_item"`, `"progress"`, `"radio"`, `"search"`, `"separator"`, `"slider"`, `"status"`, `"switch"`, `"tab"`, `"tab_list"`, `"text"`, `"text_entry"`, `"toolbar"`. What it is, for programs that read the screen to the user.
+- `tooltip`: string, function that returns an element. A text that appears when the pointer stays here. If it is a function, it runs when the tooltip appears, and can return a text, any element, or `nil` for no tooltip.
+- `tooltip_side`: `"auto"`, `"top"`, `"bottom"`, `"left"`, `"right"`, default `"bottom"`. Where the tooltip appears. `"auto"` is away from the edge the bar is at.
+- `tooltip_distance`: number, -1000 to 1000, default `4`. Space between the tooltip and the element.
+- `tooltip_delay`: number, 0 to 60, default `0.5`. How long the pointer has to stay, in seconds.
+- `long_press_time`: number, 0 to 60, default `0.5`. After how many seconds `on_long_press` runs.
+- `double_click_time`: number, 0 to 60, default `0.4`. The most seconds between the two clicks of a double click.
+- `drag_distance`: number, 0 to 1000, default `4`. How far the pointer has to move with the button down until it is a drag and no click.
+- `touch_drag_distance`: number, 0 to 1000, default `8`. The same for a finger, which is less exact.
+- `role`: `"none"`, `"alert"`, `"button"`, `"checkbox"`, `"dialog"`, `"group"`, `"heading"`, `"image"`, `"link"`, `"list"`, `"list_item"`, `"menu"`, `"menu_item"`, `"progress"`, `"radio"`, `"search"`, `"separator"`, `"slider"`, `"status"`, `"switch"`, `"tab"`, `"tab_list"`, `"text"`, `"text_entry"`, `"toolbar"`, default `"button"` for `button`, `"list"` for `list`, `"text"` for `text`, `"image"` for `icon`, `image`, `graph`, `"separator"` for `separator`, `"progress"` for `progress`, `ring`, `"slider"` for `slider`, `"switch"` for `switch`, `"text_entry"` for `entry`. What it is, for programs that read the screen to the user.
 - `label`: string. What such programs read out, for example for a button that only has an icon.
 
 ### States
@@ -795,6 +871,7 @@ Tables with other values for options while something is true: `hover = { backgro
 - `disabled`: table of options. While `enabled` is false.
 - `enter`: table of options. Where it starts when it appears, such as `{ opacity = 0 }`.
 - `leave`: table of options. Where it goes before it disappears.
+- `tooltip_style`: table of options. How its tooltip looks, such as `{ background = "#303040", padding = 8 }`.
 
 ### Handlers
 
@@ -881,6 +958,41 @@ ui.bar {
         otherwise = function() return ui.text { "Nothing is playing" } end,
       },
     }
+  end,
+}
+```
+
+## `ui.defaults(defaults)`
+
+Changes what elements and windows are like if they do not say it themselves.
+
+- `defaults`: any value. One table with options for each kind of element or window.
+
+Everything Minnow does by itself is a default that you can change here: colors, sizes, places, times and distances. "What Minnow does if you say nothing" in the styling guide lists all of them.
+
+There is one table for each kind of element or window, with the options it has: `text`, `button`, `bar` and so on. States such as `hover` work as in `style`. The other tables are:
+
+- `all`: every element.
+- `tooltip`: the box of tooltips. It also has `delay`, `side` and `distance`.
+- `mistakes`: the message that appears when a config has a mistake.
+- `shadow`, `gradient` and `change`: the entries of a `shadow`, of a gradient and of a `transition` that are left out.
+
+The nearest one counts: what an element says itself or gets from what is around it, then the default for its kind, then `all`, then what Minnow does. A value can be a function, as everywhere. If you call `ui.defaults` again, the new values are added to the ones before.
+
+```lua
+ui.defaults {
+  all = { focus_color = "#f5c2e7" },
+  text = { size = 14, color = "#cdd6f4" },
+  row = { align = "center", gap = 6 },
+  button = { radius = 6, padding = { 4, 8 }, hover = { background = "#ffffff20" } },
+  scroll = { scrollbar_width = 6 },
+  bar = { position = "bottom", background = "#1e1e2e" },
+  tooltip = { delay = 0.2, side = "auto", background = "#313244" },
+}
+
+ui.bar {
+  content = function()
+    return ui.row { ui.button { "Files", tooltip = "Open the file manager" } }
   end,
 }
 ```
@@ -1407,7 +1519,7 @@ end)
 A paired device.
 
 - `id`: string. Its address.
-- `name`: string. Its name.
+- `name`: string. Its name. If it has none, its address, which is the same as `id`.
 - `icon`: string. The name of an icon for this kind of device, or empty.
 - `state`: one of `"disconnected"`, `"connecting"`, `"connected"`, `"disconnecting"`. Whether it is connected.
 - `percent`: number, 0 to 100 or `nil`. How full its battery is. `nil`: The device does not say.
@@ -1416,19 +1528,32 @@ A paired device.
 
 Connects it. That can take a while.
 
-- `on_done`: `function(problem)`. Runs when it is over. The problem is `nil` if it worked. Can be left out.
+- `on_done`: `function(problem, message)`. Runs when it is over. `problem` is `nil` if it worked. `message` explains it in English, for the log. Write your own words for each `problem`. Can be left out.
 
 ### `bluetooth_device:disconnect([on_done])`
 
 Disconnects it.
 
-- `on_done`: `function(problem)`. Runs when it is over. Can be left out.
+- `on_done`: `function(problem, message)`. Runs when it is over. Can be left out.
 
 ### `bluetooth_device:forget([on_done])`
 
 Ends the pairing.
 
-- `on_done`: `function(problem)`. Runs when it is over. Can be left out.
+- `on_done`: `function(problem, message)`. Runs when it is over. Can be left out.
+
+## bluetooth_problem
+
+Why something with a device did not work.
+
+- `"no_answer"`: The device did not answer. It may be off or too far away.
+- `"off"`: Bluetooth is off.
+- `"blocked"`: Airplane mode or a switch turns Bluetooth off.
+- `"busy"`: Bluetooth is still busy with something else.
+- `"not_paired"`: The device is not paired any more.
+- `"denied"`: The user may not do this.
+- `"unavailable"`: There is no Bluetooth.
+- `"failed"`: Anything else. See the message.
 
 # minnow.brightness
 
@@ -1538,7 +1663,7 @@ minnow.command("clipboard", function() history:toggle() end)
 - `available`: true or false. Whether this compositor lets Minnow see what is copied.
 - `current`: `clipboard_entry` or `nil`. What would be pasted now. It is also the first of `entries`. `nil`: Nothing is copied, or it is secret, too large, or neither text nor a picture.
 - `entries`: list of `clipboard_entry`. What was copied, newest first. Copying the same again moves it to the front.
-- `limit`: whole number, 1 to 1000. How many entries to keep. All together they also take at most 32 MiB of memory. The oldest go first. **Can be set.**
+- `limit`: whole number, 1 to 1000. How many entries to keep. All together they also take at most 32 MiB of memory. The oldest go first. **Can be set.** Default: `50`.
 
 ## `clipboard.copy(text)`
 
@@ -1641,7 +1766,7 @@ Replaces a file, or creates it and the folders it is in.
 
 - `path`: string. Which file. **Must be there.**
 - `text`: string. What to write. **Must be there.**
-- `on_done`: `function(problem)`. Runs when it is written. `problem` says why it did not work, or is nil.
+- `on_done`: `function(problem, message)`. Runs when it is written. `problem` is `nil` if it worked. `message` explains it in English, for the log. Write your own words for each `problem`.
 
 Fails if: The path starts with something else.
 
@@ -1651,9 +1776,18 @@ Other programs see the old text or the new one, never half of it. The file is wr
 files.write {
   path = "~/note.txt",
   text = "Buy bread\n",
-  on_done = function(problem) if problem then print(problem) end end,
+  on_done = function(problem, message) if problem then print(problem, message) end end,
 }
 ```
+
+## file_problem
+
+Why a file could not be written.
+
+- `"denied"`: The user may not write there.
+- `"full"`: There is no space left.
+- `"wrong_path"`: Something in the path is not what it should be, such as a file in place of a folder.
+- `"failed"`: Anything else. See the message.
 
 # minnow.media
 
@@ -1836,13 +1970,17 @@ ui.bar {
 
 -- A list of networks. Clicking one connects, and asks for a password if needed.
 local state = minnow.state { asks = nil, problem = "" }
+local words = {
+  password_required = "It needs a password", password_rejected = "Wrong password",
+  not_found = "Too far away", timed_out = "No answer",
+}
 
 local function connect(wifi, password)
   wifi:connect {
     password = password,
-    on_done = function(problem, message)
+    on_done = function(problem)
       state.asks = (problem == "password_required" or problem == "password_rejected") and wifi or nil
-      state.problem = message or ""
+      state.problem = problem and (words[problem] or "That did not work") or ""
     end,
   }
 end
@@ -1902,12 +2040,13 @@ end)
 - `wifi_enabled`: true or false. Whether Wi-Fi is on. Set it to turn it on or off. **Can be set.**
 - `airplane_mode`: true or false. Whether all radios are off: Wi-Fi, Bluetooth and mobile. Set it to turn them off or on. **Can be set.**
 - `wifi_networks`: list of `wifi_network`. Saved Wi-Fi networks and those nearby. While something shows them, the computer keeps looking for more, which uses power.
+- `scan_interval`: number, 5 to 3600, seconds. How long to wait before looking for networks again, while something shows `wifi_networks`. Longer saves power. **Can be set.** Default: `15`.
 
 ## `network.disconnect([on_done])`
 
 Ends the connection in use. It stays off until someone connects again.
 
-- `on_done`: `function(problem)`. Runs when it is over. The problem is `nil` if it worked. Can be left out.
+- `on_done`: `function(problem, message)`. Runs when it is over. `problem` is `nil` if it worked. `message` explains it in English, for the log. Write your own words for each `problem`. Can be left out.
 
 ```lua
 require("minnow.network").disconnect(function(problem) print(problem or "Disconnected") end)
@@ -1931,13 +2070,13 @@ A Wi-Fi network.
 Connects to it, and saves it if that works. Another attempt that is still going on is cancelled.
 
 - `password`: string. Needed if the network is neither open nor saved. It also replaces a saved password.
-- `on_done`: `function(problem, message)`. Runs when it is over. The problem is `nil` if it worked. The message is for people.
+- `on_done`: `function(problem, message)`. Runs when it is over. `problem` is `nil` if it worked. `message` explains it in English, for the log. Write your own words for each `problem`.
 
 ### `wifi_network:forget([on_done])`
 
 Deletes the saved password and settings.
 
-- `on_done`: `function(problem)`. Runs when it is over. Can be left out.
+- `on_done`: `function(problem, message)`. Runs when it is over. Can be left out.
 
 ## network_kind
 
@@ -1970,7 +2109,7 @@ What a Wi-Fi network needs.
 
 ## wifi_problem
 
-Why connecting to a Wi-Fi network did not work.
+Why something with a network did not work.
 
 - `"password_required"`: It needs a password.
 - `"password_rejected"`: The password is wrong.
@@ -2032,18 +2171,20 @@ end)
 
 - `available`: true or false. Whether notifications arrive here. It is false for a moment at the start, and while another program receives them.
 - `blocked_by`: string or `nil`. The program that receives notifications instead, such as `mako`. Stop it, and Minnow takes over. Empty if it does not say its name. `nil`: No other program receives them.
-- `popups`: list of `notification`. What to show on the screen now, newest first. A changed notification keeps its place.
-- `all`: list of `notification`. Everything that was not removed yet, newest first. This includes `popups`.
+- `popups`: list of `notification`. What to show on the screen now, newest first, at most `popup_limit`. A changed notification keeps its place.
+- `all`: list of `notification`. Everything that was not removed yet, newest first. This includes `popups` and those that wait for room. Programs can still change them and hear of clicks, so `notify-send --wait` without a time also waits until its notification leaves this list. With `history_limit = 0`, that is when its popup goes.
 - `groups`: list of `notification_group`. The same notifications, but those of one app together. The app with the newest one comes first.
-- `do_not_disturb`: true or false. Set it to true to keep new notifications off the screen. They still arrive in `all`. Critical ones are shown anyway. **Can be set.**
-- `paused`: true or false. Set it to true to stop the time limits of all popups, for example while the user is away. To pause a single one, use its own `paused`. **Can be set.**
-- `timeout`: number, 0 to 86400, seconds. How long a popup stays if its program does not say. 0 means until the user removes it. Critical ones always stay, unless their program sets a time. To decide it for each one, set its `timeout` in `on_added`. **Can be set.**
-- `resume_timeout`: number, 0 to 86400, seconds. How long a popup stays at least after a pause, so that it does not vanish right when the pointer leaves it. **Can be set.**
-- `history_limit`: whole number, 0 to 500. How many notifications to keep after their popup has gone. The oldest unimportant ones go first. With 0, a notification ends together with its popup. **Can be set.**
-- `image_size`: whole number, 16 to 1024, pixels. Programs can send pictures of any size. They are kept with at most this many real pixels on the longer side, so think of the scale of your monitor. A picture of 128 x 128 takes 64 KiB. **Can be set.**
-- `shows_links`: true or false. Set it to true if your popups let the user open links. Programs are told, and some then send links. **Can be set.**
-- `takes_replies`: true or false. Set it to true if your popups have a place to type an answer. Programs are told, and chat programs then offer it. **Can be set.**
-- `plays_sounds`: true or false. Set it to true if your config plays the sound of a notification. Programs are told, and some then stop playing their own. **Can be set.**
+- `do_not_disturb`: true or false. Set it to true to keep new notifications off the screen. They still arrive in `all`. Critical ones are shown anyway. This is up to the user, so it stays as it is after a reload, unless your config sets it. **Can be set.**
+- `paused`: true or false. Set it to true to stop the time limits of all popups, for example while the user is away. To pause a single one, use its own `paused`. **Can be set.** Default: `false`.
+- `popup_limit`: whole number, 1 to 100. How many popups to show at once. The others wait, and their time only starts when they get into `popups`. Critical ones come first, then the oldest. A popup that you have `paused` keeps its place. **Can be set.** Default: `100`.
+- `waiting`: whole number. How many popups wait because there are `popup_limit` already.
+- `timeout`: number, 0 to 86400, seconds. How long a popup stays if its program does not say. 0 means until the user removes it. Critical ones always stay, unless their program sets a time. To decide it for each one, set its `timeout` in `on_added`. **Can be set.** Default: `6`.
+- `resume_timeout`: number, 0 to 86400, seconds. How long a popup stays at least after a pause, so that it does not vanish right when the pointer leaves it. **Can be set.** Default: `1`.
+- `history_limit`: whole number, 0 to 500. How many notifications to keep after their popup has gone. The oldest unimportant ones go first. With 0, a notification ends together with its popup, and its program is told so. **Can be set.** Default: `100`.
+- `image_size`: whole number, 16 to 1024, pixels. Programs can send pictures of any size. They are kept with at most this many real pixels on the longer side, so think of the scale of your monitor. A picture of 128 x 128 takes 64 KiB. **Can be set.** Default: `128`.
+- `shows_links`: true or false. Set it to true if your popups let the user open links. Programs are told, and some then send links. **Can be set.** Default: `false`.
+- `takes_replies`: true or false. Set it to true if your popups have a place to type an answer. Programs are told, and chat programs then offer it. **Can be set.** Default: `false`.
+- `plays_sounds`: true or false. Set it to true if your config plays the sound of a notification. Programs are told, and some then stop playing their own. **Can be set.** Default: `false`.
 
 ## `notifications.dismiss_all()`
 
@@ -2065,7 +2206,8 @@ notifications.on_added(function(n)
   -- Only keep this one in the list.
   if n.app_id == "spotify" or n.category == "device.added" then n.popup = false end
   if n.popup and n.sound and not notifications.do_not_disturb then
-    process.launch { command = { "canberra-gtk-play", "-i", n.sound } }
+    local is_file = n.sound:sub(1, 1) == "/"
+    process.launch { command = { "canberra-gtk-play", is_file and "-f" or "-i", n.sound } }
   end
 end)
 ```
@@ -2104,15 +2246,15 @@ A message from a program. Its text and pictures can change at any time.
 - `image`: string. A picture that belongs to this message, such as a face or an album cover. Use it like the name of an icon. Empty if there is none.
 - `title`: string. What it is about, on one line.
 - `body`: string. The message, without any markup. It can have several lines, and it can be empty.
-- `body_parts`: list of `notification_text`. The same message in pieces, each with its own style. Together they are exactly `body`.
-- `links`: list of string. The addresses of all links in the message. They are web pages or mail addresses, never files. Only open one when the user asks for it.
+- `body_parts`: list of `notification_text`. The same message in pieces, each with its own style. Together they are exactly `body`. The names of the styles are those of `ui.text`.
+- `links`: list of string. The addresses of all links in the message. They are web pages or mail addresses, never files. Characters that are not seen or turn text around are written as `%E2%80%AE`, and so are foreign letters in the name of the site, because they can make it look like another one. Only open one when the user asks for it.
 - `urgency`: one of `"low"`, `"normal"`, `"critical"`. How important it is.
 - `category`: string. What kind of message it is, such as `im.received` or `device.added`. Often empty.
 - `percent`: number, 0 to 100 or `nil`. How far something is, or how loud. Show it as a progress bar. `nil`: It is not about progress or a level.
 - `time`: whole number, seconds. When it arrived or was last changed, as in Lua's `os.time()`.
 - `timeout`: number, 0 to 86400, seconds or `nil`. How long the popup is shown. A new value starts the time again, and 0 means until the user removes it. When a program changes its notification, the time is what the program or `notifications.timeout` says, so set it in `on_changed` too. `nil`: It stays until somebody removes it. **Can be set.**
-- `popup`: true or false. Whether it is in `popups`. Set it to false to take it off the screen and keep it in `all`, or to true to show it again. **Can be set.**
-- `paused`: true or false. Set it to true to stop its time limit, for example while the pointer is over it. After that it stays for at least one more second. **Can be set.**
+- `popup`: true or false. Whether it is in `popups`, or waits until there is room. Set it to false to take it off the screen and keep it in `all`, or to true to show it again. **Can be set.**
+- `paused`: true or false. Set it to true to stop its time limit, for example while the pointer is over it. After that it stays for at least `resume_timeout`. After a reload it is false again, unless the new config sets it. **Can be set.** Default: `false`.
 - `actions`: list of `notification_action`. What the user can choose, to show as buttons. The list becomes empty when the program ends, because nobody would answer.
 - `can_activate`: true or false. Whether a click on it does something in the program.
 - `can_reply`: true or false. Whether the user can type an answer. Call `reply` with it.
@@ -2161,9 +2303,9 @@ Something the user can choose in a notification.
 A piece of a message.
 
 - `text`: string. The text to show.
-- `bold`: true or false. Whether to show it in bold.
-- `italic`: true or false. Whether to show it in italics.
-- `underline`: true or false. Whether to underline it.
+- `weight`: whole number. 700 if it is bold.
+- `italic`: true or false. True if it is in italics.
+- `underline`: true or false. True if it is underlined.
 - `link`: string. Where a click on it leads.
 
 ## notification_group
@@ -2250,17 +2392,19 @@ ui.popup {
 
 Sleeps until a key is pressed or the lid is opened.
 
-- `on_done`: `function(problem)`. Runs when it is clear whether that works. The problem is `nil` if it does. Can be left out.
+- `on_done`: `function(problem, message)`. Runs when it is clear whether that works. `problem` is `nil` if it does. `message` explains it in English, for the log. Write your own words for each `problem`. Can be left out.
 
 ```lua
-power.suspend(function(problem) if problem then print(problem) end end)
+power.suspend(function(problem)
+  if problem == "denied" then print("You may not do that") end
+end)
 ```
 
 ## `power.hibernate([on_done])`
 
 Saves everything to the disk and turns off.
 
-- `on_done`: `function(problem)`. Runs when it is clear whether that works. Can be left out.
+- `on_done`: `function(problem, message)`. Runs when it is clear whether that works. Can be left out.
 
 ```lua
 require("minnow.power").hibernate()
@@ -2270,7 +2414,7 @@ require("minnow.power").hibernate()
 
 Restarts the computer.
 
-- `on_done`: `function(problem)`. Runs when it is clear whether that works. Can be left out.
+- `on_done`: `function(problem, message)`. Runs when it is clear whether that works. Can be left out.
 
 ```lua
 require("minnow.power").restart()
@@ -2280,7 +2424,7 @@ require("minnow.power").restart()
 
 Turns the computer off.
 
-- `on_done`: `function(problem)`. Runs when it is clear whether that works. Can be left out.
+- `on_done`: `function(problem, message)`. Runs when it is clear whether that works. Can be left out.
 
 ```lua
 require("minnow.power").shut_down()
@@ -2290,7 +2434,7 @@ require("minnow.power").shut_down()
 
 Ends the session with every program in it.
 
-- `on_done`: `function(problem)`. Runs when it is clear whether that works. Can be left out.
+- `on_done`: `function(problem, message)`. Runs when it is clear whether that works. Can be left out.
 
 ```lua
 require("minnow.power").log_out()
@@ -2311,6 +2455,16 @@ The computer is awake again.
 ```lua
 power.on_wake(function() if not power.lid_closed then print("good morning") end end)
 ```
+
+## power_problem
+
+Why the computer did not do it.
+
+- `"denied"`: The user may not do this, or gave no password.
+- `"busy"`: Something else is going on, or a program does not allow it now.
+- `"timed_out"`: There was no answer in time.
+- `"unavailable"`: There is no program that could do it, such as logind.
+- `"failed"`: Anything else. See the message.
 
 # minnow.process
 
@@ -2560,7 +2714,7 @@ ui.bar {
 
 ## Values of minnow.system
 
-- `interval`: number, 0.5 to 300, seconds. How often to measure, for everybody who reads. Disks and sensors stay slower than this if it is short. **Can be set.**
+- `interval`: number, 0 to 300, seconds. How often to measure, for everybody who reads. 0 means that each value has its own pace, as above. Anything below 0.5 counts as 0.5. Disks and sensors stay slower than this if it is short. **Can be set.** Default: `0`.
 - `cpu_percent`: number, 0 to 100 or `nil`. How busy all cores of the processor are together. `nil`: It has not been measured yet, which takes a quarter of a second.
 - `cpu_cores`: list of number, 0 to 100. How busy each core is. Empty until it has been measured.
 - `cpu_temperature`: number, °C or `nil`. The temperature of the processor. `nil`: There is no sensor that Minnow knows.
@@ -2669,7 +2823,7 @@ Fails if: The format has an unknown part, or there is no such time zone.
 | `%s` | Seconds since 1970 | `1780643130` |
 | `%%` | A percent sign | `%` |
 
-A `-` after the percent sign leaves out the zero in front: `%-d` gives `5`. Names are in the language of the system.
+A `-` after the percent sign leaves out the zero in front: `%-d` gives `5`. Names are in the language of the system. For another one, use the fields `weekday` and `month` with a list of names.
 
 ```lua
 print(time.format("%A, %-d %B %Y"))
@@ -2775,8 +2929,11 @@ The icon of a program.
 
 - `id`: string. Different for every icon. It stays the same while the program runs.
 - `app_id`: string. What the program calls itself. Some programs share the same text.
-- `name`: string. The name to show.
-- `tooltip`: string or `nil`. Text to show while the pointer is over the icon. `nil`: The program has no tooltip.
+- `name`: string. A name that is never empty: `title`, or else `tooltip_title` or `app_id`.
+- `title`: string. The title that the program gives, or empty.
+- `tooltip`: string or `nil`. Text to show while the pointer is over the icon: `tooltip_title` and `tooltip_text`, each on its own line. `nil`: The program has no tooltip.
+- `tooltip_title`: string. The first part of the tooltip, or empty.
+- `tooltip_text`: string. The second part of the tooltip, or empty. It can have several lines.
 - `icon`: string. The icon to show now. Use it like the name of any other icon. Empty if the program has none.
 - `overlay`: string. A small icon to show in a corner of the icon, or empty.
 - `label`: string. Text to show next to the icon. Few programs have one.

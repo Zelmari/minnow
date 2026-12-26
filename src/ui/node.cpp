@@ -141,15 +141,102 @@ const Value *Node::effective(Prop prop, unsigned states) const noexcept {
     return best;
 }
 
-const Value &Node::resolved(Prop prop, unsigned states) const noexcept {
-    if (const Value *own = effective(prop, states)) {
-        return *own;
+// The defaults that are for this element. The root is the content of a window, and
+// the rows of a list are only there to hold what is in them.
+std::optional<Defaults::Group> Node::group() const noexcept {
+    if (parent_ == nullptr) {
+        return tree_->surface_ ? std::optional<Defaults::Group>(*tree_->surface_) : std::nullopt;
     }
-    if (inherited(prop) && !(type_ == Type::icon && prop == Prop::size)) {
+    return parent_->type_ == Type::list ? std::nullopt : std::optional<Defaults::Group>(type_);
+}
+
+bool Node::has_values_for(State state) const noexcept {
+    bool found = false;
+    each_value([&](const Value &value) {
+        found |=
+            value.state_ == static_cast<std::uint8_t>(state) && info(value.prop_).accepts(type_);
+    });
+    return found;
+}
+
+const Value *Node::given(Prop prop, unsigned states) const noexcept {
+    const Value *best = effective(prop, states);
+    if (tree_ == nullptr || tree_->defaults_ == nullptr) {
+        return best;
+    }
+    const auto own = group();
+    if (!own) {
+        return best;
+    }
+    states &= ~1U; // others count before the usual look of an element
+    const auto consider = [&](Defaults::Group group) {
+        const Value *value = tree_->defaults_->find(group, prop, states);
+        if (value != nullptr && (best == nullptr || value->state_ > best->state_)) {
+            best = value;
+        }
+    };
+    consider(*own);
+    if (parent_ != nullptr) {
+        consider(Defaults::Group::all());
+    }
+    return best;
+}
+
+const Value *Node::special(Prop prop, unsigned states) const noexcept {
+    if (const Value *value = given(prop, states)) {
+        return value;
+    }
+    const auto own = tree_ != nullptr && tree_->defaults_ != nullptr ? group() : std::nullopt;
+    return own ? tree_->defaults_->find(*own, prop, 1) : nullptr;
+}
+
+// Whether it uses what the elements around it say. The text in a tooltip also
+// takes from the box how it is broken into lines.
+bool Node::inherits(Prop prop) const noexcept {
+    if (inherited(prop)) {
+        return type_ != Type::icon || prop != Prop::size;
+    }
+    return type_ == Type::text && breaks_lines(prop) && tree_ != nullptr &&
+           (tree_->surface_ == Surface::tooltip || tree_->surface_ == Surface::mistakes) &&
+           parent_ == tree_->root_.get();
+}
+
+// First what elements say themselves, from here to the root. Then the defaults,
+// in the same order.
+const Value *Node::configured(Prop prop, unsigned states) const noexcept {
+    if (const Value *value = given(prop, states)) {
+        return value;
+    }
+    const bool passes = inherits(prop);
+    if (passes) {
         for (const Node *node = parent_; node != nullptr; node = node->parent_) {
-            if (const Value *value = node->effective(prop, every_state(node->states_))) {
-                return *value;
+            if (const Value *value = node->given(prop, every_state(node->states_))) {
+                return value;
             }
+        }
+    }
+    if (tree_ == nullptr || tree_->defaults_ == nullptr) {
+        return nullptr;
+    }
+    for (const Node *node = this; node != nullptr; node = passes ? node->parent_ : nullptr) {
+        if (const auto own = node->group()) {
+            if (const Value *value = tree_->defaults_->find(*own, prop, 1)) {
+                return value;
+            }
+        }
+    }
+    return passes || (parent_ != nullptr && group())
+               ? tree_->defaults_->find(Defaults::Group::all(), prop, 1)
+               : nullptr;
+}
+
+const Value &Node::resolved(Prop prop, unsigned states) const noexcept {
+    if (const Value *value = configured(prop, states)) {
+        return *value;
+    }
+    if (tree_ != nullptr && tree_->surface_ && (parent_ == nullptr || inherits(prop))) {
+        if (const Value &value = initial_value(*tree_->surface_, prop)) {
+            return value;
         }
     }
     return initial_value(type_, prop);
@@ -191,7 +278,7 @@ bool Node::discard(Prop prop, std::uint8_t state) noexcept {
 
 bool Node::set(Prop prop, Value value, State state) {
     const PropInfo &row = info(prop);
-    if (!row.accepts(type_)) {
+    if (state == State::tooltip ? !for_tooltip(prop) : !row.accepts(type_)) {
         return false;
     }
     if (prop == Prop::visible && parent_ != nullptr && parent_->type_ == Type::list) {
@@ -231,6 +318,7 @@ bool Node::set(Prop prop, Value value, State state) {
         changed(prop, before);
         refresh_ring(state);
     }
+    refresh_tooltip(state);
     return true;
 }
 
@@ -253,6 +341,7 @@ void Node::unset(Prop prop, State state) {
         changed(prop, before);
         refresh_ring(state);
     }
+    refresh_tooltip(state);
 }
 
 // Properties that also change something outside of the list of values.
@@ -288,10 +377,14 @@ void Node::set_state(State state, bool on) {
         Value visible, target;
     };
     std::vector<Change> changes;
-    for (const Value &value : values_) {
-        if (value.state_ == number) {
+    each_value([&](const Value &value) {
+        if (value.state_ == number && info(value.prop_).accepts(type_) &&
+            !std::ranges::contains(changes, value.prop_, &Change::prop)) {
             changes.push_back({value.prop_, get(value.prop_), target(value.prop_)});
         }
+    });
+    if (!on) {
+        refresh_ring(state);
     }
     states_ = static_cast<std::uint8_t>(on ? states_ | 1U << number : states_ & ~(1U << number));
     for (const Change &change : changes) {
@@ -302,8 +395,7 @@ void Node::set_state(State state, bool on) {
     refresh_ring(state);
 }
 
-// The ring that shows the focus is not a property, and it is not drawn if any
-// property has a value for this state.
+// The ring that shows the focus can be larger than the element.
 void Node::refresh_ring(State state) {
     if (state == State::focused && tree_ != nullptr) {
         tree_->damage(*this);
@@ -311,15 +403,22 @@ void Node::refresh_ring(State state) {
     }
 }
 
+void Node::refresh_tooltip(State state) {
+    if (state == State::tooltip && tree_ != nullptr) {
+        tree_->tooltip_stale_ = true;
+        tree_->request_frame();
+    }
+}
+
 void Node::refresh_input() noexcept {
     bool reacts = type_ == Type::button || type_ == Type::slider || type_ == Type::switch_ ||
                   type_ == Type::entry || is_scroller(type_);
-    for (const Value &value : values_) {
+    each_value([&](const Value &value) {
         reacts |= (value.prop_ >= Prop::on_click && value.prop_ <= Prop::on_leave) ||
                   value.prop_ == Prop::cursor || value.prop_ == Prop::tooltip ||
                   value.state_ == static_cast<std::uint8_t>(State::hover) ||
                   value.state_ == static_cast<std::uint8_t>(State::pressed);
-    }
+    });
     flags_ = reacts ? flags_ | flag::interactive : flags_ & ~flag::interactive;
     if (tree_ != nullptr) {
         tree_->hover_stale_ = true;
@@ -346,6 +445,9 @@ void Node::refresh_enabled() {
 void Node::enter_tree(Tree *tree) {
     tree_ = tree;
     flags_ |= flag::to_sync;
+    if (tree->defaults_ != nullptr) {
+        refresh_input();
+    }
     for (const NodePtr &child : children_) {
         child->enter_tree(tree);
     }
@@ -482,6 +584,15 @@ bool Node::shown() const noexcept {
         }
     }
     return true;
+}
+
+void Node::style_tooltip(Node &box) const {
+    box.values_.clear();
+    each_value([&](const Value &value) {
+        if (value.state_ == static_cast<std::uint8_t>(State::tooltip)) {
+            box.store(value.prop_, 0, value);
+        }
+    });
 }
 
 bool Node::focus() {

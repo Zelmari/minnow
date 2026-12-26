@@ -25,7 +25,7 @@
 
 ---How busy the computer is: processor, memory, disks, network and temperatures.
 ---@class minnow.system
----@field interval number How often to measure, for everybody who reads. Disks and sensors stay slower than this if it is short.
+---@field interval number How often to measure, for everybody who reads. 0 means that each value has its own pace, as above. Anything below 0.5 counts as 0.5. Disks and sensors stay slower than this if it is short.
 ---@field cpu_percent? number How busy all cores of the processor are together.
 ---@field cpu_cores number[] How busy each core is. Empty until it has been measured.
 ---@field cpu_temperature? number The temperature of the processor.

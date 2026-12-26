@@ -20,6 +20,8 @@ wayland::LayerWindow::Options place(const api::BarOptions &bar, wayland::Size ro
                                     const Measure &measure);
 wayland::LayerWindow::Options place(const api::PanelOptions &panel, wayland::Size room,
                                     const Measure &measure);
+wayland::LayerWindow::Options place(const api::MistakesOptions &message, wayland::Size room,
+                                    const Measure &measure);
 // The room for the shadow of a window: what its config says, or else as much as
 // the shadow needs.
 wayland::Margins shadow_room(const std::optional<api::Edges> &given, const ui::Tree &tree);

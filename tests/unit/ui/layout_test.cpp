@@ -381,6 +381,22 @@ TEST(Layout, ContentSizeFollowsTheContent) {
     EXPECT_EQ(text->box(), box(5.3333335F, 5.3333335F, 20, 12.666667F));
 }
 
+TEST(Layout, TheRootCanSayHowLargeItIs) {
+    Window window;
+    auto &root = window.tree.root();
+    window.add(Type::box)->set(Prop::width, px(100));
+    root.set(Prop::max_width, px(80));
+    root.set(Prop::min_height, px(30));
+    EXPECT_EQ(window.tree.content_size(0, 0).x, 80);
+    EXPECT_EQ(window.tree.content_size(200, 0).x, 80);
+    EXPECT_EQ(window.tree.content_size(60, 0).x, 60) << "there is not more room";
+    EXPECT_EQ(window.tree.content_size(0, 0).y, 30);
+    root.set(Prop::width, Value::percent(25));
+    EXPECT_EQ(window.tree.content_size(200, 0).x, 50);
+    root.set(Prop::width, px(70));
+    EXPECT_EQ(window.tree.content_size(0, 0).x, 70);
+}
+
 TEST(Layout, OnlyWhatChangedIsMeasured) {
     Window window(400, 40);
     Node *row = window.add(Type::row);

@@ -1,3 +1,4 @@
+#include "base/files.hpp"
 #include "fixture.hpp"
 #include "script/types.hpp"
 #include "service/apps_module.hpp"
@@ -53,9 +54,9 @@ class ComputerTest : public ScriptTest {
         printed.clear();
     }
     static bool alive(int pid) {
-        std::ifstream stream("/proc/" + std::to_string(pid) + "/stat");
-        const std::string stat{std::istreambuf_iterator<char>(stream), {}};
-        return !stat.empty() && !stat.contains(") Z ");
+        // It can also end while this reads, which is an error then.
+        const auto stat = read_file("/proc/" + std::to_string(pid) + "/stat");
+        return stat && !stat->contains(") Z ");
     }
 
     std::string home;
@@ -207,11 +208,14 @@ TEST_F(ComputerTest, FollowsFiles) {
     start("local files = require('minnow.files')\n"
           "files.write { path = '~/new/c.txt', text = 'three', on_done = function(p) "
           "print('saved', p) end }\n"
-          "files.write { path = '~/b.txt/c', text = '', on_done = function(p) print('failed', p ~= "
-          "nil) end }\n");
+          "files.write { path = '~/b.txt/c', text = '', on_done = function(p) "
+          "print('failed', p) end }\n"
+          "files.write { path = '/proc/none', text = '', on_done = function(p, message) "
+          "print('refused', p, #message > 5) end }\n");
     expect("saved\tnil");
     EXPECT_EQ(get("new/c.txt"), "three");
-    expect("failed\ttrue");
+    expect("failed\twrong_path");
+    expect("refused\twrong_path\ttrue");
     EXPECT_EQ(message("require('minnow.files').read('a.txt')"),
               "A path has to begin with / or ~/, not 'a.txt'");
 }
@@ -352,7 +356,7 @@ TEST_F(ComputerTest, MeasuresTheComputer) {
           "for _, disk in ipairs(system.disks) do assert(disk.total >= disk.used) end\n"
           "for _, sensor in ipairs(system.sensors) do assert(sensor.temperature < 200) end\n"
           "local _ = system.cpu_temperature, system.gpu_percent\n");
-    EXPECT_TRUE(printed.starts_with("2\nwaiting\t0.5\n")) << printed;
+    EXPECT_TRUE(printed.starts_with("0\nwaiting\t0.5\n")) << printed;
     EXPECT_TRUE(printed.contains("true\ttrue\ttrue\ttrue\t3\ttrue\n")) << printed;
     expect("ready\t0.5");
 }

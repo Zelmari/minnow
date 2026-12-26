@@ -59,7 +59,7 @@ end)
 A paired device.
 
 - `id`: string. Its address.
-- `name`: string. Its name.
+- `name`: string. Its name. If it has none, its address, which is the same as `id`.
 - `icon`: string. The name of an icon for this kind of device, or empty.
 - `state`: one of `"disconnected"`, `"connecting"`, `"connected"`, `"disconnecting"`. Whether it is connected.
 - `percent`: number, 0 to 100 or `nil`. How full its battery is. `nil`: The device does not say.
@@ -68,19 +68,19 @@ A paired device.
 
 Connects it. That can take a while.
 
-- `on_done`: `function(problem)`. Runs when it is over. The problem is `nil` if it worked. Can be left out.
+- `on_done`: `function(problem, message)`. Runs when it is over. `problem` is `nil` if it worked. `message` explains it in English, for the log. Write your own words for each `problem`. Can be left out.
 
 ### `bluetooth_device:disconnect([on_done])`
 
 Disconnects it.
 
-- `on_done`: `function(problem)`. Runs when it is over. Can be left out.
+- `on_done`: `function(problem, message)`. Runs when it is over. Can be left out.
 
 ### `bluetooth_device:forget([on_done])`
 
 Ends the pairing.
 
-- `on_done`: `function(problem)`. Runs when it is over. Can be left out.
+- `on_done`: `function(problem, message)`. Runs when it is over. Can be left out.
 
 ## bluetooth_state
 
@@ -90,3 +90,16 @@ Whether a device is connected.
 - `"connecting"`: It will be soon, or not.
 - `"connected"`: It is.
 - `"disconnecting"`: Not for long.
+
+## bluetooth_problem
+
+Why something with a device did not work.
+
+- `"no_answer"`: The device did not answer. It may be off or too far away.
+- `"off"`: Bluetooth is off.
+- `"blocked"`: Airplane mode or a switch turns Bluetooth off.
+- `"busy"`: Bluetooth is still busy with something else.
+- `"not_paired"`: The device is not paired any more.
+- `"denied"`: The user may not do this.
+- `"unavailable"`: There is no Bluetooth.
+- `"failed"`: Anything else. See the message.

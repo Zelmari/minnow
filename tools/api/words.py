@@ -33,8 +33,8 @@ KEYS = {
                "element": False, "group": False, "window": False, "window_options": False,
                "internal": False},
     "field": {"name": True, "type": True, "summary": True, "unit": False, "absent": False,
-              "writable": False, "low": False, "high": False, "sample": False,
-              "samples": False, "synonyms": False, "example": False},
+              "writable": False, "default": False, "low": False, "high": False,
+              "sample": False, "samples": False, "synonyms": False, "example": False},
     "function": {"name": True, "summary": True, "description": False, "parameters": False,
                  "options": False, "returns": False, "returns_summary": False,
                  "errors": False, "sample": False, "example": False, "custom": False,
@@ -54,8 +54,9 @@ KEYS = {
                 "example": True, "synonyms": False},
     "group": {"name": True, "summary": True, "properties": True},
     "property": {"name": True, "summary": True, "type": False, "extra": False, "synonyms": False},
+    # only_defaults: Minnow makes it itself, and a config changes it with ui.defaults.
     "window": {"name": True, "summary": True, "description": False, "options": True,
-               "example": True},
+               "example": True, "only_defaults": False},
     "window_options": {"summary": True, "properties": True, "options": True},
 }
 

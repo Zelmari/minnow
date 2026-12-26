@@ -87,14 +87,52 @@ The icon of a program.
 
 - `id`: string. Different for every icon. It stays the same while the program runs.
 - `app_id`: string. What the program calls itself. Some programs share the same text.
-- `name`: string. The name to show.
-- `tooltip`: string or `nil`. Text to show while the pointer is over the icon. `nil`: The program has no tooltip.
+- `name`: string. A name that is never empty: `title`, or else `tooltip_title` or `app_id`.
+- `title`: string. The title that the program gives, or empty.
+- `tooltip`: string or `nil`. Text to show while the pointer is over the icon: `tooltip_title` and `tooltip_text`, each on its own line. `nil`: The program has no tooltip.
+- `tooltip_title`: string. The first part of the tooltip, or empty.
+- `tooltip_text`: string. The second part of the tooltip, or empty. It can have several lines.
 - `icon`: string. The icon to show now. Use it like the name of any other icon. Empty if the program has none.
 - `overlay`: string. A small icon to show in a corner of the icon, or empty.
 - `label`: string. Text to show next to the icon. Few programs have one.
 - `status`: one of `"passive"`, `"active"`, `"attention"`. How much attention the program wants.
 - `has_menu`: true or false. Whether `menu` can be shown.
 - `menu`: list of [menu_entry](#menu_entry). The entries of the menu. They are loaded when something first shows them, so the list is empty for a moment.
+
+`tray_item.tooltip_text`:
+
+```lua
+local ui = require("minnow.ui")
+local tray = require("minnow.tray")
+
+-- A tooltip in your own way.
+local function about(item)
+  return ui.column {
+    gap = 4,
+    ui.text { item.title ~= "" and item.title or item.app_id, weight = 700 },
+    ui.text { item.tooltip_title },
+    ui.text { item.tooltip_text, opacity = 0.7 },
+  }
+end
+
+ui.bar {
+  id = "icons",
+  content = function()
+    return ui.row {
+      ui.each {
+        items = function() return tray.items end,
+        key = "id",
+        function(item)
+          return ui.icon {
+            name = function() return item.icon end,
+            tooltip = function() return about(item) end,
+          }
+        end,
+      },
+    }
+  end,
+}
+```
 
 ### `tray_item:click([button], [x], [y])`
 

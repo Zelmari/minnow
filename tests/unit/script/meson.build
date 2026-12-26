@@ -11,6 +11,7 @@ foreach name : [
   'binding',
   'check',
   'computer',
+  'defaults',
   'desktop',
   'engine',
   'memory',
@@ -18,6 +19,7 @@ foreach name : [
   'shelf',
   'state',
   'time',
+  'tooltip',
   'ui',
 ]
   program = executable('test-script-' + name, name + '_test.cpp',

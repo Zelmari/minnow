@@ -64,7 +64,7 @@ context.objects = [
 class AudioTest : public testing::LoopFixture {
   protected:
     void SetUp() override {
-        for (const char *program : {"pipewire", "wireplumber", "wpctl"}) {
+        for (const char *program : {"pipewire", "wireplumber", "wpctl", "pw-cat"}) {
             if (std::system((std::string("command -v ") + program + " >/dev/null").c_str()) != 0) {
                 GTEST_SKIP() << program << " is not installed";
             }

@@ -52,6 +52,13 @@ constexpr const char *desktop = R"(
                content = function() return ui.row {} end }
 )";
 
+TEST_F(ShotTest, HasWhatTheUserWantsBehindIt) {
+    const auto usual = take("");
+    EXPECT_NE(at(usual, 0, 0), at(usual, 16, 0));
+    const auto plain = take("", {.background = paint::Color{0x33, 0x66, 0x99}});
+    EXPECT_TRUE(std::ranges::all_of(plain.pixels, [](auto pixel) { return pixel == 0xff336699; }));
+}
+
 TEST_F(ShotTest, PutsWindowsWhereACompositorWould) {
     const auto shot = take(desktop, {.monitor = {800, 600}});
     EXPECT_EQ(shot.width, 800);

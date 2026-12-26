@@ -1,5 +1,6 @@
 #include "fixture.hpp"
 #include "support/runaway.hpp"
+#include "unit/service/notifying_app.hpp"
 
 #include <algorithm>
 #include <malloc.h>
@@ -67,6 +68,91 @@ TEST_P(RunawayTest, DoesNotStopMinnow) {
     write(bar("#00ff00"));
     EXPECT_TRUE(reload());
     EXPECT_EQ(window("minnow-main").pixel(5, 5), green);
+}
+
+TEST_F(ReloadTest, RemovedSettingsGoBackToTheirDefault) {
+    const test::Daemon daemon;
+    setenv("DBUS_SESSION_BUS_ADDRESS", daemon.address().c_str(), 1);
+    setenv("DBUS_SYSTEM_BUS_ADDRESS", daemon.address().c_str(), 1);
+    const auto config = [](std::string_view settings) {
+        return R"(
+            local minnow = require("minnow")
+            local n = require("minnow.notifications")
+            local system = require("minnow.system")
+            local clipboard = require("minnow.clipboard")
+            local network = require("minnow.network")
+            minnow.command("settings", function()
+              return table.concat({ n.timeout, n.resume_timeout, n.popup_limit, n.history_limit,
+                n.image_size, tostring(n.paused), tostring(n.shows_links),
+                tostring(n.takes_replies), tostring(n.plays_sounds), tostring(n.do_not_disturb),
+                system.interval, clipboard.limit, network.scan_interval }, " ")
+            end)
+        )" + std::string(settings);
+    };
+    start(config(""));
+    const auto usual = command("settings");
+    EXPECT_TRUE(usual.starts_with("6")) << usual;
+    write(config(R"(
+        n.timeout = 3 n.resume_timeout = 4 n.popup_limit = 5 n.history_limit = 7 n.image_size = 32
+        n.paused = true n.shows_links = true n.takes_replies = true n.plays_sounds = true
+        n.do_not_disturb = true system.interval = 9 clipboard.limit = 11
+        network.scan_interval = 60
+    )"));
+    EXPECT_TRUE(reload());
+    const auto changed = command("settings");
+    EXPECT_TRUE(changed.contains(" 5 7 32 true true true true true 9")) << changed;
+    // One stays, the others go.
+    write(config("n.popup_limit = 5"));
+    EXPECT_TRUE(reload());
+    auto expected_now = usual;
+    expected_now.replace(expected_now.find(" 100 "), 5, " 5 ");
+    // This one belongs to the user, who switches it with a button.
+    expected_now.replace(expected_now.rfind("false"), 5, "true");
+    EXPECT_EQ(command("settings"), expected_now);
+}
+
+TEST_F(ReloadTest, APopupBelowThePointerDoesNotStayForever) {
+    const test::Daemon daemon;
+    setenv("DBUS_SESSION_BUS_ADDRESS", daemon.address().c_str(), 1);
+    test::App app(*loop, daemon.address());
+    const auto config = [](std::string_view more) {
+        return R"(
+            local minnow = require("minnow")
+            local ui = require("minnow.ui")
+            local n = require("minnow.notifications")
+            n.resume_timeout = 0
+            ui.bar { id = "main", height = 30, content = function()
+              return ui.row { ui.each { items = function() return n.popups end, key = "id",
+                function(item)
+                  return ui.button { width = 50, height = 30, text = item.title,
+                                     on_enter = function() item.paused = true end,
+                                     on_leave = function() item.paused = false end }
+                end } }
+            end }
+            minnow.command("state", function()
+              return #n.popups .. " " .. tostring(n.all[1] and n.all[1].paused)
+            end)
+            minnow.command("ready", function() return tostring(n.available) end)
+        )" + std::string(more);
+    };
+    start(config(""));
+    until([&] { return command("ready") == "true"; });
+    app.send_note({.title = "mail", .timeout = 1000});
+    until([&] { return command("state") == "1 false"; });
+    seat().enter(window("minnow-main"), 10, 10);
+    until([&] { return command("state") == "1 true"; });
+    // The pointer is still there, and the new config notices it too.
+    EXPECT_TRUE(reload());
+    until([&] { return command("state") == "1 true"; });
+    // This one has no place for it that could tell.
+    write(R"(
+        local minnow = require("minnow")
+        local n = require("minnow.notifications")
+        minnow.command("state", function() return #n.popups .. " " .. tostring(n.all[1].paused) end)
+        minnow.watch(function() return n.popups end)
+    )");
+    EXPECT_TRUE(reload());
+    until([&] { return command("state") == "0 false"; });
 }
 
 TEST_F(ReloadTest, WindowsComeAndGo) {

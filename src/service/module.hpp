@@ -3,6 +3,7 @@
 #include "service/bus.hpp"
 
 #include <algorithm>
+#include <expected>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -20,14 +21,25 @@ struct OnBus {
     std::shared_ptr<Bus> bus;
 };
 
-// A function from a config that hears how something went.
-using Hear = std::optional<std::function<void(std::optional<std::string_view> problem)>>;
-inline Bus::Done report(Hear hear) {
+// A function from a config that hears how something went. The problem is a word
+// that stays the same, and the message explains it for the log.
+template <typename Problem>
+using Hear = std::optional<
+    std::function<void(std::optional<Problem> problem, std::optional<std::string_view> message)>>;
+
+// kind: finds the word for an error.
+template <typename Problem, typename Failure>
+std::function<void(std::expected<void, Failure>)> report(Hear<Problem> hear,
+                                                         Problem (*kind)(const Failure &)) {
     if (!hear) {
         return nullptr;
     }
-    return [hear = std::move(*hear)](const std::expected<void, BusError> &result) {
-        hear(result ? std::nullopt : std::optional<std::string_view>(result.error().message));
+    return [hear = std::move(*hear), kind](const std::expected<void, Failure> &result) {
+        if (result) {
+            hear(std::nullopt, std::nullopt);
+        } else {
+            hear(kind(result.error()), result.error().message);
+        }
     };
 }
 

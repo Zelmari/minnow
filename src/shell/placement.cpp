@@ -157,6 +157,15 @@ wayland::Margins shadow_room(const std::optional<api::Edges> &given, const ui::T
     return given ? pixels(*given) : pixels(tree.shadow_reach());
 }
 
+wayland::LayerWindow::Options place(const api::MistakesOptions &message, Size room,
+                                    const Measure &measure) {
+    return place(api::PanelOptions{.position = message.position,
+                                   .monitor = message.monitor,
+                                   .margin = message.margin,
+                                   .layer = message.layer},
+                 room, measure);
+}
+
 Size window_size(const api::WindowOptions &window, Size room, const Measure &measure) {
     return measured(window.width, window.height, room, measure);
 }

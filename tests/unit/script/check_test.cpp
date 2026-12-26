@@ -220,6 +220,22 @@ ui.panel { open = function() return lamp.available end,
 }
 
 // The click on a tray icon can raise the event.
+TEST_F(CheckTest, TriesTheMessageAboutMistakes) {
+    EXPECT_EQ(problems(std::string(start) + R"(
+        ui.defaults { mistakes = { content = function(message)
+          return ui.text { message.mistakes[1].text }
+        end } }
+    )"),
+              "4:0 error attempt to index a nil value (field 'integer index')\n")
+        << "there are none in the one about a slow check";
+    EXPECT_EQ(problems(std::string(start) + R"(
+        ui.defaults { mistakes = { contnt = 1, timeout = -1, content = "text" } }
+    )"),
+              "3:36 error ui.defaults: 'mistakes' has no option 'contnt'. Did you mean 'content'?\n"
+              "3:48 error ui.defaults: 'timeout' must be from 0 to 86400, got -1\n"
+              "3:62 error ui.defaults: 'content' of 'mistakes' must be a function, got 'text'\n");
+}
+
 TEST_F(CheckTest, PopupsMayOpenInEvents) {
     EXPECT_EQ(problems(std::string(start) + R"(
 local menu = ui.popup { content = function() return ui.text { "x" } end }

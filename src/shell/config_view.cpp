@@ -45,7 +45,11 @@ class LayerView final : public ConfigView {
             auto result = place(options, room(), measure());
             result.name = "minnow-" + described()->id();
             result.monitor = monitor();
-            result.around = shadow_room(options.shadow_room, layer_->options().around);
+            std::optional<api::Edges> given;
+            if constexpr (requires { options.shadow_room; }) {
+                given = options.shadow_room;
+            }
+            result.around = shadow_room(given, layer_->options().around);
             if constexpr (requires { options.click_through; }) {
                 layer_->set_input_area(options.click_through
                                            ? std::optional(std::vector<wayland::Area>{})
@@ -57,6 +61,11 @@ class LayerView final : public ConfigView {
         }
     }
 
+    Side inward() const override {
+        const auto *bar =
+            described() ? std::get_if<api::BarOptions>(&described()->options()) : nullptr;
+        return bar ? shell::inward(bar->position) : Side::bottom;
+    }
     void escaped() override {
         const auto *panel =
             described() ? std::get_if<api::PanelOptions>(&described()->options()) : nullptr;
@@ -109,14 +118,9 @@ class PopupView final : public ConfigView {
         if (const auto *element = described()->anchor(); element && element->shown()) {
             element_ = element->box();
         }
-        const auto *parent = dynamic_cast<const ConfigView *>(&parent_);
-        const auto *bar = parent && parent->described()
-                              ? std::get_if<api::BarOptions>(&parent->described()->options())
-                              : nullptr;
         const auto before = popup_->options();
         const auto &options = std::get<api::PopupOptions>(described()->options());
-        auto now =
-            place(options, element_, bar ? inward(bar->position) : Side::bottom, room(), measure());
+        auto now = place(options, element_, parent_.inward(), room(), measure());
         now.around = shadow_room(options.shadow_room, before.around);
         now.grab = before.grab;
         if (now == before) {
@@ -208,6 +212,7 @@ std::unique_ptr<ConfigView> ConfigView::create(Screen &screen, ConfigViewOwner &
         return parent ? std::make_unique<PopupView>(screen, owner, window, *parent) : nullptr;
     }
     case WindowKind::window:
+    case WindowKind::mistakes: // see Notice
         break;
     }
     return std::make_unique<ToplevelView>(screen, owner, window);

@@ -401,14 +401,28 @@ std::uint32_t TextEngine::line_end(std::uint32_t begin, std::uint32_t end) const
     return end;
 }
 
+// Null if it is empty.
 std::shared_ptr<const ShapedRun> TextEngine::shape_ellipsis(const TextStyle &style) {
-    static constexpr auto one = std::to_array<char32_t>({0x2026});
-    static constexpr auto one_offsets = std::to_array<std::uint32_t>({0, 3});
-    static constexpr auto dots = std::to_array<char32_t>({'.', '.', '.'});
-    static constexpr auto dots_offsets = std::to_array<std::uint32_t>({0, 1, 2, 3});
-    return style.font->covers(one.front())
-               ? shaper_.shape_simple("\u2026", one, one_offsets, style, false)
-               : shaper_.shape_simple("...", dots, dots_offsets, style, false);
+    constexpr std::size_t most = 16;
+    const auto shaped = [&](std::string_view text) -> std::shared_ptr<const ShapedRun> {
+        std::array<char32_t, most> characters;
+        std::array<std::uint32_t, most + 1> offsets{};
+        std::size_t count = 0, at = 0;
+        while (at < text.size() && count < most) {
+            const auto decoded = decode(text, at);
+            if (!style.font->covers(decoded.character))
+                return nullptr;
+            characters[count++] = decoded.character;
+            at += decoded.length;
+            offsets[count] = static_cast<std::uint32_t>(at);
+        }
+        return shaper_.shape_simple(text.substr(0, at), std::span(characters).first(count),
+                                    std::span(offsets).first(count + 1), style, false);
+    };
+    if (options_.ellipsis.empty())
+        return nullptr;
+    auto run = shaped(options_.ellipsis);
+    return run ? run : shaped("...");
 }
 
 // Makes one line of all the characters, with an ellipsis for those that do not fit.
@@ -426,7 +440,7 @@ void TextEngine::shorten(std::uint32_t begin, std::uint32_t end, bool always) {
         gap.begin = begin;
         gap.end = end;
         gap.ellipsis = shape_ellipsis(styles_[gap.style]);
-        const float room = max_width_ + tolerance - gap.ellipsis->width;
+        const float room = max_width_ + tolerance - (gap.ellipsis ? gap.ellipsis->width : 0);
         if (room < 0) {
             gap.ellipsis = nullptr;
             break;
