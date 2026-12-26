@@ -63,6 +63,37 @@ class NotificationsTest : public Stage {
         return printed.substr(0, printed.find('\n'));
     }
 
+    // Puts a stand-in for a program into PATH until the test ends. It writes the
+    // number of its arguments and the arguments into a file.
+    std::filesystem::path stand_in(const std::string &program) {
+        folder =
+            std::filesystem::temp_directory_path() / ("minnow-tools-" + std::to_string(getpid()));
+        std::filesystem::create_directories(folder);
+        const auto output = folder / "output";
+        std::ofstream(folder / program)
+            << "#!/bin/sh\nprintf '%s|' \"$#\" \"$@\" > '" << output.string() << ".new'\n"
+            << "/bin/mv '" << output.string() << ".new' '" << output.string() << "'\n";
+        std::filesystem::permissions(folder / program, std::filesystem::perms::owner_all);
+        path = getenv("PATH");
+        setenv("PATH", folder.c_str(), 1);
+        return output;
+    }
+    // What the stand-in got.
+    std::string take(const std::filesystem::path &output) {
+        until([&] { return std::filesystem::exists(output); });
+        std::stringstream text;
+        text << std::ifstream(output).rdbuf();
+        std::filesystem::remove(output);
+        return text.str();
+    }
+    void TearDown() override {
+        if (!folder.empty()) {
+            setenv("PATH", path.c_str(), 1);
+            std::filesystem::remove_all(folder);
+        }
+        Stage::TearDown();
+    }
+
     // Finds what shows this text in a window.
     static ui::Node *find_text(ui::Node &node, std::string_view text) {
         if (ui::info(ui::Prop::text).accepts(node.type()) &&
@@ -105,6 +136,8 @@ class NotificationsTest : public Stage {
         click_on(find_text(popups().root(), text));
     }
 
+    std::filesystem::path folder;
+    std::string path;
     test::Daemon daemon;
     std::unique_ptr<App> app;
 };
@@ -320,32 +353,32 @@ TEST_F(NotificationsTest, RecipeSendsAnswers) {
     EXPECT_EQ(all_problems(), "");
 }
 
-// Finds only a stand-in for xdg-open, which writes down what it should open.
 TEST_F(NotificationsTest, RecipeOpensLinks) {
-    const auto folder =
-        std::filesystem::temp_directory_path() / ("minnow-links-" + std::to_string(getpid()));
-    std::filesystem::create_directories(folder);
-    const auto output = folder / "opened";
-    std::ofstream(folder / "xdg-open")
-        << "#!/bin/sh\nprintf '%s|' \"$#\" \"$@\" > '" << output.string() << ".new'\n"
-        << "/bin/mv '" << output.string() << ".new' '" << output.string() << "'\n";
-    std::filesystem::permissions(folder / "xdg-open", std::filesystem::perms::owner_all);
-    const std::string path = getenv("PATH");
-    setenv("PATH", folder.c_str(), 1);
-
+    const auto opened = stand_in("xdg-open");
     ASSERT_TRUE(run(recipe(), "init.lua")) << all_problems();
     until([&] { return is_running(); });
     const std::string link = "https://x.org/$(touch y);a b";
     send({.title = "x", .body = "<a href=\"" + link + "\">a</a> <a href=\"--help\">b</a>"});
     click_text(link);
-    until([&] { return std::filesystem::exists(output); });
-    std::stringstream opened;
-    opened << std::ifstream(output).rdbuf();
-    EXPECT_EQ(opened.str(), "1|" + link + "|");
+    EXPECT_EQ(take(opened), "1|" + link + "|");
     EXPECT_EQ(find_text(popups().root(), "--help"), nullptr);
     then("require('minnow.notifications').dismiss_all()");
-    setenv("PATH", path.c_str(), 1);
-    std::filesystem::remove_all(folder);
+}
+
+TEST_F(NotificationsTest, ExamplePlaysNamesAndFiles) {
+    const auto played = stand_in("canberra-gtk-play");
+    const auto all = examples();
+    const auto example = std::ranges::find_if(
+        all, [](const auto &one) { return one.code.contains("canberra-gtk-play"); });
+    ASSERT_NE(example, all.end());
+    ASSERT_TRUE(run(example->code, "init.lua")) << all_problems();
+    until([&] { return is_running(); });
+    send({.hints = {{"sound-name", value("s", "bell")}}});
+    EXPECT_EQ(take(played), "2|-i|bell|");
+    send({.hints = {{"sound-file", value("s", "/a b.oga")}}});
+    EXPECT_EQ(take(played), "2|-f|/a b.oga|");
+    then("require('minnow.notifications').dismiss_all()");
+    EXPECT_EQ(all_problems(), "");
 }
 
 TEST_F(NotificationsTest, RecipeSleepsWithoutPopups) {

@@ -2062,7 +2062,8 @@ notifications.on_added(function(n)
   -- Only keep this one in the list.
   if n.app_id == "spotify" or n.category == "device.added" then n.popup = false end
   if n.popup and n.sound and not notifications.do_not_disturb then
-    process.launch { command = { "canberra-gtk-play", "-i", n.sound } }
+    local is_file = n.sound:sub(1, 1) == "/"
+    process.launch { command = { "canberra-gtk-play", is_file and "-f" or "-i", n.sound } }
   end
 end)
 ```

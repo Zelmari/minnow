@@ -208,6 +208,8 @@ TEST_F(NotificationsTest, UnderstandsLooseTypes) {
     EXPECT_FALSE(item->silent());
     EXPECT_EQ(item->sound(), "/a.oga");
     EXPECT_EQ(item->actions()[0].icon, "media-play");
+    // Programs that play sounds want a path.
+    EXPECT_EQ(send({.hints = {{"sound-file", value("s", "file:///b.oga")}}})->sound(), "/b.oga");
 
     item = send({.actions = {"only-an-id"},
                  .hints = {{"urgency", value("s", "high")},

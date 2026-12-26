@@ -215,7 +215,8 @@ void Notifications::Content::read_hint(std::string_view name, Reader &value, Ima
     } else if (name == "sound-file" || (name == "sound-name" && !sound.starts_with('/'))) {
         value.read(text);
         if (auto found = resource(text); !found.empty()) {
-            sound = std::move(found);
+            // Programs that play sounds take a path, but no address.
+            sound = found.starts_with("file://") ? found.substr(7) : std::move(found);
         }
     } else if (name == "action-icons") {
         if (read_flag(value)) {
