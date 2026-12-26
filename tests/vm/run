@@ -51,7 +51,9 @@ guest 'test ! -e ~/.config/minnow && test ! -e ~/minnow-test' </dev/null || {
 # Blur needs OpenGL.
 "$tool" render "$number" gl
 meson install -C "$build" --no-rebuild --quiet --destdir "$stage"
-tar -C "$stage" --owner=0 --group=0 -cf - . |
+# Without the folders themselves. For a moment tar would close even / to everybody,
+# just while Seaside starts.
+(cd "$stage" && find . ! -type d -print0 | tar --null -T - --owner=0 --group=0 -cf -) |
     guest 'sudo tar -C / --no-overwrite-dir --warning=no-timestamp -xf -'
 guest 'mkdir -p ~/minnow-test ~/.config/minnow'
 tar -cf - -C "$here" init.lua check.py uinput.py -C "$source/tools" measure \
