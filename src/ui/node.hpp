@@ -55,7 +55,8 @@ class Node {
 
     // Sets a property, for a state such as State::hover if you name one.
     // Returns false and changes nothing if this type of element does not accept
-    // the property or this kind of value, or if it has no states. Numbers that are too large or too
+    // the property or this kind of value, or if it has no states. Rows cannot
+    // be hidden, as they belong to their list. Numbers that are too large or too
     // small are moved to the nearest allowed one. Runs the property's
     // transition if the element is on screen.
     bool set(Prop prop, Value value, State state = State::normal);

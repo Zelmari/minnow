@@ -98,6 +98,18 @@ TEST_F(ComputerTest, TalksToPrograms) {
     EXPECT_TRUE(engine->run_command("stop", {}));
 }
 
+TEST_F(ComputerTest, ForgivesProgramsThatIgnoreTheirInput) {
+    start(
+        "local process = require('minnow.process')\n"
+        "local left = 200\n"
+        "for i = 1, left do\n"
+        "  process.run { command = 'true', input = i % 2 == 0 and 'x' or string.rep('x', 200000),\n"
+        "    on_exit = function(exit) left = left - 1 if left == 0 then print('all', exit.ok) end "
+        "end }\n"
+        "end\n");
+    expect("all\ttrue");
+}
+
 TEST_F(ComputerTest, StopsProgramsWithTheirConfig) {
     start("local process = require('minnow.process')\n"
           "process.run { shell = 'echo $$; sleep 1000 & echo $!; wait', on_line = print }\n"
@@ -176,6 +188,40 @@ TEST_F(ComputerTest, FollowsFiles) {
     expect("failed\ttrue");
     EXPECT_EQ(message("require('minnow.files').read('a.txt')"),
               "A path has to begin with / or ~/, not 'a.txt'");
+}
+
+TEST_F(ComputerTest, ReadsFilesAsTheyAreInHandlers) {
+    put("x", "old");
+    start("local files, process = require('minnow.files'), require('minnow.process')\n"
+          "minnow.watch(function() return files.read('~/x') end, function() end)\n"
+          "print('before', files.read('~/x'), #files.list('~/dir'))\n"
+          "process.run { shell = 'printf new > ~/x; mkdir ~/dir; touch ~/dir/a',\n"
+          "  on_exit = function()\n"
+          "    print('after', files.read('~/x'), #files.list('~/dir'))\n"
+          "    files.write { path = '~/x', text = 'newer', on_done = function()\n"
+          "      print('written', files.read('~/x')) end }\n"
+          "  end }\n");
+    expect("before\told\t0\nafter\tnew\t1\nwritten\tnewer\n");
+
+    // Nothing tells when files of the kernel change.
+    start("local files = require('minnow.files')\n"
+          "local first = files.read('/proc/uptime')\n"
+          "local again\n"
+          "again = minnow.every(0.1, function()\n"
+          "  if files.read('/proc/uptime') ~= first then print('later') again:stop() end\n"
+          "end)\n");
+    expect("later");
+    start("local files = require('minnow.files')\n"
+          "local state, seen = minnow.state { on = true }, nil\n"
+          "minnow.watch(function()\n"
+          "  if not state.on then return end\n"
+          "  local text = files.read('/proc/uptime')\n"
+          "  print(text ~= seen and 'new' or 'old')\n"
+          "  seen = text\n"
+          "end)\n"
+          "minnow.after(0.1, function() state.on = false end)\n"
+          "minnow.after(0.2, function() state.on = true end)\n");
+    expect("new\nnew\n");
 }
 
 TEST_F(ComputerTest, RemembersSettings) {

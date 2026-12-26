@@ -218,6 +218,12 @@ struct Audio::Connection {
         pw_proxy *proxy = nullptr;
         spa_hook listener{};
         std::uint32_t flags = 0; // of the volume
+
+        void forget_requests() noexcept {
+            wanted_level.reset();
+            wanted_mute.reset();
+            send_level = send_mute = false;
+        }
     };
 
     Connection(Audio &audio, PipeWireLibrary &library)
@@ -560,8 +566,14 @@ struct Audio::Connection {
             route = std::prev(device.routes.end());
         }
         if (route->index != index) {
-            // Something else was plugged in, with a balance of its own.
+            // Something else was plugged in, with a volume and balance of its own.
+            // What was asked for was meant for the one before.
             route->volume = {};
+            for (const auto &node : device.connection->nodes) {
+                if (node->device == device.global && node->profile_device == profile_device) {
+                    node->forget_requests();
+                }
+            }
         }
         route->index = index;
         const spa_dict_item item{"description", description};

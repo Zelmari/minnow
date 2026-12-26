@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <limits>
 
 namespace minnow::ui {
@@ -561,6 +562,196 @@ TEST(Input, TouchClicksScrollsAndLeavesNoHover) {
     // It glides on, and then rests.
     EXPECT_GT(area->scroll_position(), moved + 10);
     window.check_picture();
+}
+
+// The ways an element can go away while the user is doing something with it.
+enum class Going : std::uint8_t { hidden, around_hidden, fading, around_fading, disabled, removed };
+constexpr std::array ways{Going::hidden,        Going::around_hidden, Going::fading,
+                          Going::around_fading, Going::disabled,      Going::removed};
+
+void take_away(Node &node, Node &around, Going way) {
+    const bool fades = way == Going::fading || way == Going::around_fading;
+    Node &target = way == Going::around_hidden || way == Going::around_fading ? around : node;
+    if (fades) {
+        Transition slow;
+        slow.duration = 0.2F;
+        target.set(Prop::transition, Value::transitions({&slow, 1}));
+        target.set(Prop::opacity, px(0), State::leave);
+    }
+    if (way == Going::disabled) {
+        target.set(Prop::enabled, Value::boolean(false));
+    } else if (way == Going::removed) {
+        target.remove();
+    } else {
+        target.set(Prop::visible, Value::boolean(false));
+    }
+}
+
+TEST(Input, GoingAwayEndsAPress) {
+    for (const Going way : ways) {
+        for (const Type type : {Type::box, Type::button, Type::slider, Type::switch_, Type::entry,
+                                Type::scroll, Type::list}) {
+            for (const bool touch : {false, true}) {
+                for (const bool at_once : {false, true}) {
+                    Window window;
+                    Node *around = box_at(window, 0, 0, 100, 60, "around");
+                    Node *node = box_at(window, 0, 0, 80, 40, "node", around, type);
+                    node->set(Prop::text, Value::text("some words"));
+                    node->set(Prop::count, px(100));
+                    if (type == Type::scroll) {
+                        window.add(Type::box, node)->set(Prop::height, px(500));
+                    }
+                    for (const Prop prop :
+                         {Prop::on_click, Prop::on_release, Prop::on_change, Prop::on_long_press}) {
+                        node->set(prop, window.note());
+                    }
+                    const Handle handle = node->handle();
+                    window.settle();
+                    const auto move = [&](float x, float y) {
+                        window.now += 10ms;
+                        touch ? window.tree.touch_move(1, {x, y}, window.now) : window.move(x, y);
+                    };
+                    if (touch) {
+                        window.tree.touch_down(1, {78, 10}, window.now);
+                    } else {
+                        window.move(78, 10);
+                        window.button(true);
+                    }
+                    move(70, 20);
+                    window.take_log();
+                    take_away(*node, *around, way);
+                    if (!at_once) {
+                        window.frame(16ms);
+                        window.check_picture();
+                    }
+                    move(20, 30);
+                    move(60, 8);
+                    window.now += 1s;
+                    window.wake();
+                    touch ? window.tree.touch_up(1, window.now) : window.button(false);
+                    window.settle();
+                    window.check_picture();
+                    EXPECT_EQ(window.take_log(), "")
+                        << name(type) << " " << static_cast<int>(way) << touch << at_once;
+                    if (window.context.find(handle) != nullptr) {
+                        EXPECT_FALSE(node->has_state(State::pressed));
+                        // It can be used again.
+                        around->set(Prop::visible, Value::boolean(true));
+                        node->set(Prop::visible, Value::boolean(true));
+                        node->set(Prop::enabled, Value::boolean(true));
+                        window.settle();
+                        window.click(40, 20);
+                        EXPECT_NE(window.take_log(), "") << name(type);
+                    }
+                }
+            }
+        }
+    }
+}
+
+TEST(Input, GoingAwayEndsADrag) {
+    for (const Going way : {Going::hidden, Going::around_hidden, Going::fading}) {
+        Window window;
+        Node *around = box_at(window, 0, 0, 100, 60, "around");
+        Node *node = box_at(window, 0, 0, 40, 40, "node", around);
+        std::string seen;
+        node->set(Prop::on_drag, window.on([&](Node &, const Event &event) {
+            seen += event.phase == Event::Phase::start  ? "start "
+                    : event.phase == Event::Phase::move ? "move "
+                                                        : "end ";
+            return true;
+        }));
+        window.frame();
+        window.move(10, 10);
+        window.button(true);
+        window.move(30, 10);
+        take_away(*node, *around, way);
+        // Handlers never run in the middle of a change.
+        EXPECT_EQ(seen, "start move ");
+        window.frame();
+        EXPECT_EQ(seen, "start move end ");
+        window.move(50, 10);
+        window.button(false);
+        window.settle();
+        EXPECT_EQ(seen, "start move end ");
+    }
+}
+
+TEST(Input, HandlersMayHideWhatIsPressed) {
+    for (const Prop prop : {Prop::on_enter, Prop::on_press, Prop::on_release, Prop::on_click,
+                            Prop::on_drag, Prop::on_focus, Prop::on_change, Prop::on_key,
+                            Prop::on_blur, Prop::on_scroll, Prop::on_long_press}) {
+        for (const Type type :
+             {Type::box, Type::entry, Type::slider, Type::switch_, Type::scroll}) {
+            for (const Button button : {Button::left, Button::middle}) {
+                Window window;
+                window.primary = "pasted";
+                Node *around = box_at(window, 0, 0, 100, 60, "around");
+                Node *node = box_at(window, 0, 0, 80, 40, "node", around, type);
+                node->set(prop, window.on([&](Node &, const Event &) {
+                    around->set(Prop::visible, Value::boolean(false));
+                    return false;
+                }));
+                node->set(Prop::focusable, Value::boolean(true));
+                window.frame();
+                window.move(10, 10);
+                window.button(true, button);
+                window.move(30, 20);
+                window.move(50, 10);
+                window.now += 1s;
+                window.wake();
+                window.button(false, button);
+                window.type("a");
+                window.key(Key::left);
+                window.key(Key::enter);
+                window.tree.pointer_scroll({.delta = {0, 5}, .notches = {}}, {}, window.now);
+                window.click(12, 12);
+                window.settle();
+                window.check_picture();
+            }
+        }
+    }
+}
+
+TEST(Input, HidingTakesTheFocusAway) {
+    for (const bool removes : {false, true}) {
+        Window window;
+        Node *around = box_at(window, 0, 0, 100, 60, "around");
+        Node *entry = box_at(window, 0, 0, 80, 40, "entry", around, Type::entry);
+        entry->set(Prop::on_blur, window.on([&](Node &, const Event &) {
+            window.log.emplace_back("blur");
+            if (removes) {
+                around->remove();
+            }
+            return true;
+        }));
+        window.frame();
+        entry->focus();
+        window.settle();
+        around->set(Prop::visible, Value::boolean(false));
+        EXPECT_EQ(window.tree.focused(), nullptr);
+        EXPECT_EQ(window.take_log(), "");
+        window.settle();
+        EXPECT_EQ(window.take_log(), "blur");
+        window.type("a");
+        window.settle();
+        window.check_picture();
+        EXPECT_EQ(window.context.node_count(), removes ? 1U : 3U);
+    }
+}
+
+// The window may not get another frame before the time has come.
+TEST(Input, HiddenElementsShowNoTooltip) {
+    Window window;
+    Node *node = box_at(window, 0, 0, 40, 40, "a");
+    node->set(Prop::tooltip, Value::text("Hello"));
+    window.frame();
+    window.move(10, 10);
+    ASSERT_TRUE(window.timer);
+    node->set(Prop::visible, Value::boolean(false));
+    window.now += 1s;
+    window.wake();
+    EXPECT_FALSE(window.tooltip);
 }
 
 TEST(Input, HiddenTreesIgnoreInput) {

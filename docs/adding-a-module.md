@@ -233,11 +233,13 @@ Windows, workspaces, tray icons and so on are `[[object]]`s. The generated class
 
 ### A module that needs more than a loop
 
-Windows need the Wayland connection, for example. Set `provided_by_shell = true` in the description. Then there is no `create()`, and `src/shell` hands the module over:
+Windows need the Wayland connection, for example. Set `provided_by_shell = true` in the description. Then there is no `create()`, and `Shell::start()` in `src/shell/shell.cpp` says how to make it:
 
 ```cpp
-modules.provide(script::Windows_type, [&] { return desktop::make_windows(connection); });
+modules_->provide(script::Windows_type, [this] { return desktop::make_windows(desktop()); });
 ```
+
+This runs when a config requires the module for the first time. Create what the module needs there as well, not when Minnow starts, so that nobody pays for modules they do not use. The module then stays for the next config, and as a `Service` it only works while something reads it.
 
 If the work is already done by a class in `src/service` or `src/desktop`, write a small adapter that implements the generated class and passes calls on. The other class can be a `Source` or `Service` of its own: reading its fields inside your functions is noticed too, so the adapter has no `changed()` calls at all.
 

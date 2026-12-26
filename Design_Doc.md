@@ -14,6 +14,8 @@ These exist so Minnow can work well, but all except step 4 help any shell on Sea
 
 ## 1.1 The steps, in order
 
+**All nine steps are done and merged into Seaside's `main`.** Nothing is pushed or released yet. What is left is trying them on real hardware, together with Minnow.
+
 | Step | Change | Size | Minnow needs it for |
 |---|---|---|---|
 | 1 (done) | Focus any window by ID, and remember which windows want attention | Small | Taskbar |
@@ -23,9 +25,9 @@ These exist so Minnow can work well, but all except step 4 help any shell on Sea
 | 4 (done) | Fill the gaps in Seaside's own IPC and document it | Medium | Live titles, and linking windows to workspaces and thumbnails |
 | 5 (done) | Idle notifications (`ext_idle_notify_v1`) | Small | Dimming, auto-lock |
 | 6 (done) | A setting that lets overlays show above fullscreen windows, off by default | Small | Volume and notification popups |
-| 7 | Blur behind bars and panels (`ext_background_effect_v1`) | Medium | Blur without loading the GPU in Minnow |
+| 7 (done) | Blur behind bars and panels (`ext_background_effect_v1`) | Medium | Blur without loading the GPU in Minnow |
 | 8 (done) | Remove the 100 ms timer | Medium | A desktop that truly sleeps |
-| 9 | Session lock (`ext_session_lock_v1`) | Large | Lock screen |
+| 9 (done) | Session lock (`ext_session_lock_v1`) | Large | Lock screen |
 
 Step 1 comes first because steps 2 to 4 all use it. Lock comes last because it must also block everything the earlier steps add. Each addition gets its own branch, with tests and documentation, and is merged when it passes.
 
@@ -135,11 +137,15 @@ No standard says which workspace a window is on, so Minnow gets that from Seasid
 - **Not tested yet:** real tearing and adaptive sync, which need real hardware. In the VM, a fullscreen video went back to direct scanout after the popup closed.
 
 ### Step 7: blur behind bars and panels
+**Status:** done and merged. Tested in the VM with OpenGL ES drawn by the CPU, and offscreen on the real graphics card.
+
 - **Why it matters:** Seaside already has the GPU running. If it does the blur, a blurred Minnow bar can still be drawn on the CPU.
-- **Change:** write the protocol, then extend `prepare_blur` in `src/scene_bridge.cpp`, which only handles windows, to cover layer surfaces and the region they ask for.
-- **Only announce blur when it works:** OpenGL ES rendering, with blur turned on in the config.
-- **Fix first:** today blur spills about 3 pixels past a window's edge and covers the border of the window below. It looks the same with every renderer. The likely cause is an invisible strip around the window that `collect_coverage` in `src/scene_blur.cpp` counts as see-through content.
-- **Watch for:** with OpenGL ES drawn by the CPU, a new see-through window sometimes showed its text a second or more late, and once kept unblurred scraps. It came and went, never appeared with the graphics card or Pixman, and the cause is not known.
+- **How to turn it on:** blur has to be on in Seaside's settings, with OpenGL ES rendering. Seaside announces the protocol only then.
+- **Who decides:** a bar or menu gets blur only where it asks for it. A window gets it everywhere unless it names a region; an empty region means none.
+- **What it costs:** a frame takes about 0.03 ms without blur, 0.24 ms with one blurred bar and 0.77 ms with 40 rounded buttons, measured offscreen on a Radeon. Nothing when nobody uses it.
+- **Also fixed:** blur no longer spills past a window's edge, and narrow blurred strips are redrawn completely.
+- **Known, being fixed on its own branch:** a line of old pixels can stay behind when a surface that is partly off the screen redraws. This was there before, also without blur.
+- **Not explained:** one monitor in the VM once stood still for about 20 seconds during these tests. It did not happen again in ten more runs, and may not be related to blur.
 
 ### Step 8: remove the 100 ms timer
 **Status:** done and merged.
@@ -152,6 +158,13 @@ No standard says which workspace a window is on, so Minnow gets that from Seasid
 - **Not traced:** one wakeup in 10 seconds without any monitor.
 
 ### Step 9: session lock
+**Status:** done and merged. An independent review tried to get past the lock and could not. Tested in the VM with a real `swaylock`: passwords, killing the lock screen, unplugging monitors, other consoles and suspend.
+
+- **Limits we accept:** a program that runs as you can still stop Seaside itself, or read window titles. If Seaside is killed while locked, you land on the console it was started from, so start it with `exec seaside`.
+- **Not tested:** real monitors and graphics cards, and suspend on a real computer.
+- **Also found and fixed:** a crash when a drag ended together with a popup, and Seaside running out of open files because of a single app.
+
+What it had to do:
 A mistake here exposes someone's desktop, so it gets the most testing.
 - **One check, blocked by default.** While locked, refuse every shortcut, IPC action, `automation.*` call, launch, activation, and request from steps 2 and 3. Anything added later is refused unless it is put on a short allow list. Allow switching consoles and turning the display on or off.
 - **Input** goes only to the lock screen. This includes virtual keyboards, input methods, clipboard popups, and overlays from step 6.
@@ -284,7 +297,18 @@ At 60 frames a second there are 16.7 ms per frame. These are simple shapes and t
 - **Wrapping** by each language's own rules
 - **Shortening with "..."** without cutting a character in half
 
-HarfBuzz shapes the letters but does not decide right-to-left order or where lines may break. Unicode publishes rules and test files for both. Measure a small library against our own code before choosing, and run those test files either way.
+HarfBuzz shapes the letters but does not decide right-to-left order or where lines may break. We wrote both ourselves from Unicode's rules, and they pass Unicode's own test files.
+
+**The text layer is finished** and does everything in this list. What it costs in memory of its own:
+
+| Shown so far | Memory |
+|---|---|
+| A bar with 12 Latin labels | 336 KiB |
+| Plus one emoji | 348 KiB |
+| Plus Chinese and Arabic | 600 KiB |
+| After a quiet while | 128 to 220 KiB |
+
+A clock with new text takes 1.1 µs. Thai lines do not break inside of words yet, because that needs a dictionary.
 
 ### Keep the library
 
@@ -308,7 +332,7 @@ We tested the small alternatives on 4,517 real icons, using librsvg as the refer
 
 **Rule for later choices:** write it ourselves when the job is small and the input is ours. Use a library when the standard is large or the input comes from strangers, as with fonts, images and JSON.
 
-**Not tested yet:** everything in the text list above, including what fallback and emoji fonts cost in memory, and the memory cost of image decoders. The prototypes are throwaway code. They and the scripts are in [`research/measurements/dependencies/`](research/measurements/dependencies/).
+The prototypes are throwaway code. They and the scripts are in [`research/measurements/dependencies/`](research/measurements/dependencies/).
 
 ## 2.4 Why plain Lua 5.5
 
@@ -365,6 +389,7 @@ They are internal libraries in this repo (`src/paint` and `src/text`), not separ
 
 | Do | Don't |
 |---|---|
+| Let the user's Lua decide every look, layout, timing and format. Defaults only fill in what a config does not say, and `ui.defaults` changes them | Fix a color, size, position, delay or text format in the code |
 | Draw on the CPU first | Create a graphics context at startup |
 | Make popups the size of their content | Cover the screen with a see-through window. It wastes memory and can stop tearing in games |
 | Free a window's buffers when it hides | Keep hidden windows ready "just in case" |
@@ -377,6 +402,7 @@ They are internal libraries in this repo (`src/paint` and `src/text`), not separ
 | Turn a dead object into a clear Lua error | Give Lua raw C++ pointers. This is a leading cause of Quickshell's crashes |
 | Check a new config fully, then swap | Reload while locked, or exit because of a typo |
 | Match windows on reload by ID and monitor | Match by position in the file |
+| Let services give plain values, such as numbers and times | Let them give finished text that a config cannot format its own way |
 | Limit the size of everything other apps send | Trust notification images, tray menus or titles |
 | Reject unknown options and suggest the right one | Ignore a misspelling |
 | Describe each function once and generate the rest | Write docs by hand beside the code |
@@ -393,7 +419,7 @@ Starts after Part 1. **A feature is finished only when** it has a description, a
 
 | Step | Build | Done when |
 |---|---|---|
-| 1 (nearly done) | **Base:** project setup, checks on every push, memory and wakeup measuring, headless test setup | An empty program is measured automatically |
+| 1 (done) | **Base:** project setup, checks on every push, memory and wakeup measuring, headless test setup | An empty program is measured automatically |
 | 2 | **One bar, no Lua:** layer shell window, our painter, one-line text in every language with fallback, emoji and "...", redraw only what changed, the interface the GPU backend will use later | Memory close to the prototype's (2.3), no wakeups when idle, and tests match Cairo and Pango |
 | 3 | **Lua and docs together:** function descriptions that generate bindings, editor hints and docs; `minnow check`, `minnow shot`, `minnow doc`; stopping runaway scripts; boxes, rows, text, buttons, icons through `minnow-image` | A clock bar in Lua, and an AI agent can write one from the docs alone |
 | 4 | **Reload:** check, then swap | A broken config never closes the shell |
@@ -405,12 +431,18 @@ Starts after Part 1. **A feature is finished only when** it has a description, a
 | 10 | **Lock screen and idle** | Every lock test passes in the VM |
 | 11 | **More compositors and services:** Hyprland, niri and Sway IPC, Bluetooth pairing, admin password prompts, clipboard history, still window previews | **1.0** |
 
-**Step 1, where it stands**
-- In `main`: the event loop, the CPU painter, icons and pictures through `minnow-image`, the interface for text, `tools/measure`, and a memory and wakeup limit that fails the tests when a number gets worse.
-- The empty program uses 240 KiB of private memory, one thread, and never wakes up. That is the first baseline.
+**Where it stands**
+- **In `main`:** the event loop, the CPU painter, icons and pictures through `minnow-image`, the text layer, the elements with their layout, Wayland windows and input, and the Lua engine with its generated docs. Tests run on real compositors without a screen.
+- **Next:** the shell itself, which puts these together into the first real bar and completes steps 2, 3 and 4. After it the window list, the services, notifications, the GPU module and the lock screen. They are built at the same time, each on its own branch, and merged when their tests pass. Someone other than the author reviews every part, at the latest before the first release.
+- **Memory of their own:** the empty program needs about 0.2 MiB and a small Lua config without a window about 0.45 MiB.
 - [`docs/architecture.md`](docs/architecture.md) says what each part of the code does and what it may use. Read it before changing Minnow.
-- Still open: the headless compositor tests, which come with the Wayland part. The checks for every push are written but have never run, because nothing is pushed.
-- The parts behind steps 2 to 6 are built at the same time, each on its own branch. They are still merged and tested in the order of this table.
+- **Still open:** the checks for every push are written but have never run, because nothing is pushed.
+
+**What the reviews taught us**
+- **Test D-Bus code with dbus-broker as well as dbus-daemon.** Arch uses the broker. Bluetooth worked in every test and would never have updated on a real computer.
+- **Reading a value must not start a system service.** Showing the power profile would have stopped TLP. The one exception is UPower, on computers with a battery.
+- **A config can go wrong in more ways than errors:** a component that contains itself, or a loop inside of one of Lua's own functions. These need limits as well.
+- **Never call into a config or an owner in the middle of a change.** It may close the very window that is being changed. Tell it from the event loop.
 
 **Why this order**
 - Memory limits come before features, because they are very hard to win back later.
@@ -712,11 +744,17 @@ We have reported nothing. The strongest candidates are the two lock-screen reloa
 6. **A setting for popups above fullscreen apps,** off by default (**done**)
    - Turn it on with `seasidectl settings set render.overlays_over_fullscreen true`
    - A game keeps the keyboard and mouse. Tearing pauses only while a popup is open
-7. **Blur behind bars,** done by Seaside so Minnow does not need the GPU for it
+7. **Blur behind bars,** done by Seaside so Minnow does not need the GPU for it (**done**)
+   - Needs blur turned on in Seaside's settings. A blurred bar adds about 0.2 ms to a frame on the graphics card, and nothing when unused
 8. **Remove the timer that wakes Seaside 10 times a second** (**done**)
    - An idle desktop now causes no wakeups in Seaside at all
    - A service that keeps failing is tried less and less often, up to once a minute
-9. **Session lock.** Largest and riskiest, so it goes last
+9. **Session lock,** the largest and riskiest step (**done**)
+   - Nothing of the desktop can be seen or reached while locked, also if the lock screen crashes or a monitor is plugged in
+   - Start Seaside with `exec seaside`, so that a crash never leaves an open console behind
+   - Works with any lock screen made for the standard protocol, such as `swaylock`
+
+**All nine are done.** Still to do: trying them on real monitors, and with Minnow on top
 
 **Don't:** invent Minnow-only protocols, put shell features in Seaside, announce features that don't work, or ship half a lock.
 
@@ -751,10 +789,10 @@ We have reported nothing. The strongest candidates are the two lock-screen reloa
 - **Not planned:** KDE and GNOME, which lack the standard protocols
 
 ## Minnow's build order
-1. Project base, with memory and wakeup limits checked from day one
-2. One bar drawn on the CPU, no Lua
-3. Lua and its docs together
-4. Config reload
+1. Project base, with memory and wakeup limits checked from day one (**done**)
+2. One bar drawn on the CPU (**parts done: painter, text, elements, windows**)
+3. Lua and its docs together (**engine and docs done**)
+4. Config reload (**being finished with the shell**)
 5. Windows and workspaces (**taskbar works**)
 6. Battery, volume, tray, network, media
 7. Popups, launcher, text entry
@@ -763,8 +801,16 @@ We have reported nothing. The strongest candidates are the two lock-screen reloa
 10. Lock screen and idle
 11. More compositors and services (**1.0**)
 
+## Everything comes from your Lua
+- **Nothing about looks is built in.** Alignment, colors, sizes, fonts, spacing, positions, animations, timings and text formats are all options
+- **Defaults only fill the gaps** when your config says nothing. `ui.defaults` changes them for all elements at once (**being built**)
+- This includes tooltips, scroll bars and the window that shows mistakes in a config
+
 ## Minnow: don't
+- Fix a look or a format in the code
 - Load the GPU, or any service, at startup
+- Start a system service just because a config reads its value
+- Let a mistake in a config crash or freeze the shell
 - Cover the screen with a see-through window to show a popup
 - Poll, or run timers nobody can see
 - Give Lua raw C++ pointers, or let it see a password
@@ -780,5 +826,6 @@ We have reported nothing. The strongest candidates are the two lock-screen reloa
 - **Include, because everyone rebuilds them:** brightness, suspend and lock actions, clipboard history, system stats, app search, a settings file, basic buttons and sliders
 
 ## Still open
-1. **Text helpers:** use a small library or our own code for right-to-left order and line breaks. Measure first
-2. **Text memory:** what fallback and emoji fonts cost
+1. **One monitor in the VM stood still for 20 seconds once.** The cause is unknown, and it has not come back
+2. **Never tried on real hardware yet:** tearing and variable refresh rate with popups, brightness keys, Bluetooth headsets, Wi-Fi changes
+3. **Text:** Thai needs a dictionary to break lines inside of words

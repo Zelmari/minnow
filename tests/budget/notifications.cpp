@@ -18,9 +18,9 @@
 #include <sys/prctl.h>
 #include <sys/wait.h>
 
+namespace minnow {
 namespace {
 
-using namespace minnow;
 using namespace std::chrono_literals;
 
 int private_kib() {
@@ -60,7 +60,7 @@ test::Value picture(int side, int red) {
 int send(const std::string &address, int count, int side) {
     prctl(PR_SET_PDEATHSIG, SIGKILL);
     const auto loop = Loop::create();
-    if (!loop) {
+    if (!loop || !load_systemd()) {
         return EXIT_FAILURE;
     }
     test::App app(**loop, address);
@@ -133,8 +133,10 @@ class Program {
 };
 
 } // namespace
+} // namespace minnow
 
 int main(int argc, char **argv) {
+    using namespace minnow;
     if (argc == 5 && std::string_view(argv[1]) == "send") {
         return send(argv[2], std::atoi(argv[3]), std::atoi(argv[4]));
     }

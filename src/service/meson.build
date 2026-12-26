@@ -1,4 +1,6 @@
+# Only linked by tests. Minnow loads it with the first bus, see systemd.hpp.
 systemd = dependency('libsystemd')
+systemd_headers = systemd.partial_dependency(compile_args: true, includes: true)
 yyjson = dependency('yyjson')
 # Only the headers of PipeWire: the library is loaded when a config uses sound.
 # They need GNU extensions, which the highest warning level refuses.
@@ -43,14 +45,15 @@ service_library = static_library(
   'settings_module.cpp',
   'system.cpp',
   'system_module.cpp',
+  'systemd.cpp',
   'tray.cpp',
   'wifi.cpp',
   include_directories: include,
-  dependencies: [base, image, api, systemd, yyjson],
+  dependencies: [base, image, api, systemd_headers, yyjson],
   cpp_args: '-DMINNOW_VERSION="@0@"'.format(meson.project_version()),
 )
 service = declare_dependency(
   include_directories: include,
-  dependencies: [base, image, api, systemd, yyjson],
+  dependencies: [base, image, api, systemd_headers, yyjson],
   link_with: [service_library, audio_library],
 )

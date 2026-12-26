@@ -252,57 +252,90 @@ class Icon {
 // The name on the bus that programs register their icons with.
 class Tray::Watcher {
   public:
-    Watcher(Bus &bus, std::function<void()> owned)
-        : bus_(bus), clean_(bus.loop(), [this] { clean_up(); }),
+    Watcher(Tray &tray, std::function<void()> owned)
+        : tray_(tray), bus_(tray.bus_),
           // First the object, so nobody finds the name without it.
-          object_(bus.serve(watcher_path, watcher_name,
-                            {.table = table,
-                             .call = [this](const Message &call) { receive(call); },
-                             .property = [this](std::string_view name,
-                                                Message &value) { add_property(name, value); }})),
-          name_(bus, watcher_name, [owned = std::move(owned)](bool ours) {
+          object_(bus_.serve(watcher_path, watcher_name,
+                             {.table = table,
+                              .call = [this](const Message &call) { receive(call); },
+                              .property = [this](std::string_view name,
+                                                 Message &value) { add_property(name, value); }})),
+          name_(bus_, watcher_name, [owned = std::move(owned)](bool ours) {
               if (ours) {
                   owned();
               }
           }) {}
 
-    void add(const Address &address) {
+    // program: the unique name of who registers it. False if there is no room.
+    bool add(const Address &address, const std::string &program) {
         const auto text = address.text();
-        if (items_.size() >= max_items || std::ranges::contains(items_, text, &Entry::text)) {
-            return;
+        if (std::ranges::contains(items_, text, &Entry::text)) {
+            return true;
         }
-        auto &entry = items_.emplace_back(text);
-        entry.watch = std::make_unique<NameWatch>(
-            bus_, address.service, false, [this, text](const std::string &owner) {
-                if (owner.empty()) {
-                    std::ranges::find(items_, text, &Entry::text)->gone = true;
-                    clean_.start({});
-                }
-            });
+        if (!make_room(program)) {
+            return false;
+        }
+        auto &entry = items_.emplace_back(text, program);
+        entry.name = std::make_unique<NameWatch>(bus_, address.service, false,
+                                                 [this, text](const std::string &owner) {
+                                                     // At once, because the program may already be
+                                                     // registering again.
+                                                     if (owner.empty()) {
+                                                         remove(text);
+                                                     }
+                                                 });
+        // Some programs register with another connection than the one that has
+        // the icon. A name may also belong to somebody else and never vanish.
+        if (program != address.service) {
+            entry.program_name = std::make_unique<NameWatch>(
+                bus_, program, false, [this, text](const std::string &owner) {
+                    if (owner.empty() && !tray_.works(text)) {
+                        remove(text);
+                    }
+                });
+        }
         announce("StatusNotifierItemRegistered", text);
+        return true;
     }
 
   private:
     struct Entry {
         std::string text;
-        std::unique_ptr<NameWatch> watch = nullptr;
-        bool gone = false;
+        std::string program;
+        std::unique_ptr<NameWatch> name = nullptr;
+        std::unique_ptr<NameWatch> program_name = nullptr;
     };
+
+    // Some programs use a new path for each icon and never say that the old one
+    // is gone, so the oldest icon that does not answer goes first.
+    bool make_room(const std::string &program) {
+        const bool crowded = std::cmp_greater_equal(
+            std::ranges::count(items_, program, &Entry::program), max_items_of_one);
+        if (!crowded && items_.size() < max_items) {
+            return true;
+        }
+        const auto may_go = [&](const Entry &entry) {
+            return !crowded || entry.program == program;
+        };
+        auto old = std::ranges::find_if(
+            items_, [&](const Entry &entry) { return may_go(entry) && !tray_.works(entry.text); });
+        if (old == items_.end() && crowded) {
+            old = std::ranges::find_if(items_, may_go);
+        }
+        if (old == items_.end()) {
+            return false;
+        }
+        remove(old->text);
+        return true;
+    }
+
+    void remove(std::string text) {
+        std::erase_if(items_, [&](const Entry &entry) { return entry.text == text; });
+        announce("StatusNotifierItemUnregistered", text);
+    }
 
     void announce(const char *signal, const std::string &item) {
         bus_.send(bus_.signal(watcher_path, watcher_name, signal).add("s", item.c_str()));
-    }
-
-    void clean_up() {
-        for (std::size_t i = 0; i < items_.size();) {
-            if (items_[i].gone) {
-                const auto text = items_[i].text;
-                items_.erase(items_.begin() + static_cast<std::ptrdiff_t>(i));
-                announce("StatusNotifierItemUnregistered", text);
-            } else {
-                ++i;
-            }
-        }
     }
 
     void receive(const Message &call) {
@@ -314,7 +347,10 @@ class Tray::Watcher {
                 bus_.refuse(call, SD_BUS_ERROR_INVALID_ARGS, "This is not a name or path");
                 return;
             }
-            add(*address);
+            if (!add(*address, std::string(call.sender()))) {
+                bus_.refuse(call, SD_BUS_ERROR_LIMITS_EXCEEDED, "There are too many icons");
+                return;
+            }
         } else {
             bus_.send(bus_.signal(watcher_path, watcher_name, "StatusNotifierHostRegistered"));
         }
@@ -337,9 +373,9 @@ class Tray::Watcher {
     }
 
     static const sd_bus_vtable table[];
+    Tray &tray_;
     Bus &bus_;
     std::vector<Entry> items_;
-    Loop::Timer clean_;
     Bus::Handle object_;
     NameClaim name_;
 };
@@ -431,9 +467,13 @@ class Tray::Item final : public api::TrayItem {
     int category() const { return category_rank(raw_.category); }
     const std::string &sort_name() const noexcept { return raw_.id; }
 
+    // The program ended or took the icon away. It may come back before this is
+    // destroyed, and then nobody notices.
+    bool gone() const noexcept { return ended_ || !listed; }
+
     const unsigned order;
-    // The program ended.
-    bool gone = false;
+    // The watcher has it.
+    bool listed = true;
     // It has answered, so it can be shown.
     bool ready = false;
 
@@ -465,8 +505,14 @@ class Tray::Item final : public api::TrayItem {
         signals_.reset();
         call_.reset();
         mirror_.reset();
-        gone = owner.empty();
-        if (gone) {
+        // The next owner has its own menu.
+        wants_menu_ = false;
+        if (menu_) {
+            menu_ = nullptr;
+            changed(menu_field);
+        }
+        ended_ = owner.empty();
+        if (ended_) {
             tray_.update_.start({});
             return;
         }
@@ -546,6 +592,7 @@ class Tray::Item final : public api::TrayItem {
     Address address_;
     std::string id_;
     std::string owner_;
+    bool ended_ = false;
     Raw raw_;
     std::string app_id_;
     std::string name_;
@@ -572,10 +619,12 @@ Tray::Tray(Bus &session) : bus_(session), update_(session.loop(), [this] { updat
 Tray::~Tray() = default;
 
 void Tray::start() {
-    watcher_ = std::make_unique<Watcher>(bus_, [this] {
+    watcher_ = std::make_unique<Watcher>(*this, [this] {
         // The one before us is gone, and programs may not register again.
         for (const auto &item : items_) {
-            watcher_->add(item->address());
+            if (!item->owner().empty()) {
+                watcher_->add(item->address(), item->owner());
+            }
         }
     });
     static unsigned hosts = 0;
@@ -636,16 +685,34 @@ void Tray::watcher_changed(const std::string &owner) {
     }
 }
 
+bool Tray::works(const std::string &text) const {
+    return std::ranges::any_of(items_,
+                               [&](const auto &item) { return item->ready && item->id() == text; });
+}
+
 void Tray::add(const std::string &text) {
     const auto address = parse_address(text, "");
-    if (!address || items_.size() >= max_items) {
+    if (!address) {
         return;
     }
     for (const auto &item : items_) {
         if (item->id() == address->text()) {
+            item->listed = true;
             item->refresh();
             return;
         }
+    }
+    if (items_.size() >= max_items) {
+        // This forgets the ones that are gone.
+        update();
+    }
+    if (items_.size() >= max_items) {
+        const auto old =
+            std::ranges::find_if(items_, [](const auto &item) { return !item->ready; });
+        if (old == items_.end()) {
+            return;
+        }
+        items_.erase(old);
     }
     items_.push_back(std::make_unique<Item>(*this, *address, ++added_));
 }
@@ -654,7 +721,7 @@ void Tray::remove(const std::string &text) {
     if (const auto address = parse_address(text, "")) {
         for (const auto &item : items_) {
             if (item->id() == address->text()) {
-                item->gone = true;
+                item->listed = false;
                 update_.start({});
             }
         }
@@ -665,7 +732,7 @@ void Tray::update() {
     std::vector<Item *> order;
     for (const auto &item : items_) {
         // Some programs register the same icon under two names.
-        if (!item->gone && item->ready && !std::ranges::any_of(order, [&](const Item *other) {
+        if (!item->gone() && item->ready && !std::ranges::any_of(order, [&](const Item *other) {
                 return other->owner() == item->owner() &&
                        other->address().path == item->address().path;
             })) {
@@ -676,7 +743,7 @@ void Tray::update() {
         return std::tuple(item->category(), std::string_view(item->sort_name()), item->order);
     });
     set_field(*this, items_field, shown_, {order.begin(), order.end()});
-    std::erase_if(items_, [](const auto &item) { return item->gone; });
+    std::erase_if(items_, [](const auto &item) { return item->gone(); });
 }
 
 namespace {

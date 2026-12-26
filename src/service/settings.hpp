@@ -18,8 +18,8 @@ namespace minnow {
 // written a second after a change and at the end.
 //
 // Values are JSON text, for example `"dark"` or `[1,2]`. Changes to the file
-// show up at once. If the file and Minnow change at the same time, only the
-// values that Minnow changed are written over.
+// show up at once. If somebody else changes the file at the same time, only the
+// values that were changed here are written over.
 class Settings : public Source {
   public:
     // The writer and the watcher must outlive this.
@@ -36,7 +36,9 @@ class Settings : public Source {
 
     // Hears about a file that cannot be read or written. A file with a mistake
     // is never lost: the values in it are ignored, and before Minnow writes the
-    // file it keeps a copy that ends in ".broken".
+    // file it keeps a copy that ends in ".broken". A file without any text says
+    // nothing about the values, because editors and full disks leave one behind.
+    // Only a file that is gone means that all values are.
     std::function<void(const Error &)> on_problem;
 
   private:
@@ -45,16 +47,19 @@ class Settings : public Source {
         std::string json;      // empty: removed, but the file does not know yet
         std::uint32_t unsaved; // number of the change, or 0
     };
+    using Entries = std::vector<Entry>;
     static Field field(std::string_view name) noexcept;
+    static Result<Entries> entries_in(const std::string &path, std::string_view text);
+    static void add_unsaved(Entries &file, const Entries &ours);
+    static Result<std::string> new_text(const std::string &path, const Entries &ours,
+                                        Result<std::string> old);
     Entry *find(std::string_view name) noexcept;
     void load();
     void put(Entry &entry, std::string json);
-    Result<void> merge(std::string_view text);
+    void take(Entries file);
     void read_again();
     void save();
     void saved(std::uint32_t change, const Result<void> &result);
-    Result<void> keep_copy(std::string_view text) const;
-    std::string text() const;
     void report(const Error &error) const;
 
     static constexpr Field names_field = 0x7fffffff;

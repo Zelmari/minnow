@@ -31,6 +31,8 @@ Returns string or `nil`. The text, or nil if the file does not exist, is too lar
 
 Fails if: The path starts with something else.
 
+Handlers and timers get what is in the file at that moment.
+
 It is meant for small files, up to 1 MiB. Files in `/proc` and `/sys` do not tell when they change.
 
 ```lua

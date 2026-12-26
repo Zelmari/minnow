@@ -25,6 +25,7 @@ protocol_files = [
   wayland_protocols / 'unstable/text-input/text-input-unstable-v3.xml',
   wayland_protocols / 'unstable/xdg-decoration/xdg-decoration-unstable-v1.xml',
   wayland_protocols / 'unstable/xdg-output/xdg-output-unstable-v1.xml',
+  wlr_protocols / 'unstable/wlr-data-control-unstable-v1.xml',
   wlr_protocols / 'unstable/wlr-foreign-toplevel-management-unstable-v1.xml',
   wlr_protocols / 'unstable/wlr-layer-shell-unstable-v1.xml',
 ]

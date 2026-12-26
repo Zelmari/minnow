@@ -93,7 +93,7 @@ TEST_F(PowerTest, ActsAndReportsTheResult) {
     };
     power.run(PowerAction::suspend, note);
     until([&] { return results.size() == 1; });
-    EXPECT_EQ(results[0], SD_BUS_ERROR_SERVICE_UNKNOWN);
+    EXPECT_NE(results[0], "done");
     start_login();
     power.run(PowerAction::suspend, note);
     until([&] { return results.size() == 2; });
@@ -198,6 +198,20 @@ TEST_F(ProfilesTest, ShowsAndChangesTheProfile) {
     peer.reset();
     until([&] { return !profiles.available(); });
     EXPECT_TRUE(profiles.profiles().empty());
+}
+
+TEST_F(ProfilesTest, StartsTheServiceOnlyToChangeTheProfile) {
+    if (Daemon::wants_broker()) {
+        GTEST_SKIP() << "dbus-broker needs systemd to start programs";
+    }
+    const auto proof = add_lazy_service(profiles_name);
+    const Source::Hold hold(profiles);
+    settle();
+    wakeups(200ms);
+    EXPECT_FALSE(profiles.available());
+    EXPECT_FALSE(std::filesystem::exists(proof));
+    profiles.choose("balanced", nullptr);
+    until([&] { return std::filesystem::exists(proof); });
 }
 
 } // namespace

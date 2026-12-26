@@ -17,17 +17,37 @@ import time
 
 
 def memory(pid):
-    """Memory in KiB that only this program uses, and what it reads from files.
+    """Memory in KiB that this program has filled, and what only it reads from files.
 
     Unchanged pages of files, such as code and fonts, are counted separately. The
     kernel can drop them at any time, and how many of them belong to this program
     alone depends on which other programs are open.
     """
-    sizes = {}
-    for line in Path(f"/proc/{pid}/smaps_rollup").read_text().splitlines()[1:]:
-        name, size = line.split()[:2]
-        sizes[name] = int(size)
-    return sizes["Private_Dirty:"] + sizes["SwapPss:"], sizes["Private_Clean:"]
+    own = files = 0
+    for mapping in mappings(pid):
+        if mapping["rights"][1] == "w" and mapping["rights"][3] == "s":
+            # Window contents. The compositor may read them, but they are ours.
+            own += mapping["Rss"] + mapping["Swap"]
+            continue
+        # Pages that are not, or no longer, those of a file. They count in full
+        # if a child process still shares them. In /tmp, which is often in memory,
+        # the pages of files look dirty as well.
+        own += mapping["Anonymous"] + mapping["Swap"]
+        private = mapping["Private_Clean"] + mapping["Private_Dirty"]
+        files += max(private - mapping["Anonymous"], 0)
+    return own, files
+
+
+def mappings(pid):
+    """The parts of its address space, with their rights and sizes in KiB."""
+    found = []
+    for line in Path(f"/proc/{pid}/smaps").read_text().splitlines():
+        name, value, *_ = line.split()
+        if not name.endswith(":"):
+            found.append({"rights": value})  # "from-to rights offset device inode path"
+        elif line.endswith(" kB"):
+            found[-1][name[:-1]] = int(value)
+    return found
 
 
 def wakeups(pid):

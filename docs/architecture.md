@@ -16,7 +16,7 @@ Each folder in `src/` is a library with a narrow job. A part may use only the pa
 | `image` | Asks `minnow-image` for icons and pictures and caches the pixels | `base`, `paint` |
 | `ui` | Element tree, layout with Yoga, styles, input, animation | `base`, `paint`, `text`, `image` |
 | `wayland` | Connection, monitors, windows, buffers, keyboard and pointer | `base` |
-| `desktop` | Open windows and workspaces, from protocols or a compositor's own socket | `base`, `wayland` |
+| `desktop` | Open windows and workspaces, from protocols or a compositor's own socket. Also the history of the clipboard | `base`, `wayland`, `api` |
 | `service` | Battery, sound, network and so on, each started by its first user | `base`, `image` |
 | `api` | C++ interfaces of the modules, generated from `api/`. `service` and `desktop` implement them, see [Adding a module](adding-a-module.md) | `base` |
 | `script` | Lua and the bindings generated from `api/` | all of the above |
@@ -98,6 +98,47 @@ Two things may look odd, and both save memory:
 
 `tests/budget/text_memory.cpp` holds the accepted memory of each step, from a Latin bar to Chinese and Arabic.
 
+## The shell
+
+`src/shell` is `minnow` itself. It adds no features of its own, it connects the other parts.
+
+| File | Job |
+|---|---|
+| `shell` | Owns everything, reloads the config, answers `minnowctl` |
+| `config` | One config: its Lua state and its windows. During a reload there are two |
+| `windows` | The `WindowHost` of the scripts. Decides which window is on which monitor |
+| `scene` | The elements of one window. Exists without a window, so a new config can be tried |
+| `view` | A window that shows a scene: passes on input, draws, and lets the user close it |
+| `config_view` | Views for bars and panels, popups and normal windows |
+| `placement` | The size and place of each kind of window, for `config_view` and `shot` |
+| `notice` | The message about a broken config. It uses no Lua, so it always works |
+| `control` | The socket for `minnowctl` |
+| `ending` | SIGTERM ends Minnow, by force if something hangs |
+| `activation` | Tokens that let a program bring its window to the front after a click |
+| `shot` | `minnow shot`: draws a config into a file, with the sample values from `api/` |
+
+**Modules** that need more than the event loop, such as the open windows, are handed to the scripts in `Shell::start()`. They are made when a config requires them for the first time. See [adding a module](adding-a-module.md#a-module-that-needs-more-than-a-loop).
+
+**A reload** happens when a file that the config has loaded changes, or with `minnowctl reload`:
+
+1. `minnow check` runs on the new config, in another process. It also finds mistakes in windows that are closed. Its memory is gone when it ends. A config that makes it crash or run for more than five seconds is not loaded.
+2. The new config runs next to the old one and fills its windows, but shows nothing.
+3. If both went well, the windows of the new config take over those of the old one with the same `id`, kind and monitor. They keep their place on the screen and draw once. Panels that the user has opened stay open.
+
+If anything goes wrong before the third step, the old config stays as it is, and a message says what to fix. Only at the start, a config with a small mistake is shown anyway.
+
+**`minnowctl`** writes a line of JSON to `$XDG_RUNTIME_DIR/minnow/$WAYLAND_DISPLAY.sock` and reads one back:
+
+```json
+{"v":1,"id":1,"method":"call","params":{"name":"toggle-menu","arguments":[]}}
+{"v":1,"id":1,"ok":true,"result":{"text":""}}
+{"v":1,"id":2,"ok":false,"error":{"code":"unknown-method","message":"There is no method 'x'"}}
+```
+
+The methods are `reload`, `quit`, `status`, `tree` and `call`. Only the same user can open the socket. A second Minnow on the same display finds it in use and ends.
+
+To run `minnow` from a build folder, set `MINNOW_IMAGE` to `build/src/image/program/minnow-image`, which loads pictures, and `MINNOW_DATA` to `share/minnow`, which `minnow init` copies from.
+
 ## Icons and pictures
 
 The shell never decodes a file. `image::Cache` sends requests to `minnow-image`, which finds icons in the theme, starts one process for each file and returns the pixels in sealed memory files. It exits 200 ms after the last answer.
@@ -106,6 +147,7 @@ The shell never decodes a file. `image::Cache` sends requests to `minnow-image`,
 - **librsvg gets no address** for the drawing, so it refuses references to other files.
 - **Drawn icons are kept** in `~/.cache/minnow/images`, at most 16 MiB. Then even librsvg is not needed.
 - **Raw pixels** from tray icons and notifications need no decoder. `image::from_raw` checks them inside the shell.
+- **Pictures from other programs** have names such as `memory:5`, see `src/base/picture.hpp`. A config uses them like any other icon or picture, and never sees the pixels. If one comes as a file, it goes to `minnow-image` in a memory file and is not kept on disk.
 
 Installing or changing icons goes unnoticed until somebody calls `refresh()`, because watching every icon folder would cost more than it is worth.
 
@@ -115,7 +157,7 @@ Installing or changing icons goes unnoticed until somebody calls `refresh()`, be
 
 **Properties** are all in one table, `src/ui/props.def`: name, kinds of value, range, first value, which elements have it, and what a change affects. The script part reads the same table for its checks. Setting a property only marks what has to be done. Nothing is measured, arranged or painted until the window is about to draw a frame, and a hidden tree does nothing at all.
 
-**States** such as `hover` and `pressed` are partial sets of properties. If several apply, the last in this list wins: normal, `hover`, `focused`, `pressed`, `disabled`, `enter`, `leave`. Handlers and properties that change how an element reacts, such as `focusable`, have no states. Otherwise an element could switch itself on and off forever.
+**States** such as `hover` and `pressed` are partial sets of properties. If several apply, the last in this list wins: normal, `hover`, `focused`, `pressed`, `disabled`, `enter`, `leave`. Handlers and properties that change how an element reacts, such as `focusable`, have no states, and only `disabled` can change `visible`. Otherwise an element could switch itself on and off forever.
 
 | File | Job |
 |---|---|
@@ -130,8 +172,9 @@ Installing or changing icons goes unnoticed until somebody calls `refresh()`, be
 Good to know before changing something:
 
 - **Edges are rounded, not sizes.** Neighbours share an edge, so there is never a gap between them, at any scale. Borders and separators are whole pixels and at least one.
+- **Elements can go away while they are in use.** Hiding, removing or disabling one ends its presses and drags at once, and the first two also take the focus away. The handlers for that run with the next frame, because they can change anything and must not do so in the middle of another change.
 - **What is drawn depends only on whole pixels.** An element that keeps its box does not have to be drawn again. `tests/unit/ui/tree_test.cpp` changes elements at random and compares every partial redraw with a full one.
-- **A list only has the rows that can be seen,** and a few more. It guesses the height of the others.
+- **A list only has the rows that can be seen,** and a few more. It guesses the height of the others. That also counts for a list inside of scroll areas, which is as high as all of its rows. `limits::list_rows` is the most that exist at once.
 - **A password** exists once, in memory that is never swapped out and is wiped after use. `text()` is empty and events do not contain it.
 - **Elements can be nested 256 deep.**
 - **Yoga differs from browsers in one case:** with `aspect_ratio` and `min_width`, it computes the height before `min_width` applies.
@@ -205,9 +248,9 @@ ui.bar {
   background = "#181820e6",
   content = function(monitor)
     return ui.row {
-      padding = { 0, 12 }, gap = 8, align = "center",
+      padding = { 0, 12 }, gap = 8,
       ui.each {
-        items = function() return workspaces.on(monitor) end,
+        items = function() return workspaces.on(monitor.name) end,
         key = "id",
         function(workspace)
           return ui.button {
@@ -254,7 +297,7 @@ ui.bar {
 - **Unit tests** in `tests/unit`, one file per source file, with GoogleTest.
 - **Pictures**: `tests/support/picture.hpp` compares what a test draws with an accepted picture in `tests/pictures`. Run the test with `MINNOW_UPDATE_PICTURES=1` to accept a change, and look at the picture before you commit it. `tests/pictures/scenes.hpp` has scenes that every `Canvas` must draw alike. Drawing tests also compare with Cairo and Pango, which only the tests link.
 - **Speed**: `tests/bench` has programs to run by hand from a release build.
-- **Integration tests** in `tests/integration` run real compositors without a screen: sway and labwc through wlroots' headless backend. `tests/support/desktop.hpp` starts them, moves the pointer, changes monitors and takes pictures.
+- **Integration tests** in `tests/integration` run real compositors without a screen: sway and labwc through wlroots' headless backend, and niri inside a headless sway. `tests/support/desktop.hpp` starts them, moves the pointer, changes monitors and takes pictures.
 - **A compositor inside the test**, in `tests/support/compositor.hpp`, for everything that needs exact control. It checks clients as strictly as real ones, and also finds wrong damage and writes to buffers that are in use.
 - **Budgets**: `tools/measure` runs a program for a while and reports its own memory, threads, open files and wakeups. Pages of files, such as fonts, are listed separately and have no limit, because the kernel can drop them. `tests/budget/budget.json` holds the accepted numbers. A higher number fails the test until the file is changed, together with the reason in the commit message.
 - **On Seaside**, in a virtual machine: see [`tools/vm`](../tools/vm/README.md).

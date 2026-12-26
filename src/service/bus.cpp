@@ -1,5 +1,7 @@
 #include "service/bus.hpp"
 
+#include "service/log_problem.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cerrno>
@@ -7,6 +9,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
+#include <map>
 #include <poll.h>
 #include <sys/epoll.h>
 #include <utility>
@@ -75,8 +78,9 @@ BusError unsent_error(int problem) {
         return local_error("Too many D-Bus calls are waiting", problem,
                            SD_BUS_ERROR_LIMITS_EXCEEDED);
     default:
-        return local_error("There is no connection to the D-Bus", problem,
-                           SD_BUS_ERROR_DISCONNECTED);
+        return local_error(load_systemd() ? "There is no connection to the D-Bus"
+                                          : load_systemd().error().message,
+                           problem, SD_BUS_ERROR_DISCONNECTED);
     }
 }
 
@@ -313,10 +317,13 @@ Message Message::adopt(sd_bus_message *message) noexcept {
     return result;
 }
 
-Message::Message(const Message &other) noexcept : message_(sd_bus_message_ref(other.message_)) {}
+Message::Message(const Message &other) noexcept
+    : message_(other.message_ ? sd_bus_message_ref(other.message_) : nullptr) {}
 
 Message::~Message() {
-    sd_bus_message_unref(message_);
+    if (message_) {
+        sd_bus_message_unref(message_);
+    }
 }
 
 std::string_view Message::sender() const noexcept {
@@ -356,6 +363,13 @@ Message &Message::may_ask() noexcept {
     return *this;
 }
 
+Message &Message::may_start() noexcept {
+    if (message_) {
+        sd_bus_message_set_auto_start(message_, 1);
+    }
+    return *this;
+}
+
 Message &Message::secret() noexcept {
     if (message_) {
         sd_bus_message_sensitive(message_);
@@ -364,7 +378,7 @@ Message &Message::secret() noexcept {
 }
 
 void Message::check(int result) noexcept {
-    if (result < 0) {
+    if (result < 0 && message_) {
         message_ = sd_bus_message_unref(message_);
     }
 }
@@ -388,10 +402,19 @@ struct Bus::Call final : Entry {
     int problem = 0;
     // Set until it is sent.
     Message message;
-    // The bus answers its own calls at once, so they do not count.
-    bool counts = true;
+    // The name that was called.
+    std::string service;
     Loop::Clock::time_point deadline;
     std::function<void(Reply)> callback;
+
+    // The bus answers its own calls at once, so they do not count.
+    bool counts() const { return service != daemon_name; }
+    // Whether an answer is real. dbus-daemon lets every program send one. The
+    // bus itself answers if the service cannot. Who owns a name that is not
+    // unique is not known here.
+    bool accepts(std::string_view sender) const {
+        return sender == service || sender == daemon_name || !service.starts_with(':');
+    }
 };
 
 struct Bus::Match final : Entry {
@@ -414,7 +437,10 @@ struct Bus::Match final : Entry {
             }
         };
         add("sender", rule.sender);
-        add(rule.below ? "path_namespace" : "path", rule.path);
+        // Everything is below "/", but dbus-broker takes it for that path alone.
+        if (!rule.below || rule.path != "/") {
+            add(rule.below ? "path_namespace" : "path", rule.path);
+        }
         add("interface", rule.interface);
         add("member", rule.member);
         add(rule.names_below ? "arg0namespace" : "arg0", rule.argument);
@@ -448,7 +474,12 @@ struct Bus::Match final : Entry {
 struct Bus::Served final : Entry {
     static constexpr Type kind = Type::served;
     Served() noexcept : Entry(kind) {}
-    ~Served() override { sd_bus_slot_unref(slot); }
+    ~Served() override { withdraw(); }
+    void withdraw() noexcept {
+        if (slot) {
+            slot = sd_bus_slot_unref(slot);
+        }
+    }
     const char *path = nullptr;
     const char *interface = nullptr;
     Object object;
@@ -503,6 +534,7 @@ std::shared_ptr<Bus> Bus::shared(Loop &loop, Kind kind) {
     auto bus = known.lock();
     if (!bus || &bus->loop_ != &loop) {
         bus = std::make_shared<Bus>(loop, kind);
+        bus->on_problem = log_problem;
         known = bus;
     }
     return bus;
@@ -555,8 +587,7 @@ void Bus::drop(std::uint64_t id) noexcept {
                      .add("s", text.c_str()));
         }
     } else if (entry->type == Served::kind) {
-        auto &slot = static_cast<Served *>(entry)->slot;
-        slot = sd_bus_slot_unref(slot);
+        static_cast<Served *>(entry)->withdraw();
     }
     clean_up();
 }
@@ -582,6 +613,12 @@ void Bus::clean_up() noexcept {
 bool Bus::connect() {
     if (bus_) {
         return true;
+    }
+    if (const auto &loaded = load_systemd(); !loaded) {
+        if (on_problem && !std::exchange(complained_, true)) {
+            on_problem(loaded.error());
+        }
+        return false;
     }
     int result = address_.empty() ? -ENOENT : sd_bus_new(&bus_);
     if (result >= 0) {
@@ -636,10 +673,12 @@ void Bus::disconnect() noexcept {
     watch_ = {};
     fd_ = -1;
     for_each<Served>([](Served &served) {
-        served.slot = sd_bus_slot_unref(served.slot);
+        served.withdraw();
         served.waiting.clear();
     });
-    bus_ = sd_bus_close_unref(bus_);
+    if (bus_) {
+        bus_ = sd_bus_close_unref(bus_);
+    }
 }
 
 void Bus::lost() {
@@ -704,8 +743,11 @@ void Bus::dispatch(const Message &message) {
     } else if (std::uint64_t cookie = 0;
                sd_bus_message_get_reply_cookie(message.get(), &cookie) >= 0 && cookie != 0) {
         const auto found = std::ranges::find_if(entries_, [&](const auto &entry) {
-            return entry->type == Call::kind && !entry->stopped &&
-                   static_cast<const Call &>(*entry).cookie == cookie;
+            if (entry->type != Call::kind || entry->stopped) {
+                return false;
+            }
+            const auto &call = static_cast<const Call &>(*entry);
+            return call.cookie == cookie && call.accepts(message.sender());
         });
         if (found != entries_.end()) {
             auto &call = static_cast<Call &>(**found);
@@ -781,8 +823,10 @@ Message Bus::method(const std::string &service, const std::string &path, const c
     sd_bus_message *message = nullptr;
     if (connect()) {
         // Fails if a name or path is not valid.
-        sd_bus_message_new_method_call(bus_, &message, service.c_str(), path.c_str(), interface,
-                                       member);
+        if (sd_bus_message_new_method_call(bus_, &message, service.c_str(), path.c_str(), interface,
+                                           member) >= 0) {
+            sd_bus_message_set_auto_start(message, 0);
+        }
     }
     return Message::adopt(message);
 }
@@ -804,8 +848,9 @@ Bus::Handle Bus::call(Message message, Duration limit, std::function<void(Reply)
     } else if (!message) {
         call->problem = EINVAL;
     } else {
-        const char *service = sd_bus_message_get_destination(message.get());
-        call->counts = !service || std::string_view(service) != daemon_name;
+        if (const char *service = sd_bus_message_get_destination(message.get())) {
+            call->service = service;
+        }
         call->message = std::move(message);
     }
     auto handle = keep(std::move(call));
@@ -826,19 +871,24 @@ void Bus::send_waiting() {
         return;
     }
     std::size_t open = 0;
-    for_each<Call>([&](const Call &call) { open += call.counts && call.cookie != 0 ? 1 : 0; });
-    for_each<Call>([&](Call &call) {
-        if (!call.message) {
-            return;
+    std::map<std::string_view, std::size_t> open_to;
+    const auto count = [&](const Call &call) {
+        if (call.counts() && call.cookie != 0) {
+            ++open;
+            ++open_to[call.service];
         }
-        if (call.counts && open >= max_calls) {
+    };
+    for_each<Call>(count);
+    for_each<Call>([&](Call &call) {
+        if (!call.message ||
+            (call.counts() && (open >= max_calls || open_to[call.service] >= max_calls_to_one))) {
             return;
         }
         const auto message = std::exchange(call.message, {});
         if (sd_bus_send(bus_, message.get(), &call.cookie) < 0) {
             call.problem = EINVAL;
         }
-        open += call.counts ? 1 : 0;
+        count(call);
     });
 }
 
@@ -933,6 +983,9 @@ Bus::Handle Bus::on_connection(std::function<void(bool)> callback) {
 }
 
 sd_bus_vtable Bus::Table::start() {
+    // Tables are created before the library is loaded, so this stands for the
+    // variable of the same name there. Nothing but its address is used.
+    static constexpr unsigned sd_bus_object_vtable_format = 242;
     return SD_BUS_VTABLE_START(0);
 }
 

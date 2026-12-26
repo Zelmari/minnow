@@ -302,9 +302,7 @@ bool EditBuffer::erase(std::size_t begin, std::size_t end) {
 
 bool EditBuffer::set(std::string_view text) {
     if (!secret_ && text == text_) {
-        history_.clear();
-        done_ = 0;
-        return false;
+        return false; // a config often sets what the user has just typed
     }
     const std::size_t old = size();
     if (secret_) {

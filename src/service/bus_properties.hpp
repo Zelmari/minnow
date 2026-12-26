@@ -19,7 +19,8 @@ namespace minnow {
 // text if there is none. A restarted service has a new unique name.
 class NameWatch {
   public:
-    // start asks the bus to start the service if it is not running.
+    // start asks the bus once to start the service if it is not running. Showing
+    // something should not do that, see Message::may_start().
     NameWatch(Bus &bus, std::string name, bool start,
               std::function<void(const std::string &owner)> callback);
     const std::string &owner() const noexcept { return owner_; }

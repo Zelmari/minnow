@@ -9,6 +9,7 @@
 - [minnow.battery](battery.md): The battery of this computer, and those of mice, headsets and other devices.
 - [minnow.bluetooth](bluetooth.md): The Bluetooth radio and the devices that are paired with it.
 - [minnow.brightness](brightness.md): The brightness of built-in monitors and of keyboards.
+- [minnow.clipboard](clipboard.md): What was copied: text and pictures, with a history.
 - [minnow.files](files.md): Read, write and watch files.
 - [minnow.media](media.md): What music and video players are playing, and buttons to control them.
 - [minnow.network](network.md): The connection in use, Wi-Fi networks, VPNs and airplane mode.
@@ -19,3 +20,5 @@
 - [minnow.system](system.md): How busy the computer is: processor, memory, disks, network and temperatures.
 - [minnow.time](time.md): The time and date, updated by one clock for the whole shell.
 - [minnow.tray](tray.md): Icons that running programs put into the bar, and their menus.
+- [minnow.windows](windows.md): The open windows of all apps, the same on every compositor.
+- [minnow.workspaces](workspaces.md): The workspaces of the compositor, the same on every compositor.

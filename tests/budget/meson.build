@@ -5,16 +5,21 @@ icons = executable('icons', 'icons.cpp',
   cpp_args: '-DMINNOW_IMAGE="@0@"'.format(minnow_image.full_path()),
 )
 script_cost = executable('script-cost', 'script.cpp', dependencies: [script, text])
-notifications_cost = executable('notifications-cost', 'notifications.cpp', dependencies: [service, gtest])
+notifications_cost = executable('notifications-cost', 'notifications.cpp',
+  dependencies: [service, systemd, gtest])
 
 # To try it: with-desktop sway bar, or just bar in a Wayland session.
 bar = executable('bar', 'bar.cpp', dependencies: [wayland])
 
 if get_option('buildtype') == 'release'
   budget = [files('../../tools/measure'), '--budget', files('budget.json'), '--name']
-  test('budget-empty', python, args: budget + ['empty', '--', minnow], suite: 'budget',
-    is_parallel: false,
-  )
+  foreach name : ['empty', 'bar']
+    test('budget-shell-' + name, with_desktop,
+      args: ['sway', python] + budget + ['shell-' + name, '--settle', '4', '--', minnow,
+        '--config', meson.current_source_dir() / 'configs' / name],
+      suite: 'budget', is_parallel: false,
+    )
+  endforeach
   text_memory = executable('text-memory', 'text_memory.cpp', dependencies: text)
   test('budget-text-idle', python, args: budget + ['text', '--', text_memory, 'wait'],
     suite: 'budget', is_parallel: false,

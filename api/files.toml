@@ -22,6 +22,8 @@ ui.bar {
 name = "read"
 summary = "The text of a file. What reads it updates when the file changes."
 description = """
+Handlers and timers get what is in the file at that moment.
+
 It is meant for small files, up to 1 MiB. Files in `/proc` and `/sys` do not tell when they change.
 """
 parameters = [{ name = "path", type = "string", summary = "Which file." }]

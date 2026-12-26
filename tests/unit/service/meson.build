@@ -1,23 +1,12 @@
-foreach name : [
-  'airplane',
-  'apps',
-  'battery',
-  'bluetooth',
-  'brightness',
-  'bus',
-  'desktop_entry',
-  'markup',
-  'media',
-  'network',
-  'notifications',
-  'power',
-  'settings',
-  'system',
-  'tray',
-]
-  test(name, executable('test-' + name, name + '_test.cpp', dependencies: [service, gtest]),
-    suite: 'unit', timeout: 120,
-  )
+# They pretend to be the other programs on a bus, with libsystemd itself.
+without_bus = ['apps', 'desktop_entry', 'markup', 'settings', 'system']
+foreach name : ['airplane', 'apps', 'battery', 'bluetooth', 'brightness', 'bus', 'desktop_entry', 'markup', 'media',
+    'network', 'notifications', 'power', 'settings', 'system', 'tray']
+  program = executable('test-' + name, name + '_test.cpp', dependencies: [service, systemd, gtest])
+  test(name, program, suite: 'unit', timeout: 120)
+  if dbus_broker.found() and name not in without_bus
+    test(name + '-broker', program, suite: 'unit', timeout: 120, env: ['MINNOW_TEST_BROKER=1'])
+  endif
 endforeach
 
 fake_sound_card = executable(

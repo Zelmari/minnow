@@ -1,43 +1,50 @@
 {
+  "shell-empty": {
+    "private_kib": 536,
+    "threads": 1,
+    "open_files": 8,
+    "wakeups_per_minute": 0,
+    "cpu_ms_per_minute": 0
+  },
+  "shell-bar": {
+    "private_kib": 852,
+    "threads": 1,
+    "open_files": 8,
+    "wakeups_per_minute": 0,
+    "cpu_ms_per_minute": 0
+  },
   "bar": {
-    "private_kib": 688,
+    "private_kib": 464,
     "threads": 1,
     "open_files": 6,
     "wakeups_per_minute": 0,
     "cpu_ms_per_minute": 0
   },
-  "empty": {
-    "private_kib": 240,
+  "script": {
+    "private_kib": 552,
     "threads": 1,
-    "open_files": 5,
-    "wakeups_per_minute": 0,
-    "cpu_ms_per_minute": 0
-  },
-  "icons": {
-    "private_kib": 450,
-    "threads": 1,
-    "open_files": 5,
+    "open_files": 6,
     "wakeups_per_minute": 0,
     "cpu_ms_per_minute": 0
   },
   "notifications": {
-    "private_kib": 980,
+    "private_kib": 660,
     "threads": 1,
     "open_files": 7,
     "wakeups_per_minute": 0,
     "cpu_ms_per_minute": 0
   },
-  "script": {
-    "private_kib": 1030,
+  "text": {
+    "private_kib": 756,
     "threads": 1,
-    "open_files": 6,
+    "open_files": 3,
     "wakeups_per_minute": 0,
     "cpu_ms_per_minute": 0
   },
-  "text": {
-    "private_kib": 1000,
+  "icons": {
+    "private_kib": 352,
     "threads": 1,
-    "open_files": 3,
+    "open_files": 5,
     "wakeups_per_minute": 0,
     "cpu_ms_per_minute": 0
   }

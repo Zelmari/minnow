@@ -108,8 +108,9 @@ class Rehearsal final : public WindowHost {
         if (!engine_ || !engine_->run_file(file)) {
             return;
         }
-        // Handlers may add windows, elements and more handlers.
-        const auto limit = Clock::now() + std::chrono::seconds(10);
+        // Handlers may add windows, elements and more handlers. Before a reload,
+        // Minnow waits for the result, but not for more than five seconds.
+        const auto limit = Clock::now() + std::chrono::seconds(3);
         constexpr int max_rounds = 4;
         for (int round = 0; round < max_rounds; ++round) {
             fill_windows();

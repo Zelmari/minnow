@@ -48,8 +48,9 @@ class BatteryTest : public BusTest {
         };
     }
     std::unique_ptr<Peer> peer;
-    Battery battery{bus};
-    BatteryDevices list{bus};
+    const std::string supplies = daemon.folder() + "/power_supply";
+    Battery battery{bus, supplies};
+    BatteryDevices list{bus, supplies};
 };
 
 TEST_F(BatteryTest, ShowsTheChargeAndItsChanges) {
@@ -219,6 +220,40 @@ TEST_F(BatteryTest, StopsWhenNobodyLooks) {
         battery.percent();
     });
     until([&] { return battery.percent() == 3; });
+}
+
+TEST_F(BatteryTest, StartsUPowerOnlyIfThereIsABattery) {
+    if (Daemon::wants_broker()) {
+        GTEST_SKIP() << "dbus-broker needs systemd to start programs";
+    }
+    const auto proof = add_lazy_service(upower);
+    const auto add_supply = [&](const std::string &name, const char *type) {
+        std::filesystem::create_directories(supplies + "/" + name);
+        std::ofstream(supplies + "/" + name + "/type") << type << "\n";
+    };
+    // Once without the folder, and once with a charger alone.
+    for (int i = 0; i < 2; ++i) {
+        {
+            const Source::Hold one(battery);
+            const Source::Hold two(list);
+            settle();
+            wakeups(200ms);
+        }
+        Reactor::stop_unused_services();
+        EXPECT_FALSE(std::filesystem::exists(proof));
+        add_supply("AC", "Mains");
+    }
+    add_supply("BAT0", "Battery");
+    for (Source *source : {static_cast<Source *>(&battery), static_cast<Source *>(&list)}) {
+        const Source::Hold hold(*source);
+        until([&] { return std::filesystem::exists(proof); });
+        settle();
+        std::filesystem::remove(proof);
+        // It did not come up, and is not asked again.
+        wakeups(300ms);
+        EXPECT_FALSE(std::filesystem::exists(proof));
+    }
+    EXPECT_FALSE(battery.available());
 }
 
 } // namespace

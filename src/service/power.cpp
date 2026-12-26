@@ -211,7 +211,8 @@ const std::string &PowerProfiles::slowed() {
 }
 
 void PowerProfiles::start() {
-    service_.emplace(bus_, profiles_name, true, [this](const std::string &owner) {
+    // Reading must not start it, because that would stop TLP and others like it.
+    service_.emplace(bus_, profiles_name, false, [this](const std::string &owner) {
         mirror_.reset();
         raw_ = {};
         if (owner.empty()) {
@@ -240,7 +241,8 @@ void PowerProfiles::show(bool available, Values next) {
 void PowerProfiles::choose(const std::string &profile, Bus::Done done) {
     bus_.run(set_property(bus_, {profiles_name, profiles_path, profiles_name}, "ActiveProfile")
                  .add("v", "s", profile.c_str())
-                 .may_ask(),
+                 .may_ask()
+                 .may_start(),
              std::chrono::minutes(2), std::move(done));
 }
 

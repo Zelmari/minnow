@@ -1,8 +1,10 @@
 #include "image/cache.hpp"
 
 #include "base/limits.hpp"
+#include "base/picture.hpp"
 #include "image/helper.hpp"
 #include "image/pixels.hpp"
+#include "image/raw.hpp"
 
 #include <algorithm>
 #include <cerrno>
@@ -10,7 +12,9 @@
 #include <cmath>
 #include <cstring>
 #include <fcntl.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
+#include <unistd.h>
 #include <utility>
 #include <vector>
 
@@ -21,6 +25,10 @@ using Clock = Loop::Clock;
 
 // Unused entries without pixels, such as missing icons, are small but not free.
 constexpr std::size_t unused_limit = 512;
+
+// The size of an icon that another program wants to see where a picture of any
+// size may be.
+constexpr int usual_icon = 48;
 
 // Tells one version of a file from the next.
 struct Stamp {
@@ -57,6 +65,35 @@ std::string plain_path(std::string_view source) {
     return path;
 }
 
+bool is_icon_name(std::string_view name) {
+    return !name.empty() && name.size() <= limits::name && !name.contains('/') &&
+           !name.contains('\0');
+}
+
+bool is_path(std::string_view path) {
+    return path.starts_with('/') && path.size() < wire::path_limit && !path.contains('\0');
+}
+
+// Puts a file that another program sent where the helper can read it.
+Result<Fd> memory_file(const std::vector<std::uint8_t> &content) {
+    if (content.size() > limits::image_file) {
+        return failure("The file is too large");
+    }
+    Fd file(memfd_create("minnow-picture", MFD_CLOEXEC));
+    std::size_t done = 0;
+    while (file && done < content.size()) {
+        const auto size = write(file.get(), content.data() + done, content.size() - done);
+        if (size <= 0) {
+            break;
+        }
+        done += static_cast<std::size_t>(size);
+    }
+    if (!file || done < content.size() || lseek(file.get(), 0, SEEK_SET) != 0) {
+        return system_failure("Could not hand over the picture", errno);
+    }
+    return file;
+}
+
 } // namespace
 
 struct Entry {
@@ -70,6 +107,10 @@ struct Entry {
     State state = State::loading;
     // Raw pixels, which nobody can ask for a second time.
     bool unshared = false;
+    // From another program, with a name such as "memory:5".
+    bool memory = false;
+    // It has the name of an icon to try first, and that is what is loading.
+    bool themed = false, trying_icon = false;
     bool symbolic = false;
     // The pixels are the same for any color.
     bool any_color = false;
@@ -82,7 +123,8 @@ struct Entry {
     Clock::time_point unused_since;
     Clock::time_point decided;
 
-    bool by_name() const noexcept { return !unshared && !texts.starts_with('/'); }
+    // Whether it depends on the icon theme.
+    bool by_name() const noexcept { return memory ? themed : !unshared && !texts.starts_with('/'); }
     std::string_view source() const noexcept {
         return std::string_view(texts).substr(0, wire.source_size);
     }
@@ -111,6 +153,11 @@ class Store {
   private:
     Handle use(Entry &entry, std::function<void()> changed);
     void load(Entry &entry);
+    void send(Entry &entry, wire::Request request, std::string_view source, std::string_view folder,
+              Fd file = {});
+    void load_icon(Entry &entry, const Picture &picture);
+    void load_content(Entry &entry, const Picture &picture);
+    void fail(Entry &entry, std::string message);
     void arrived(std::uint32_t id, Helper::Answer answer);
     Result<void> take(Entry &entry, const Helper::Answer &answer);
     void set_pixels(Entry &entry, Pixels pixels);
@@ -139,12 +186,13 @@ Handle Store::use(Entry &entry, std::function<void()> changed) {
 
 Handle Store::request(const Request &request, std::function<void()> changed) {
     auto wanted = std::make_unique<Entry>();
+    wanted->memory = request.source.starts_with("memory:");
     wanted->texts = plain_path(request.source);
-    const bool by_name = wanted->by_name();
+    const bool by_name = !wanted->memory && wanted->by_name();
     const std::size_t source_size = wanted->texts.size();
-    const bool valid = source_size > 0 && wanted->texts.find('\0') == std::string::npos &&
-                       (by_name ? source_size <= limits::name && !wanted->texts.contains('/')
-                                : source_size < wire::path_limit);
+    const bool valid = wanted->memory ? Picture::find(wanted->texts) != nullptr
+                       : by_name      ? is_icon_name(wanted->texts)
+                                      : is_path(wanted->texts);
     if (!valid) {
         wanted->texts.clear();
         wanted->state = State::missing;
@@ -172,7 +220,7 @@ Handle Store::request(const Request &request, std::function<void()> changed) {
     if (request.generic && by_name) {
         wire.flags |= wire::Request::generic_names;
     }
-    if (!by_name) {
+    if (!by_name && !wanted->memory) {
         struct statx info;
         // What is known about a file on a network drive has to do, instead of
         // waiting for the network.
@@ -233,20 +281,103 @@ Handle Store::add(const RawImage &raw, const Target &target) {
 }
 
 void Store::load(Entry &entry) {
+    if (!entry.memory) {
+        send(entry, entry.wire, entry.source(),
+             std::string_view(entry.texts).substr(entry.wire.source_size));
+        return;
+    }
+    // Once a program has taken its picture back, the last one that was shown stays.
+    if (const auto picture = Picture::find(entry.texts)) {
+        load_icon(entry, *picture);
+    }
+}
+
+void Store::send(Entry &entry, wire::Request request, std::string_view source,
+                 std::string_view folder, Fd file) {
     if (entry.wire.id != 0) {
         helper_.cancel(entry.wire.id);
     }
     entry.state = State::loading;
     last_id_ = std::max(last_id_ + 1, 1U);
     entry.wire.id = last_id_;
-    auto request = entry.wire;
-    const auto theme = entry.by_name() ? std::string_view(theme_) : std::string_view();
+    request.id = last_id_;
+    const auto theme =
+        file || source.starts_with('/') ? std::string_view() : std::string_view(theme_);
+    request.source_size = static_cast<std::uint16_t>(source.size());
     request.theme_size = static_cast<std::uint16_t>(theme.size());
+    request.folder_size = static_cast<std::uint16_t>(folder.size());
     std::string message(reinterpret_cast<const char *>(&request), sizeof(request));
-    message += entry.source();
+    message += source;
     message += theme;
-    message += std::string_view(entry.texts).substr(request.source_size);
-    helper_.send(request.id, std::move(message));
+    message += folder;
+    helper_.send(request.id, std::move(message), std::move(file));
+}
+
+// Programs name an icon if they can, and send a picture in case there is no such icon.
+void Store::load_icon(Entry &entry, const Picture &picture) {
+    const auto &content = picture.content();
+    entry.themed = is_icon_name(content.icon);
+    entry.trying_icon = entry.themed || is_path(content.icon);
+    if (!entry.trying_icon) {
+        load_content(entry, picture);
+        return;
+    }
+    auto request = entry.wire;
+    std::string_view folder;
+    if (entry.themed) {
+        if (is_path(content.folder)) {
+            folder = content.folder;
+        }
+        // Icons are square, and need a size.
+        const auto [less, more] = std::minmax(request.width, request.height);
+        const int side = less > 0 ? less : more;
+        request.width = request.height = side > 0 ? side : usual_icon;
+        request.fit = Fit::icon;
+    }
+    send(entry, request, content.icon, folder);
+}
+
+void Store::load_content(Entry &entry, const Picture &picture) {
+    const auto &content = picture.content();
+    entry.trying_icon = false;
+    if (content.pixels == nullptr && !content.file.empty()) {
+        auto file = memory_file(content.file);
+        if (!file) {
+            fail(entry, std::move(file.error().message));
+            return;
+        }
+        auto request = entry.wire;
+        request.flags |= wire::Request::attached;
+        send(entry, request, {}, {}, std::move(*file));
+        return;
+    }
+    entry.decided = Clock::now();
+    if (content.pixels == nullptr) {
+        entry.state = State::missing;
+        set_pixels(entry, {});
+        return;
+    }
+    const auto &wire = entry.wire;
+    auto pixels = from_memory(*content.pixels, {.width = to_pixels(wire.width, wire.scale),
+                                                .height = to_pixels(wire.height, wire.scale),
+                                                .fit = wire.fit,
+                                                .scale = wire.scale});
+    if (!pixels) {
+        fail(entry, std::move(pixels.error().message));
+        return;
+    }
+    entry.state = State::ready;
+    entry.any_color = true;
+    entry.natural_width = content.pixels->width;
+    entry.natural_height = content.pixels->height;
+    set_pixels(entry, std::move(*pixels));
+}
+
+void Store::fail(Entry &entry, std::string message) {
+    entry.state = State::failed;
+    entry.decided = Clock::now();
+    entry.error = std::move(message);
+    set_pixels(entry, {});
 }
 
 void Store::set_pixels(Entry &entry, Pixels pixels) {
@@ -275,7 +406,10 @@ void Store::set_pixels(Entry &entry, Pixels pixels) {
 Result<void> Store::take(Entry &entry, const Helper::Answer &answer) {
     const auto &reply = answer.reply;
     if (reply.status == wire::Status::failed) {
-        return failure("Could not show " + std::string(entry.source()) + ": " + answer.message);
+        return failure(
+            "Could not show " +
+            (entry.memory ? "a picture from another program" : std::string(entry.source())) + ": " +
+            answer.message);
     }
     if (reply.status == wire::Status::missing) {
         entry.state = State::missing;
@@ -307,10 +441,21 @@ void Store::arrived(std::uint32_t id, Helper::Answer answer) {
     entry.error.clear();
     entry.natural_width = entry.natural_height = 0;
     entry.symbolic = entry.any_color = false;
+    if (entry.trying_icon && answer.reply.status != wire::Status::ready) {
+        const auto picture = Picture::find(entry.texts);
+        if (picture && (picture->content().pixels || !picture->content().file.empty())) {
+            load_content(entry, *picture);
+            if (entry.state == State::loading) {
+                return;
+            }
+            notify(entry);
+            trim();
+            return;
+        }
+    }
+    entry.trying_icon = false;
     if (auto taken = take(entry, answer); !taken) {
-        entry.state = State::failed;
-        entry.error = std::move(taken.error().message);
-        set_pixels(entry, {});
+        fail(entry, std::move(taken.error().message));
     }
     notify(entry);
     trim();
@@ -349,7 +494,9 @@ void Store::drop(Entry &entry, std::uint32_t user) noexcept {
     if (!entry.users.empty()) {
         return;
     }
-    if (entry.unshared || (entry.wire.id != 0 && helper_.cancel(entry.wire.id))) {
+    // Names of pictures in memory are never used twice.
+    if (entry.unshared || (entry.wire.id != 0 && helper_.cancel(entry.wire.id)) ||
+        (entry.memory && !Picture::find(entry.texts))) {
         erase(entry);
         return;
     }

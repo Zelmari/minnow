@@ -7,12 +7,31 @@ test_lamp = declare_dependency(
   link_with: static_library('test-lamp', 'lamp.cpp', test_api,
     include_directories: include_directories('.'), dependencies: script),
 )
-foreach name : ['engine', 'binding', 'computer', 'state', 'services', 'shelf', 'time', 'ui', 'check']
-  test('script-' + name,
-    executable('test-script-' + name, name + '_test.cpp', dependencies: [test_lamp, gtest]),
-    suite: 'unit',
-  )
+foreach name : [
+  'binding',
+  'check',
+  'computer',
+  'desktop',
+  'engine',
+  'services',
+  'shelf',
+  'state',
+  'time',
+  'ui',
+]
+  program = executable('test-script-' + name, name + '_test.cpp',
+    dependencies: [test_lamp, systemd, gtest])
+  test('script-' + name, program, suite: 'unit')
+  if name == 'services' and dbus_broker.found()
+    test('script-services-broker', program, suite: 'unit', env: ['MINNOW_TEST_BROKER=1'])
+  endif
 endforeach
+test('script-clipboard',
+  executable('test-script-clipboard', 'clipboard_test.cpp',
+    dependencies: [test_lamp, desktop, gtest, test_compositor],
+  ),
+  suite: 'unit',
+)
 
 # Runs all Lua code in the docs.
 script_examples = custom_target('script-examples',
@@ -32,10 +51,13 @@ test('script-doc',
   suite: 'unit',
 )
 # Runs the recipe in docs/recipes.md too.
-test('script-notifications',
-  executable('test-script-notifications', 'notifications_test.cpp', script_examples,
-    include_directories: include_directories('.'), dependencies: [test_lamp, gtest]),
-  suite: 'unit',
-)
+script_notifications = executable('test-script-notifications', 'notifications_test.cpp', script_examples,
+  include_directories: include_directories('.'), dependencies: [test_lamp, systemd, gtest])
+test('script-notifications', script_notifications, suite: 'unit')
+if dbus_broker.found()
+  test('script-notifications-broker', script_notifications, suite: 'unit',
+    env: ['MINNOW_TEST_BROKER=1'],
+  )
+endif
 # To look at the windows of a config, see the top of the file.
 executable('draw-config', 'draw_config.cpp', dependencies: [script, text, picture, gtest])
