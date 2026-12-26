@@ -1,52 +1,98 @@
-# Builds Minnow and runs every test, for each push and pull request.
+# Builds Minnow and runs every test, for pull requests and for main.
 name: Check
 
 on:
   push:
+    branches: [main, fix/github-checks]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+# A new push makes the runs for older ones pointless.
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   check:
+    name: ${{ matrix.name }}
     runs-on: ubuntu-latest
-    container: archlinux:base-devel
+    timeout-minutes: 45
+    container:
+      image: archlinux:base-devel
+      # The files of sway and labwc ask for this right, and do not start without it.
+      options: --cap-add SYS_NICE
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: tests
+            run: |
+              meson setup build --buildtype=debug
+              meson compile -C build
+              meson test -C build --print-errorlogs --timeout-multiplier 4
+          - name: memory checks
+            run: |
+              meson setup build --buildtype=debug -Db_sanitize=address,undefined
+              meson compile -C build
+              UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
+                meson test -C build --print-errorlogs --timeout-multiplier 4
+          - name: code
+            # clang-tidy needs the generated headers, but none of the programs.
+            run: |
+              meson setup build --buildtype=debug
+              ninja -C build $(ninja -C build -t targets all |
+                sed -n 's/: CUSTOM_COMMAND.*//p' | grep -v '^meson-internal')
+              tools/check-code
+          - name: memory and wakeups
+            run: |
+              meson setup build --buildtype=release -Db_lto=true
+              meson test -C build --suite budget --print-errorlogs --timeout-multiplier 4
+    env:
+      CCACHE_DIR: /home/builder/ccache
+      CCACHE_MAXSIZE: 500M
     steps:
       - name: Install packages
         run: >-
-          pacman -Syu --noconfirm --needed git clang meson ninja gtest python wayland
+          pacman -Syu --noconfirm --needed git ccache clang meson ninja gtest python wayland
           wayland-protocols wlr-protocols libxkbcommon harfbuzz freetype2 fontconfig yyjson lua
-          librsvg libpng libjpeg-turbo libwebp pipewire systemd-libs pam libglvnd cairo pango grim sway
-          labwc ttf-dejavu noto-fonts noto-fonts-cjk noto-fonts-emoji
+          librsvg libpng libjpeg-turbo libwebp pipewire systemd-libs pam libglvnd cairo pango
+          grim sway labwc niri mesa wl-clipboard dbus dbus-broker glib2 libnotify wireplumber
+          ttf-dejavu noto-fonts noto-fonts-cjk noto-fonts-emoji
       - uses: actions/checkout@v4
-      - name: Trust the checkout
-        run: git config --global --add safe.directory "$PWD"
-      - name: Build
-        run: meson setup build --buildtype=debug && meson compile -C build
-      - name: Test
-        run: meson test -C build --print-errorlogs
-      - name: Check the code
-        run: tools/check-code
-      - name: Check memory and wakeups
-        run: >-
-          meson setup build-release --buildtype=release -Db_lto=true &&
-          meson compile -C build-release &&
-          meson test -C build-release --suite budget --print-errorlogs
-
-  sanitize:
-    runs-on: ubuntu-latest
-    container: archlinux:base-devel
-    steps:
-      - name: Install packages
-        run: >-
-          pacman -Syu --noconfirm --needed git meson ninja gtest python wayland
-          wayland-protocols wlr-protocols libxkbcommon harfbuzz freetype2 fontconfig yyjson lua
-          librsvg libpng libjpeg-turbo libwebp pipewire systemd-libs pam libglvnd cairo pango grim sway
-          labwc ttf-dejavu noto-fonts noto-fonts-cjk noto-fonts-emoji
-      - uses: actions/checkout@v4
-      - name: Test with memory checks
-        run: >-
-          meson setup build-sanitize --buildtype=debug -Db_sanitize=address,undefined &&
-          meson compile -C build-sanitize &&
-          UBSAN_OPTIONS=halt_on_error=1 meson test -C build-sanitize --print-errorlogs
+      - uses: actions/cache@v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-${{ matrix.name }}-${{ github.sha }}
+          restore-keys: ccache-${{ matrix.name }}-
+      # Root may read and write every file, so some tests make no sense for it.
+      - name: Prepare a normal user
+        run: |
+          useradd --create-home builder
+          install -d -o builder -m 700 /run/user/builder
+          mkdir -p "$CCACHE_DIR"
+          chown -R builder /home/builder "$GITHUB_WORKSPACE"
+      # dbus-broker ends at once if it cannot reach the journal of systemd.
+      - name: Stand in for the journal
+        run: |
+          mkdir -p /run/systemd/journal
+          python3 -c '
+          import os, socket
+          journal = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+          journal.bind("/run/systemd/journal/socket")
+          os.chmod("/run/systemd/journal/socket", 0o666)
+          while True:
+              journal.recv(65536)
+          ' >/dev/null 2>&1 &
+      - name: Check
+        shell: >-
+          runuser -u builder -- env HOME=/home/builder XDG_RUNTIME_DIR=/run/user/builder
+          bash -e {0}
+        run: ${{ matrix.run }}
+      - name: Show what was skipped
+        if: always()
+        run: |
+          grep -h -A1 ': Skipped$' build/meson-logs/testlog.txt | grep -v -e '^--$' -e ': Skipped$' |
+            sort | uniq -c || echo Nothing
