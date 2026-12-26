@@ -1,0 +1,78 @@
+#pragma once
+
+#include "paint/canvas.hpp"
+#include "text/font.hpp"
+
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <unordered_map>
+#include <vector>
+
+typedef struct FT_FaceRec_ *FT_Face;
+
+// Pictures of glyphs, drawn with FreeType and kept for the next time.
+namespace minnow::text {
+
+struct Glyph {
+    paint::GlyphImage image;
+    int left = 0, top = 0; // from the pen on the baseline to the top left pixel; top points up
+    std::uint32_t used = 0;
+    std::unique_ptr<std::uint8_t[]> pixels;
+};
+
+class GlyphCache {
+  public:
+    static constexpr std::size_t most_bytes = std::size_t{768} << 10;
+
+    GlyphCache();
+    ~GlyphCache();
+    GlyphCache(const GlyphCache &) = delete;
+    GlyphCache &operator=(const GlyphCache &) = delete;
+
+    // The glyph shifted right by quarters of a pixel, 0 to 3. The color matters
+    // only for the few color fonts that use it. Never null, but the image is
+    // empty if there is nothing to draw. Valid until finish_drawing().
+    const Glyph *find(const std::shared_ptr<const Font> &font, std::uint32_t glyph,
+                      unsigned quarter, paint::Color color);
+    // Drops the glyphs used least recently if there are too many, and closes
+    // fonts that take much memory in FreeType.
+    void finish_drawing() noexcept;
+    // Drops glyphs that were not drawn since the last call, and FreeType itself.
+    void shrink() noexcept;
+    void clear() noexcept;
+    std::size_t bytes() const noexcept { return bytes_; }
+
+  private:
+    struct Key {
+        std::uint32_t font, glyph, color;
+        bool operator==(const Key &) const = default;
+    };
+    struct Hash {
+        std::size_t operator()(const Key &key) const noexcept;
+    };
+    struct Face {
+        std::shared_ptr<const FontFile> file;
+        FT_Face face;
+        std::uint32_t axes_of; // the font whose axes are set
+    };
+    struct FreeType;
+    struct ColorPainter;
+
+    Glyph draw(const std::shared_ptr<const Font> &font, std::uint32_t glyph, unsigned quarter,
+               paint::Color color);
+    FT_Face open(const Font &font);
+    bool draw_paint(const Font &font, std::uint32_t glyph, paint::Color color, Glyph &result);
+    void release() noexcept;
+    template <typename Condition> void drop(Condition condition) noexcept;
+
+    std::unordered_map<Key, Glyph, Hash> glyphs_;
+    std::size_t bytes_ = 0;
+    std::uint32_t clock_ = 1, last_shrink_ = 0;
+    std::uint64_t last_id_ = 0;
+    std::unique_ptr<FreeType> freetype_;
+    std::vector<Face> faces_;
+    std::unique_ptr<ColorPainter> color_painter_;
+};
+
+} // namespace minnow::text

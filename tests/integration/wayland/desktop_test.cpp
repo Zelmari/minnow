@@ -414,6 +414,11 @@ TEST_P(DesktopTest, TheDemoFollowsThePointer) {
     }
     constexpr std::uint32_t ground = 0xff20242c, box = 0xff4ea1ff;
     expect_color("HEADLESS-1", 640, 16, ground);
+    // One bar for each monitor, not two below each other.
+    for (const auto *monitor : {"HEADLESS-1", "HEADLESS-2"}) {
+        expect_color(monitor, 640, 31, ground);
+        EXPECT_NE(desktop->screenshot(monitor).at(640, 32), ground);
+    }
     for (const int x : {300, 900, 5, 1279}) {
         move_pointer(x, 16);
         expect_color("HEADLESS-1", x, 16, box);

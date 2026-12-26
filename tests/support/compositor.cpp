@@ -348,7 +348,11 @@ void Surface::commit() {
         }
     } else if (role == Role::popup && !asked) {
         asked = true;
-        if (parent != nullptr && !parent->mapped) {
+        if (parent == nullptr) {
+            wl_resource_post_error(shell_resource, 3, "xdg_popup has no parent");
+            return;
+        }
+        if (!parent->mapped) {
             fault("a popup on a window that is not visible");
         }
         configure(positioner.size);
@@ -1851,12 +1855,7 @@ Seat &Compositor::add_seat(std::uint32_t capabilities) {
 
 void Compositor::remove_seat(Seat &seat) {
     wl_global_remove(seat.global);
-    for (const auto *list : {&seat.resources, &seat.pointers, &seat.keyboards, &seat.touches,
-                             &seat.text_inputs, &seat.shapes}) {
-        for (auto *resource : *list) {
-            wl_resource_set_user_data(resource, nullptr);
-        }
-    }
+    // Clients may use it until they hear that it is gone.
     const auto found = std::ranges::find(seats, &seat, &std::unique_ptr<Seat>::get);
     removed_seats_.push_back(std::move(*found));
     seats.erase(found);
