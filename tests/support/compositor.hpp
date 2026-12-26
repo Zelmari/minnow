@@ -226,6 +226,7 @@ class Compositor {
     Surface *window(std::size_t index = 0) const;
     std::size_t window_count() const;
 
+    // Clients can only list and capture programs once there was one.
     Program &add_program(Program program);
     // Shows something else in it.
     void change_program(Program &program, std::uint32_t color, Size size);

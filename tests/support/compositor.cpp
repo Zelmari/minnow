@@ -1693,9 +1693,7 @@ Compositor::Compositor(Loop &loop, Options options)
           "zxdg_decoration_manager_v1", "wp_single_pixel_buffer_manager_v1",
           "ext_background_effect_manager_v1", "wp_cursor_shape_manager_v1",
           "zwp_text_input_manager_v3", "xdg_activation_v1", "ext_idle_notifier_v1",
-          "ext_session_lock_manager_v1", "ext_data_control_manager_v1", "zwp_linux_dmabuf_v1",
-          "ext_foreign_toplevel_list_v1", "ext_foreign_toplevel_image_capture_source_manager_v1",
-          "ext_image_copy_capture_manager_v1"}) {
+          "ext_session_lock_manager_v1", "ext_data_control_manager_v1", "zwp_linux_dmabuf_v1"}) {
         if (!std::ranges::contains(options_.without, interface)) {
             announce(interface);
         }
@@ -1908,6 +1906,13 @@ void Compositor::surface_destroyed(Surface &surface) {
 }
 
 Program &Compositor::add_program(Program program) {
+    for (const auto *interface :
+         {"ext_foreign_toplevel_list_v1", "ext_foreign_toplevel_image_capture_source_manager_v1",
+          "ext_image_copy_capture_manager_v1"}) {
+        if (!globals_.contains(interface) && !std::ranges::contains(options_.without, interface)) {
+            announce(interface);
+        }
+    }
     return *programs.emplace_back(std::make_unique<Program>(std::move(program)));
 }
 
