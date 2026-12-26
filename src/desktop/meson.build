@@ -5,6 +5,7 @@ desktop = declare_dependency(
   link_with: static_library('minnow-desktop',
     'backend.cpp',
     'channel.cpp',
+    'clipboard.cpp',
     'compositor.cpp',
     'desktop.cpp',
     'details.cpp',

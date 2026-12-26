@@ -19,6 +19,7 @@
 #include "single-pixel-buffer-v1-server.h"
 #include "text-input-unstable-v3-server.h"
 #include "viewporter-server.h"
+#include "wlr-data-control-unstable-v1-server.h"
 #include "xdg-activation-v1-server.h"
 #include "xdg-decoration-unstable-v1-server.h"
 #include "xdg-output-unstable-v1-server.h"
@@ -1290,7 +1291,10 @@ struct Compositor::Binder {
     static void bind_clipboard(wl_client *client, void *data, std::uint32_t version,
                                std::uint32_t id) {
         static const struct ext_data_control_source_v1_interface source_impl{
-            .offer = [](wl_client *, wl_resource *, const char *) {},
+            .offer =
+                [](wl_client *, wl_resource *source, const char *type) {
+                    data_of<Compositor>(source)->source_types.emplace_back(type);
+                },
             .destroy = destroy,
         };
         static const struct ext_data_control_device_v1_interface device_impl{
@@ -1302,6 +1306,7 @@ struct Compositor::Binder {
                     }
                     self->data_source = source;
                     self->clipboard.clear();
+                    self->offer_selection();
                 },
             .destroy = destroy,
             .set_primary_selection = [](wl_client *, wl_resource *, wl_resource *) {},
@@ -1309,6 +1314,7 @@ struct Compositor::Binder {
         static const struct ext_data_control_manager_v1_interface impl{
             .create_data_source =
                 [](wl_client *client, wl_resource *manager, std::uint32_t id) {
+                    data_of<Compositor>(manager)->source_types.clear();
                     auto *resource =
                         wl_resource_create(client, &ext_data_control_source_v1_interface, 1, id);
                     wl_resource_set_implementation(resource, &source_impl,
@@ -1441,6 +1447,7 @@ void Compositor::announce(std::string_view interface) {
         {&ext_idle_notifier_v1_interface, 2, Binder::bind_idle},
         {&ext_session_lock_manager_v1_interface, 1, Binder::bind_session_lock},
         {&ext_data_control_manager_v1_interface, 1, Binder::bind_clipboard},
+        {&zwlr_data_control_manager_v1_interface, 2, Binder::bind_clipboard},
     };
     for (const auto &offer : offers) {
         if (interface == offer.interface->name) {
@@ -1629,6 +1636,11 @@ void Compositor::offer_selection() {
         .receive =
             [](wl_client *, wl_resource *resource, const char *type, int fd) {
                 auto *self = data_of<Compositor>(resource);
+                if (self->data_source != nullptr) {
+                    ext_data_control_source_v1_send_send(self->data_source, type, fd);
+                    close(fd);
+                    return;
+                }
                 if (self->stall_clipboard) {
                     self->stalled.emplace_back(fd);
                     return;
@@ -1642,7 +1654,7 @@ void Compositor::offer_selection() {
         .destroy = destroy,
     };
     for (auto *device : data_devices_) {
-        if (clipboard.empty()) {
+        if (clipboard.empty() && data_source == nullptr) {
             ext_data_control_device_v1_send_selection(device, nullptr);
             continue;
         }
@@ -1651,6 +1663,9 @@ void Compositor::offer_selection() {
         wl_resource_set_implementation(offer, &impl, this, nullptr);
         ext_data_control_device_v1_send_data_offer(device, offer);
         for (const auto &[type, data] : clipboard) {
+            ext_data_control_offer_v1_send_offer(offer, type.c_str());
+        }
+        for (const auto &type : data_source ? source_types : std::vector<std::string>()) {
             ext_data_control_offer_v1_send_offer(offer, type.c_str());
         }
         ext_data_control_device_v1_send_selection(device, offer);
