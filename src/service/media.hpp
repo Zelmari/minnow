@@ -84,6 +84,7 @@ class Media final : public Service {
     void clear() noexcept;
     void add(std::string_view name, std::string_view owner);
     void update();
+    void update_soon();
     Player *find(std::string_view id) const;
 
     Bus &bus_;

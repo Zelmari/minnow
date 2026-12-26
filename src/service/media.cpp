@@ -173,7 +173,7 @@ struct Media::Player {
     Player(Media &owner, std::string_view bus_name, std::string_view unique_name)
         : media(owner), name(bus_name), again(owner.bus_.loop(), [this] { ask_position(); }),
           root(owner.bus_, {std::string(unique_name), path, root_interface}, root_properties,
-               &raw_root, [this] { media.update_.start(collect_time); }),
+               &raw_root, [this] { media.update_soon(); }),
           player(owner.bus_, {std::string(unique_name), path, player_interface}, player_properties,
                  &raw, [this] { changed(); }),
           seeked(owner.bus_.match({.sender = std::string(unique_name),
@@ -271,7 +271,7 @@ struct Media::Player {
             again.start(settle_time);
         }
         if (only_track) {
-            media.update_.start(collect_time);
+            media.update_soon();
         } else {
             media.update();
         }
@@ -416,6 +416,13 @@ Media::Player *Media::find(std::string_view id) const {
         return std::string_view(player->name).substr(std::string_view(prefix).size() + 1);
     });
     return found == players_.end() ? nullptr : found->get();
+}
+
+void Media::update_soon() {
+    // More changes do not push it back, or a busy player could do that forever.
+    if (!update_.running()) {
+        update_.start(collect_time);
+    }
 }
 
 void Media::update() {
