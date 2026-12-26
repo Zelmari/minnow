@@ -271,7 +271,7 @@ All defaults of Minnow are in these tables. To change one for everything, write 
 | `grow` | `0` |
 | `shrink` | `1` |
 | `basis` | `"auto"` |
-| `align_self` | `align` of what is around it |
+| `align_self` | `align` of what is around it. An icon, a ring or a switch does not stretch, so it is at the start then |
 | `position` | `"relative"` |
 | `top` | where the layout puts it |
 | `right` | where the layout puts it |
@@ -421,6 +421,7 @@ All defaults of Minnow are in these tables. To change one for everything, write 
 | Option | If you say nothing |
 | --- | --- |
 | `shrink` | `0` |
+| `align_self` | `"stretch"` |
 | `thickness` | `1` |
 | `role` | `"separator"` |
 

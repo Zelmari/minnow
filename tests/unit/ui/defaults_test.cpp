@@ -494,6 +494,20 @@ TEST_F(WithDefaults, StepsOfASliderWithoutASize) {
     EXPECT_FLOAT_EQ(slider->target(Prop::value).number(), 13.5F);
 }
 
+TEST_F(WithDefaults, SeparatorsStretchUnlessTheConfigSaysNo) {
+    Node *row = window.add(Type::row);
+    row->set(Prop::height, px(30));
+    Node *line = window.add(Type::separator, row);
+    window.frame();
+    EXPECT_EQ(line->box().height, 30);
+    EXPECT_EQ(line->get(Prop::align_self).choice<Align>(), Align::stretch);
+    defaults.set(Type::separator, Prop::align_self, Value::choice(Align::center));
+    defaults.set(Type::separator, Prop::height, px(10));
+    use();
+    window.frame();
+    EXPECT_EQ(line->box().y, 10);
+}
+
 TEST_F(WithDefaults, SizesOfControls) {
     window.tree.root().set(Prop::align, Value::choice(Align::start));
     for (const Type type :

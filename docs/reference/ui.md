@@ -427,7 +427,7 @@ Sizes are logical pixels. A size can also be a part of what is around the elemen
 - `padding_right`: number, `"50%"`. Only on the right.
 - `padding_bottom`: number, `"50%"`. Only at the bottom.
 - `padding_left`: number, `"50%"`. Only on the left.
-- `align_self`: `"stretch"`, `"start"`, `"center"`, `"end"`, `"baseline"`. Like `align` of the row or column around it, only for this element.
+- `align_self`: `"stretch"`, `"start"`, `"center"`, `"end"`, `"baseline"`, default `"stretch"` for `separator`. Like `align` of the row or column around it, only for this element.
 - `position`: `"relative"`, `"absolute"`, default `"relative"`. `"absolute"` takes it out of the row or column. It is then placed with `top`, `right`, `bottom` and `left`.
 - `top`: number, `"50%"`. Distance from the top. With `"relative"`, it moves by this much.
 - `right`: number, `"50%"`. Distance from the right.

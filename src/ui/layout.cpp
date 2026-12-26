@@ -500,10 +500,7 @@ void Tree::push_style(Node &node) {
         (node.type_ == Type::icon || node.type_ == Type::ring || node.type_ == Type::switch_) &&
         node.parent_ != nullptr && node.parent_->get(Prop::align).choice<Align>() == Align::stretch;
     const Value &self = get(Prop::align_self);
-    YGNodeStyleSetAlignSelf(yoga, self                            ? align_of(self)
-                                  : node.type_ == Type::separator ? YGAlignStretch
-                                  : stays                         ? YGAlignFlexStart
-                                                                  : YGAlignAuto);
+    YGNodeStyleSetAlignSelf(yoga, self ? align_of(self) : stays ? YGAlignFlexStart : YGAlignAuto);
     YGNodeStyleSetPositionType(yoga, get(Prop::position).choice<Position>() == Position::absolute
                                          ? YGPositionTypeAbsolute
                                          : YGPositionTypeRelative);
