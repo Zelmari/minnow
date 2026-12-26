@@ -222,6 +222,7 @@ void Desktop::launch(const std::string &compositor, int monitors) {
         } else {
             execlp(compositor.c_str(), compositor.c_str(), "-C", folder.c_str(), nullptr);
         }
+        std::perror(compositor.c_str());
         _exit(127);
     }
     close(stop[0]);
