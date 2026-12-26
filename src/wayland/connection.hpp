@@ -43,15 +43,17 @@ enum class Protocol : std::uint8_t {
     decoration,        // zxdg_decoration_v1: title bars drawn by the compositor
     fractional_scale,  // wp_fractional_scale_v1
     idle_notify,       // ext_idle_notify_v1
+    image_capture,     // ext_image_copy_capture_v1: pictures of windows
     layer_shell,       // zwlr_layer_shell_v1: bars and panels
     session_lock,      // ext_session_lock_v1
     single_pixel,      // wp_single_pixel_buffer_v1
     text_input,        // zwp_text_input_v3: input methods
     viewporter,        // wp_viewporter
+    window_source,     // ext_foreign_toplevel_image_capture_source_v1: which window
     xdg_output,        // zxdg_output_v1: logical position of monitors
     xdg_shell,         // xdg_wm_base: popups and normal windows
 };
-inline constexpr std::size_t protocol_count = 14;
+inline constexpr std::size_t protocol_count = 16;
 
 // Destroys any protocol object. The compositor hears of it if the protocol has a
 // "destroy" or "release" request for it.

@@ -52,11 +52,11 @@ class Pixels {
     std::uint32_t *data() const noexcept { return static_cast<std::uint32_t *>(data_); }
 
     // The compositor keeps its own access to the memory, so ours can end here.
-    Owned<wl_buffer> share(wl_shm *shm, Size size) {
+    Owned<wl_buffer> share(wl_shm *shm, Size size, std::uint32_t format = WL_SHM_FORMAT_ARGB8888) {
         const Owned<wl_shm_pool> pool(wl_shm_create_pool(shm, fd_.get(), static_cast<int>(bytes_)));
         fd_.reset();
         return Owned<wl_buffer>(wl_shm_pool_create_buffer(pool.get(), 0, size.width, size.height,
-                                                          size.width * 4, WL_SHM_FORMAT_ARGB8888));
+                                                          size.width * 4, format));
     }
 
   private:
@@ -193,7 +193,30 @@ class SharedMemory final : public Buffers {
     Buffer *next_ = nullptr;  // being painted
 };
 
+class ReadableMemory final : public ReadableBuffer {
+  public:
+    ReadableMemory(Pixels pixels, wl_shm *shm, Size size, std::uint32_t format)
+        : pixels_(std::move(pixels)), object_(pixels_.share(shm, size, format)) {}
+    wl_buffer *object() const noexcept override { return object_.get(); }
+    const std::uint32_t *pixels() const noexcept override { return pixels_.data(); }
+
+  private:
+    Pixels pixels_;
+    Owned<wl_buffer> object_;
+};
+
 } // namespace
+
+Result<std::unique_ptr<ReadableBuffer>> ReadableBuffer::create(Connection &connection, Size size,
+                                                               std::uint32_t format) {
+    auto memory = Pixels::create(std::size_t{4} * static_cast<std::size_t>(size.width) *
+                                 static_cast<std::size_t>(size.height));
+    if (!memory) {
+        return std::unexpected(std::move(memory.error()));
+    }
+    return std::make_unique<ReadableMemory>(std::move(*memory), connection.internal().shm.get(),
+                                            size, format);
+}
 
 std::unique_ptr<Buffers> shared_memory_buffers(Connection &connection) {
     return std::make_unique<SharedMemory>(connection);

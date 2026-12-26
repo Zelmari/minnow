@@ -17,6 +17,8 @@ protocol_files = [
   wayland_protocols / 'staging/ext-data-control/ext-data-control-v1.xml',
   wayland_protocols / 'staging/ext-foreign-toplevel-list/ext-foreign-toplevel-list-v1.xml',
   wayland_protocols / 'staging/ext-idle-notify/ext-idle-notify-v1.xml',
+  wayland_protocols / 'staging/ext-image-capture-source/ext-image-capture-source-v1.xml',
+  wayland_protocols / 'staging/ext-image-copy-capture/ext-image-copy-capture-v1.xml',
   wayland_protocols / 'staging/ext-session-lock/ext-session-lock-v1.xml',
   wayland_protocols / 'staging/ext-workspace/ext-workspace-v1.xml',
   wayland_protocols / 'staging/fractional-scale/fractional-scale-v1.xml',
@@ -51,7 +53,7 @@ protocols = declare_dependency(
 wayland = declare_dependency(
   include_directories: include,
   link_with: static_library('minnow-wayland',
-    'activation.cpp', 'clipboard.cpp', 'connection.cpp', 'cursor_image.cpp', 'geometry.cpp',
+    'activation.cpp', 'capture.cpp', 'clipboard.cpp', 'connection.cpp', 'cursor_image.cpp', 'geometry.cpp',
     'idle.cpp', 'keyboard.cpp', 'layer_window.cpp', 'output.cpp', 'popup.cpp', 'seat.cpp',
     'session_lock.cpp', 'shared_memory.cpp', 'toplevel.cpp', 'window.cpp',
     dependencies: [base, protocols, xkbcommon],
