@@ -66,9 +66,12 @@ ui.bar {
 - `minnow.ui`: Windows, and the elements inside them.
 - `minnow.battery`: The battery of this computer, and those of mice, headsets and other devices.
 - `minnow.bluetooth`: The Bluetooth radio and the devices that are paired with it.
+- `minnow.clipboard`: What was copied: text and pictures, with a history.
 - `minnow.media`: What music and video players are playing, and buttons to control them.
 - `minnow.network`: The connection in use, Wi-Fi networks, VPNs and airplane mode.
 - `minnow.power`: Suspend, restart, turn off, and how the computer trades speed for power.
 - `minnow.time`: The time and date, updated by one clock for the whole shell.
 - `minnow.tray`: Icons that running programs put into the bar, and their menus.
+- `minnow.windows`: The open windows of all apps, the same on every compositor.
+- `minnow.workspaces`: The workspaces of the compositor, the same on every compositor.
 <!-- /modules -->

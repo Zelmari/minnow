@@ -2,6 +2,7 @@
 api_modules = [
   'battery',
   'bluetooth',
+  'clipboard',
   'media',
   'minnow',
   'network',
@@ -9,6 +10,8 @@ api_modules = [
   'time',
   'tray',
   'ui',
+  'windows',
+  'workspaces',
 ]
 
 generate_api = files('../../tools/generate-api')

@@ -17,12 +17,19 @@ enum class BatteryWarning : std::uint8_t { none, low, critical, action };
 std::string_view to_string(ChargeState state) noexcept;
 std::string_view to_string(BatteryWarning warning) noexcept;
 
+// Where the kernel lists batteries and chargers.
+constexpr const char *kernel_supplies = "/sys/class/power_supply";
+
 // The charge of this computer, from UPower. All its batteries count as one.
 // Values that nobody knows are empty. They are rounded, so that a change too
 // small to show causes no work.
+//
+// UPower is started if the kernel knows a battery. On other computers it is only
+// used if it runs anyway.
 class Battery final : public Service {
   public:
-    explicit Battery(Bus &system) : bus_(system) {}
+    explicit Battery(Bus &system, std::string supplies = kernel_supplies)
+        : bus_(system), supplies_(std::move(supplies)) {}
 
     enum : Field {
         available_field,
@@ -80,6 +87,7 @@ class Battery final : public Service {
     void show(Values next);
 
     Bus &bus_;
+    std::string supplies_;
     Values values_;
     Raw raw_;
     Daemon daemon_;
@@ -106,7 +114,8 @@ struct BatteryDevice {
 // Every battery and every device with one, such as a mouse or headset.
 class BatteryDevices final : public Service {
   public:
-    explicit BatteryDevices(Bus &system) : bus_(system) {}
+    explicit BatteryDevices(Bus &system, std::string supplies = kernel_supplies)
+        : bus_(system), supplies_(std::move(supplies)) {}
 
     enum : Field { devices_field };
     const std::vector<BatteryDevice> &devices();
@@ -126,6 +135,7 @@ class BatteryDevices final : public Service {
     void update();
 
     Bus &bus_;
+    std::string supplies_;
     std::vector<BatteryDevice> list_;
     std::vector<std::unique_ptr<Device>> devices_;
     std::optional<NameWatch> service_;

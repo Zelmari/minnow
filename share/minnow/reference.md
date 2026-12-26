@@ -55,11 +55,14 @@ ui.bar {
 - `minnow.ui`: Windows, and the elements inside them.
 - `minnow.battery`: The battery of this computer, and those of mice, headsets and other devices.
 - `minnow.bluetooth`: The Bluetooth radio and the devices that are paired with it.
+- `minnow.clipboard`: What was copied: text and pictures, with a history.
 - `minnow.media`: What music and video players are playing, and buttons to control them.
 - `minnow.network`: The connection in use, Wi-Fi networks, VPNs and airplane mode.
 - `minnow.power`: Suspend, restart, turn off, and how the computer trades speed for power.
 - `minnow.time`: The time and date, updated by one clock for the whole shell.
 - `minnow.tray`: Icons that running programs put into the bar, and their menus.
+- `minnow.windows`: The open windows of all apps, the same on every compositor.
+- `minnow.workspaces`: The workspaces of the compositor, the same on every compositor.
 
 # minnow
 
@@ -1055,6 +1058,8 @@ When a window gets the keyboard.
 
 The battery of this computer, and those of mice, headsets and other devices.
 
+The numbers come from the program UPower. If the computer or a device connected to it has a battery, Minnow starts UPower when a config reads one of them. Without a battery it only uses UPower if that runs already. If UPower is not installed, there is no battery.
+
 ```lua
 local minnow = require("minnow")
 local ui = require("minnow.ui")
@@ -1224,6 +1229,95 @@ Disconnects it.
 Ends the pairing.
 
 - `on_done`: `function(problem)`. Runs when it is over. Can be left out.
+
+# minnow.clipboard
+
+What was copied: text and pictures, with a history.
+
+Minnow notices what is copied as long as something reads this module. A closed panel reads nothing, so the example has a `minnow.watch` that keeps the history going.
+
+The history is only in memory, never on the disk. It is gone when nothing reads it any more, or when Minnow ends. What a password manager marks as secret is not kept and never shown here.
+
+```lua
+local minnow = require("minnow")
+local ui = require("minnow.ui")
+local clipboard = require("minnow.clipboard")
+
+-- Without this, only what is copied while the panel is open would be kept.
+minnow.watch(function() return clipboard.entries end)
+
+local history = ui.panel {
+  id = "clipboard", position = "right", width = 360,
+  content = function()
+    return ui.column {
+      padding = 12, gap = 4,
+      ui.each {
+        items = function() return clipboard.entries end,
+        key = "id",
+        function(entry)
+          return ui.button {
+            on_click = function() entry:copy() end,
+            on_right_click = function() entry:remove() end,
+            entry.picture and ui.image { source = entry.picture, height = 80, fit = "contain" }
+              or ui.text { entry.preview },
+          }
+        end,
+      },
+      ui.button { "Remove all", on_click = function() clipboard.clear() end },
+    }
+  end,
+}
+minnow.command("clipboard", function() history:toggle() end)
+```
+
+## Values of minnow.clipboard
+
+- `available`: true or false. Whether this compositor lets Minnow see what is copied.
+- `current`: `clipboard_entry` or `nil`. What would be pasted now. It is also the first of `entries`. `nil`: Nothing is copied, or it is secret, too large, or neither text nor a picture.
+- `entries`: list of `clipboard_entry`. What was copied, newest first. Copying the same again moves it to the front.
+- `limit`: whole number, 1 to 1000. How many entries to keep. All together they also take at most 32 MiB of memory. The oldest go first. **Can be set.**
+
+## `clipboard.copy(text)`
+
+Copies text, so that it can be pasted everywhere.
+
+- `text`: string. What to copy.
+
+Fails if: This compositor has no clipboard for Minnow.
+
+```lua
+minnow.command("copy-date", function() clipboard.copy(os.date("%Y-%m-%d")) end)
+```
+
+## `clipboard.clear()`
+
+Forgets all entries, and empties the clipboard itself.
+
+```lua
+minnow.command("forget-clipboard", function() clipboard.clear() end)
+```
+
+## clipboard_entry
+
+Something that was copied.
+
+- `id`: whole number. A number that stays the same and is never used again.
+- `preview`: string. The beginning of the text, on one line. Empty for a picture.
+- `text`: string or `nil`. All of the text, exactly as it was copied. It can be up to 4 MiB, so show `preview` in lists. `nil`: It is a picture.
+- `picture`: string or `nil`. A name for `ui.image`, such as `memory:5`. It works as long as the entry exists. `nil`: It is text.
+- `type`: string. What kind of data it is, such as `text/plain` or `image/png`.
+- `size`: whole number, bytes. How much memory it takes.
+- `time`: whole number, seconds. When it was copied last, as in Lua's `os.time()`.
+
+### `clipboard_entry:copy()`
+
+Copies it again, so that it can be pasted.
+
+Fails if: This compositor has no clipboard for Minnow.
+
+### `clipboard_entry:remove()`
+
+Forgets it. If it is what would be pasted now, the clipboard is empty after that.
 
 # minnow.media
 
@@ -1557,6 +1651,8 @@ Suspend, restart, turn off, and how the computer trades speed for power.
 
 The system may ask the user for a password first. That needs a polkit agent.
 
+Profiles come from `power-profiles-daemon`. Reading them never starts it, because that would stop other programs that save power, such as TLP. Setting `profile` does start it.
+
 ```lua
 local ui = require("minnow.ui")
 local power = require("minnow.power")
@@ -1600,7 +1696,7 @@ ui.popup {
 - `can_restart`: true or false. Whether `restart` can work.
 - `can_shut_down`: true or false. Whether `shut_down` can work.
 - `lid_closed`: true or false. Whether the lid of the laptop is closed.
-- `profiles`: list of string. What `profile` can be. Empty if the computer has no profiles.
+- `profiles`: list of string. What `profile` can be. Empty if the computer has no profiles, or `power-profiles-daemon` is not running.
 - `profile`: string or `nil`. The profile in use, usually `"power-saver"`, `"balanced"` or `"performance"`. Set it to choose another. `nil`: The computer has no profiles, or `power-profiles-daemon` is not running. **Can be set.**
 - `slowed`: string or `nil`. Why the computer is slower than the profile allows, such as `"high-operating-temperature"`. `nil`: It is as fast as it can be.
 
@@ -1926,3 +2022,225 @@ A button of the mouse.
 - `"left"`: Usually opens the program.
 - `"middle"`: Something extra, if the program has it.
 - `"right"`: Opens the menu.
+
+# minnow.windows
+
+The open windows of all apps, the same on every compositor.
+
+They come from standard protocols, so a taskbar works on Seaside, Sway, labwc, niri and Hyprland. Some things only certain compositors can do. Ask `windows.supports` before you show a button for them, and never the name of the compositor.
+
+| | Seaside | Sway | labwc | niri | Hyprland |
+|---|---|---|---|---|---|
+| `minimize` | | | yes | | |
+| `maximize` | yes | | yes | yes | yes |
+| `workspace`, `attention`, `move` | yes | yes | | yes | yes |
+| `sandbox` | yes | yes | | | |
+
+Titles and app names are chosen by the apps. An app can claim any name, so do not trust them. Minnow updates titles at most ten times a second.
+
+```lua
+local ui = require("minnow.ui")
+local windows = require("minnow.windows")
+
+ui.bar {
+  id = "taskbar",
+  position = "bottom",
+  content = function()
+    return ui.row {
+      ui.each {
+        items = function() return windows.all end,
+        key = "id",
+        function(window)
+          return ui.button {
+            function() return window.title end,
+            background = function() return window.active and "#5080d0" or "#00000000" end,
+            on_click = function() window:focus() end,
+          }
+        end,
+      },
+    }
+  end,
+}
+```
+
+## Values of minnow.windows
+
+- `available`: true or false. Whether this compositor tells about its windows.
+- `all`: list of `window`. All open windows, in the order in which they opened.
+- `active`: `window` or `nil`. The window that has the keyboard. `nil`: No window has the keyboard, for example while a menu is open.
+
+## `windows.on(workspace)`
+
+The windows on one workspace, in the order in which they opened.
+
+- `workspace`: `workspace` of minnow.workspaces. The workspace.
+
+Returns list of `window`. Its windows.
+
+Always empty if the compositor does not support `workspace`.
+
+```lua
+minnow.watch(function()
+  for _, workspace in ipairs(workspaces.all) do
+    print(workspace.name, #windows.on(workspace))
+  end
+end)
+```
+
+## `windows.supports(feature)`
+
+Whether this compositor can do something. The answer updates what is shown.
+
+- `feature`: one of `"focus"`, `"close"`, `"minimize"`, `"maximize"`, `"fullscreen"`, `"move"`, `"workspace"`, `"attention"`, `"sandbox"`. What it should be able to do.
+
+Returns true or false. Whether it can.
+
+```lua
+minnow.command("minimize", function()
+  local window = windows.active
+  if window and windows.supports("minimize") then window.minimized = true end
+end)
+minnow.command("maximize", function()
+  local window = windows.active
+  if window then window.maximized = not window.maximized end
+end)
+minnow.command("fullscreen", function()
+  local window = windows.active
+  if window then window.fullscreen = not window.fullscreen end
+end)
+minnow.command("close", function()
+  local window = windows.active
+  if window then window:close() end
+end)
+```
+
+## window
+
+One window.
+
+- `id`: whole number. A number that stays the same and is never used again.
+- `title`: string. Its title. It can be empty.
+- `app_id`: string. The name its app gives itself, such as `org.mozilla.firefox`. It can be empty.
+- `workspace`: `workspace` of minnow.workspaces or `nil`. The workspace it is on. `nil`: It is on none, such as in a scratchpad, or the compositor does not support `workspace`. For a moment also when windows look exactly the same, because Minnow does not guess.
+- `monitors`: list of string. The names of the monitors on which it can be seen. Some compositors, such as Sway, name none for a window on a hidden workspace.
+- `parent`: `window` or `nil`. The window it is a dialog of. `nil`: It is not a dialog.
+- `active`: true or false. Whether it has the keyboard.
+- `minimized`: true or false. Whether it is minimized. Set it to minimize the window or bring it back. **Can be set.**
+- `maximized`: true or false. Whether it is maximized. Set it to change that. **Can be set.**
+- `fullscreen`: true or false. Whether it covers the whole monitor. Set it to change that. **Can be set.**
+- `attention`: true or false. Whether its app wants you to look at it.
+- `sandbox`: string or `nil`. The name by which a sandbox such as Flatpak knows the app. Unlike `app_id`, the app cannot fake it. `nil`: No sandbox is known. That does not prove that there is none.
+
+### `window:focus()`
+
+Gives it the keyboard, and shows its workspace.
+
+Fails if: The compositor cannot do it.
+
+### `window:close()`
+
+Asks it to close. The app may ask first whether to save something.
+
+Fails if: The compositor cannot do it.
+
+### `window:move_to(workspace)`
+
+Moves it to another workspace, without following it if the compositor can do that.
+
+- `workspace`: `workspace` of minnow.workspaces. Where to.
+
+Fails if: The compositor cannot do it, or the workspace is gone.
+
+On Seaside, the other workspace is shown unless both workspaces are hidden.
+
+```lua
+minnow.command("send-away", function()
+  local window = windows.active
+  local last = workspaces.all[#workspaces.all]
+  if window and last and windows.supports("move") then window:move_to(last) end
+end)
+```
+
+## window_feature
+
+What a compositor may be able to do with windows.
+
+- `"focus"`: `window:focus()`
+- `"close"`: `window:close()`
+- `"minimize"`: Setting `window.minimized`
+- `"maximize"`: Setting `window.maximized`
+- `"fullscreen"`: Setting `window.fullscreen`
+- `"move"`: `window:move_to()`
+- `"workspace"`: `window.workspace` and `windows.on()`
+- `"attention"`: `window.attention`
+- `"sandbox"`: `window.sandbox`
+
+# minnow.workspaces
+
+The workspaces of the compositor, the same on every compositor.
+
+They come from a standard protocol, so a config that shows them works on Seaside, Sway, labwc, niri and Hyprland. What is on a workspace is in [`windows.on`](windows.md).
+
+```lua
+local ui = require("minnow.ui")
+local workspaces = require("minnow.workspaces")
+
+ui.bar {
+  id = "workspaces",
+  content = function(monitor)
+    return ui.row {
+      ui.each {
+        items = function() return workspaces.on(monitor.name) end,
+        key = "id",
+        function(workspace)
+          return ui.button {
+            function() return workspace.name end,
+            background = function()
+              if workspace.urgent then return "#c04040" end
+              return workspace.active and "#5080d0" or "#00000000"
+            end,
+            on_click = function() workspace:activate() end,
+          }
+        end,
+      },
+    }
+  end,
+}
+```
+
+## Values of minnow.workspaces
+
+- `available`: true or false. Whether this compositor tells about its workspaces.
+- `all`: list of `workspace`. All workspaces, sorted by monitor and then by their order.
+
+## `workspaces.on(monitor)`
+
+The workspaces of one monitor, in their order and without hidden ones.
+
+- `monitor`: string. The name of the monitor, such as `DP-1`.
+
+Returns list of `workspace`. Empty if there is no such monitor.
+
+```lua
+for _, workspace in ipairs(workspaces.on("DP-1")) do
+  print(workspace.name, workspace.active)
+end
+```
+
+## workspace
+
+One workspace.
+
+- `id`: whole number. A number that stays the same and is never used again. It is not the number the compositor shows.
+- `name`: string. Its name, which is often a number.
+- `monitors`: list of string. The names of its monitors. Usually one, but some compositors, such as labwc, share all workspaces between the monitors.
+- `order`: whole number. Its place among the workspaces of its monitor, from 1.
+- `active`: true or false. Whether its monitor shows it now. With two monitors, two can be active.
+- `urgent`: true or false. Whether a window on it wants attention.
+- `hidden`: true or false. Whether the compositor asks not to list it.
+
+### `workspace:activate()`
+
+Shows it on its monitor.
+
+Fails if: The compositor cannot do it.

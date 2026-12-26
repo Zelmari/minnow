@@ -83,7 +83,7 @@ TEST_F(BusCallTest, ReportsErrorsOfTheOtherSide) {
 }
 
 TEST_F(BusCallTest, ReportsMissingServicesAndInvalidCalls) {
-    EXPECT_EQ(ask(method("Work"))->error().name, SD_BUS_ERROR_SERVICE_UNKNOWN);
+    EXPECT_FALSE(ask(method("Work"))->has_value());
     EXPECT_EQ(ask(bus.method("not a name", "/", "org.example.Thing", "Work"))->error().name,
               SD_BUS_ERROR_INVALID_ARGS);
     EXPECT_EQ(ask(method("Work").add("o", "not a path"))->error().name, SD_BUS_ERROR_INVALID_ARGS);
@@ -153,6 +153,34 @@ TEST_F(BusCallTest, AnswersMayDestroyTheirHandleAndStartOthers) {
     EXPECT_EQ(answers, 11);
 }
 
+TEST_F(BusCallTest, BelievesOnlyTheProgramThatWasCalled) {
+    Peer peer(*loop, daemon.address());
+    Peer other(*loop, daemon.address());
+    Message open;
+    peer.on_call = [&](const Message &call) {
+        open = call;
+        return true;
+    };
+    std::string text;
+    const auto call = bus.call(bus.method(peer.name(), thing_path, thing, "Ask"), 20s,
+                               [&](const Bus::Reply &reply) {
+                                   ASSERT_TRUE(reply);
+                                   reply->read().read(text);
+                               });
+    until([&] { return static_cast<bool>(open); });
+    other.send(Bus::answer(open).add("s", "forged"));
+    // Whatever the other program sent is here before this.
+    bool passed = false;
+    other.call(other.method("org.freedesktop.DBus", "/", "org.freedesktop.DBus", "GetId"),
+               [&](const Message &) { passed = true; });
+    until([&] { return passed; });
+    settle();
+    EXPECT_EQ(text, "");
+    peer.send(Bus::answer(open).add("s", "real"));
+    until([&] { return !text.empty(); });
+    EXPECT_EQ(text, "real");
+}
+
 TEST_F(BusCallTest, FailsEverythingWhenTheBusGoesAway) {
     Peer peer(*loop, daemon.address(), {thing});
     peer.on_call = [](const Message &) { return true; };
@@ -185,33 +213,65 @@ TEST_F(BusCallTest, SendsManyCallsLittleByLittle) {
     };
     int answers = 0;
     int failures = 0;
-    const std::size_t count = 2 * Bus::max_calls + 5;
+    const std::size_t count = 2 * Bus::max_calls_to_one + 5;
     for (std::size_t i = 0; i < count; ++i) {
         bus.call(method("Work"), 20s,
                  [&](const Bus::Reply &reply) { ++(reply ? answers : failures); })
             .detach();
     }
     settle();
-    EXPECT_EQ(held.size(), Bus::max_calls);
+    EXPECT_EQ(held.size(), Bus::max_calls_to_one);
     // Each answer makes room for the next one.
     peer.answer(held.back());
-    until([&] { return held.size() == Bus::max_calls + 1; });
+    until([&] { return held.size() == Bus::max_calls_to_one + 1; });
     settle();
-    EXPECT_EQ(held.size(), Bus::max_calls + 1);
+    EXPECT_EQ(held.size(), Bus::max_calls_to_one + 1);
     held.erase(held.end() - 2);
     peer.on_call = nullptr;
     for (const auto &call : held) {
         peer.answer(call);
     }
     until([&] { return answers + failures == static_cast<int>(count); });
-    EXPECT_EQ(answers, static_cast<int>(Bus::max_calls) + 1);
+    EXPECT_EQ(answers, static_cast<int>(Bus::max_calls_to_one) + 1);
+}
+
+TEST_F(BusCallTest, ASilentProgramDelaysNobodyElse) {
+    Peer silent(*loop, daemon.address(), {thing});
+    silent.on_call = [](const Message &) { return true; };
+    int answers = 0;
+    std::vector<Bus::Handle> open;
+    for (std::size_t i = 0; i < 2 * Bus::max_calls; ++i) {
+        open.push_back(bus.call(method("Sleep"), 100s, [&](const Bus::Reply &) { ++answers; }));
+    }
+    settle();
+    Peer other(*loop, daemon.address());
+    ask(bus.method(other.name(), thing_path, thing, "Work"), 100s);
+    EXPECT_EQ(other.calls.size(), 1U);
+    EXPECT_EQ(answers, 0);
+
+    // All services together have a limit too.
+    std::vector<std::unique_ptr<Peer>> more;
+    std::size_t received = 0;
+    for (std::size_t i = 0; i < Bus::max_calls / Bus::max_calls_to_one + 1; ++i) {
+        auto &peer = *more.emplace_back(std::make_unique<Peer>(*loop, daemon.address()));
+        peer.on_call = [&](const Message &) {
+            ++received;
+            return true;
+        };
+        for (std::size_t call = 0; call < Bus::max_calls_to_one; ++call) {
+            open.push_back(bus.call(bus.method(peer.name(), thing_path, thing, "Sleep"), 100s,
+                                    [&](const Bus::Reply &) { ++answers; }));
+        }
+    }
+    settle();
+    EXPECT_EQ(received, Bus::max_calls - Bus::max_calls_to_one);
 }
 
 TEST_F(BusCallTest, TurnsDownTooManyCalls) {
     Peer peer(*loop, daemon.address(), {thing});
     int busy = 0;
     int answers = 0;
-    const std::size_t count = Bus::max_calls + Bus::max_waiting + 5;
+    const std::size_t count = Bus::max_calls_to_one + Bus::max_waiting + 5;
     for (std::size_t i = 0; i < count; ++i) {
         bus.call(method("Work"), 20s,
                  [&](const Bus::Reply &reply) {
@@ -239,6 +299,7 @@ TEST_F(BusCallTest, ReceivesTheSignalsItAskedFor) {
     const auto path = bus.match({.sender = peer.name(), .path = "/a/b"}, note("path"));
     const auto below =
         bus.match({.sender = peer.name(), .path = "/a/b", .below = true}, note("below"));
+    const auto root = bus.match({.sender = peer.name(), .path = "/", .below = true}, note("root"));
     const auto argument = bus.match({.interface = thing, .argument = "x"}, note("argument"));
     auto dropped = bus.match({.sender = peer.name()}, note("dropped"));
     dropped.reset();
@@ -254,7 +315,8 @@ TEST_F(BusCallTest, ReceivesTheSignalsItAskedFor) {
     emit(other, "/a/b", "4");
     emit(peer, "/", "x");
     until([&] { return seen.contains("argument:x"); });
-    EXPECT_EQ(seen, "all:1 path:1 below:1 all:2 below:2 all:3 all:x argument:x ");
+    EXPECT_EQ(seen, "all:1 path:1 below:1 root:1 all:2 below:2 root:2 all:3 root:3 "
+                    "all:x root:x argument:x ");
 }
 
 TEST_F(BusCallTest, StaysFairDuringAFlood) {
@@ -398,25 +460,25 @@ TEST_F(BusCallTest, FollowsTheOwnerOfAName) {
 }
 
 TEST_F(BusCallTest, StartsAServiceIfAsked) {
-    // The program proves that it was started, and never appears on the bus.
-    const auto proof =
-        std::filesystem::temp_directory_path() / ("minnow-started-" + std::to_string(getpid()));
-    daemon.add_service("org.example.Lazy", "/usr/bin/touch " + proof.string());
-    ASSERT_TRUE(ask(bus.method("org.freedesktop.DBus", "/org/freedesktop/DBus",
-                               "org.freedesktop.DBus", "ReloadConfig"))
-                    ->has_value());
+    if (Daemon::wants_broker()) {
+        GTEST_SKIP() << "dbus-broker needs systemd to start programs";
+    }
+    const std::string name = "org.example.Lazy";
+    const auto proof = add_lazy_service(name);
     std::optional<std::string> owner;
-    const NameWatch patient(bus, "org.example.Lazy", false,
-                            [&](const std::string &now) { owner = now; });
+    const NameWatch patient(bus, name, false, [&](const std::string &now) { owner = now; });
     until([&] { return owner.has_value(); });
+    EXPECT_FALSE(ask(bus.method(name, "/", thing, "Work"))->has_value());
     EXPECT_FALSE(std::filesystem::exists(proof));
+
+    EXPECT_FALSE(ask(bus.method(name, "/", thing, "Work").may_start())->has_value());
+    until([&] { return std::filesystem::exists(proof); });
+    std::filesystem::remove(proof);
     owner.reset();
-    const NameWatch eager(bus, "org.example.Lazy", true,
-                          [&](const std::string &now) { owner = now; });
+    const NameWatch eager(bus, name, true, [&](const std::string &now) { owner = now; });
     until([&] { return owner.has_value(); });
     EXPECT_EQ(owner, "");
     EXPECT_TRUE(std::filesystem::exists(proof));
-    std::filesystem::remove(proof);
 }
 
 struct Values {

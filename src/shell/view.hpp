@@ -1,0 +1,169 @@
+#pragma once
+
+#include "paint/raster.hpp"
+#include "shell/activation.hpp"
+#include "shell/scene.hpp"
+#include "wayland/clipboard.hpp"
+#include "wayland/connection.hpp"
+#include "wayland/window.hpp"
+
+#include <chrono>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace minnow::shell {
+
+class Tooltip;
+class View;
+
+// Everything that windows on the same compositor share.
+class Screen {
+  public:
+    Screen(Toolkit &toolkit, wayland::Connection &connection);
+    ~Screen();
+    Screen(const Screen &) = delete;
+    Screen &operator=(const Screen &) = delete;
+
+    Toolkit &toolkit() const noexcept { return toolkit_; }
+    wayland::Connection &connection() const noexcept { return connection_; }
+    paint::Raster &raster() noexcept { return raster_; }
+
+    // The last click, key press or touch in one of our windows, if it was just
+    // now. The compositor wants to see it before it opens a menu.
+    std::optional<wayland::UserAction> user_action() const;
+    ActivationTokens &activation() noexcept { return activation_; }
+    // The monitor of that window. With several monitors, this is the best guess
+    // for where the user is looking. Empty if there is no monitor.
+    std::string likely_monitor() const;
+
+    // Windows that are visible, the newest last.
+    const std::vector<View *> &views() const noexcept { return views_; }
+    View *find(const ui::Tree *tree) const noexcept;
+
+    void copy(std::string_view text);
+    void paste(View &view);
+    void show_tooltip(View &view, const ui::Node *node, std::string_view text);
+    // Destroys it a little later, when nothing of it is running any more.
+    void retire(std::unique_ptr<View> view);
+    // Gives back memory that was only needed for a moment, once it was quiet for
+    // this long. It may take twice as long, to share a wakeup.
+    void tidy_later(std::chrono::seconds quiet = std::chrono::seconds(5)) {
+        quiet_.start(quiet, quiet);
+    }
+
+  private:
+    friend View;
+    void acted(const View &view, const wayland::UserAction &action);
+    bool open_clipboard();
+    void read_clipboard();
+    void empty();
+
+    Toolkit &toolkit_;
+    wayland::Connection &connection_;
+    paint::Raster raster_;
+    // First, because windows that go away start the timer.
+    Loop::Timer quiet_;
+    std::vector<View *> views_;
+    std::vector<std::unique_ptr<View>> retired_;
+    wayland::UserAction action_;
+    Loop::Clock::time_point action_time_{};
+    std::string action_monitor_;
+    ActivationTokens activation_;
+    std::unique_ptr<wayland::Clipboard> clipboard_;
+    View *pasting_ = nullptr;
+    bool clipboard_known_ = false;
+    std::unique_ptr<Tooltip> tooltip_;
+    Loop::Hook hook_;
+};
+
+// A window on the screen that shows a scene. The kinds of windows derive from
+// it, and decide on the size and place.
+class View : public wayland::WindowOwner {
+  public:
+    explicit View(Screen &screen) noexcept : screen_(screen) {}
+    virtual ~View();
+    View(const View &) = delete;
+    View &operator=(const View &) = delete;
+
+    Screen &screen() const noexcept { return screen_; }
+    wayland::Window &window() const noexcept { return *window_; }
+    Scene *scene() const noexcept { return scene_.get(); }
+    // Shows something else in the same window, without a gap.
+    void set_scene(std::unique_ptr<Scene> scene);
+
+    Result<void> show();
+    // Lets it fade out if it wants to. Then, or at once, gone() is called.
+    void close();
+    // The same without waiting for anything.
+    void hide();
+    // Looks again at which size and place it should have.
+    void rearrange();
+
+    // The name of its monitor, or empty if that is not known.
+    virtual std::string monitor() const { return {}; }
+    // What its content may be as large as, in logical pixels.
+    wayland::Size room() const;
+
+  protected:
+    // The wayland window, set by the constructor of each kind.
+    void set_window(std::unique_ptr<wayland::Window> window) { window_ = std::move(window); }
+    // Tells the compositor about a new size or place. Returns whether it has to
+    // answer before the next frame makes sense.
+    virtual bool arrange() = 0;
+    // The user wants it to go away: with Escape, or with a click elsewhere.
+    virtual void escaped() {}
+    virtual void clicked_outside(View & /*where*/, const ui::Node * /*element*/) {}
+    virtual void keyboard_lost() {}
+    // It is hidden, because it has faded out or the compositor has closed it.
+    virtual void gone(bool /*by_compositor*/) {}
+    virtual bool wants_blur() const { return false; }
+
+  private:
+    friend Scene;
+    friend Screen;
+    void prepare(wayland::Changes &changes) final;
+    void paint(const wayland::Frame &frame) final;
+    void resized() final { resized_ = true; }
+    void closed() final;
+    void pointer(const wayland::PointerEvent &event) final;
+    void touch(const wayland::TouchEvent &event) final;
+    void keyboard_focus(bool focused) final;
+    void key(const wayland::KeyEvent &event) final;
+    void edit_text(const wayland::TextEdit &edit) final;
+
+    void show_cursor(ui::Cursor cursor);
+    void show_tooltip(const ui::Node *node, std::string_view text);
+    void show_text_input(const ui::TextInput &input);
+    void faded_out();
+    void left() noexcept;
+    void begin();
+    void hold();
+    void describe_areas();
+
+    Screen &screen_;
+    std::unique_ptr<Scene> scene_;
+    std::unique_ptr<wayland::Window> window_;
+    std::optional<paint::Point> pointer_;
+    ui::Modifiers modifiers_;
+    ui::Handle text_field_;
+    // What the opaque and blurred areas were worked out from.
+    struct Shape {
+        wayland::Size size{};
+        paint::Corners corners{};
+        bool opaque = false, blur = false;
+        bool operator==(const Shape &) const = default;
+    } shape_;
+    std::shared_ptr<View *> self_; // for answers that may come too late
+    bool has_keyboard_ = false;
+    bool composing_ = false;
+    bool resized_ = false;
+    bool holding_ = false;  // waits for the answer to a new size
+    bool replaced_ = false; // the scene took the place of another one
+};
+
+} // namespace minnow::shell

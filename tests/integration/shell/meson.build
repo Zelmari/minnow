@@ -1,0 +1,11 @@
+test('shell-desktop',
+  executable('test-shell-desktop', 'shell_test.cpp',
+    dependencies: [test_desktop, gtest],
+    cpp_args: ['-DMINNOW="@0@"'.format(minnow.full_path()),
+      '-DMINNOWCTL="@0@"'.format(minnowctl.full_path()),
+      '-DMINNOW_DATA="@0@"'.format(meson.project_source_root() / 'share' / 'minnow')],
+  ),
+  depends: [minnow, minnowctl],
+  suite: 'integration',
+  timeout: 240,
+)
