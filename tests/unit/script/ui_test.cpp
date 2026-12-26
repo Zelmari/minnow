@@ -288,6 +288,20 @@ end })");
     EXPECT_EQ(content(), "column[text'x' text'x']");
 }
 
+TEST_F(Ui, FillsVeryLongLists) {
+    show_content("", R"(ui.list { id = "list", items = { 1, 2, 3 }, height = 20, row_height = 20,
+        function() end })");
+    update();
+    auto &list = node("list");
+    const auto number = list.get(ui::Prop::on_row).index();
+    std::vector<ui::NodePtr> rows;
+    for (std::size_t i = 0; i < 90000; ++i) {
+        rows.push_back(context.create(ui::Type::column));
+        engine->elements()->fill_row(list, number, i % 3, *rows.back());
+    }
+    EXPECT_EQ(problem_lines(), "");
+}
+
 TEST_F(Ui, WhenCreatesAndRemoves) {
     show_content("shared = minnow.state { on = false, n = 1 }", R"(ui.row {
         ui.when { condition = function() return shared.on end,

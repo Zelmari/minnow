@@ -1278,8 +1278,12 @@ class ListRows final : public Effect {
 
     void fill(std::size_t index, const ui::Node &node) {
         // The list has destroyed those that are far out of sight.
-        std::erase_if(rows_,
-                      [&](const auto &row) { return !elements_.context().find(row->parent()); });
+        if (rows_.size() >= enough_) {
+            std::erase_if(
+                rows_, [&](const auto &row) { return !elements_.context().find(row->parent()); });
+            // Not each time, because then many rows would take forever.
+            enough_ = rows_.size() * 2 + 16;
+        }
         rows_.push_back(std::make_unique<Row>(*this, node, index));
         rows_.back()->scope.add<Piece>(elements_, *rows_.back());
     }
@@ -1346,6 +1350,7 @@ class ListRows final : public Effect {
     Place place_;
     ui::NodePtr sample_; // a row to check, when there is no list on screen
     std::vector<std::unique_ptr<Row>> rows_;
+    std::size_t enough_ = 0; // from here on it looks for rows that are gone
 };
 
 void Elements::fill_row(ui::Node & /*list*/, std::uint32_t callback, std::size_t index,
