@@ -62,7 +62,10 @@ for line in sys.stdin:
     if action == "to":
         move(mouse, -9000, 0)
         move(mouse, 0, -9000)
-        move(mouse, int(values[0]), int(values[1]))
+        # Along the top edge first: between monitors of different heights Seaside keeps
+        # the pointer at the same part of the height, not at the same pixel.
+        move(mouse, int(values[0]), 0)
+        move(mouse, 0, int(values[1]))
     elif action == "click":
         press(mouse, BUTTONS[values[0]])
     elif action == "key":

@@ -419,7 +419,9 @@ def bars_follow_monitors():
 
 def nothing_wakes_up_while_idle():
     point(FIRST, 900, 900)
-    time.sleep(12)  # so that services which nothing reads have stopped
+    # Until services which nothing reads have stopped, and until Seaside has forgotten
+    # the activation token of the last click. Each one wakes it once, after 30 s.
+    time.sleep(32)
     if (second := time.time() % 60) > 48:
         time.sleep(61 - second)  # the clock changes in between
     numbers = {}
