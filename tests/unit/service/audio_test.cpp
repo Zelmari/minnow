@@ -372,25 +372,52 @@ TEST_F(AudioTest, FollowsADeviceThatReturnsWithTheSameName) {
         until([&] { return run("wpctl get-volume @DEFAULT_AUDIO_SINK@") == "Volume: 0.35\n"; }));
 }
 
-TEST_F(AudioTest, UsesTheVolumeOfTheSoundCard) {
-    const char *program = std::getenv("FAKE_SOUND_CARD");
-    ASSERT_TRUE(program);
+// A sound card with speakers and a socket for headphones. It writes down which
+// volumes it is told.
+class SoundCardTest : public AudioTest {
+  protected:
+    void SetUp() override {
+        AudioTest::SetUp();
+        if (IsSkipped()) {
+            return;
+        }
+        const char *program = std::getenv("FAKE_SOUND_CARD");
+        ASSERT_TRUE(program);
+        auto started = commands.start(
+            {.arguments = {program}},
+            {.on_line = [&](std::string_view line) { said.emplace_back(line); }, .input = true});
+        ASSERT_TRUE(started);
+        card = std::move(*started);
+        ASSERT_TRUE(until([&] { return !said.empty(); }));
+        ASSERT_TRUE(said[0].starts_with("device "));
+        run("pw-cli create-node adapter '{ factory.name = support.null-audio-sink node.name = "
+            "card-out node.description = Card media.class = Audio/Sink object.linger = true "
+            "audio.position = [ FL FR ] priority.session = 5000 card.profile.device = 7 "
+            "device.id = " +
+            said[0].substr(7) + " }'");
+        said.clear();
+        read_all();
+        ASSERT_TRUE(until([&] { return named(outputs, "Card") != nullptr; }));
+        id = named(outputs, "Card")->id;
+    }
+    void TearDown() override {
+        card.stop();
+        EXPECT_TRUE(until([&] { return !card.running(); }));
+        AudioTest::TearDown();
+    }
+
+    AudioItem card_item() const { return named(outputs, "Card")->item; }
+    void plug_in(const std::string &what, const std::string &description) {
+        ASSERT_TRUE(card.write(what + "\n"));
+        ASSERT_TRUE(until([&] { return card_item().detail == description; }));
+    }
+
     std::vector<std::string> said;
-    auto card = commands.start(
-        {.arguments = {program}},
-        {.on_line = [&](std::string_view line) { said.emplace_back(line); }, .input = true});
-    ASSERT_TRUE(card);
-    ASSERT_TRUE(until([&] { return !said.empty(); }));
-    ASSERT_TRUE(said[0].starts_with("device "));
-    run("pw-cli create-node adapter '{ factory.name = support.null-audio-sink node.name = card-out "
-        "node.description = Card media.class = Audio/Sink object.linger = true audio.position = "
-        "[ FL FR ] priority.session = 5000 card.profile.device = 7 device.id = " +
-        said[0].substr(7) + " }'");
-    said.clear();
-    read_all();
-    ASSERT_TRUE(until([&] { return named(outputs, "Card") != nullptr; }));
-    const auto id = named(outputs, "Card")->id;
-    const auto card_item = [&] { return named(outputs, "Card")->item; };
+    Process card;
+    Audio::Id id = 0;
+};
+
+TEST_F(SoundCardTest, UsesTheVolumeOfTheSoundCard) {
     EXPECT_EQ(card_item().percent, 50);
     EXPECT_EQ(card_item().detail, "Speakers");
     EXPECT_EQ(card_item().icon, "audio-speakers");
@@ -403,8 +430,7 @@ TEST_F(AudioTest, UsesTheVolumeOfTheSoundCard) {
     EXPECT_EQ(said[0], "set speaker 40 40 on saved");
     EXPECT_TRUE(until([&] { return card_item().percent == 40; })) << "the card rounds";
 
-    ASSERT_TRUE(card->write("headphones\n"));
-    ASSERT_TRUE(until([&] { return card_item().detail == "Headphones"; }));
+    plug_in("headphones", "Headphones");
     EXPECT_EQ(card_item().percent, 100);
     EXPECT_EQ(card_item().icon, "audio-headphones");
     EXPECT_TRUE(card_item().muted);
@@ -422,8 +448,40 @@ TEST_F(AudioTest, UsesTheVolumeOfTheSoundCard) {
     ASSERT_TRUE(until([&] { return !said.empty() && said.back().contains(" 100 "); }))
         << said.size() << " answers, the last one is " << (said.empty() ? "" : said.back());
     EXPECT_LE(said.size(), 2U);
-    card->stop();
-    EXPECT_TRUE(until([&] { return !card->running(); }));
+}
+
+// Someone turns the wheel while the headphones go in. Speakers are often much
+// louder than what ears can take.
+TEST_F(SoundCardTest, NeverGivesHeadphonesTheVolumeOfSpeakers) {
+    plug_in("headphones", "Headphones");
+    ASSERT_TRUE(audio->set_volume(id, 20));
+    ASSERT_TRUE(until([&] { return !said.empty() && said.back().contains(" 20 "); }));
+    plug_in("speakers", "Speakers");
+    said.clear();
+    ASSERT_TRUE(audio->set_volume(id, 80));
+    ASSERT_TRUE(audio->set_muted(id, true));
+    ASSERT_TRUE(until([&] { return !said.empty() && said.back().contains(" 80 "); }));
+
+    ASSERT_TRUE(card.write("headphones\n"));
+    const auto last = Loop::Clock::now() + 10s;
+    while (audio->get(id)->detail != "Headphones") {
+        ASSERT_LT(Loop::Clock::now(), last);
+        ASSERT_TRUE(audio->change_volume(id, 5));
+        loop->turn(20ms);
+    }
+    EXPECT_EQ(audio->get(id)->percent, 20);
+    said.clear();
+    ASSERT_TRUE(audio->change_volume(id, 5));
+    EXPECT_EQ(audio->get(id)->percent, 25);
+    const auto was_set = [&](std::string_view text) {
+        return std::ranges::any_of(said, [&](const auto &line) { return line.contains(text); });
+    };
+    ASSERT_TRUE(until([&] { return was_set("set headphones"); }));
+    run_for(500ms);
+    EXPECT_EQ(audio->get(id)->percent, 25);
+    for (const auto &line : said) {
+        EXPECT_TRUE(!line.contains("set headphones") || line.contains(" 25 ")) << line;
+    }
 }
 
 // What configs use: objects that stay while a device is there.
