@@ -494,6 +494,7 @@ TEST_F(WifiTest, ReportsEveryKindOfFailure) {
     settle();
     updates.clear();
     wifi.cancel();
+    until([&] { return !result.empty(); });
     EXPECT_EQ(result, "cancelled");
     until([&] { return updates.size() == 2; });
     EXPECT_EQ(updates[0].member(), "DeactivateConnection");
@@ -508,6 +509,30 @@ TEST_F(WifiTest, ReportsEveryKindOfFailure) {
     connect("Cafe", "");
     until([&] { return !result.empty(); });
     EXPECT_EQ(result, "denied");
+}
+
+TEST_F(WifiTest, AnswersEveryAttemptEvenIfOneStartsTheNext) {
+    start_everything();
+    const Source::Hold hold(wifi);
+    until([&] { return find("Holiday") != nullptr; });
+    const auto cafe = find("Cafe")->id;
+    std::string log;
+    const auto note = [&log](const std::string &name) {
+        return [&log, name](const std::expected<void, WifiError> &answer) {
+            log += name + (answer ? " connected, "
+                                  : " " + std::string(to_string(answer.error().problem)) + ", ");
+        };
+    };
+    wifi.connect(cafe, "", [&](const std::expected<void, WifiError> &answer) {
+        note("first")(answer);
+        wifi.connect(cafe, "", note("again"));
+    });
+    until([&] { return !chosen.empty(); });
+    wifi.connect(find("Home")->id, "", note("other"));
+    EXPECT_EQ(log, "");
+    until([&] { return log == "first cancelled, other cancelled, "; });
+    outcome(2, 1);
+    until([&] { return log == "first cancelled, other cancelled, again connected, "; });
 }
 
 TEST_F(WifiTest, SurvivesNetworkManagerVanishingWhileConnecting) {

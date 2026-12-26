@@ -627,11 +627,7 @@ void WifiNetworks::connect(const std::string &id, std::string password, Done don
     }
     if (error) {
         explicit_bzero(password.data(), password.size());
-        bus_.loop().defer([done = std::move(done), error = std::move(*error)] {
-            if (done) {
-                done(std::unexpected(error));
-            }
-        });
+        answer(std::move(done), std::unexpected(std::move(*error)));
         return;
     }
     set_field(*this, connecting_field, connecting_, id);
@@ -640,10 +636,16 @@ void WifiNetworks::connect(const std::string &id, std::string password, Done don
         [this, done = std::move(done)](std::expected<void, WifiError> result) {
             attempt_.reset();
             set_field(*this, connecting_field, connecting_, std::string());
-            if (done) {
-                done(std::move(result));
-            }
+            answer(done, std::move(result));
         });
+}
+
+void WifiNetworks::answer(Done done, std::expected<void, WifiError> result) {
+    // Later, because this may still be inside connect() or cancel(), and a config
+    // may connect again as soon as it hears the result.
+    if (done) {
+        bus_.loop().defer([done = std::move(done), result = std::move(result)] { done(result); });
+    }
 }
 
 void WifiNetworks::cancel() {
