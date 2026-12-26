@@ -38,6 +38,16 @@
    int line = ls->linenumber;  /* may be needed for error messages */
    enterlevel(ls);
    switch (ls->t.token) {
+--- a/src/lstate.c
++++ b/src/lstate.c
+@@ -314,6 +314,7 @@
+ 
+ TStatus luaE_resetthread (lua_State *L, TStatus status) {
+   resetCI(L);
++  L->allowhook = 1;  /* an error in a hook has left it off */
+   if (status == LUA_YIELD)
+     status = LUA_OK;
+   status = luaD_closeprotected(L, 1, status);
 --- a/src/lstrlib.c
 +++ b/src/lstrlib.c
 @@ -508,8 +508,10 @@

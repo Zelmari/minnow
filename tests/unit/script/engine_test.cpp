@@ -115,6 +115,8 @@ TEST_F(EngineTest, StopsEndlessLoops) {
 }
 
 TEST_F(EngineTest, StopsLoopsThatHide) {
+    const std::string hang =
+        "local hang = setmetatable({}, { __close = function() while true do end end })\n";
     const std::vector<std::string> hiding{
         "while true do pcall(function() while true do end end) end",
         "coroutine.wrap(function() while true do end end)()",
@@ -126,6 +128,16 @@ TEST_F(EngineTest, StopsLoopsThatHide) {
         "table.sort({ 3, 2, 1, 5, 4 }, function() while true do end end)",
         "local t = setmetatable({}, { __index = function() while true do end end })\n"
         "return t.x",
+        // Functions of coroutines that run when these are closed.
+        hang +
+            "local c = coroutine.create(function() local x <close> = hang coroutine.yield() end)\n"
+            "coroutine.resume(c) coroutine.close(c)",
+        hang + "coroutine.wrap(function() local x <close> = hang error('stop') end)()",
+        hang + "coroutine.wrap(function() local x <close> = hang while true do end end)()",
+        hang +
+            "local c = coroutine.create(function() local x <close> = hang while true do end end)\n"
+            "coroutine.resume(c) coroutine.close(c)",
+        hang + "coroutine.wrap(function() local x <close> = hang coroutine.close() end)()",
     };
     for (const auto &text : hiding) {
         restart({.time_limit = std::chrono::milliseconds(50)});

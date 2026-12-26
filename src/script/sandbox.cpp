@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <optional>
 #include <sys/stat.h>
 
 namespace minnow::script {
@@ -128,6 +129,19 @@ int coroutine_resume(lua_State *state) {
     return results >= 0 ? results + 1 : 2;
 }
 
+// Closing a coroutine runs the __close functions of its variables.
+int coroutine_close(lua_State *state) {
+    auto *coroutine = lua_tothread(state, 1);
+    std::optional<watchdog::Coroutine> guard;
+    if (coroutine && coroutine != state) {
+        guard.emplace(coroutine);
+    }
+    lua_pushvalue(state, lua_upvalueindex(1));
+    lua_insert(state, 1);
+    lua_call(state, lua_gettop(state) - 1, LUA_MULTRET);
+    return lua_gettop(state);
+}
+
 int coroutine_wrap(lua_State *state) {
     luaL_checktype(state, 1, LUA_TFUNCTION);
     auto *coroutine = lua_newthread(state);
@@ -139,7 +153,13 @@ int coroutine_wrap(lua_State *state) {
             auto *wrapped = lua_tothread(caller, lua_upvalueindex(1));
             const int results = resume(caller, wrapped, lua_gettop(caller));
             if (results < 0) {
-                lua_closethread(wrapped, caller);
+                const int status = lua_status(wrapped);
+                if (status != LUA_OK && status != LUA_YIELD) {
+                    const watchdog::Coroutine guard(wrapped);
+                    lua_closethread(wrapped, caller);
+                    lua_pop(caller, 1);
+                    lua_xmove(wrapped, caller, 1); // the error, or a later one
+                }
                 return lua_error(caller);
             }
             return results;
@@ -279,8 +299,9 @@ std::string Sandbox::open(lua_State *state) {
                   {"loadfile", nullptr},
                   {"collectgarbage", nullptr},
                   {"warn", nullptr}});
-    open_library(state, LUA_COLIBNAME, luaopen_coroutine,
-                 {{"resume", coroutine_resume}, {"wrap", coroutine_wrap}});
+    open_library(
+        state, LUA_COLIBNAME, luaopen_coroutine,
+        {{"close", coroutine_close}, {"resume", coroutine_resume}, {"wrap", coroutine_wrap}});
     open_library(state, LUA_TABLIBNAME, luaopen_table, {});
     open_library(state, LUA_STRLIBNAME, luaopen_string, {{"dump", nullptr}});
     open_library(state, LUA_MATHLIBNAME, luaopen_math, {});
