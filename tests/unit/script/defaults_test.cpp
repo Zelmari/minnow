@@ -145,6 +145,25 @@ TEST_F(DefaultsTest, PartsOfValues) {
     EXPECT_EQ(transition.easing, ui::easing::linear);
 }
 
+TEST_F(DefaultsTest, PartsCountForEverythingInTheSameCall) {
+    // Lua gives the entries of a table in another order each time.
+    for (int i = 0; i < 20; ++i) {
+        restart_with_windows();
+        ASSERT_TRUE(show_content(R"(
+            ui.defaults {
+              shadow = { color = "#ff0000" }, gradient = { angle = 90 }, change = { delay = 1 },
+              box = { shadow = { y = 2 }, background = { "#000000", "#ffffff" },
+                      transition = { opacity = 0.5 } },
+            })",
+                                 "ui.box { id = 'box' }"))
+            << all_problems();
+        const auto &box = node("box");
+        ASSERT_EQ(box.get(Prop::shadow).shadows()[0].color, red);
+        ASSERT_EQ(box.get(Prop::background).fill().angle, 90);
+        ASSERT_EQ(box.get(Prop::transition).transitions()[0].delay, 1);
+    }
+}
+
 TEST_F(DefaultsTest, SayWhatIsWrong) {
     ASSERT_TRUE(show(R"(
         ui.defaults {

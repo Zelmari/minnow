@@ -21,7 +21,7 @@ using ui::State;
 using Group = ui::Defaults::Group;
 
 constexpr std::string_view function_name = "ui.defaults";
-constexpr std::string_view other_tables = "all|shadow|gradient|change";
+constexpr std::array value_tables{"shadow", "gradient", "change"};
 
 // Options for all elements that are easier to find in the table for tooltips.
 struct TooltipOption {
@@ -43,6 +43,14 @@ class Reader {
     }
 
     void read(int table) {
+        // First what other values in the same call are made with.
+        for (const char *name : value_tables) {
+            lua_pushstring(state_, name);
+            if (lua_rawget(state_, table); lua_istable(state_, -1)) {
+                read_value_table(name, lua_gettop(state_));
+            }
+            lua_pop(state_, 1);
+        }
         for (lua_pushnil(state_); lua_next(state_, table) != 0; lua_pop(state_, 1)) {
             const std::string name =
                 lua_type(state_, -2) == LUA_TSTRING ? lua_tostring(state_, -2) : std::string();
@@ -54,7 +62,7 @@ class Reader {
                 complain("ui.defaults: '" + name + "' must be a table with options, got " +
                              shown_value(state_, -1),
                          name);
-            } else {
+            } else if (!std::ranges::contains(value_tables, name)) {
                 read_table(name, lua_gettop(state_));
             }
         }
@@ -65,6 +73,15 @@ class Reader {
     }
 
   private:
+    void read_value_table(const std::string &name, int table) {
+        auto parts = elements_.change_defaults().parts;
+        if (const auto error = read_parts(state_, table, name, parts)) {
+            return complain("ui.defaults: '" + name + "' " + error->message,
+                            error->word.empty() ? name : error->word, error->suggestion);
+        }
+        elements_.change_defaults().parts = parts;
+    }
+
     void read_table(const std::string &name, int table) {
         name_ = name;
         window_.reset();
@@ -78,17 +95,11 @@ class Reader {
             window_ = find_window_kind(name);
             return read_options(table, *surface, State::normal);
         }
-        if (in_list(other_tables, name)) {
-            auto parts = elements_.change_defaults().parts;
-            if (const auto error = read_parts(state_, table, name, parts)) {
-                return complain("ui.defaults: '" + name + "' " + error->message,
-                                error->word.empty() ? name : error->word, error->suggestion);
-            }
-            elements_.change_defaults().parts = parts;
-            return;
-        }
         Suggestion suggestion(name);
-        suggestion.consider_all(other_tables);
+        suggestion.consider("all");
+        for (const char *known : value_tables) {
+            suggestion.consider(known);
+        }
         for (std::size_t i = 0; i < ui::type_count; ++i) {
             suggestion.consider(ui::name(static_cast<ui::Type>(i)));
         }
