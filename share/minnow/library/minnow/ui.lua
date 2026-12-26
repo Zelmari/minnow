@@ -303,6 +303,8 @@
 ---@field placeholder_color? (string|fun(): any) Without it, the color of the text, but fainter.
 ---@field selection_color? (string|fun(): any) Behind selected text.
 ---@field caret_color? (string|fun(): any) The line where you type.
+---@field caret_width? (number|fun(): any) How thick this line is.
+---@field password_character? (string|fun(): any) What a password entry shows for each letter. `""` shows nothing, so nobody can see how long it is.
 ---@field password? (boolean|fun(): any) Shows dots, and keeps the text in protected memory. `on_change` gets an empty text.
 ---@field read_only? (boolean|fun(): any) The text can be selected but not changed.
 ---@field max_length? (number|fun(): any) The most letters.

@@ -346,7 +346,7 @@ void Tree::invalidate(Node &node, Prop prop, const Value &before) {
                 add_damage(intersection(extent(*child), clip_around(node)));
             }
         }
-        if (prop == Prop::placeholder) {
+        if (prop == Prop::placeholder || prop == Prop::password_character) {
             node.part<EditPart>().stale = true;
         }
         break;

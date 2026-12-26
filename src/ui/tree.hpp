@@ -452,6 +452,7 @@ class Tree {
     text::Layout &edit_layout(Node &node);
     float edit_left(const Node &node, const text::Layout &layout) const;
     void show_caret(Node &node);
+    float caret_width(const Node &node) const noexcept;
     void refresh_text_input();
 
     Context &context_;

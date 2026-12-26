@@ -309,5 +309,30 @@ TEST_F(WithDefaults, ScrollbarsAndSteps) {
     EXPECT_EQ(area->scroll_position(), 150);
 }
 
+TEST_F(WithDefaults, PasswordsShowWhatTheConfigLikes) {
+    Node *entry = window.add(Type::entry);
+    entry->set(Prop::password, Value::boolean(true));
+    entry->focus();
+    window.frame();
+    window.type("abc");
+    window.frame();
+    EXPECT_TRUE(shaped("\u2022\u2022\u2022"));
+    entry->set(Prop::password_character, Value::text("*-"));
+    window.frame();
+    EXPECT_TRUE(shaped("*-*-*-"));
+    window.key(Key::left);
+    window.key(Key::backspace);
+    EXPECT_EQ(std::string(entry->secret().begin(), entry->secret().end()), "ac");
+    // Nothing at all, so nobody sees how long it is.
+    entry->set(Prop::password_character, Value::text(""));
+    entry->set(Prop::placeholder, Value::text("Password"));
+    window.frame();
+    EXPECT_FALSE(shaped("Password"));
+    window.key(Key::right);
+    window.type("d");
+    EXPECT_EQ(std::string(entry->secret().begin(), entry->secret().end()), "acd");
+    window.check_picture();
+}
+
 } // namespace
 } // namespace minnow::ui

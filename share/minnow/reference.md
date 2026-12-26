@@ -614,7 +614,7 @@ A line of text that the user can edit.
 
 The window needs the keyboard: set `keyboard` of a `ui.panel` to `"always"` or `"on_click"`.
 
-Options that not all elements have: `text`, `placeholder`, `placeholder_color`, `selection_color`, `caret_color`, `password`, `read_only`, `max_length`, `on_change`, `on_submit`.
+Options that not all elements have: `text`, `placeholder`, `placeholder_color`, `selection_color`, `caret_color`, `caret_width`, `password_character`, `password`, `read_only`, `max_length`, `on_change`, `on_submit`.
 
 ```lua
 local search = minnow.state { text = "" }
@@ -749,6 +749,8 @@ A line that the user can edit. For `entry`.
 - `placeholder_color`: color. Without it, the color of the text, but fainter.
 - `selection_color`: color, default `"#5080d0a0"`. Behind selected text.
 - `caret_color`: color. The line where you type.
+- `caret_width`: number, 0 to 1000, default `1`. How thick this line is.
+- `password_character`: string, default `"•"`. What a password entry shows for each letter. `""` shows nothing, so nobody can see how long it is.
 - `password`: true or false. Shows dots, and keeps the text in protected memory. `on_change` gets an empty text.
 - `read_only`: true or false. The text can be selected but not changed.
 - `max_length`: number, default `4096`. The most letters.

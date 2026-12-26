@@ -8,7 +8,6 @@
 namespace minnow::ui {
 namespace {
 
-constexpr std::string_view dot = "\u2022";
 constexpr std::size_t history_limit = 100;
 constexpr std::size_t history_bytes = std::size_t{64} << 10;
 
@@ -37,19 +36,29 @@ void EditBuffer::set_secret(bool on) {
     secret_ = on ? std::make_unique<Secret>() : nullptr;
 }
 
+void EditBuffer::set_dot(std::string_view dot) {
+    // It is repeated for every character, so it must not be long.
+    constexpr std::size_t longest = 32;
+    std::size_t size = std::min(dot.size(), longest);
+    while (size < dot.size() && size != 0 && !starts_character(dot[size])) {
+        --size;
+    }
+    dot_ = dot.substr(0, size);
+}
+
 std::string EditBuffer::shown() const {
     if (!secret_) {
         return text_;
     }
     std::string dots;
     for (std::size_t i = count_characters(content()); i != 0; --i) {
-        dots += dot;
+        dots += dot_;
     }
     return dots;
 }
 
 std::size_t EditBuffer::to_shown(std::size_t at) const noexcept {
-    return secret_ ? count_characters(content().substr(0, at)) * dot.size() : at;
+    return secret_ ? count_characters(content().substr(0, at)) * dot_.size() : at;
 }
 
 std::size_t EditBuffer::from_shown(std::size_t at) const noexcept {
@@ -57,7 +66,7 @@ std::size_t EditBuffer::from_shown(std::size_t at) const noexcept {
         return at;
     }
     const std::string_view text = content();
-    std::size_t characters = at / dot.size();
+    std::size_t characters = dot_.empty() ? 0 : at / dot_.size();
     std::size_t offset = 0;
     while (characters != 0 && offset < text.size()) {
         do {

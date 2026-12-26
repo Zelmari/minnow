@@ -71,7 +71,9 @@ sweep_angle = 360
 round_ends = true
 # Text entry
 selection_color = "#5080d0a0"
+caret_width = 1
 password = false
+password_character = "•"
 read_only = false
 max_length = 4096
 # Scrolling
