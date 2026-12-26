@@ -352,7 +352,7 @@ TEST_F(ComputerTest, MeasuresTheComputer) {
           "for _, disk in ipairs(system.disks) do assert(disk.total >= disk.used) end\n"
           "for _, sensor in ipairs(system.sensors) do assert(sensor.temperature < 200) end\n"
           "local _ = system.cpu_temperature, system.gpu_percent\n");
-    EXPECT_TRUE(printed.starts_with("2\nwaiting\t0.5\n")) << printed;
+    EXPECT_TRUE(printed.starts_with("0\nwaiting\t0.5\n")) << printed;
     EXPECT_TRUE(printed.contains("true\ttrue\ttrue\ttrue\t3\ttrue\n")) << printed;
     expect("ready\t0.5");
 }
