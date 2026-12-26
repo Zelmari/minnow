@@ -23,7 +23,8 @@ jobs:
     container:
       image: archlinux:base-devel
       # The files of sway and labwc ask for this right, and do not start without it.
-      options: --cap-add SYS_NICE
+      # The init cleans up after programs whose parent has ended, as on a real system.
+      options: --cap-add SYS_NICE --init
     strategy:
       fail-fast: false
       matrix:
@@ -39,18 +40,26 @@ jobs:
               meson compile -C build
               UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
                 meson test -C build --print-errorlogs --timeout-multiplier 4
-          - name: code
+          - name: code 1/3
+            part: 1/3
             # clang-tidy needs the generated headers, but none of the programs.
-            run: |
+            run: &code |
               meson setup build --buildtype=debug
               ninja -C build $(ninja -C build -t targets all |
                 sed -n 's/: CUSTOM_COMMAND.*//p' | grep -v '^meson-internal')
-              tools/check-code
+              tools/check-code --part "$PART"
+          - name: code 2/3
+            part: 2/3
+            run: *code
+          - name: code 3/3
+            part: 3/3
+            run: *code
           - name: memory and wakeups
             run: |
               meson setup build --buildtype=release -Db_lto=true
               meson test -C build --suite budget --print-errorlogs --timeout-multiplier 4
     env:
+      PART: ${{ matrix.part }}
       CCACHE_DIR: /home/builder/ccache
       CCACHE_MAXSIZE: 500M
     steps:
@@ -58,9 +67,9 @@ jobs:
         run: >-
           pacman -Syu --noconfirm --needed git ccache clang meson ninja gtest python wayland
           wayland-protocols wlr-protocols libxkbcommon harfbuzz freetype2 fontconfig yyjson lua
-          librsvg libpng libjpeg-turbo libwebp pipewire systemd-libs pam libglvnd cairo pango
+          librsvg libpng libjpeg-turbo libwebp pipewire pipewire-audio systemd-libs pam libglvnd cairo pango
           grim sway labwc niri mesa wl-clipboard dbus dbus-broker glib2 libnotify wireplumber
-          ttf-dejavu noto-fonts noto-fonts-cjk noto-fonts-emoji
+          adwaita-fonts ttf-dejavu noto-fonts noto-fonts-cjk noto-fonts-emoji
       - uses: actions/checkout@v4
       - uses: actions/cache@v4
         with:
@@ -74,9 +83,10 @@ jobs:
           install -d -o builder -m 700 /run/user/builder
           mkdir -p "$CCACHE_DIR"
           chown -R builder /home/builder "$GITHUB_WORKSPACE"
-      # dbus-broker ends at once if it cannot reach the journal of systemd.
-      - name: Stand in for the journal
+      # dbus-broker ends at once without these two.
+      - name: Give the system a name and a journal
         run: |
+          systemd-machine-id-setup
           mkdir -p /run/systemd/journal
           python3 -c '
           import os, socket
