@@ -158,6 +158,79 @@ TEST_F(WithDefaults, ReachTheLayoutAtOnce) {
     EXPECT_EQ(second->box().x, 14);
 }
 
+TEST_F(WithDefaults, TheNearestOneCountsForSidesToo) {
+    Node *row = window.add(Type::row);
+    Node *first = window.add(Type::box, row);
+    Node *second = window.add(Type::box, row);
+    for (Node *box : {first, second}) {
+        box->set(Prop::width, px(10));
+        box->set(Prop::height, px(10));
+    }
+    row->set(Prop::align, Value::choice(Align::start));
+    const auto places = [&] {
+        window.frame();
+        window.check_picture();
+        return std::pair(first->box().x, second->box().x);
+    };
+    using Places = std::pair<float, float>;
+    defaults.set(Group::all(), Prop::padding, px(1));
+    defaults.set(Type::row, Prop::padding_left, px(20));
+    defaults.set(Type::row, Prop::column_gap, px(30));
+    defaults.set(Type::box, Prop::margin_left, px(5));
+    use();
+    EXPECT_EQ(places(), Places(25, 70));
+    // What an element says for all sides beats a default for one of them.
+    row->set(Prop::padding, px(0));
+    EXPECT_EQ(places(), Places(5, 50));
+    row->set(Prop::gap, px(2));
+    EXPECT_EQ(places(), Places(5, 22));
+    first->set(Prop::margin, px(0));
+    EXPECT_EQ(places(), Places(0, 17));
+    // In the same place, the one for a side counts.
+    row->set(Prop::padding_left, px(3));
+    row->set(Prop::column_gap, px(4));
+    first->set(Prop::margin_left, px(1));
+    EXPECT_EQ(places(), Places(4, 23));
+    // The default for a kind is nearer than the one for everything.
+    row->unset(Prop::padding);
+    row->unset(Prop::padding_left);
+    defaults.set(Type::row, Prop::padding_left, {});
+    defaults.set(Type::row, Prop::padding, px(6));
+    defaults.set(Group::all(), Prop::padding_left, px(40));
+    defaults.set(Type::box, Prop::padding_left, px(0));
+    use();
+    EXPECT_EQ(places().first, 7);
+    // States in the defaults work as if the element had them.
+    defaults.set(Type::row, Prop::padding_left, px(9), State::disabled);
+    use();
+    row->set(Prop::padding, px(0));
+    EXPECT_EQ(places().first, 1);
+    row->set(Prop::enabled, Value::boolean(false));
+    EXPECT_EQ(places().first, 10);
+}
+
+TEST_F(WithDefaults, AValueThatChangesSlowlyIsNoNearer) {
+    Node *row = window.add(Type::row);
+    Node *box = window.add(Type::box, row);
+    box->set(Prop::width, px(10));
+    box->set(Prop::height, px(10));
+    row->set(Prop::transition, px(0.1F));
+    row->set(Prop::padding, px(11), State::disabled);
+    defaults.set(Type::row, Prop::padding_left, px(20));
+    defaults.set(Group::all(), Prop::padding, px(1));
+    use();
+    window.frame();
+    EXPECT_EQ(box->box().x, 20);
+    row->set(Prop::enabled, Value::boolean(false));
+    window.settle();
+    EXPECT_EQ(box->box().x, 11);
+    row->set(Prop::enabled, Value::boolean(true));
+    for (int i = 0; i < 4; ++i) {
+        window.frame(20ms);
+        EXPECT_EQ(box->box().x, 20);
+    }
+}
+
 TEST_F(WithDefaults, AppearAndDisappear) {
     defaults.set(Type::box, Prop::opacity, px(0), State::enter);
     defaults.set(Type::box, Prop::opacity, px(0), State::leave);

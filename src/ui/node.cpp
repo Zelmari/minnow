@@ -97,6 +97,13 @@ std::unique_ptr<Part> make_part(Type type) {
     }
 }
 
+// Properties where another one can be for the same side. Which of them counts may
+// change although their values do not, see Node::nearness().
+constexpr bool shares_sides(Prop prop) noexcept {
+    return (prop >= Prop::margin && prop <= Prop::padding_left) ||
+           (prop >= Prop::gap && prop <= Prop::column_gap);
+}
+
 constexpr unsigned every_state(unsigned states) noexcept {
     return states | 1U << running;
 }
@@ -188,6 +195,24 @@ const Value *Node::special(Prop prop, unsigned states) const noexcept {
     }
     const auto own = tree_ != nullptr && tree_->defaults_ != nullptr ? group() : std::nullopt;
     return own ? tree_->defaults_->find(*own, prop, 1) : nullptr;
+}
+
+// Where the value of a property comes from: 3 for the element itself, whose states
+// can also be in the defaults, 2 for its kind, 1 for all elements and 0 for Minnow.
+int Node::nearness(Prop prop) const noexcept {
+    if (given(prop, states_) != nullptr) {
+        return 3;
+    }
+    const auto own = tree_ != nullptr && tree_->defaults_ != nullptr ? group() : std::nullopt;
+    if (!own) {
+        return 0;
+    }
+    if (tree_->defaults_->find(*own, prop, 1) != nullptr) {
+        return 2;
+    }
+    return parent_ != nullptr && tree_->defaults_->find(Defaults::Group::all(), prop, 1) != nullptr
+               ? 1
+               : 0;
 }
 
 // Whether it uses what the elements around it say. The text in a tooltip also
@@ -358,10 +383,8 @@ void Node::changed(Prop prop, const Value &before) {
     if (tree_ == nullptr) {
         return;
     }
-    if (tree_->animate(*this, prop, before, target(prop))) {
-        return;
-    }
-    if (!(get(prop) == before)) {
+    const bool animated = tree_->animate(*this, prop, before, target(prop));
+    if (shares_sides(prop) || (!animated && !(get(prop) == before))) {
         tree_->invalidate(*this, prop, before);
     }
 }
@@ -388,7 +411,7 @@ void Node::set_state(State state, bool on) {
     }
     states_ = static_cast<std::uint8_t>(on ? states_ | 1U << number : states_ & ~(1U << number));
     for (const Change &change : changes) {
-        if (!(target(change.prop) == change.target)) {
+        if (shares_sides(change.prop) || !(target(change.prop) == change.target)) {
             changed(change.prop, change.visible);
         }
     }

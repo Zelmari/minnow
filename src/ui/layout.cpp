@@ -423,6 +423,11 @@ void Tree::push_style(Node &node) {
         }
         return initial_value(node.type_, prop);
     };
+    // For one side or direction, unless the value for all of them is nearer.
+    const auto part = [&](Prop one, Prop all) -> const Value & {
+        const Value &value = get(one);
+        return value && node.nearness(one) >= node.nearness(all) ? value : get(all);
+    };
     const YGNodeRef yoga = node.yoga_;
     const float scale = scale_;
 
@@ -460,7 +465,7 @@ void Tree::push_style(Node &node) {
     const paint::Edges line = get(Prop::border_width).edges();
     for (std::size_t i = 0; i < sides.size(); ++i) {
         const auto [edge, member] = sides[i];
-        const Value &margin = get(margins[i]) ? get(margins[i]) : get(Prop::margin);
+        const Value &margin = part(margins[i], Prop::margin);
         if (margin.kind() == Kind::automatic) {
             YGNodeStyleSetMarginAuto(yoga, edge);
         } else if (margin.kind() == Kind::percent) {
@@ -468,7 +473,7 @@ void Tree::push_style(Node &node) {
         } else {
             YGNodeStyleSetMargin(yoga, edge, margin.edges().*member * scale);
         }
-        const Value &padding = get(paddings[i]) ? get(paddings[i]) : get(Prop::padding);
+        const Value &padding = part(paddings[i], Prop::padding);
         if (padding.kind() == Kind::percent) {
             YGNodeStyleSetPaddingPercent(yoga, edge, padding.number());
         } else {
@@ -515,8 +520,8 @@ void Tree::push_style(Node &node) {
                                  : get(Prop::overflow).choice<Overflow>() == Overflow::hidden
                                      ? YGOverflowHidden
                                      : YGOverflowVisible);
-    const Value &row_gap = get(Prop::row_gap) ? get(Prop::row_gap) : get(Prop::gap);
-    const Value &column_gap = get(Prop::column_gap) ? get(Prop::column_gap) : get(Prop::gap);
+    const Value &row_gap = part(Prop::row_gap, Prop::gap);
+    const Value &column_gap = part(Prop::column_gap, Prop::gap);
     YGNodeStyleSetGap(yoga, YGGutterRow, row_gap.number() * scale);
     YGNodeStyleSetGap(yoga, YGGutterColumn, column_gap.number() * scale);
     if (node.has(flag::stacked) && !node.part<StackPart>().busy) {

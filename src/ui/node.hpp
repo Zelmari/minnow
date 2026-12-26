@@ -139,6 +139,9 @@ class Node {
     bool inherits(Prop prop) const noexcept;
     // Its own value, or the default of the config for one of these states.
     const Value *given(Prop prop, unsigned states) const noexcept;
+    // Decides between two properties for the same thing: how near to the element
+    // the value is that counts for this one.
+    int nearness(Prop prop) const noexcept;
     // What the config says for this element or for its kind, or null.
     const Value *special(Prop prop, unsigned states) const noexcept;
     // What the config says in any way, or null.
