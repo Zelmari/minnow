@@ -529,7 +529,7 @@ void Tree::damage_everything(const Node &node) {
 
 // Whatever is drawn in the color of the text.
 void Tree::damage_color(const Node &node) {
-    if (!holds_children(node.type_) || node.type_ == Type::button) {
+    if (!holds_children(node.type_) || node.type_ == Type::button || node.get(Prop::border_width)) {
         damage(node);
     }
     for (const NodePtr &child : node.children_) {
