@@ -520,7 +520,7 @@ ui.button {
 
 Shows a part of something larger. It scrolls with the wheel, the touchpad or a finger.
 
-Options that not all elements have: `gap`, `row_gap`, `column_gap`, `align`, `justify`, `overflow`, `horizontal`, `scrollbar`, `scrollbar_color`, `scrollbar_width`, `scrollbar_min_length`, `scrollbar_margin`, `scrollbar_radius`, `scroll_speed`, `scroll_transition`, `flick_distance`, `flick_transition`, `page_step`.
+Options that not all elements have: `gap`, `row_gap`, `column_gap`, `align`, `justify`, `overflow`, `horizontal`, `scrollbar`, `scrollbar_color`, `scrollbar_width`, `scrollbar_min_length`, `scrollbar_margin`, `scrollbar_radius`, `scrollbar_grab`, `scroll_speed`, `scroll_transition`, `flick_distance`, `flick_transition`, `flick_min_speed`, `flick_pause`, `flick_smoothing`, `page_step`.
 
 ```lua
 ui.scroll { height = 300, ui.column { ui.text { "A long text", wrap = true } } }
@@ -534,7 +534,7 @@ A long list that only creates the rows that can be seen. Use it for hundreds of 
 
 - `items`: `function()`. Returns the list of items. It runs again when something it read has changed.
 
-Options that not all elements have: `gap`, `row_gap`, `column_gap`, `align`, `justify`, `overflow`, `scrollbar`, `scrollbar_color`, `scrollbar_width`, `scrollbar_min_length`, `scrollbar_margin`, `scrollbar_radius`, `scroll_speed`, `scroll_transition`, `flick_distance`, `flick_transition`, `page_step`, `row_height`, `row_height_varies`.
+Options that not all elements have: `gap`, `row_gap`, `column_gap`, `align`, `justify`, `overflow`, `scrollbar`, `scrollbar_color`, `scrollbar_width`, `scrollbar_min_length`, `scrollbar_margin`, `scrollbar_radius`, `scrollbar_grab`, `scroll_speed`, `scroll_transition`, `flick_distance`, `flick_transition`, `flick_min_speed`, `flick_pause`, `flick_smoothing`, `page_step`, `row_height`, `row_height_varies`.
 
 ```lua
 local names = {}
@@ -634,7 +634,7 @@ ui.graph { points = { 1, 5, 3, 8, 6 }, min = 0, max = 10, width = 120, height = 
 
 Lets the user choose a number with the pointer, the wheel or the arrow keys.
 
-Options that not all elements have: `value`, `min`, `max`, `step`, `vertical`, `thickness`, `track_color`, `fill_color`, `knob_color`, `knob_size`, `knob_radius`, `natural_width`, `natural_height`, `page_step`, `on_change`.
+Options that not all elements have: `value`, `min`, `max`, `step`, `key_step`, `vertical`, `thickness`, `track_color`, `fill_color`, `knob_color`, `knob_size`, `knob_radius`, `natural_width`, `natural_height`, `page_step`, `on_change`.
 
 ```lua
 local sound = minnow.state { percent = 40 }
@@ -782,7 +782,8 @@ For sliders, progress bars, rings, graphs and switches.
 - `value`: number. The number that is shown. For `progress`, `ring`, `slider`.
 - `min`: number. The value at the start. For `progress`, `ring`, `graph`, `slider`.
 - `max`: number, default `100`. The value at the end. For `progress`, `ring`, `graph`, `slider`.
-- `step`: number, default `1`. How much one notch of the wheel or an arrow key changes. Values are multiples of it. For `slider`.
+- `step`: number, default `1`. How much an arrow key changes. Values are multiples of it, and 0 allows all values. For `slider`.
+- `key_step`: number, `"50%"`, default `"1%"`. How much an arrow key changes if `step` is 0. In percent, it is a part of the range. For `slider`.
 - `vertical`: true or false. From the bottom to the top. For `progress`, `slider`.
 - `points`: list of numbers. The numbers of a graph. For `graph`.
 - `checked`: true or false. Whether a switch is on. For `switch`.
@@ -824,10 +825,14 @@ Areas that are larger inside than outside.
 - `scrollbar_min_length`: number, default `24`. It never gets shorter than this, however much there is to scroll. For `scroll`, `list`.
 - `scrollbar_margin`: number, 0 to 1000, default `2`. Space between it and the edges. For `scroll`, `list`.
 - `scrollbar_radius`: number, `"auto"`, 0 to 1000. How round it is. `"auto"` makes its ends round. For `scroll`, `list`.
+- `scrollbar_grab`: number, 0 to 1000, default `4`. How far around it a press still takes it. For `scroll`, `list`.
 - `scroll_speed`: number, 0 to 100, default `1`. 2 scrolls twice as far with the same movement. For `scroll`, `list`.
 - `scroll_transition`: number, table, 0 to 60, default `{ duration = 0.12, easing = "ease_out" }`. How it moves after a notch of the wheel or a key. Written like `transition`, and 0 jumps. For `scroll`, `list`.
 - `flick_distance`: number, 0 to 60, default `0.25`. How far it goes on after a finger let go: for as many seconds as this at the speed of the finger. 0 stops at once. For `scroll`, `list`.
 - `flick_transition`: number, table, 0 to 60, default `{ duration = 0.6, easing = "ease_out" }`. How long that takes. Written like `transition`. For `scroll`, `list`.
+- `flick_min_speed`: number, 0 to 1e+06, default `50`. A finger that is slower than this does not make it go on. In pixels for each second. For `scroll`, `list`.
+- `flick_pause`: number, 0 to 60, default `0.08`. Nor one that rested for longer than this before it let go. For `scroll`, `list`.
+- `flick_smoothing`: number, 0 to 60, default `0.04`. Over how much time the speed of the finger is measured. More gives calmer flicks, less follows the last moment. For `scroll`, `list`.
 - `page_step`: number, `"50%"`, default `"90%"`, `"10%"` for `slider`. How far the Page Up and Page Down keys go. In percent, it is a part of what can be seen, or of the range of a slider. For `scroll`, `list`, `slider`.
 - `row_height`: number, default `32`. The height of each row of a list. For `list`.
 - `row_height_varies`: true or false. Rows are as high as their content, and `row_height` is only a guess for rows that were never seen. For `list`.

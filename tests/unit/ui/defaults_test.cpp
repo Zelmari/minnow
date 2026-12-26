@@ -309,6 +309,82 @@ TEST_F(WithDefaults, ScrollbarsAndSteps) {
     EXPECT_EQ(area->scroll_position(), 150);
 }
 
+TEST_F(WithDefaults, HowFarAroundAScrollbarItCanBeTaken) {
+    Node *area = window.add(Type::scroll);
+    area->set(Prop::height, px(100));
+    window.add(Type::box, area)->set(Prop::height, px(1000));
+    area->set(Prop::scrollbar_width, px(4));
+    area->set(Prop::scrollbar_margin, px(2));
+    const auto drag = [&](float x) {
+        window.frame();
+        window.move(x, 10);
+        window.button(true);
+        window.move(x, 40);
+        window.button(false);
+        const bool moved = area->scroll_position() > 0;
+        area->scroll_to(0);
+        return moved;
+    };
+    // The bar begins at 194.
+    EXPECT_TRUE(drag(191));
+    EXPECT_FALSE(drag(185));
+    area->set(Prop::scrollbar_grab, px(0));
+    EXPECT_FALSE(drag(191));
+    area->set(Prop::scrollbar_grab, px(20));
+    EXPECT_TRUE(drag(185));
+}
+
+TEST_F(WithDefaults, WhatCountsAsAFlick) {
+    Node *area = window.add(Type::scroll);
+    area->set(Prop::height, px(100));
+    window.add(Type::box, area)->set(Prop::height, px(5000));
+    // How far it glides after a finger moved by some pixels every 10 ms, the
+    // last time by `last`, and rested.
+    const auto glide = [&](float step, float last, std::chrono::milliseconds rest) {
+        window.frame();
+        float y = 95;
+        window.tree.touch_down(1, {10, y}, window.now);
+        for (int i = 0; i < 8; ++i) {
+            window.now += 10ms;
+            y -= i == 7 ? last : step;
+            window.tree.touch_move(1, {10, y}, window.now);
+        }
+        window.now += rest;
+        const double before = area->scroll_position();
+        window.tree.touch_up(1, window.now);
+        window.settle();
+        return area->scroll_position() - before;
+    };
+    EXPECT_GT(glide(8, 8, 50ms), 50);
+    EXPECT_EQ(glide(8, 8, 90ms), 0);
+    area->set(Prop::flick_pause, px(0.2F));
+    EXPECT_GT(glide(8, 8, 90ms), 50);
+    area->set(Prop::flick_min_speed, px(1000));
+    EXPECT_EQ(glide(8, 8, 0ms), 0);
+    area->set(Prop::flick_min_speed, px(50));
+    const double calm = glide(8, 2, 0ms);
+    area->set(Prop::flick_smoothing, px(0));
+    const double last = glide(8, 2, 0ms);
+    EXPECT_NEAR(last, 200 * 0.25, 2);
+    EXPECT_GT(calm, last * 1.5);
+}
+
+TEST_F(WithDefaults, StepsOfASliderWithoutASize) {
+    Node *slider = window.add(Type::slider);
+    slider->set(Prop::max, px(50));
+    slider->set(Prop::step, px(0));
+    slider->focus();
+    window.frame();
+    window.key(Key::right);
+    EXPECT_FLOAT_EQ(slider->target(Prop::value).number(), 0.5F);
+    slider->set(Prop::key_step, px(3));
+    window.key(Key::right);
+    EXPECT_FLOAT_EQ(slider->target(Prop::value).number(), 3.5F);
+    slider->set(Prop::key_step, Value::percent(20));
+    window.key(Key::right);
+    EXPECT_FLOAT_EQ(slider->target(Prop::value).number(), 13.5F);
+}
+
 TEST_F(WithDefaults, SizesOfControls) {
     window.tree.root().set(Prop::align, Value::choice(Align::start));
     for (const Type type :

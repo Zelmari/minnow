@@ -394,6 +394,8 @@ class Tree {
     // glide: how it gets there. Without a duration it jumps.
     void set_scroll(Node &node, double position, const Transition &glide = {});
     void flick(Node &node);
+    bool flicks(const Node &node, Time now) const noexcept;
+    static void follow_speed(Node &node, float speed, float seconds) noexcept;
     double content_length(const Node &node) const noexcept;
     void limit_scroll(Node &node, double content);
     void damage_thumb(const Node &node);

@@ -208,10 +208,14 @@
 ---@field scrollbar_min_length? (number|fun(): any) It never gets shorter than this, however much there is to scroll.
 ---@field scrollbar_margin? (number|fun(): any) Space between it and the edges.
 ---@field scrollbar_radius? (number|string|fun(): any) How round it is. `"auto"` makes its ends round.
+---@field scrollbar_grab? (number|fun(): any) How far around it a press still takes it.
 ---@field scroll_speed? (number|fun(): any) 2 scrolls twice as far with the same movement.
 ---@field scroll_transition? (number|table|fun(): any) How it moves after a notch of the wheel or a key. Written like `transition`, and 0 jumps.
 ---@field flick_distance? (number|fun(): any) How far it goes on after a finger let go: for as many seconds as this at the speed of the finger. 0 stops at once.
 ---@field flick_transition? (number|table|fun(): any) How long that takes. Written like `transition`.
+---@field flick_min_speed? (number|fun(): any) A finger that is slower than this does not make it go on. In pixels for each second.
+---@field flick_pause? (number|fun(): any) Nor one that rested for longer than this before it let go.
+---@field flick_smoothing? (number|fun(): any) Over how much time the speed of the finger is measured. More gives calmer flicks, less follows the last moment.
 ---@field page_step? (number|string|fun(): any) How far the Page Up and Page Down keys go. In percent, it is a part of what can be seen, or of the range of a slider.
 
 ---@class minnow.list_options: minnow.style
@@ -227,10 +231,14 @@
 ---@field scrollbar_min_length? (number|fun(): any) It never gets shorter than this, however much there is to scroll.
 ---@field scrollbar_margin? (number|fun(): any) Space between it and the edges.
 ---@field scrollbar_radius? (number|string|fun(): any) How round it is. `"auto"` makes its ends round.
+---@field scrollbar_grab? (number|fun(): any) How far around it a press still takes it.
 ---@field scroll_speed? (number|fun(): any) 2 scrolls twice as far with the same movement.
 ---@field scroll_transition? (number|table|fun(): any) How it moves after a notch of the wheel or a key. Written like `transition`, and 0 jumps.
 ---@field flick_distance? (number|fun(): any) How far it goes on after a finger let go: for as many seconds as this at the speed of the finger. 0 stops at once.
 ---@field flick_transition? (number|table|fun(): any) How long that takes. Written like `transition`.
+---@field flick_min_speed? (number|fun(): any) A finger that is slower than this does not make it go on. In pixels for each second.
+---@field flick_pause? (number|fun(): any) Nor one that rested for longer than this before it let go.
+---@field flick_smoothing? (number|fun(): any) Over how much time the speed of the finger is measured. More gives calmer flicks, less follows the last moment.
 ---@field page_step? (number|string|fun(): any) How far the Page Up and Page Down keys go. In percent, it is a part of what can be seen, or of the range of a slider.
 ---@field row_height? (number|fun(): any) The height of each row of a list.
 ---@field row_height_varies? (boolean|fun(): any) Rows are as high as their content, and `row_height` is only a guess for rows that were never seen.
@@ -291,7 +299,8 @@
 ---@field value? (number|fun(): any) The number that is shown.
 ---@field min? (number|fun(): any) The value at the start.
 ---@field max? (number|fun(): any) The value at the end.
----@field step? (number|fun(): any) How much one notch of the wheel or an arrow key changes. Values are multiples of it.
+---@field step? (number|fun(): any) How much an arrow key changes. Values are multiples of it, and 0 allows all values.
+---@field key_step? (number|string|fun(): any) How much an arrow key changes if `step` is 0. In percent, it is a part of the range.
 ---@field vertical? (boolean|fun(): any) From the bottom to the top.
 ---@field thickness? (number|fun(): any) How thick the line, bar or ring is.
 ---@field track_color? (string|table|fun(): any) The part that is not filled.

@@ -313,6 +313,7 @@ All defaults of Minnow are in these tables. To change one for everything, write 
 | `min` | `0` |
 | `max` | `100` |
 | `step` | `1` |
+| `key_step` | `"1%"` |
 | `vertical` | `false` |
 | `checked` | `false` |
 | `thickness` | `4` |
@@ -339,10 +340,14 @@ All defaults of Minnow are in these tables. To change one for everything, write 
 | `scrollbar_min_length` | `24` |
 | `scrollbar_margin` | `2` |
 | `scrollbar_radius` | `"auto"` |
+| `scrollbar_grab` | `4` |
 | `scroll_speed` | `1` |
 | `scroll_transition` | `{ duration = 0.12, easing = "ease_out" }` |
 | `flick_distance` | `0.25` |
 | `flick_transition` | `{ duration = 0.6, easing = "ease_out" }` |
+| `flick_min_speed` | `50` |
+| `flick_pause` | `0.08` |
+| `flick_smoothing` | `0.04` |
 | `page_step` | `"90%"` |
 | `row_height` | `32` |
 | `row_height_varies` | `false` |

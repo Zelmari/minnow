@@ -11,11 +11,10 @@ namespace {
 
 using namespace std::chrono_literals;
 
-// A finger that stopped, or that moved this slowly in logical pixels for each
-// second, did not flick.
-constexpr auto flick_pause = 80ms;
-constexpr float slowest_flick = 50;
-// How often handlers may move the focus before it stays where it is.
+// A finger that rested for longer than this starts to be measured again.
+constexpr float longest_gap = 0.2F;
+// How often handlers may move the focus before it stays where it is. This keeps
+// handlers that give it to each other from running forever.
 constexpr int most_focus_moves = 8;
 
 Clock::duration seconds(const Value &value) {
@@ -359,7 +358,7 @@ void Tree::press(Button button, Modifiers modifiers, Time now) {
             // A little larger than it looks.
             const float x = pointer_.x * scale_;
             const float y = pointer_.y * scale_;
-            const float more = 4 * scale_;
+            const float more = area->get(Prop::scrollbar_grab).number() * scale_;
             if (thumb.width > 0 && x >= thumb.x - more && y >= thumb.y - more &&
                 x < thumb.x + thumb.width + more && y < thumb.y + thumb.height + more) {
                 press.node = area->handle();
@@ -436,7 +435,7 @@ void Tree::drag(Time now) {
             const float seconds = std::chrono::duration<float>(now - scroll.last_move).count();
             if (seconds > 0) {
                 const float speed = static_cast<float>(scroll.position - before) / seconds;
-                scroll.speed += (speed - scroll.speed) * std::fmin(seconds / 0.04F, 1.F);
+                follow_speed(*node, speed, seconds);
                 scroll.last_move = now;
             }
             return;
@@ -516,6 +515,20 @@ void Tree::drag(Time now) {
     emit(handle, {.handler = Prop::on_drag, .delta = moved, .phase = Event::Phase::move});
 }
 
+// Whether a finger that lets go now was fast enough to let the area glide on.
+bool Tree::flicks(const Node &node, Time now) const noexcept {
+    const auto &scroll = node.part<ScrollPart>();
+    return now - scroll.last_move < seconds(node.get(Prop::flick_pause)) &&
+           std::abs(scroll.speed) > node.get(Prop::flick_min_speed).number();
+}
+
+// Fingers tremble, so their speed is a mean of the last moments.
+void Tree::follow_speed(Node &node, float speed, float seconds) noexcept {
+    auto &scroll = node.part<ScrollPart>();
+    const float over = node.get(Prop::flick_smoothing).number();
+    scroll.speed += (speed - scroll.speed) * (over > seconds ? seconds / over : 1);
+}
+
 void Tree::release(Button button, Modifiers modifiers, Time now) {
     const Press press = std::exchange(presses_[static_cast<std::size_t>(button)], {});
     if (!press.active) {
@@ -525,9 +538,7 @@ void Tree::release(Button button, Modifiers modifiers, Time now) {
     hover_stale_ = true;
     if (Node *node = context_.find(press.node)) {
         if (press.scrolling) {
-            auto &scroll = node->part<ScrollPart>();
-            if (finger_ && now - scroll.last_move < flick_pause &&
-                std::abs(scroll.speed) > slowest_flick) {
+            if (finger_ && flicks(*node, now)) {
                 flick(*node);
             }
             refresh_hover();
@@ -667,8 +678,7 @@ void Tree::pointer_scroll(const ScrollInput &input, Modifiers modifiers, Time no
         if (is_scroller(node->type_)) {
             auto &scroll = node->part<ScrollPart>();
             if (input.finished) {
-                if (!wheel && now - scroll.last_move < flick_pause &&
-                    std::abs(scroll.speed) > slowest_flick) {
+                if (!wheel && flicks(*node, now)) {
                     flick(*node);
                 }
                 scroll.speed = 0;
@@ -679,11 +689,11 @@ void Tree::pointer_scroll(const ScrollInput &input, Modifiers modifiers, Time no
                 if (!wheel) {
                     const float seconds =
                         std::chrono::duration<float>(now - scroll.last_move).count();
-                    if (seconds > 0.2F) {
+                    if (seconds > longest_gap) {
                         scroll.speed = 0;
                     } else if (seconds > 0) {
                         const float speed = static_cast<float>(scroll.position - before) / seconds;
-                        scroll.speed += (speed - scroll.speed) * std::fmin(seconds / 0.04F, 1.F);
+                        follow_speed(*node, speed, seconds);
                     }
                     scroll.last_move = now;
                 }
@@ -775,13 +785,16 @@ bool Tree::slider_key(Node &node, Key key) {
     const float low = node.get(Prop::min).number();
     const float high = node.get(Prop::max).number();
     const float now = node.target(Prop::value).number();
+    const auto length = [&](Prop prop) {
+        const Value &value = node.get(prop);
+        return value.kind() == Value::Kind::percent ? value.number() * (high - low) / 100
+                                                    : value.number();
+    };
     float step = node.get(Prop::step).number();
     if (!(step > 0)) {
-        step = (high - low) / 100;
+        step = length(Prop::key_step);
     }
-    const Value &page = node.get(Prop::page_step);
-    const float part = page.kind() == Value::Kind::percent ? (high - low) / 100 : 1;
-    const float large = std::fmax(page.number() * part, step);
+    const float large = std::fmax(length(Prop::page_step), step);
     switch (key) {
     case Key::left:
     case Key::down:
