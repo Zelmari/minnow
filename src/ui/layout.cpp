@@ -196,18 +196,17 @@ struct Yoga {
         case Type::progress: {
             const float across = std::fmax(
                 number(Prop::thickness), node.type_ == Type::slider ? number(Prop::knob_size) : 0);
-            return node.get(Prop::vertical).boolean() ? paint::Point{across, 100 * scale}
-                                                      : paint::Point{100 * scale, across};
+            return node.get(Prop::vertical).boolean()
+                       ? paint::Point{across, number(Prop::natural_height)}
+                       : paint::Point{number(Prop::natural_width), across};
         }
         case Type::switch_:
-            return {36 * scale, 20 * scale};
         case Type::ring:
-            return {32 * scale, 32 * scale};
         case Type::graph:
-            return {100 * scale, 32 * scale};
+            return {number(Prop::natural_width), number(Prop::natural_height)};
         case Type::entry: {
             const auto text = tree.context_.text().layout("x", tree.text_style(node), {});
-            return {150 * scale, std::ceil(text->height() - 1.F / 64)};
+            return {number(Prop::natural_width), std::ceil(text->height() - 1.F / 64)};
         }
         case Type::separator: {
             const float line = tree.border(node.get(Prop::thickness).number());

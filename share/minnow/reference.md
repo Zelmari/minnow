@@ -547,7 +547,7 @@ ui.column { ui.text { "above" }, ui.separator { color = "#ffffff30" }, ui.text {
 
 A bar that is filled from `min` to `value`.
 
-Options that not all elements have: `value`, `min`, `max`, `vertical`, `thickness`, `track_color`, `fill_color`.
+Options that not all elements have: `value`, `min`, `max`, `vertical`, `thickness`, `track_color`, `fill_color`, `natural_width`, `natural_height`.
 
 ```lua
 ui.progress { value = 40, max = 100, width = 120, thickness = 6, fill_color = "#5080d0" }
@@ -557,7 +557,7 @@ ui.progress { value = 40, max = 100, width = 120, thickness = 6, fill_color = "#
 
 A ring that is filled from `min` to `value`. Put it in a `ui.box` to have something in its middle.
 
-Options that not all elements have: `value`, `min`, `max`, `thickness`, `track_color`, `fill_color`, `start_angle`, `sweep_angle`, `round_ends`.
+Options that not all elements have: `value`, `min`, `max`, `thickness`, `track_color`, `fill_color`, `start_angle`, `sweep_angle`, `round_ends`, `natural_width`, `natural_height`.
 
 ```lua
 ui.box {
@@ -571,7 +571,7 @@ ui.box {
 
 A line through a list of numbers, oldest first.
 
-Options that not all elements have: `min`, `max`, `points`, `thickness`, `fill_color`.
+Options that not all elements have: `min`, `max`, `points`, `thickness`, `fill_color`, `natural_width`, `natural_height`.
 
 ```lua
 ui.graph { points = { 1, 5, 3, 8, 6 }, min = 0, max = 10, width = 120, height = 40, fill_color = "#5080d060" }
@@ -581,7 +581,7 @@ ui.graph { points = { 1, 5, 3, 8, 6 }, min = 0, max = 10, width = 120, height = 
 
 Lets the user choose a number with the pointer, the wheel or the arrow keys.
 
-Options that not all elements have: `value`, `min`, `max`, `step`, `vertical`, `thickness`, `track_color`, `fill_color`, `knob_color`, `knob_size`, `page_step`, `on_change`.
+Options that not all elements have: `value`, `min`, `max`, `step`, `vertical`, `thickness`, `track_color`, `fill_color`, `knob_color`, `knob_size`, `knob_radius`, `natural_width`, `natural_height`, `page_step`, `on_change`.
 
 ```lua
 local sound = minnow.state { percent = 40 }
@@ -597,7 +597,7 @@ return ui.slider {
 
 Turns something on and off.
 
-Options that not all elements have: `checked`, `track_color`, `fill_color`, `knob_color`, `on_change`.
+Options that not all elements have: `checked`, `track_color`, `fill_color`, `knob_color`, `knob_margin`, `knob_radius`, `natural_width`, `natural_height`, `on_change`.
 
 ```lua
 local wifi = minnow.state { on = true }
@@ -614,7 +614,7 @@ A line of text that the user can edit.
 
 The window needs the keyboard: set `keyboard` of a `ui.panel` to `"always"` or `"on_click"`.
 
-Options that not all elements have: `text`, `placeholder`, `placeholder_color`, `selection_color`, `caret_color`, `caret_width`, `password_character`, `password`, `read_only`, `max_length`, `on_change`, `on_submit`.
+Options that not all elements have: `text`, `natural_width`, `placeholder`, `placeholder_color`, `selection_color`, `caret_color`, `caret_width`, `password_character`, `password`, `read_only`, `max_length`, `on_change`, `on_submit`.
 
 ```lua
 local search = minnow.state { text = "" }
@@ -682,7 +682,7 @@ Colors are `"#rrggbb"` or `"#rrggbbaa"`, where `aa` is how opaque it is, from `0
 A gradient is a list of colors: `{ "#ff0000", "#0000ff", angle = 90 }`. An angle of 0 points up, and 90 to the right. Each color can be `{ "#ff0000", 25 }`, with its place in percent. `kind` can be `"linear"`, `"radial"` or `"conic"`.
 
 - `background`: color, gradient. A color or a gradient.
-- `radius`: number, list of 4. How round the corners are. `8`, or `{ 8, 8, 0, 0 }` clockwise from the top left.
+- `radius`: number, list of 4, `"auto"`, default `"auto"` for `progress`, `slider`, `switch`. How round the corners are. `8`, or `{ 8, 8, 0, 0 }` clockwise from the top left. `"auto"` makes the ends of a slider, progress bar or switch round.
 - `border_width`: number, `{ 4, 8 }`, `{ x = 8 }`, 0 to 1000. `1`, or different sides like `margin`.
 - `border_color`: color. The color of the border.
 - `shadow`: table. `{ y = 2, blur = 8, color = "#00000080" }`. It also takes `x`, `spread` and `inside = true`. A list of them draws several.
@@ -737,9 +737,13 @@ For sliders, progress bars, rings, graphs and switches.
 - `fill_color`: color, gradient, default `"#4884f0"` for `switch`. The part that is filled. Without it, the color of the text. For `progress`, `ring`, `graph`, `slider`, `switch`.
 - `knob_color`: color, default `"#ffffff"`. The part that moves. For `slider`, `switch`.
 - `knob_size`: number, 0 to 1000, default `14`. How large the part that moves is. 0 hides it. For `slider`.
+- `knob_margin`: number, 0 to 1000, default `2` for `switch`. Space between the knob of a switch and its edge. For `switch`.
+- `knob_radius`: number, `"auto"`, 0 to 1000. How round the knob is. `"auto"` is a circle. For `slider`, `switch`.
 - `start_angle`: number, -360 to 360. Where a ring begins, in degrees. 0 is the top. For `ring`.
 - `sweep_angle`: number, -360 to 360, default `360`. How far a full ring goes, in degrees. Negative goes the other way. For `ring`.
 - `round_ends`: true or false, default `true`. Whether the ends of a ring are round. For `ring`.
+- `natural_width`: number, default `100` for `progress`, `graph`, `slider`, `32` for `ring`, `36` for `switch`, `150` for `entry`. Its width if nothing else decides: no `width`, no `grow` and nothing that stretches it. For `progress`, `ring`, `graph`, `slider`, `switch`, `entry`.
+- `natural_height`: number, default `100` for `progress`, `slider`, `32` for `ring`, `graph`, `20` for `switch`. The same for its height. A `vertical` slider or progress bar is this long. For `progress`, `ring`, `graph`, `slider`, `switch`.
 
 ### Text entry
 

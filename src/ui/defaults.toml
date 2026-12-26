@@ -66,6 +66,7 @@ thickness = 4
 track_color = "#ffffff30"
 knob_color = "#ffffff"
 knob_size = 14
+knob_radius = "auto"
 start_angle = 0
 sweep_angle = 360
 round_ends = true
@@ -135,28 +136,43 @@ thickness = 1
 role = "separator"
 
 [progress]
+radius = "auto"
+natural_width = 100
+natural_height = 100
 role = "progress"
 
 [ring]
 shrink = 0
+natural_width = 32
+natural_height = 32
 role = "progress"
 
 [graph]
 thickness = 1
+natural_width = 100
+natural_height = 32
 role = "image"
 
 [slider]
+radius = "auto"
+natural_width = 100
+natural_height = 100
 page_step = "10%"
 focusable = true
 role = "slider"
 
 [switch]
+radius = "auto"
 shrink = 0
 fill_color = "#4884f0"
+knob_margin = 2
+natural_width = 36
+natural_height = 20
 focusable = true
 role = "switch"
 
 [entry]
+natural_width = 150
 focus_width = 0
 focusable = true
 role = "text_entry"

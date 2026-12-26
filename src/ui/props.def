@@ -126,7 +126,7 @@ PROPERTY(overflow, choice, paint, containers, 0, 0, Overflow)
 
 // Looks
 PROPERTY(background, color | gradient, paint, all, 0, 0, none)
-PROPERTY(radius, number | corners, paint, all, 0, 32768, none)
+PROPERTY(radius, number | corners | automatic, paint, all, 0, 32768, none)
 PROPERTY(border_width, number | edges, layout, all, 0, 1000, none)
 PROPERTY(border_color, color, paint, all, 0, 0, none)
 PROPERTY(shadow, shadows, paint, all, 0, 0, none)
@@ -172,9 +172,13 @@ PROPERTY(track_color, color | gradient, paint, meters | of(Type::switch_), 0, 0,
 PROPERTY(fill_color, color | gradient, paint, meters | of(Type::switch_, Type::graph), 0, 0, none)
 PROPERTY(knob_color, color, paint, of(Type::slider, Type::switch_), 0, 0, none)
 PROPERTY(knob_size, number, layout, of(Type::slider), 0, 1000, none)
+PROPERTY(knob_margin, number, paint, of(Type::switch_), 0, 1000, none)
+PROPERTY(knob_radius, number | automatic, paint, of(Type::slider, Type::switch_), 0, 1000, none)
 PROPERTY(start_angle, number, paint, of(Type::ring), -360, 360, none)
 PROPERTY(sweep_angle, number, paint, of(Type::ring), -360, 360, none)
 PROPERTY(round_ends, boolean, paint, of(Type::ring), 0, 0, none)
+PROPERTY(natural_width, number, layout, meters | of(Type::switch_, Type::graph, Type::entry), 0, 32768, none)
+PROPERTY(natural_height, number, layout, meters | of(Type::switch_, Type::graph), 0, 32768, none)
 
 // Text entry
 PROPERTY(placeholder, text, paint, of(Type::entry), 0, 0, none)

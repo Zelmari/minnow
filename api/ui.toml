@@ -265,7 +265,7 @@ A gradient is a list of colors: `{ "#ff0000", "#0000ff", angle = 90 }`. An angle
 """
 properties = [
   { name = "background", summary = "A color or a gradient.", synonyms = ["background_color", "bg", "bg_color", "fill"] },
-  { name = "radius", summary = "How round the corners are. `8`, or `{ 8, 8, 0, 0 }` clockwise from the top left.", synonyms = ["border_radius", "corner_radius", "rounding", "rounded", "corners"] },
+  { name = "radius", summary = "How round the corners are. `8`, or `{ 8, 8, 0, 0 }` clockwise from the top left. `\"auto\"` makes the ends of a slider, progress bar or switch round.", synonyms = ["border_radius", "corner_radius", "rounding", "rounded", "corners"] },
   { name = "border_width", summary = "`1`, or different sides like `margin`.", synonyms = ["border", "border_size"] },
   { name = "border_color", summary = "The color of the border." },
   { name = "shadow", summary = "`{ y = 2, blur = 8, color = \"#00000080\" }`. It also takes `x`, `spread` and `inside = true`. A list of them draws several.", synonyms = ["box_shadow", "shadows", "elevation"] },
@@ -323,9 +323,13 @@ properties = [
   { name = "fill_color", summary = "The part that is filled. Without it, the color of the text.", synonyms = ["accent_color", "progress_color", "highlight_color"] },
   { name = "knob_color", summary = "The part that moves.", synonyms = ["handle_color", "thumb_color"] },
   { name = "knob_size", summary = "How large the part that moves is. 0 hides it.", synonyms = ["handle_size", "thumb_size"] },
+  { name = "knob_margin", summary = "Space between the knob of a switch and its edge.", synonyms = ["knob_padding", "handle_margin"] },
+  { name = "knob_radius", summary = "How round the knob is. `\"auto\"` is a circle.", synonyms = ["handle_radius", "thumb_radius"] },
   { name = "start_angle", summary = "Where a ring begins, in degrees. 0 is the top.", synonyms = ["from_angle"] },
   { name = "sweep_angle", summary = "How far a full ring goes, in degrees. Negative goes the other way.", synonyms = ["end_angle"] },
   { name = "round_ends", summary = "Whether the ends of a ring are round.", synonyms = ["rounded_ends", "line_cap"] },
+  { name = "natural_width", summary = "Its width if nothing else decides: no `width`, no `grow` and nothing that stretches it.", synonyms = ["preferred_width", "implicit_width", "default_width"] },
+  { name = "natural_height", summary = "The same for its height. A `vertical` slider or progress bar is this long.", synonyms = ["preferred_height", "implicit_height", "default_height"] },
 ]
 
 [[group]]

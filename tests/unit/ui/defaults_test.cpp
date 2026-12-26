@@ -309,6 +309,21 @@ TEST_F(WithDefaults, ScrollbarsAndSteps) {
     EXPECT_EQ(area->scroll_position(), 150);
 }
 
+TEST_F(WithDefaults, SizesOfControls) {
+    window.tree.root().set(Prop::align, Value::choice(Align::start));
+    for (const Type type :
+         {Type::slider, Type::progress, Type::switch_, Type::ring, Type::graph, Type::entry}) {
+        SCOPED_TRACE(name(type));
+        Node *node = window.add(type);
+        window.frame();
+        EXPECT_EQ(node->box().width, initial_value(type, Prop::natural_width).number());
+        node->set(Prop::natural_width, px(77));
+        window.frame();
+        EXPECT_EQ(node->box().width, 77);
+        node->remove();
+    }
+}
+
 TEST_F(WithDefaults, PasswordsShowWhatTheConfigLikes) {
     Node *entry = window.add(Type::entry);
     entry->set(Prop::password, Value::boolean(true));

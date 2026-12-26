@@ -316,8 +316,7 @@ void Tree::paint_content(paint::Canvas &canvas, Node &node, float opacity) {
     case Type::progress:
     case Type::slider: {
         const Bar shape = bar(node);
-        const Value &radius = node.get(Prop::radius);
-        const bool pill = radius.kind() == Value::Kind::number && radius.number() == 0;
+        const bool pill = node.get(Prop::radius).kind() == Value::Kind::automatic;
         const auto draw = [&](const paint::Rect &rect, const paint::Fill &with) {
             if (rect.width > 0 && rect.height > 0 && has_fill(with)) {
                 canvas.box(rect, pill ? round(rect) : corners(node), with);
@@ -326,7 +325,8 @@ void Tree::paint_content(paint::Canvas &canvas, Node &node, float opacity) {
         draw(shape.track, node.get(Prop::track_color).fill());
         draw(shape.fill, fill);
         if (shape.knob.width > 0) {
-            canvas.box(shape.knob, round(shape.knob), node.get(Prop::knob_color).fill());
+            canvas.box(shape.knob, rounded(shape.knob, node.get(Prop::knob_radius), scale_),
+                       node.get(Prop::knob_color).fill());
         }
         break;
     }
@@ -336,22 +336,25 @@ void Tree::paint_content(paint::Canvas &canvas, Node &node, float opacity) {
         const float on = checked.kind() == Value::Kind::number ? checked.number()
                                                                : (checked.boolean() ? 1.F : 0.F);
         const paint::Rect box = to_rect(node.box_);
-        canvas.box(box, round(box), node.get(Prop::track_color).fill());
+        const paint::Corners ends =
+            node.get(Prop::radius).kind() == Value::Kind::automatic ? round(box) : corners(node);
+        canvas.box(box, ends, node.get(Prop::track_color).fill());
         if (on > 0) {
             if (on < 1) {
                 canvas.push_opacity(box, on);
             }
-            canvas.box(box, round(box), fill);
+            canvas.box(box, ends, fill);
             if (on < 1) {
                 canvas.pop();
             }
         }
-        const float inset = std::round(2 * scale_);
+        const float inset = std::round(node.get(Prop::knob_margin).number() * scale_);
         const float size = std::fmax(std::fmin(box.width, box.height) - 2 * inset, 0.F);
         const float travel = std::fmax(box.width - 2 * inset - size, 0.F);
         const paint::Rect knob{std::round(box.x + inset + travel * on),
                                std::round(box.y + (box.height - size) / 2), size, size};
-        canvas.box(knob, round(knob), node.get(Prop::knob_color).fill());
+        canvas.box(knob, rounded(knob, node.get(Prop::knob_radius), scale_),
+                   node.get(Prop::knob_color).fill());
         break;
     }
     case Type::ring: {

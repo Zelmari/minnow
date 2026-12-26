@@ -97,7 +97,7 @@
 ---@field translate_y? (number|fun(): any) Moves it down without moving anything else. Cheap to animate.
 ---@field visible? (boolean|fun(): any) `false` removes it from the layout. While it is not visible, functions in it do not run.
 ---@field background? (string|table|fun(): any) A color or a gradient.
----@field radius? (number|number[]|table|fun(): any) How round the corners are. `8`, or `{ 8, 8, 0, 0 }` clockwise from the top left.
+---@field radius? (number|number[]|table|string|fun(): any) How round the corners are. `8`, or `{ 8, 8, 0, 0 }` clockwise from the top left. `"auto"` makes the ends of a slider, progress bar or switch round.
 ---@field border_width? (number|number[]|table|fun(): any) `1`, or different sides like `margin`.
 ---@field border_color? (string|fun(): any) The color of the border.
 ---@field shadow? (table|fun(): any) `{ y = 2, blur = 8, color = "#00000080" }`. It also takes `x`, `spread` and `inside = true`. A list of them draws several.
@@ -257,6 +257,8 @@
 ---@field thickness? (number|fun(): any) How thick the line, bar or ring is.
 ---@field track_color? (string|table|fun(): any) The part that is not filled.
 ---@field fill_color? (string|table|fun(): any) The part that is filled. Without it, the color of the text.
+---@field natural_width? (number|fun(): any) Its width if nothing else decides: no `width`, no `grow` and nothing that stretches it.
+---@field natural_height? (number|fun(): any) The same for its height. A `vertical` slider or progress bar is this long.
 
 ---@class minnow.ring_options: minnow.style
 ---@field value? (number|fun(): any) The number that is shown.
@@ -268,6 +270,8 @@
 ---@field start_angle? (number|fun(): any) Where a ring begins, in degrees. 0 is the top.
 ---@field sweep_angle? (number|fun(): any) How far a full ring goes, in degrees. Negative goes the other way.
 ---@field round_ends? (boolean|fun(): any) Whether the ends of a ring are round.
+---@field natural_width? (number|fun(): any) Its width if nothing else decides: no `width`, no `grow` and nothing that stretches it.
+---@field natural_height? (number|fun(): any) The same for its height. A `vertical` slider or progress bar is this long.
 
 ---@class minnow.graph_options: minnow.style
 ---@field min? (number|fun(): any) The value at the start.
@@ -275,6 +279,8 @@
 ---@field points? (number[]|fun(): any) The numbers of a graph.
 ---@field thickness? (number|fun(): any) How thick the line, bar or ring is.
 ---@field fill_color? (string|table|fun(): any) The part that is filled. Without it, the color of the text.
+---@field natural_width? (number|fun(): any) Its width if nothing else decides: no `width`, no `grow` and nothing that stretches it.
+---@field natural_height? (number|fun(): any) The same for its height. A `vertical` slider or progress bar is this long.
 
 ---@class minnow.slider_options: minnow.style
 ---@field value? (number|fun(): any) The number that is shown.
@@ -287,6 +293,9 @@
 ---@field fill_color? (string|table|fun(): any) The part that is filled. Without it, the color of the text.
 ---@field knob_color? (string|fun(): any) The part that moves.
 ---@field knob_size? (number|fun(): any) How large the part that moves is. 0 hides it.
+---@field knob_radius? (number|string|fun(): any) How round the knob is. `"auto"` is a circle.
+---@field natural_width? (number|fun(): any) Its width if nothing else decides: no `width`, no `grow` and nothing that stretches it.
+---@field natural_height? (number|fun(): any) The same for its height. A `vertical` slider or progress bar is this long.
 ---@field page_step? (number|string|fun(): any) How far the Page Up and Page Down keys go. In percent, it is a part of what can be seen, or of the range of a slider.
 ---@field on_change? (fun(value: any)) The user changed it. The value is a number for `ui.slider`, `true` or `false` for `ui.switch`, and a text for `ui.entry`.
 
@@ -295,10 +304,15 @@
 ---@field track_color? (string|table|fun(): any) The part that is not filled.
 ---@field fill_color? (string|table|fun(): any) The part that is filled. Without it, the color of the text.
 ---@field knob_color? (string|fun(): any) The part that moves.
+---@field knob_margin? (number|fun(): any) Space between the knob of a switch and its edge.
+---@field knob_radius? (number|string|fun(): any) How round the knob is. `"auto"` is a circle.
+---@field natural_width? (number|fun(): any) Its width if nothing else decides: no `width`, no `grow` and nothing that stretches it.
+---@field natural_height? (number|fun(): any) The same for its height. A `vertical` slider or progress bar is this long.
 ---@field on_change? (fun(value: any)) The user changed it. The value is a number for `ui.slider`, `true` or `false` for `ui.switch`, and a text for `ui.entry`.
 
 ---@class minnow.entry_options: minnow.style
 ---@field text? (string|fun(): any) What it shows. The same as an entry without a name: `ui.text { "Hello" }`.
+---@field natural_width? (number|fun(): any) Its width if nothing else decides: no `width`, no `grow` and nothing that stretches it.
 ---@field placeholder? (string|fun(): any) Shown while it is empty.
 ---@field placeholder_color? (string|fun(): any) Without it, the color of the text, but fainter.
 ---@field selection_color? (string|fun(): any) Behind selected text.
@@ -314,7 +328,7 @@
 ---Options that every window has.
 ---@class minnow.shared_window_options
 ---@field background? (string|table|fun(): any) A color or a gradient.
----@field radius? (number|number[]|table|fun(): any) How round the corners are. `8`, or `{ 8, 8, 0, 0 }` clockwise from the top left.
+---@field radius? (number|number[]|table|string|fun(): any) How round the corners are. `8`, or `{ 8, 8, 0, 0 }` clockwise from the top left. `"auto"` makes the ends of a slider, progress bar or switch round.
 ---@field border_width? (number|number[]|table|fun(): any) `1`, or different sides like `margin`.
 ---@field border_color? (string|fun(): any) The color of the border.
 ---@field shadow? (table|fun(): any) `{ y = 2, blur = 8, color = "#00000080" }`. It also takes `x`, `spread` and `inside = true`. A list of them draws several.
