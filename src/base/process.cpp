@@ -457,11 +457,11 @@ struct Process::Child : std::enable_shared_from_this<Child> {
         }
     }
 
+    // Whoever calls this keeps it alive.
     void stop(Loop::Duration patience) {
         if (stopping || (ended && !left_others)) {
             return;
         }
-        const auto self = shared_from_this();
         stopping = true;
         if (!ended) {
             add_children(pid, tree);
