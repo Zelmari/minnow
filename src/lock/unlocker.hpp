@@ -71,6 +71,7 @@ class Unlocker {
     std::unique_ptr<ui::Secret> submitted_;
     Status status_, told_;
     std::string errors_;    // from PAM during this attempt
+    std::string notes_;     // and what else it said
     bool asking_ = false;   // a question waits for the user
     bool ordinary_ = false; // it is the usual one for the password
     bool next_ = false;     // check what is typed after this attempt

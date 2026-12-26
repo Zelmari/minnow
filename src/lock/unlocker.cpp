@@ -156,6 +156,7 @@ void Unlocker::check() {
     next_ = false;
     was_slow_ = false;
     errors_.clear();
+    notes_.clear();
     status_.message.clear();
     status_.problem.clear();
     status_.checking = true;
@@ -195,6 +196,9 @@ void Unlocker::asked(std::string_view question, bool hidden) {
 
 void Unlocker::said(std::string_view text, bool error) {
     add_line(error ? errors_ : status_.message, text);
+    if (!error) {
+        add_line(notes_, text);
+    }
     status_.problem = errors_;
     // It is alive, and may wait for something like a finger.
     was_slow_ = true;
@@ -219,6 +223,11 @@ void Unlocker::ended(Checker::Outcome outcome, std::string_view reason) {
         status_.problem += trimmed(reason);
     } else {
         status_.problem = errors_.empty() ? "Wrong password" : errors_;
+        if (errors_.empty()) {
+            // The reason may have come before the question for the password: "The
+            // account is locked due to 3 failed logins."
+            status_.message = notes_;
+        }
     }
     if (next_) {
         check();

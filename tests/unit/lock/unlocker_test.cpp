@@ -188,6 +188,21 @@ TEST_F(UnlockerTest, MessagesFromPamAreShown) {
               "The account is locked due to 3 failed logins.\n(10 minutes left to unlock)");
     EXPECT_EQ(status().problem, "Wrong password");
 
+    // PAM asks for the password even if it will not accept it.
+    play("iThe account is locked due to 3 failed logins.|i(10 minutes left to unlock)|"
+         "hPassword: |read|n|exit 1");
+    type("x");
+    enter();
+    until_checked();
+    EXPECT_EQ(status().message,
+              "The account is locked due to 3 failed logins.\n(10 minutes left to unlock)");
+    EXPECT_EQ(status().problem, "Wrong password");
+    play("hPassword: |read|n|exit 1");
+    type("x");
+    enter();
+    until_checked();
+    EXPECT_EQ(status().message, "") << "from the attempt before";
+
     play("i1|i2|i3|i4|i5|n|exit 1");
     type("x");
     enter();
