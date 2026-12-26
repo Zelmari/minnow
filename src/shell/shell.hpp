@@ -63,9 +63,12 @@ class Shell {
     desktop::Desktop &desktop();
     // For modules that tell programs about clicks.
     std::function<std::string()> activation_tokens();
+    // The config wants a reload.
+    void plan_reload();
     void finish_reload(bool worked);
     void log(script::Engine::Level level, std::string_view text) const;
-    void add_problem(const script::Problem &problem);
+    // Returns false if it is known already, or if there are too many.
+    bool add_problem(const script::Problem &problem);
     void show_problems();
     api::MistakesOptions message_options();
     void show_message(script::Message message);
@@ -102,7 +105,9 @@ class Shell {
     Loop::Timer tell_; // shows mistakes, once the code that made one has ended
     Loop::Timer end_;  // takes the message away
     bool telling_ = false;
-    bool own_message_ = true; // false once the content of the config has failed
+    bool message_shown_ = false;   // and not about to go
+    bool running_command_ = false; // of the config, for minnowctl
+    bool own_message_ = true;      // false once the content of the config has failed
     int reloads_ = 0;
     std::vector<std::function<void(bool)>> waiting_; // for the end of the reload
     Signal<>::Listener ready_;

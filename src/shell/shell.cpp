@@ -189,15 +189,17 @@ void Shell::load() {
                 [this](const std::string &name) { watcher_.add(options_.config.folder, name); },
             .problem =
                 [this](const script::Problem &problem) {
-                    add_problem(problem);
+                    // The content of the message can cause it, and saying it again would
+                    // make that content again.
+                    const bool added = add_problem(problem);
                     // This can come from anywhere in Lua, but the message uses Lua too.
-                    if (!telling_) {
+                    if (!telling_ && (added || !message_shown_)) {
                         tell_.start({});
                     }
                 },
             .log = [this](Level level, std::string_view text) { log(level, text); },
             // They come from inside of the config, which must not end there.
-            .reload = [this] { reload_.start({}); },
+            .reload = [this] { plan_reload(); },
             .quit = [this] { loop_.quit(); },
         },
         config_.get());
@@ -228,6 +230,19 @@ void Shell::load() {
     finish_reload(fine);
 }
 
+// After a reload that fails, the message is made again. If its content, or a timer
+// in there, asked for the next reload, that would never end.
+void Shell::plan_reload() {
+    const bool by_user =
+        running_command_ || (config_ && config_->engine().elements()->in_handler());
+    if (telling_ || (message_shown_ && !by_user)) {
+        log(Level::warning, "minnow.reload() does nothing while the message about the config is "
+                            "shown, except in a command or a handler of an element");
+        return;
+    }
+    reload_.start({});
+}
+
 void Shell::finish_reload(bool worked) {
     ++reloads_;
     show_problems();
@@ -248,13 +263,17 @@ void Shell::log(Level level, std::string_view text) const {
     std::fprintf(stderr, "minnow: %s%.*s\n", word, static_cast<int>(text.size()), text.data());
 }
 
-void Shell::add_problem(const script::Problem &problem) {
-    log(Level::info, problem.text());
+bool Shell::add_problem(const script::Problem &problem) {
+    const auto text = problem.text();
+    log(Level::info, text);
     ++problem_count_;
     constexpr std::size_t most = 50;
-    if (problems_.size() < most) {
-        problems_.push_back(problem);
+    if (problems_.size() == most ||
+        std::ranges::contains(problems_, text, &script::Problem::text)) {
+        return false;
     }
+    problems_.push_back(problem);
+    return true;
 }
 
 std::string Shell::problem_text() const {
@@ -309,6 +328,7 @@ void Shell::show_message(script::Message message) {
         }
         fill_message(message, options, false);
     }
+    message_shown_ = !notices_.empty();
     if (options.timeout > 0) {
         end_.start(seconds(options.timeout));
     } else {
@@ -343,6 +363,7 @@ bool Shell::fill_message(const script::Message &message, const api::MistakesOpti
                                            notices_, &gone, &std::unique_ptr<Notice>::get);
                                        screen_->retire(std::move(*place));
                                        notices_.erase(place);
+                                       message_shown_ = message_shown_ && !notices_.empty();
                                    }}));
             found = std::prev(notices_.end());
         }
@@ -366,6 +387,7 @@ bool Shell::fill_message(const script::Message &message, const api::MistakesOpti
 
 void Shell::close_message() {
     end_.stop();
+    message_shown_ = false;
     std::vector<Notice *> all;
     std::ranges::transform(notices_, std::back_inserter(all), &std::unique_ptr<Notice>::get);
     for (auto *notice : all) {
@@ -425,7 +447,9 @@ void Shell::handle(Control::Request request) {
         yyjson_arr_foreach(yyjson_obj_get(request.params(), "arguments"), index, count, argument) {
             arguments.emplace_back(ctl::text_of(argument));
         }
+        running_command_ = true;
         const auto answer = config_->engine().run_command(name, arguments);
+        running_command_ = false;
         if (!answer) {
             request.refuse("failed", answer.error().message);
             return;

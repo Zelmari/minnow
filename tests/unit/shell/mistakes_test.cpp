@@ -159,6 +159,50 @@ TEST_P(BrokenContentTest, IsLeftOut) {
     }
 }
 
+// A failed reload makes the content of the message again.
+class EndlessContentTest : public MistakesTest, public testing::WithParamInterface<const char *> {};
+INSTANTIATE_TEST_SUITE_P(
+    Contents, EndlessContentTest,
+    testing::Values("minnow.after(0, function() if bad then error('late') end end)",
+                    "minnow.after(0, function() minnow.reload() end)", "minnow.reload()"));
+
+TEST_P(EndlessContentTest, IsNotMadeAgainAndAgain) {
+    start(config(std::string("content = function(message) print('made') "
+                             "local bad = message.text:find('syntax') ") +
+                 GetParam() +
+                 " return ui.box { width = 90, height = 40 } end, padding = 0, "
+                 "border_width = 0"));
+    take_messages();
+    EXPECT_FALSE(reload(broken));
+    const int reloads = shell->reloads();
+    const auto end = Loop::Clock::now() + 500ms;
+    while (Loop::Clock::now() < end) {
+        loop->turn(20ms);
+    }
+    settle();
+    // The change of the file can cause one more reload.
+    EXPECT_LE(std::ranges::count(take_messages(), "made"), 6);
+    EXPECT_LE(shell->reloads(), reloads + 1);
+    EXPECT_EQ(window(name).pixels.width, 90) << "it is still the one of the config";
+}
+
+TEST_F(MistakesTest, HaveAButtonToReload) {
+    start(config("content = function() return ui.button { width = 90, height = 40, "
+                 "on_click = function() minnow.reload() end } end"));
+    EXPECT_FALSE(reload(broken));
+    // Not the reload that the change of the file can cause.
+    for (const auto end = Loop::Clock::now() + 500ms; Loop::Clock::now() < end;) {
+        loop->turn(20ms);
+    }
+    settle();
+    const int reloads = shell->reloads();
+    click(window(name), 20, 20);
+    until([&] { return shell->reloads() > reloads; });
+    settle();
+    EXPECT_EQ(windows(name).size(), 1U);
+    take_messages();
+}
+
 TEST_F(MistakesTest, OptionsThatFailDoNotCount) {
     start(R"(
         local minnow, ui = require("minnow"), require("minnow.ui")

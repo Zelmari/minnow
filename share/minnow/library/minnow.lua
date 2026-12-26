@@ -79,6 +79,8 @@ function minnow.log(message, level) end
 ---Loads the config again. If the new one has a mistake, the old one keeps running.
 ---
 ---You rarely need this: Minnow reloads by itself when a file of the config changes.
+---
+---While the message about a mistake in the config is shown, it only works in a command or in a handler of an element, such as `on_click`.
 function minnow.reload() end
 
 ---Ends Minnow.
