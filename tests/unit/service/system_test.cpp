@@ -246,6 +246,21 @@ TEST_F(SystemTest, ListsSensors) {
                   {"acpitz", "", 27.8}, {"nvme", "Composite", 40.125}, {"amdgpu", "edge", -5}}));
 }
 
+TEST_F(SystemTest, LeavesSleepingSensorsAlone) {
+    sensor("hwmon0", "acpitz", 27800);
+    sensor("hwmon1", "amdgpu", 40000, "edge");
+    put("sys/class/hwmon/hwmon1/temp2_input", "41000\n");
+    put("sys/class/hwmon/hwmon1/device/power/runtime_status", "suspended\n");
+    sensor("hwmon2", "nvme", 35000);
+    put("sys/class/hwmon/hwmon2/device/power/runtime_status", "unsupported\n");
+    std::vector<Sensor> sensors;
+    readers.add<Watch>([&] { sensors = system->sensors(500ms); });
+    EXPECT_EQ(sensors, (std::vector<Sensor>{{"acpitz", "", 27.8}, {"nvme", "", 35}}));
+    put("sys/class/hwmon/hwmon1/device/power/runtime_status", "active\n");
+    ASSERT_TRUE(until([&] { return sensors.size() == 4; }));
+    EXPECT_EQ(sensors[2], (Sensor{"amdgpu", "", 41}));
+}
+
 TEST_F(SystemTest, LeavesSleepingCardsAlone) {
     EXPECT_FALSE(system->gpu());
     Reactor::stop_unused_services();

@@ -85,6 +85,12 @@ std::string read_word(const std::string &path) {
     return text;
 }
 
+// Whether a device sleeps to save power. Asking does not wake it, but most
+// other questions do.
+bool sleeps(std::string_view status) {
+    return status.starts_with("suspend");
+}
+
 // The names in a folder of /sys, in order.
 std::vector<std::string> names_in(const std::string &folder) {
     std::vector<std::string> names;
@@ -734,7 +740,17 @@ void System::find_sensors() {
 
 void System::measure_sensors() {
     std::vector<Sensor> sensors;
+    std::string_view chip;
+    bool asleep = false;
     for (const auto &[path, sensor] : now_.sensor_files) {
+        const auto folder = std::string_view(path).substr(0, path.rfind('/'));
+        if (folder != chip) {
+            chip = folder;
+            asleep = sleeps(read_word(std::string(folder) + "/device/power/runtime_status"));
+        }
+        if (asleep) {
+            continue;
+        }
         // Some are there but have nothing to say.
         if (const auto text = read_word(path); !text.empty()) {
             sensors.push_back(sensor);
