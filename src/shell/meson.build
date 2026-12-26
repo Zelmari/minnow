@@ -4,6 +4,7 @@ shell = declare_dependency(
   include_directories: include,
   dependencies: [script, desktop, control_protocol, zlib],
   link_with: static_library('minnow-shell',
+    'activation.cpp',
     'config.cpp',
     'config_scene.cpp',
     'config_view.cpp',
