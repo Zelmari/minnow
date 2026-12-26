@@ -230,6 +230,22 @@ TEST(List, MakesOnlyTheRowsThatCanBeSeen) {
     }
     EXPECT_LE(rows.window.rows_filled, 20);
     EXPECT_LE(rows.window.context.node_count(), 40U);
+    // Row by row, the ones that are far away are freed.
+    for (int i = 0; i < 100; ++i) {
+        rows.node->scroll_to(500000 + i * 10);
+        rows.window.frame();
+    }
+    EXPECT_LE(rows.window.context.node_count(), 40U);
+}
+
+TEST(List, RowsBelongToTheirList) {
+    Rows rows(100);
+    rows.node->child(2)->remove();
+    rows.node->child(2)->move_to(0);
+    rows.node->remove_children();
+    rows.window.frame();
+    EXPECT_EQ(rows.visible(), (std::vector<std::size_t>{0, 1, 2, 3, 4, 5}));
+    rows.window.check_picture();
 }
 
 TEST(List, MillionsOfRowsStayExact) {
