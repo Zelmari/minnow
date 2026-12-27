@@ -216,11 +216,12 @@ TEST_F(MistakesTest, AreNotMadeAgainForAReloadThatTheirContentAskedFor) {
 
 // The mistake is in a file that Minnow does not watch, but the config does.
 TEST_F(MistakesTest, GoWhenAReloadThatTheConfigAskedForWorks) {
-    write("one", "theme");
+    std::filesystem::create_directory(folder / "other");
+    write("one", "other/theme");
     start("local minnow = require('minnow')\n"
           "local function read()\n"
           "  local file = io.open('" +
-          (folder / "theme").string() +
+          (folder / "other/theme").string() +
           "')\n"
           "  local text = file:read('a')\n"
           "  file:close()\n"
@@ -230,7 +231,7 @@ TEST_F(MistakesTest, GoWhenAReloadThatTheConfigAskedForWorks) {
           "if theme:find('bad') then error(theme) end\n"
           "print(theme)\n"
           "minnow.every(0.1, function() if read() ~= theme then minnow.reload() end end)\n");
-    write("bad blue", "theme");
+    write("bad blue", "other/theme");
     until([this] { return windows(name).size() == 1; });
     settle();
     // Once the user has closed it, it does not come back for the same mistake.
@@ -240,10 +241,10 @@ TEST_F(MistakesTest, GoWhenAReloadThatTheConfigAskedForWorks) {
     until([&] { return shell->reloads() > reloads + 1; });
     settle();
     EXPECT_TRUE(windows(name).empty());
-    write("bad green", "theme");
+    write("bad green", "other/theme");
     until([this] { return windows(name).size() == 1; });
     take_messages();
-    write("two", "theme");
+    write("two", "other/theme");
     until([this] { return std::ranges::contains(messages, "two"); });
     settle();
     EXPECT_TRUE(windows(name).empty());

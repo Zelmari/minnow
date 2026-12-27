@@ -509,6 +509,7 @@ TEST_F(WithDefaults, SeparatorsStretchUnlessTheConfigSaysNo) {
     Node *line = window.add(Type::separator, row);
     window.frame();
     EXPECT_EQ(line->box().height, 30);
+    ASSERT_TRUE(line->get(Prop::align_self)) << "it is in defaults.toml, not in the code";
     EXPECT_EQ(line->get(Prop::align_self).choice<Align>(), Align::stretch);
     defaults.set(Type::separator, Prop::align_self, Value::choice(Align::center));
     defaults.set(Type::separator, Prop::height, px(10));
