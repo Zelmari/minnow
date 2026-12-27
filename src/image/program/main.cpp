@@ -437,6 +437,13 @@ Result<End> make_picture(const Request &request, IconThemes *themes, const DiskC
     return End::ready;
 }
 
+// The main process reads and writes there itself, so it does without a cache if
+// it would have to wait for a network drive.
+std::string cache_folder() {
+    auto folder = DiskCache::default_folder();
+    return on_local_disks({&folder, 1}) ? folder : std::string();
+}
+
 class Service {
   public:
     Service()
@@ -919,7 +926,7 @@ class Service {
         }
     }
 
-    DiskCache cache_{DiskCache::default_folder()};
+    DiskCache cache_{cache_folder()};
     Fd null_;
     // Counts the processes that have asked for a turn.
     Fd wake_;

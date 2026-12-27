@@ -483,6 +483,22 @@ TEST_F(CacheTest, ADeadDriveHoldsUpNothingElse) {
     });
 }
 
+TEST_F(CacheTest, NothingNeedsACacheOnADeadDrive) {
+    const auto dead = files.path() + "/dead";
+    setenv("XDG_CACHE_HOME", dead.c_str(), 1);
+    with_dead_drive(dead, [&](Fd &connection) {
+        {
+            const SlowDrive drive(connection.get(), {}, SlowDrive::Mode::dead);
+            const auto red = request(files.write("red.svg", make_svg("red")));
+            until_loaded(red);
+            EXPECT_EQ(middle(red), 0xffff0000U) << red.error();
+            until_helper_gone();
+            EXPECT_EQ(starts(), 1);
+        }
+        connection.reset();
+    });
+}
+
 TEST_F(CacheTest, IconThemesOnADeadDriveHoldUpNoFiles) {
     const auto dead = files.path() + "/dead";
     setenv("XDG_DATA_DIRS", (files.path() + "/usr:" + dead).c_str(), 1);
