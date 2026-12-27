@@ -21,9 +21,19 @@ struct Glyph {
     std::unique_ptr<std::uint8_t[]> pixels;
 };
 
+// No glyph is wider or higher than this, or reaches farther from its place. Such ones
+// come from broken fonts and are left out.
+constexpr float largest_glyph(const Font &font) {
+    return 64 + 16 * font.size();
+}
+
 class GlyphCache {
   public:
     static constexpr std::size_t most_bytes = std::size_t{768} << 10;
+    // Glyphs from the last seconds are probably on the screen, and the next frame
+    // needs them again. They may take this much, about a 4K monitor full of emoji.
+    static constexpr std::size_t most_recent_bytes = std::size_t{32} << 20;
+    static constexpr std::uint64_t recent_ms = 5000;
 
     GlyphCache();
     ~GlyphCache();
@@ -36,9 +46,10 @@ class GlyphCache {
     const Glyph *find(const std::shared_ptr<const Font> &font, std::uint32_t glyph,
                       unsigned quarter, paint::Color color);
     // Drops the glyphs used least recently if there are too many, and closes
-    // fonts that take much memory in FreeType.
-    void finish_drawing() noexcept;
-    // Drops glyphs that were not drawn since the last call, and FreeType itself.
+    // fonts that take much memory in FreeType. Needs the time in milliseconds.
+    void finish_drawing(std::uint64_t now) noexcept;
+    // Drops glyphs that were not drawn since the last call, and FreeType itself. Also
+    // recent ones if there are too many, because there may never be another call.
     void shrink() noexcept;
     void clear() noexcept;
     std::size_t bytes() const noexcept { return bytes_; }
@@ -65,10 +76,15 @@ class GlyphCache {
     bool draw_paint(const Font &font, std::uint32_t glyph, paint::Color color, Glyph &result);
     void release() noexcept;
     template <typename Condition> void drop(Condition condition) noexcept;
+    void drop_oldest(std::uint32_t before) noexcept;
 
     std::unordered_map<Key, Glyph, Hash> glyphs_;
     std::size_t bytes_ = 0;
     std::uint32_t clock_ = 1, last_shrink_ = 0;
+    // Glyphs used since recent_ are from this period or the one before.
+    std::uint32_t recent_ = 1, period_ = 1;
+    std::uint32_t only_recent_ = 0; // recent_ when nothing older was left
+    std::uint64_t period_began_ = 0;
     std::uint64_t last_id_ = 0;
     std::unique_ptr<FreeType> freetype_;
     std::vector<Face> faces_;

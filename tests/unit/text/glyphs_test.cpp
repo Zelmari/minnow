@@ -71,12 +71,13 @@ TEST_F(GlyphTest, KeepsGlyphs) {
 
 TEST_F(GlyphTest, StaysWithinItsLimit) {
     std::set<std::uint64_t> ids;
+    std::uint64_t now = 1'000'000;
     for (int size = 20; size < 220; size += 2) {
         const auto sized =
             book.primary(book.family("sans-serif", 400, false), static_cast<float>(size));
         for (char32_t c = 'A'; c <= 'Z'; ++c)
             ids.insert(cache.find(sized, glyph_of(*sized, c), 0, red)->image.id);
-        cache.finish_drawing();
+        cache.finish_drawing(now += 2 * GlyphCache::recent_ms);
         EXPECT_LE(cache.bytes(), GlyphCache::most_bytes);
     }
     EXPECT_EQ(ids.size(), 100U * 26U) << "an id is never used twice";
@@ -85,18 +86,67 @@ TEST_F(GlyphTest, StaysWithinItsLimit) {
     // Even one glyph that is too large by itself can be drawn.
     const auto huge = book.primary(book.family("sans-serif", 400, false), 1024);
     EXPECT_GT(cache.find(huge, glyph_of(*huge, 'M'), 0, red)->image.width, 500);
-    cache.finish_drawing();
+    cache.finish_drawing(now);
+    cache.finish_drawing(now + 2 * GlyphCache::recent_ms);
     EXPECT_LE(cache.bytes(), GlyphCache::most_bytes);
+}
+
+TEST_F(GlyphTest, KeepsWhatIsOnTheScreen) {
+    const auto large = book.primary(book.family("sans-serif", 400, false), 200);
+    // Each letter is a text of its own, as in a grid.
+    const auto frame = [&](std::uint64_t now) {
+        std::vector<std::uint64_t> ids;
+        for (char32_t c = '!'; c <= '~'; ++c) {
+            ids.push_back(cache.find(large, glyph_of(*large, c), 0, red)->image.id);
+            cache.finish_drawing(now);
+        }
+        return ids;
+    };
+    std::uint64_t now = 1'000'000;
+    const auto first = frame(now);
+    ASSERT_GT(cache.bytes(), GlyphCache::most_bytes);
+    for (int i = 0; i < 20; ++i)
+        EXPECT_EQ(frame(now += GlyphCache::recent_ms / 2), first) << "drawn again in frame " << i;
+
+    // Something else is on the screen now.
+    for (int i = 0; i < 5; ++i) {
+        cache.find(font, glyph_of(*font, 'a'), 0, red);
+        cache.finish_drawing(now += GlyphCache::recent_ms / 2);
+    }
+    EXPECT_LE(cache.bytes(), GlyphCache::most_bytes);
+}
+
+TEST_F(GlyphTest, EvenAFullScreenHasALimit) {
+    for (int size = 300; size < 400; size += 2) {
+        const auto sized =
+            book.primary(book.family("sans-serif", 400, false), static_cast<float>(size));
+        for (char32_t c = 'A'; c <= 'Z'; ++c)
+            cache.find(sized, glyph_of(*sized, c), 0, red);
+        cache.finish_drawing(1);
+        EXPECT_LE(cache.bytes(), GlyphCache::most_recent_bytes);
+    }
+}
+
+TEST_F(GlyphTest, ShrinkFreesAFullScreenAtOnce) {
+    const auto large = book.primary(book.family("sans-serif", 400, false), 200);
+    for (char32_t c = '!'; c <= '~'; ++c) {
+        cache.find(large, glyph_of(*large, c), 0, red);
+        cache.finish_drawing(1);
+    }
+    ASSERT_GT(cache.bytes(), GlyphCache::most_bytes);
+    cache.shrink(); // the only call if nothing is drawn afterwards
+    EXPECT_LE(cache.bytes(), GlyphCache::most_bytes);
+    EXPECT_GT(cache.bytes(), 0U);
 }
 
 TEST_F(GlyphTest, ShrinkKeepsWhatIsInUse) {
     const auto a = glyph_of(*font, 'a'), b = glyph_of(*font, 'b');
     const auto id = cache.find(font, a, 0, red)->image.id;
     cache.find(font, b, 0, red);
-    cache.finish_drawing();
+    cache.finish_drawing(0);
     cache.shrink();
     cache.find(font, a, 0, red);
-    cache.finish_drawing();
+    cache.finish_drawing(0);
     cache.shrink();
     const auto one = cache.bytes();
     EXPECT_GT(one, 0U);
@@ -123,7 +173,7 @@ TEST_F(GlyphTest, EveryKindOfColorFont) {
             EXPECT_GT(middle[3], 0) << name;
             for (int channel = 0; channel < 3; ++channel)
                 EXPECT_LE(middle[channel], middle[3]) << "premultiplied";
-            cache.finish_drawing();
+            cache.finish_drawing(0);
         }
     }
 }

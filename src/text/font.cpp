@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <cmath>
 #include <cstdlib>
 #include <utility>
@@ -10,6 +11,7 @@
 #include <hb-ot.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 namespace minnow::text {
@@ -20,27 +22,75 @@ constexpr std::uint32_t no_font = FontRange::none;
 // Fonts at different sizes that stay open although nothing uses them.
 constexpr std::size_t most_idle_fonts = 32;
 constexpr std::size_t most_idle_families = 32;
+// Without any font there is nothing to show, so the first search may take long. All
+// others hold up a shell that is in use. Usual ones take less than 10 ms.
+constexpr int first_search_ms = 60'000, search_ms = 2'000;
 
 float pixels(hb_position_t value) {
     return static_cast<float>(value) * Font::unit;
 }
 
+std::int64_t nanoseconds(const struct statx_timestamp &time) {
+    return time.tv_sec * 1'000'000'000 + time.tv_nsec;
+}
+
+// When the file was changed last, in whatever way. 0 if it does not exist.
+std::int64_t last_change(const std::string &path) {
+    struct statx info{};
+    return statx(AT_FDCWD, path.c_str(), AT_STATX_DONT_SYNC, STATX_CTIME, &info) == 0
+               ? nanoseconds(info.stx_ctime)
+               : 0;
+}
+
 } // namespace
 
-std::shared_ptr<FontFile> FontFile::open(FontSource source) {
+std::uint64_t coarse_time() noexcept {
+    timespec now{};
+    clock_gettime(CLOCK_MONOTONIC_COARSE, &now);
+    return static_cast<std::uint64_t>(now.tv_sec) * 1000 +
+           static_cast<std::uint64_t>(now.tv_nsec) / 1'000'000;
+}
+
+std::shared_ptr<FontFile> FontFile::open(FontSource source, bool *passing) {
+    const auto failed = [&] {
+        if (passing != nullptr)
+            *passing = errno == EMFILE || errno == ENFILE || errno == ENOMEM || errno == EAGAIN ||
+                       errno == EINTR;
+        return nullptr;
+    };
     std::shared_ptr<FontFile> file(new FontFile(std::move(source)));
-    const int fd = ::open(file->source_.path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
-    if (fd < 0)
+    file->fd_.reset(::open(file->source_.path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK));
+    if (!file->fd_)
+        return failed();
+    struct statx info{};
+    if (statx(file->fd_.get(), "", AT_EMPTY_PATH, STATX_BASIC_STATS, &info) != 0 ||
+        !S_ISREG(info.stx_mode) || info.stx_size == 0)
         return nullptr;
-    struct stat info{};
-    void *data = MAP_FAILED;
-    if (fstat(fd, &info) == 0 && S_ISREG(info.st_mode) && info.st_size > 0)
-        data = mmap(nullptr, static_cast<std::size_t>(info.st_size), PROT_READ, MAP_PRIVATE, fd, 0);
-    close(fd);
+    const auto size = static_cast<std::size_t>(info.stx_size);
+    void *const data = mmap(nullptr, size, PROT_READ, MAP_PRIVATE, file->fd_.get(), 0);
     if (data == MAP_FAILED)
+        return failed();
+    file->data_ = {static_cast<const std::byte *>(data), size};
+    file->written_ = nanoseconds(info.stx_mtime);
+    file->changed_ = nanoseconds(info.stx_ctime);
+    auto *const face = file->face();
+    if (hb_face_get_glyph_count(face) == 0)
         return nullptr;
-    file->data_ = {static_cast<const std::byte *>(data), static_cast<std::size_t>(info.st_size)};
-    return hb_face_get_glyph_count(file->face()) > 0 ? file : nullptr;
+    file->tinted_ = file->source_.colored &&
+                    (hb_ot_color_has_paint(face) != 0 || hb_ot_color_has_layers(face) != 0);
+    return file;
+}
+
+bool FontFile::check() noexcept {
+    struct statx info{};
+    // The file is open, so not even a network drive that is gone makes this wait.
+    if (intact_ &&
+        statx(fd_.get(), "", AT_EMPTY_PATH | AT_STATX_DONT_SYNC, STATX_BASIC_STATS, &info) == 0)
+        // A package manager puts a new file in place of the old one, which nobody
+        // can write to from then on.
+        intact_ = info.stx_size == data_.size() && nanoseconds(info.stx_mtime) == written_ &&
+                  (nanoseconds(info.stx_ctime) == changed_ || info.stx_nlink == 0);
+    return intact_;
 }
 
 hb_face_t *FontFile::face() const {
@@ -76,6 +126,8 @@ Font::Font(std::shared_ptr<FontFile> file, float size)
 }
 
 hb_font_t *Font::shaper() const {
+    if (!file_->intact())
+        return hb_font_get_empty();
     if (!font_) {
         font_.reset(hb_font_create(file_->face()));
         // FreeType counts sizes in 1/64 of a pixel, and both have to agree.
@@ -170,9 +222,12 @@ bool Font::covers(char32_t character) const {
 class FontFamily {
   public:
     std::string names;
-    int weight;
-    bool italic;
-    std::uint32_t primary;
+    int weight = 400;
+    bool italic = false;
+    std::uint32_t primary = no_font;
+    bool undecided = false; // primary is only for now, Fontconfig has not answered yet
+    // Takes its place while its file cannot be read.
+    std::optional<std::uint32_t> substitute;
     // Sorted by language, then by character.
     struct Range {
         std::uint32_t language; // a hash; only Chinese, Japanese and Korean differ
@@ -183,26 +238,81 @@ class FontFamily {
     std::uint32_t used = 0;
 };
 
-FontBook::FontBook() = default;
+FontBook::FontBook() : finder_(first_search_ms) {}
 FontBook::~FontBook() = default;
 
 std::uint32_t FontBook::slot(const FontSource &source) {
     const auto place = std::ranges::find(slots_, source, &Slot::source) - slots_.begin();
     if (std::cmp_equal(place, slots_.size()))
-        slots_.push_back({source, {}, false});
+        slots_.push_back({source, {}, {}});
     return static_cast<std::uint32_t>(place);
 }
 
 std::shared_ptr<FontFile> FontBook::file(std::uint32_t slot) {
-    if (slot == no_font || slots_[slot].broken)
+    if (slot == no_font)
         return nullptr;
-    auto file = slots_[slot].file.lock();
-    if (!file) {
-        file = FontFile::open(slots_[slot].source);
-        slots_[slot].file = file;
-        slots_[slot].broken = file == nullptr;
+    auto &known = slots_[slot];
+    if (auto file = known.file.lock(); file && file->intact())
+        return file;
+    const auto change = last_change(known.source.path);
+    if (known.broken == change)
+        return nullptr;
+    const bool failed_before = known.broken || known.waiting;
+    known.broken.reset();
+    known.waiting = false;
+    auto file = FontFile::open(known.source, &known.waiting);
+    known.file = file;
+    if (file) {
+        files_.push_back(file);
+        if (failed_before)
+            tell();
+    } else if (!known.waiting) {
+        known.broken = change;
     }
     return file;
+}
+
+void FontBook::check_files(std::uint64_t now) noexcept {
+    if (now == checked_)
+        return;
+    checked_ = now;
+    bool changed = false;
+    std::erase_if(files_, [&](const std::weak_ptr<FontFile> &known) {
+        const auto file = known.lock();
+        if (file && file->check())
+            return false;
+        changed = changed || file;
+        return true;
+    });
+    if (!changed)
+        return;
+    ++changes_;
+    tell();
+    std::erase_if(fonts_, [](const Sized &sized) { return !sized.font->file()->intact(); });
+}
+
+void FontBook::watch(Loop &loop, std::function<void()> outdated) {
+    loop_ = &loop;
+    outdated_ = std::make_shared<std::function<void()>>(std::move(outdated));
+    telling_ = false;
+    finder_.watch(loop, [this] { tell(); });
+}
+
+void FontBook::stop_watching() noexcept {
+    finder_.stop_watching();
+    outdated_.reset();
+}
+
+void FontBook::tell() {
+    if (!outdated_ || std::exchange(telling_, true))
+        return;
+    // Later, because this can come in the middle of drawing.
+    loop_->defer([this, weak = std::weak_ptr(outdated_)] {
+        if (const auto outdated = weak.lock()) {
+            telling_ = false;
+            (*outdated)();
+        }
+    });
 }
 
 std::shared_ptr<const Font> FontBook::font(std::uint32_t slot, float size) {
@@ -228,15 +338,34 @@ std::shared_ptr<const Font> FontBook::font(std::uint32_t slot, float size) {
     return fonts_.back().font;
 }
 
-std::uint32_t FontBook::first_usable(const FontQuery &query, bool colored) {
-    for (const auto &source : finder_.match(query)) {
+std::optional<std::uint32_t> FontBook::first_usable(const FontQuery &query, bool colored) {
+    const auto sources = finder_.match(query);
+    check_files(coarse_time());
+    if (finder_.busy())
+        return std::nullopt;
+    for (const auto &source : sources) {
         if (colored && !source.colored)
             continue;
         const auto place = slot(source);
-        if (file(place))
+        if (file(place) || waiting(place))
             return place;
     }
     return no_font;
+}
+
+std::optional<std::uint32_t> FontBook::first_usable(const FontFamily &family) {
+    return first_usable(
+        {.family = family.names, .language = {}, .weight = family.weight, .italic = family.italic},
+        false);
+}
+
+void FontBook::choose_primary(FontFamily &family) {
+    const auto found = first_usable(family);
+    family.undecided = !found;
+    family.primary = found.value_or(no_font);
+    if (family.primary == no_font &&
+        (family.names != "sans-serif" || family.weight != 400 || family.italic))
+        family.primary = any_family().primary;
 }
 
 FontFamily &FontBook::any_family() {
@@ -252,26 +381,36 @@ FontFamily &FontBook::family(std::string_view names, int weight, bool italic) {
     for (const auto &known : families_)
         if (known->weight == weight && known->italic == italic && known->names == names) {
             known->used = clock_;
+            if (known->undecided)
+                choose_primary(*known);
             return *known;
         }
-    auto primary =
-        first_usable({.family = names, .language = {}, .weight = weight, .italic = italic}, false);
-    if (primary == no_font && (names != "sans-serif" || weight != 400 || italic))
-        primary = any_family().primary;
-    families_.push_back(std::make_unique<FontFamily>(
-        FontFamily{std::string(names), weight, italic, primary, {}, clock_}));
+    auto added = std::make_unique<FontFamily>();
+    added->names = names;
+    added->weight = weight;
+    added->italic = italic;
+    added->used = clock_;
+    choose_primary(*added);
+    families_.push_back(std::move(added));
+    finder_.set_timeout(search_ms);
     return *families_.back();
 }
 
 std::shared_ptr<const Font> FontBook::primary(FontFamily &family, float size) {
-    auto found = font(family.primary, size);
+    if (auto found = font(family.primary, size))
+        return found;
+    if (waiting(family.primary))
+        return font(any_family().primary, size);
+    if (!family.substitute)
+        family.substitute = first_usable(family);
+    auto found = font(family.substitute.value_or(no_font), size);
     return found ? found : font(any_family().primary, size);
 }
 
 std::shared_ptr<const Font> FontBook::emoji(float size) {
     if (!emoji_font_)
         emoji_font_ = first_usable({.family = "emoji", .language = "und-zsye"}, true);
-    return font(*emoji_font_, size);
+    return font(emoji_font_.value_or(no_font), size);
 }
 
 std::shared_ptr<const Font> FontBook::fallback(FontFamily &family, float size, char32_t character,
@@ -292,6 +431,9 @@ std::shared_ptr<const Font> FontBook::fallback(FontFamily &family, float size, c
                                            .weight = family.weight,
                                            .italic = family.italic},
                                           character);
+        check_files(coarse_time());
+        if (answer.ranges.empty())
+            return nullptr;
         // Keep what was known before, so that a character never changes its font.
         const char32_t next_begin =
             place != family.ranges.end() && place->language == key ? place->begin : 0x110000;
@@ -314,7 +456,7 @@ std::shared_ptr<const Font> FontBook::fallback(FontFamily &family, float size, c
 }
 
 void FontBook::shrink() noexcept {
-    finder_.close();
+    finder_.rest();
     std::erase_if(fonts_, [](const Sized &sized) { return sized.font.use_count() == 1; });
     fonts_.shrink_to_fit();
     for (const auto &sized : fonts_)
@@ -335,6 +477,7 @@ void FontBook::shrink() noexcept {
 
 void FontBook::forget() noexcept {
     finder_.close();
+    finder_.set_timeout(first_search_ms);
     fonts_.clear();
     families_.clear();
     slots_.clear();

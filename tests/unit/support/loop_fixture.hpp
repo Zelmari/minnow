@@ -11,6 +11,8 @@
 #include <iterator>
 #include <string>
 #include <string_view>
+#include <system_error>
+#include <thread>
 
 namespace minnow::testing {
 
@@ -23,7 +25,18 @@ class LoopFixture : public ::testing::Test {
         std::string name = std::filesystem::temp_directory_path() / "minnow-test-XXXXXX";
         folder = mkdtemp(name.data());
     }
-    ~LoopFixture() override { std::filesystem::remove_all(folder); }
+    // A program that a test has started may still be writing there. Try again then.
+    ~LoopFixture() override {
+        std::error_code problem;
+        for (int attempt = 0; attempt < 50; ++attempt) {
+            std::filesystem::remove_all(folder, problem);
+            if (!problem) {
+                return;
+            }
+            std::this_thread::sleep_for(20ms);
+        }
+        ADD_FAILURE() << "cannot delete " << folder << ": " << problem.message();
+    }
 
     // Runs the loop until the condition holds. The limit only matters if it never does.
     [[nodiscard]] bool until(const std::function<bool()> &condition) {

@@ -34,8 +34,18 @@ constexpr int largest_bitmap = 4096; // each side of the pictures in a font
 // times their size, more comes from broken fonts and would only waste memory.
 bool fits(const Font &font, float width, float height) {
     constexpr float most_area = 4 << 20;
-    const float most = 64 + 16 * font.size();
+    const float most = largest_glyph(font);
     return width <= most && height <= most && width * height <= most_area;
+}
+
+// The same for where it is. Drawing leaves out glyphs whose place is far from what is
+// visible.
+bool is_near(const Font &font, const Glyph &glyph) {
+    const float most = largest_glyph(font);
+    return std::abs(static_cast<float>(glyph.left)) <= most &&
+           std::abs(static_cast<float>(glyph.top)) <= most &&
+           static_cast<float>(glyph.left + glyph.image.width) <= most &&
+           static_cast<float>(glyph.image.height - glyph.top) <= most;
 }
 
 std::size_t cost(const Glyph &glyph) {
@@ -316,14 +326,18 @@ std::size_t GlyphCache::Hash::operator()(const Key &key) const noexcept {
 
 const Glyph *GlyphCache::find(const std::shared_ptr<const Font> &font, std::uint32_t glyph,
                               unsigned quarter, paint::Color color) {
-    auto *const face = font->file()->face();
-    const bool colored = font->file()->source().colored;
+    const auto &file = *font->file();
+    const bool colored = file.source().colored;
     Key key{font->id(), glyph << 2 | (colored ? 0 : quarter), 0};
-    if (colored && (hb_ot_color_has_paint(face) != 0 || hb_ot_color_has_layers(face) != 0))
+    if (file.tinted())
         key.color = static_cast<std::uint32_t>(color.red << 16 | color.green << 8 | color.blue);
     auto [place, added] = glyphs_.try_emplace(key);
     if (added) {
-        place->second = draw(font, glyph, key.glyph & 3, color);
+        // A text from before the file changed. Its glyphs are gone.
+        if (file.intact())
+            place->second = draw(font, glyph, key.glyph & 3, color);
+        if (!is_near(*font, place->second))
+            place->second = {};
         place->second.image.id = ++last_id_;
         bytes_ += cost(place->second);
     }
@@ -476,18 +490,32 @@ template <typename Condition> void GlyphCache::drop(Condition condition) noexcep
     });
 }
 
-void GlyphCache::finish_drawing() noexcept {
-    if (bytes_ > most_bytes) {
-        // Drop the older half by age until a quarter of the space is free.
-        auto oldest = clock_;
-        for (const auto &[key, glyph] : glyphs_)
-            oldest = std::min(oldest, glyph.used);
-        while (bytes_ > most_bytes / 4 * 3 && oldest < clock_) {
-            oldest += (clock_ - oldest + 1) / 2;
-            drop([&](const Glyph &glyph) { return glyph.used < oldest; });
-        }
-        if (bytes_ > most_bytes)
+// Drops the older half by age until a quarter of the space is free, or nothing
+// from before that time is left.
+void GlyphCache::drop_oldest(std::uint32_t before) noexcept {
+    auto oldest = before;
+    for (const auto &[key, glyph] : glyphs_)
+        oldest = std::min(oldest, glyph.used);
+    while (bytes_ > most_bytes / 4 * 3 && oldest < before) {
+        oldest += (before - oldest + 1) / 2;
+        drop([&](const Glyph &glyph) { return glyph.used < oldest; });
+    }
+}
+
+void GlyphCache::finish_drawing(std::uint64_t now) noexcept {
+    if (const auto passed = now - period_began_; passed >= recent_ms) {
+        recent_ = passed < 2 * recent_ms ? period_ : clock_;
+        period_ = clock_;
+        period_began_ = now;
+    }
+    if (bytes_ > most_recent_bytes) {
+        drop_oldest(clock_);
+        if (bytes_ > most_recent_bytes)
             drop([](const Glyph &) { return true; });
+    } else if (bytes_ > most_bytes && only_recent_ != recent_) {
+        drop_oldest(recent_);
+        if (bytes_ > most_bytes)
+            only_recent_ = recent_;
     }
     ++clock_;
     const auto dropped = std::erase_if(faces_, [](const Face &face) {
@@ -510,6 +538,8 @@ void GlyphCache::release() noexcept {
 
 void GlyphCache::shrink() noexcept {
     drop([&](const Glyph &glyph) { return glyph.used < last_shrink_; });
+    if (bytes_ > most_bytes)
+        drop_oldest(clock_);
     last_shrink_ = clock_;
     release();
 }

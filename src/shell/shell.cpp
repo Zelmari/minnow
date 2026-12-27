@@ -97,6 +97,10 @@ Result<void> Shell::start() {
     toolkit_->pictures.cache().set_icon_theme(icon_theme());
     toolkit_->pictures.set_folder(options_.config.folder);
     screen_ = std::make_unique<Screen>(*toolkit_, *connection_);
+    text_->on_outdated(loop_, [this] {
+        toolkit_->elements.fonts_changed();
+        screen_->tidy_later();
+    });
     problem_ = connection_->on_problem.listen(
         [this](const Error &error) { log(Level::warning, error.message); });
     lost_ = connection_->on_lost.listen([this](const Error &error) {

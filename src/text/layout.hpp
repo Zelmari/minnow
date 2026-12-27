@@ -69,6 +69,7 @@ class FinishedLayout final : public Layout {
     std::vector<Piece> pieces_;
     std::vector<Line> lines_;
     float width_ = 0, height_ = 0;
+    float reach_ = 0; // nothing is drawn farther than this from its place on the baseline
     bool shortened_ = false;
 
   private:
