@@ -70,8 +70,8 @@ class Errand {
         Answer answer{};
         // Keeps this descriptor open for the work.
         int keep = -1;
-        // For writing: it also ends its work if Minnow is killed, and if there
-        // can be no other process, Minnow does the work itself.
+        // For writing: it also ends its work if the errand is destroyed or Minnow
+        // ends, and if there can be no other process, Minnow does the work itself.
         bool must_finish = false;
     };
 
@@ -80,7 +80,7 @@ class Errand {
     Errand(Loop &loop, Options options);
     Errand(Errand &&) noexcept = default;
     Errand &operator=(Errand &&other) noexcept;
-    // Ends the process, whatever it is doing.
+    // Ends the process, whatever it is doing, unless it must finish.
     ~Errand();
 
     bool running() const noexcept;

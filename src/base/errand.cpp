@@ -283,7 +283,13 @@ bool write_all(int fd, std::string_view data) {
     for (const int signal : {SIGTERM, SIGINT, SIGHUP}) {
         std::signal(signal, options.must_finish ? SIG_IGN : SIG_DFL);
     }
-    if (!options.must_finish) {
+    if (options.must_finish) {
+        // It may outlive Minnow, and somebody may wait for the end of its output.
+        const Fd nowhere(open("/dev/null", O_RDWR | O_CLOEXEC));
+        for (const int stream : {STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO}) {
+            dup2(nowhere.get(), stream);
+        }
+    } else {
         prctl(PR_SET_PDEATHSIG, SIGKILL);
         if (getppid() != parent) {
             _exit(0);
@@ -471,7 +477,7 @@ struct Errand::State : std::enable_shared_from_this<State> {
                 watch = std::move(*result);
                 return;
             }
-            stop();
+            stop(true);
         }
         if (options.must_finish) {
             // Waiting for the disk is better than losing something.
@@ -503,12 +509,14 @@ struct Errand::State : std::enable_shared_from_this<State> {
         begin_waiting();
     }
 
-    void stop() noexcept {
+    void stop(bool by_force) noexcept {
         watch = {};
         end_soon.stop();
         std::erase(waiting, this);
         if (pid > 0) {
-            kill(pid, SIGKILL);
+            if (by_force) {
+                kill(pid, SIGKILL);
+            }
             pipe.reset();
             let_go(std::exchange(pid, -1));
         }
@@ -578,7 +586,7 @@ Errand &Errand::operator=(Errand &&other) noexcept {
 
 Errand::~Errand() {
     if (state_ && !state_->ended) {
-        state_->stop();
+        state_->stop(!state_->options.must_finish);
         state_->options.answer = nullptr;
         state_->ended = true;
         State::begin_waiting();
