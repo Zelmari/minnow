@@ -760,6 +760,27 @@ TEST_F(CacheTest, DecodersOnlyReachTheirOwnResult) {
     });
 }
 
+TEST_F(CacheTest, TheShellEndsSoonDespiteStuckHelpers) {
+    options.linger = 1ms;
+    options.patience = 100ms;
+    const auto folder = files.path() + "/dead";
+    script("exec cat \"" + folder + "/theme\"");
+    with_dead_drive(folder, [&](Fd &connection) {
+        SlowDrive drive(connection.get(), {}, SlowDrive::Mode::dead);
+        const auto red = files.write("red.png", make_png(8, 8, 0xffff0000));
+        auto shell = std::make_unique<Cache>(*loop, options);
+        for (int size = 1; starts() < 3; ++size) {
+            const auto handle = shell->request({.source = red, .width = size}, {});
+            until_loaded(handle);
+        }
+        // One second for all of them, not for each.
+        const auto start = Loop::Clock::now();
+        shell.reset();
+        EXPECT_LT(Loop::Clock::now() - start, 2500ms);
+        drive.answer_all();
+    });
+}
+
 TEST_F(CacheTest, EveryPictureComesOnceASlowDriveAnswers) {
     const auto folder = files.path() + "/slow";
     with_dead_drive(folder, [&](Fd &connection) {
