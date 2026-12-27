@@ -222,7 +222,7 @@ Result<std::string> prepare(const Command &command) {
         }
     }
     auto found = find_program(program, command.folder);
-    if (!found && found.error().code != ETIMEDOUT && program.contains('/')) {
+    if (!found && found.error().code == ENOENT && program.contains('/')) {
         return program; // the kernel knows best what is wrong with it
     }
     if (!found) {
@@ -356,6 +356,10 @@ Result<std::string> find_program(const std::string &name, const std::string &fol
         }
         if (!found) {
             problem = found.error();
+            if (problem.code != ETIMEDOUT) {
+                // This disk is only asleep. Another folder may have the wrong program.
+                return std::unexpected(std::move(problem));
+            }
         }
         if (end == folders.size()) {
             return std::unexpected(std::move(problem));

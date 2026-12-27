@@ -93,6 +93,24 @@ TEST_F(ProcessTest, NoDriveHoldsUpAStart) {
     });
 }
 
+TEST_F(ProcessTest, NeverStartsAnotherProgramThanTheUsersOwn) {
+    testing::with_drives(folder, [&](testing::Drives &) {
+        chmod(put("mine/true", "#!/bin/sh\n").c_str(), 0755);
+        // The kernel does not remember where this leads, like after a new start.
+        const auto asleep = "/proc/self/root" + path("mine");
+        const char *const before = std::getenv("PATH");
+        setenv("PATH", (asleep + ":" + (before ? before : "/usr/bin")).c_str(), 1);
+        disk_patience = drive_patience = 0ms;
+        const auto result = commands.launch({.arguments = {"true"}});
+        ASSERT_FALSE(result);
+        EXPECT_EQ(result.error().message, "Could not start true: The disk with " + asleep +
+                                              "/true takes too long to answer. Try again in a "
+                                              "moment");
+        disk_patience = 20s;
+        ASSERT_TRUE(until([&] { return find_program("true") == asleep + "/true"; }));
+    });
+}
+
 TEST_F(ProcessTest, FindsProgramsLikeAShell) {
     const char *const path_before = std::getenv("PATH");
     const std::string before = path_before ? path_before : "/usr/bin";
