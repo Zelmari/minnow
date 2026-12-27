@@ -196,3 +196,5 @@ ui.text {
   function() return (battery.percent or 0) .. "%" end,
 }
 ```
+
+It also tries windows that nothing in the config opens. If the content of a popup reads `shared.selected.name`, and its option `open` waits for `shared.selected`, you get a warning at most. With a local variable or a function in between, `minnow check` cannot know that, and reports an error. Write it directly, or allow for `nil`.

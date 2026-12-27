@@ -191,14 +191,17 @@ ui.popup { attach_to = "button", )";
   content = function() return ui.text { function() return shared.selected.name .. "!" end } end })"),
               "7:0 warning attempt to index a nil value (field 'selected')." + closed +
                   "8:0 warning attempt to index a nil value (field 'selected')." + closed);
+    // It is not clear where these come from.
+    const std::string perhaps = " The window 'popup' was closed here. If the reason is a value "
+                                "that its option 'open' waits for, handle nil here too\n";
     EXPECT_EQ(problems(std::string(start) + popup + R"(open = function() return item() end,
   content = function() return ui.text { function() return item().name .. "!" end } end })"),
-              "7:0 warning attempt to index a nil value." + closed);
+              "7:0 error attempt to index a nil value." + perhaps);
     EXPECT_EQ(problems(std::string(start) + popup + R"(open = function() return item() end,
   content = function() if item() then return ui.text { "x" } end end })"),
-              "7:3 warning the function for 'content' returned nothing. Is 'return' missing "
+              "7:3 error the function for 'content' returned nothing. Is 'return' missing "
               "before the element?" +
-                  closed);
+                  perhaps);
     // Everything else is still a mistake.
     EXPECT_EQ(problems(std::string(start) + popup + R"(open = function() return shared.selected end,
   content = function() return ui.column {
@@ -209,6 +212,45 @@ ui.popup { attach_to = "button", )";
               "8:0 error attempt to index a nil value (field 'other')\n"
               "9:20 error Unknown option 'colour' for ui.text. Did you mean 'color'?\n"
               "10:44 error lamp has no 'blnk'. Did you mean 'blink'?\n");
+}
+
+// Its content has read what opens it, but that is not the reason.
+TEST_F(CheckTest, ClosedWindowsHaveMistakesToo) {
+    const auto severities = [&](const std::string &content) {
+        std::string found;
+        for (const auto &problem : check(std::string(start) + R"(
+local shared = minnow.state { selected = nil, wide = false }
+local names = {}
+ui.panel { open = function() return shared.selected ~= nil and shared.wide end,
+)" + content + " }")
+                                       .problems) {
+            found += problem.severity == Problem::Severity::error ? "error " : "warning ";
+        }
+        return found;
+    };
+    const std::string column = R"(content = function() return ui.column {
+  ui.text { function() return shared.selected and "a" or "b" end }, )";
+    EXPECT_EQ(severities(column + "ui.text { function() return shared.selected.name end } } end"),
+              "warning ");
+    for (const auto *mistake : {
+             "ui.text { function() return shared.selcted.name end }",
+             "ui.text { function() return shared.selected and '' or shared.selcted.name end }",
+             "ui.text { function() return names[1].title end }",
+             "ui.text { function() return names.selcted.title end }",
+             "ui.text { function() return string.uper('b') end }",
+             "ui.text { function() return nothing.x end }",
+             "ui.text { function() return nil .. 'a' end }",
+             "ui.text { 'x', size = function() return tostring(nil) end }",
+             "ui.button { 'x', on_click = function() names[1].go() end }",
+         }) {
+        EXPECT_EQ(severities(column + mistake + " } end"), "error ") << mistake;
+    }
+    EXPECT_EQ(severities("content = function() local x = shared.wide; ui.text { 'x' } end"),
+              "warning error ")
+        << "the first is about reading it there";
+    EXPECT_EQ(severities("width = function() return shared.wide and 10 or 'nil' end, "
+                         "content = function() return ui.text { 'x' } end"),
+              "error ");
 }
 
 // Without the lamp, it is never on screen.

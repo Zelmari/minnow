@@ -249,21 +249,35 @@ class Rehearsal final : public WindowHost {
         engine_->follow_reads(nullptr);
         tried_ = nullptr;
     }
-    // What 'open' waits for is not there while the window is closed, so a mistake
-    // that comes from that may be none.
+    // Whether the error is that a value was nil which 'open' reads as well, as in
+    // shared.selected.name. Lua names the field, and it was the last one read. In
+    // any other case the reason could be a mistake, so nothing is assumed. Fields
+    // of modules have sample values here.
+    bool lacks_what_opens(const std::string &message) const {
+        return !reads_.empty() && std::ranges::contains(opened_by_, reads_.back()) &&
+               message.contains("a nil value (field " + reads_.back() + ")");
+    }
+    // What 'open' waits for is not there while the window is closed.
     void add(Problem problem) {
         const auto waits_for = [&](const std::string &name) {
             return std::ranges::contains(opened_by_, name);
         };
         if (tried_ && problem.severity == Problem::Severity::error &&
-            (problem.message.contains("nil") || problem.message.contains("returned nothing")) &&
+            (problem.message.contains("nil value") ||
+             problem.message.contains("returned nothing")) &&
             std::ranges::any_of(reads_, waits_for)) {
-            problem.severity = Problem::Severity::warning;
+            const bool harmless = lacks_what_opens(problem.message);
             problem.message +=
                 (problem.message.ends_with('?') ? " The window '" : ". The window '") +
-                tried_->id() +
-                "' was closed here. If its option 'open' makes sure that this "
-                "value is there, all is well";
+                tried_->id() + "' was closed here. ";
+            if (harmless) {
+                problem.severity = Problem::Severity::warning;
+                problem.message += "If its option 'open' makes sure that this value is there, "
+                                   "all is well";
+            } else {
+                problem.message += "If the reason is a value that its option 'open' waits for, "
+                                   "handle nil here too";
+            }
         }
         result.problems.push_back(std::move(problem));
     }
