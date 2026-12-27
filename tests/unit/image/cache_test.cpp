@@ -399,6 +399,19 @@ TEST_F(CacheTest, FilesTheKernelIsUnsureAboutAreNotDecodedAgain) {
     }
 }
 
+// Keeps librsvg busy for hours.
+std::string endless_svg() {
+    std::string content = "<filter id='a'>";
+    for (int i = 0; i < 3000; ++i) {
+        content += "<feTurbulence numOctaves='9'/>";
+    }
+    content += "</filter>";
+    for (int i = 0; i < 2000; ++i) {
+        content += "<rect width='9' height='9' filter='url(#a)'/>";
+    }
+    return make_svg(content, "viewBox='0 0 9 9'");
+}
+
 // Runs in a process of its own, where the folder is on a file system that never answers.
 template <typename Action> void with_dead_drive(const std::string &folder, const Action &action) {
     std::filesystem::create_directories(folder);
@@ -470,21 +483,21 @@ TEST_F(CacheTest, ADeadDriveHoldsUpNothingElse) {
     });
 }
 
-// Of the helpers, those that have ended included.
-int processes() {
-    int count = 0;
+// The folders in /proc of the helpers, those that have ended included.
+std::vector<std::filesystem::path> processes() {
+    std::vector<std::filesystem::path> result;
     std::error_code gone;
     for (const auto &entry : std::filesystem::directory_iterator("/proc", gone)) {
         std::string name;
         std::getline(std::ifstream(entry.path() / "comm"), name);
         // Other tests may run at the same time, but not in this namespace.
         std::error_code hidden;
-        count += name == "minnow-image" && std::filesystem::equivalent(entry.path() / "ns/user",
-                                                                       "/proc/self/ns/user", hidden)
-                     ? 1
-                     : 0;
+        if (name == "minnow-image" &&
+            std::filesystem::equivalent(entry.path() / "ns/user", "/proc/self/ns/user", hidden)) {
+            result.push_back(entry.path());
+        }
     }
-    return count;
+    return result;
 }
 
 TEST_F(CacheTest, ManyPicturesOnADeadDriveDoNotHoldUpOthers) {
@@ -508,7 +521,7 @@ TEST_F(CacheTest, ManyPicturesOnADeadDriveDoNotHoldUpOthers) {
                     covers, [](const Handle &handle) { return handle.state() == State::loading; });
             };
             EXPECT_EQ(loading(), 400) << "it had to wait for them";
-            EXPECT_LE(processes(), 12);
+            EXPECT_LE(processes().size(), 12U);
             // And they do not take turns in failing.
             const auto start = Loop::Clock::now();
             until([&] { return loading() == 0; });
@@ -517,7 +530,7 @@ TEST_F(CacheTest, ManyPicturesOnADeadDriveDoNotHoldUpOthers) {
         }
         connection.reset();
         until_helper_gone();
-        EXPECT_EQ(processes(), 0);
+        EXPECT_EQ(processes().size(), 0U);
     });
 }
 
@@ -594,16 +607,16 @@ TEST_F(CacheTest, StuckProcessesDoNotAddUp) {
                 for (int i = 0; i < 20; ++i) {
                     loop->turn(5ms);
                 }
-                EXPECT_LE(processes(), 12);
+                EXPECT_LE(processes().size(), 12U);
                 EXPECT_EQ(starts(), 1);
             }
-            EXPECT_GE(processes(), 8) << "or there is nothing to test";
+            EXPECT_GE(processes().size(), 8U) << "or there is nothing to test";
             // Once the drive is back, all of them go.
             drive.answer_all();
             until_helper_gone();
         }
         connection.reset();
-        EXPECT_EQ(processes(), 0);
+        EXPECT_EQ(processes().size(), 0U);
     });
 }
 
@@ -630,6 +643,46 @@ TEST_F(CacheTest, StuckHelpersDoNotAddUp) {
     });
 }
 
+// For each process that decodes, how many parts of its memory others see.
+std::vector<int> shared_parts() {
+    std::vector<int> result;
+    for (const auto &process : processes()) {
+        std::ifstream status(process / "status");
+        bool confined = false;
+        for (std::string line; std::getline(status, line);) {
+            confined = confined || line == "Seccomp:\t2";
+        }
+        std::ifstream maps(process / "maps");
+        int lines = 0;
+        int shared = 0;
+        for (std::string line; std::getline(maps, line); ++lines) {
+            shared += line.contains(" rw-s ") ? 1 : 0;
+        }
+        // It may have just ended.
+        if (confined && lines > 0) {
+            result.push_back(shared);
+        }
+    }
+    return result;
+}
+
+TEST_F(CacheTest, DecodersOnlyReachTheirOwnResult) {
+    // For the rights to look at them.
+    with_dead_drive(files.path() + "/unused", [&](Fd &) {
+        const auto file = files.write("endless.svg", endless_svg());
+        std::vector<Handle> endless;
+        for (int i = 0; i < 9; ++i) {
+            endless.push_back(request(file, 16 + i));
+        }
+        std::vector<int> parts;
+        until([&] {
+            parts = shared_parts();
+            return parts.size() == 3;
+        });
+        EXPECT_EQ(parts, std::vector<int>({1, 1, 1}));
+    });
+}
+
 TEST_F(CacheTest, EveryPictureComesOnceASlowDriveAnswers) {
     const auto folder = files.path() + "/slow";
     with_dead_drive(folder, [&](Fd &connection) {
@@ -644,7 +697,7 @@ TEST_F(CacheTest, EveryPictureComesOnceASlowDriveAnswers) {
                 covers.push_back(request(folder + "/" + name));
             }
             until([&] { return drive.files_waited_for() >= 8; });
-            EXPECT_LE(processes(), 12);
+            EXPECT_LE(processes().size(), 12U);
             drive.answer_all();
             for (const auto &handle : covers) {
                 until_loaded(handle);
@@ -770,19 +823,6 @@ TEST_F(CacheTest, IconsWithAColorScheme) {
     EXPECT_EQ(middle(symbolic), 0xff112233U) << "the tint comes later";
     EXPECT_TRUE(symbolic.symbolic());
     EXPECT_EQ(with(files.path() + "/a-symbolic.svg", green).picture(), symbolic.picture());
-}
-
-// Keeps librsvg busy for hours.
-std::string endless_svg() {
-    std::string content = "<filter id='a'>";
-    for (int i = 0; i < 3000; ++i) {
-        content += "<feTurbulence numOctaves='9'/>";
-    }
-    content += "</filter>";
-    for (int i = 0; i < 2000; ++i) {
-        content += "<rect width='9' height='9' filter='url(#a)'/>";
-    }
-    return make_svg(content, "viewBox='0 0 9 9'");
 }
 
 TEST_F(CacheTest, BrokenAndEndlessFilesDoNotHoldUpOthers) {

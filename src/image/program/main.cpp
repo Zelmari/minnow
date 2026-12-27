@@ -120,12 +120,18 @@ enum class End : std::uint8_t {
     held,
 };
 
-// What a decoding process reports, in memory it shares with this one.
-struct Outcome {
+// How far the process of a picture is, in memory it shares with this one. It
+// gives that up before it decodes, so a file that takes it over cannot change
+// anything here.
+struct Progress {
     // It asks for its turn when it has seen the whole file.
     Turn turn;
     // The last drive it had to do with.
     std::atomic<std::uint32_t> drive;
+};
+
+// What a decoding process reports, also in shared memory.
+struct Outcome {
     std::atomic<End> end;
     std::uint8_t flags;
     std::int32_t width, height, natural_width, natural_height;
@@ -136,15 +142,26 @@ struct Outcome {
 };
 
 struct Unmap {
-    void operator()(Outcome *outcome) const { munmap(outcome, sizeof(*outcome)); }
+    template <typename Type> void operator()(Type *shared) const {
+        munmap(shared, sizeof(*shared));
+    }
 };
+template <typename Type> using Shared = std::unique_ptr<Type, Unmap>;
+
+// Null if there is no memory left.
+template <typename Type> Shared<Type> share() {
+    void *memory =
+        mmap(nullptr, sizeof(Type), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    return Shared<Type>(memory == MAP_FAILED ? nullptr : new (memory) Type{});
+}
 
 struct Job {
     Request request;
     pid_t pid = 0;
     Fd pidfd;
     Fd pixels;
-    std::unique_ptr<Outcome, Unmap> outcome;
+    Shared<Progress> progress;
+    Shared<Outcome> outcome;
     Clock::time_point started;
     // Whether it may decode, or could start to at any moment.
     bool has_turn = true;
@@ -153,12 +170,12 @@ struct Job {
     // Counted as a sign of life from its drive.
     bool noticed = false;
 
-    bool has_file() const { return outcome->turn.wanted() || outcome->turn.used(); }
+    bool has_file() const { return progress->turn.wanted() || progress->turn.used(); }
     std::uint32_t drive() const {
-        const auto drive = outcome->drive.load();
+        const auto drive = progress->drive.load();
         return drive != 0 ? drive : request.drive;
     }
-    bool waits_for_turn() const { return !has_turn && !given_up && outcome->turn.wanted(); }
+    bool waits_for_turn() const { return !has_turn && !given_up && progress->turn.wanted(); }
 };
 
 void reply(const wire::Reply &reply, std::string_view message = {}, int fd = -1) {
@@ -297,11 +314,11 @@ Result<void> look_through(int fd) {
 }
 
 // Everything that happens in a process of its own, with the memory for the
-// pixels as 1. `enter` says whether it may use a drive. Returns how it ended, or an error for the
-// user.
+// pixels as 1. `enter` says whether it may use a drive, and `take_turn` returns
+// when it may decode. Returns how it ended, or an error for the user.
 Result<End> make_picture(const Request &request, IconThemes *themes, const DiskCache &cache,
-                         bool svg_loaded, int wake, const std::function<bool(std::uint32_t)> &enter,
-                         Outcome &outcome) {
+                         bool svg_loaded, const std::function<bool(std::uint32_t)> &enter,
+                         const std::function<void()> &take_turn, Outcome &outcome) {
     const auto &wire = request.wire;
     const auto target = request.target();
     auto path = request.by_name() ? request.found : request.source;
@@ -384,7 +401,7 @@ Result<End> make_picture(const Request &request, IconThemes *themes, const DiskC
         content = std::unexpected(std::move(seen.error()));
     }
     if (content) {
-        outcome.turn.use(wake);
+        take_turn();
         if (size > kept_file) {
             content = read_all(file, size);
         }
@@ -516,7 +533,7 @@ class Service {
             if (job.waits_for_turn() && turn_left(job.request.share)) {
                 job.has_turn = true;
                 job.started = Clock::now();
-                job.outcome->turn.give();
+                job.progress->turn.give();
             }
         }
     }
@@ -615,7 +632,7 @@ class Service {
             if (job.given_up || job.waits_for_turn()) {
                 continue;
             }
-            const bool may_lose_turn = job.has_turn && !job.outcome->turn.used();
+            const bool may_lose_turn = job.has_turn && !job.progress->turn.used();
             next = std::min(next, job.started + (may_lose_turn ? prompt : time_limit));
         }
         for (const auto &request : held_) {
@@ -655,10 +672,11 @@ class Service {
                     reply({.id = 0, .status = wire::Status::stay});
                 }
                 job->has_turn = false;
-                fail(job->request.wire.id, job->outcome->turn.used() ? "It takes too long to draw"
-                                                                     : "It takes too long to load");
+                fail(job->request.wire.id, job->progress->turn.used()
+                                               ? "It takes too long to draw"
+                                               : "It takes too long to load");
             } else if (job->has_turn && now >= job->started + prompt &&
-                       job->outcome->turn.take_back()) {
+                       job->progress->turn.take_back()) {
                 job->has_turn = false;
                 tell(job->request);
             }
@@ -733,13 +751,12 @@ class Service {
         job.request = std::move(request);
         job.pixels = memory_file();
         job.started = Clock::now();
-        void *shared = mmap(nullptr, sizeof(Outcome), PROT_READ | PROT_WRITE,
-                            MAP_SHARED | MAP_ANONYMOUS, -1, 0);
-        if (!job.pixels || shared == MAP_FAILED) {
+        job.progress = share<Progress>();
+        job.outcome = share<Outcome>();
+        if (!job.pixels || !job.progress || !job.outcome) {
             fail(id, std::strerror(errno));
             return;
         }
-        job.outcome.reset(new (shared) Outcome{});
         const pid_t parent = getpid();
         job.pid = fork();
         if (job.pid == 0) {
@@ -753,11 +770,17 @@ class Service {
             dup2(null_.get(), STDERR_FILENO);
             auto &outcome = *job.outcome;
             const auto enter = [&](std::uint32_t drive) {
-                outcome.drive = drive;
+                job.progress->drive = drive;
                 return waiting_for(drive) < drive_limit;
             };
-            const auto end = make_picture(job.request, themes_.get(), cache_, svg_loaded_,
-                                          wake_.get(), enter, outcome);
+            const auto take_turn = [&] {
+                job.progress->turn.use(wake_.get());
+                // Nor does it need to reach into the other processes.
+                job.progress.reset();
+                jobs_.clear();
+            };
+            const auto end = make_picture(job.request, themes_.get(), cache_, svg_loaded_, enter,
+                                          take_turn, outcome);
             if (!end) {
                 const auto &message = end.error().message;
                 std::memcpy(outcome.message.data(), message.data(),
@@ -788,7 +811,8 @@ class Service {
             WIFEXITED(status) && WEXITSTATUS(status) == 0 ? outcome.end.load() : End::none;
         // Whatever went wrong, it may have been for lack of memory. Files that
         // are really broken fail quickly a second time.
-        if ((end == End::none || end == End::failed) && outcome.turn.used() &&
+        const bool decoded = job.progress->turn.used();
+        if ((end == End::none || end == End::failed) && decoded &&
             job.request.share == Share::small) {
             job.request.share = Share::full;
             if (large_.size() < large_limit) {
@@ -822,8 +846,12 @@ class Service {
             reply({.id = id, .stamp = stamp, .status = wire::Status::unchanged});
             return;
         case End::held:
+            if (decoded) {
+                fail(id, "The decoder returned nonsense", stamp);
+                return;
+            }
             tell(job.request);
-            job.request.drive = outcome.drive;
+            job.request.drive = job.progress->drive;
             job.request.held_since = Clock::now();
             held_.push_back(std::move(job.request));
             return;
