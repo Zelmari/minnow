@@ -181,6 +181,35 @@ TEST_F(ErrandTest, WaitsForADeadDriveOnlyOnce) {
     });
 }
 
+TEST_F(ErrandTest, LinksToOneDeadDriveDoNotAddUp) {
+    testing::with_drives(folder, [&](testing::Drives &drives) {
+        const auto link = [&](const std::string &name, const std::string &target) {
+            symlink(target.c_str(), path(name).c_str());
+            return path(name);
+        };
+        const auto look = [&](const std::string &path) {
+            return Errand::ask(path, [&] { return access(path.c_str(), F_OK) == 0 ? "y" : "n"; });
+        };
+        drive_patience = 200ms;
+        // Would take forever if it counted as a disk of this computer.
+        disk_patience = 1h;
+        EXPECT_FALSE(look(link("first", drives.dead + "/a")));
+        // And forever if it waited again.
+        drive_patience = 1h;
+        EXPECT_FALSE(look(link("second", drives.dead + "/b")));
+        link("folder", "dead");
+        EXPECT_FALSE(look(link("third", "folder/c")));
+        EXPECT_FALSE(look(path("folder/d/e")));
+        // The kernel learns only during the work where this one leads.
+        EXPECT_FALSE(Errand::ask(path("late"), [&] {
+            link("late", drives.dead + "/f");
+            return access(path("late").c_str(), F_OK) == 0 ? "y" : "n";
+        }));
+        disk_patience = 1s;
+        EXPECT_EQ(look(link("good", drives.live)), "y");
+    });
+}
+
 TEST_F(ErrandTest, LooksHereIfNothingIsAway) {
     put("near", "1");
     const auto here = getpid();

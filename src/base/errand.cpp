@@ -164,30 +164,57 @@ Reach walk_in_memory(const Obstacle &found, bool follow) {
     return Reach::ready;
 }
 
+// Where a link leads if the kernel remembers it, or nothing. Only for links on
+// disks of this computer.
+std::string remembered_link(const std::string &path) {
+    open_how how{};
+    how.flags = O_PATH | O_CLOEXEC | O_NOFOLLOW;
+    how.resolve = RESOLVE_CACHED;
+    const Fd link(
+        static_cast<int>(syscall(SYS_openat2, AT_FDCWD, path.c_str(), &how, sizeof(how))));
+    std::array<char, 4096> target;
+    const auto size = link ? readlinkat(link.get(), "", target.data(), target.size()) : -1;
+    return size <= 0 || static_cast<std::size_t>(size) == target.size()
+               ? std::string()
+               : std::string(target.data(), static_cast<std::size_t>(size));
+}
+
 struct Hurdle {
     // Paths with the same name here wait for the same drive.
     std::string name;
-    // It seems to be on a disk of this computer. Only a link could lead away.
+    // It seems to be on a disk of this computer. Only a link that the kernel does
+    // not know yet could lead away.
     bool near = false;
 };
 
 // What keeps a path from being ready.
-Hurdle hurdle(const std::string &path) {
-    if (const auto place = look_up(path.c_str(), true); place && !place->device.empty()) {
-        return {.name = place->device, .near = place->local};
+Hurdle hurdle(std::string path) {
+    constexpr int most_links = 40;
+    for (int links = 0;; ++links) {
+        if (const auto place = look_up(path.c_str(), true); place && !place->device.empty()) {
+            return {.name = place->device, .near = place->local};
+        }
+        auto found = find_obstacle(path);
+        const bool near = found.place.local;
+        if (!near && !found.place.device.empty()) {
+            return {.name = std::move(found.place.device)};
+        }
+        const auto end = std::min(found.rest.find('/'), found.rest.size());
+        const auto folder = found.folder + '/';
+        const auto next = folder + found.rest.substr(0, end);
+        const auto target = near && links < most_links ? remembered_link(next) : std::string();
+        if (target.empty()) {
+            return {.name = next, .near = near};
+        }
+        path = (target.starts_with('/') ? "" : folder) + target + found.rest.substr(end);
     }
-    auto found = find_obstacle(path);
-    if (found.place.local || found.place.device.empty()) {
-        return {.name = found.folder + '/' + found.rest.substr(0, found.rest.find('/')),
-                .near = found.place.local};
-    }
-    return {.name = std::move(found.place.device)};
 }
 
 // Every process that has not ended yet, also those that nobody waits for any more.
 struct Child {
     pid_t pid;
-    std::string obstacle;
+    std::string path;
+    Hurdle hurdle;
     // Somebody waited for it in vain.
     bool overdue = false;
     // An errand looks after it.
@@ -205,10 +232,12 @@ void forget_ended() {
     });
 }
 
-bool known_to_hang(std::string_view obstacle) {
+// Whether somebody else has waited in vain for what this one waits for.
+bool known_to_hang(const Hurdle &hurdle, pid_t except = -1) {
     forget_ended();
-    return std::ranges::any_of(
-        children, [&](const Child &child) { return child.overdue && child.obstacle == obstacle; });
+    return std::ranges::any_of(children, [&](const Child &child) {
+        return child.overdue && child.pid != except && child.hurdle.name == hurdle.name;
+    });
 }
 
 bool write_all(int fd, std::string_view data) {
@@ -269,7 +298,7 @@ struct Started {
     Fd pipe;
 };
 
-std::optional<Started> start_child(const Errand::Options &options, std::string obstacle) {
+std::optional<Started> start_child(const Errand::Options &options, Hurdle hurdle) {
     std::array<int, 2> ends;
     if (pipe2(ends.data(), O_CLOEXEC) != 0) {
         return std::nullopt;
@@ -285,7 +314,7 @@ std::optional<Started> start_child(const Errand::Options &options, std::string o
     if (pid < 0) {
         return std::nullopt;
     }
-    children.push_back({.pid = pid, .obstacle = std::move(obstacle)});
+    children.push_back({.pid = pid, .path = options.path, .hurdle = std::move(hurdle)});
     return Started{pid, std::move(ours)};
 }
 
@@ -349,6 +378,30 @@ bool wait_for(int fd, Clock::time_point until) {
             return true;
         }
         if (ready == 0 || errno != EINTR) {
+            return false;
+        }
+    }
+}
+
+// Waits until a process says something. It gets more time for a disk of this
+// computer. Returns false when the time is over, or if the drive is known not to
+// answer.
+bool wait_for_answer(pid_t pid, int fd, Clock::time_point until, Clock::time_point until_near) {
+    for (auto pause = std::chrono::milliseconds(5);; pause *= 2) {
+        const auto [name, near] = child_of(pid).hurdle;
+        const auto end = near ? until_near : until;
+        // A link on this computer can lead to a network drive. The kernel knows
+        // where as soon as the process has read it.
+        const auto next = near ? std::min(end, Clock::now() + pause) : end;
+        if (wait_for(fd, next)) {
+            return true;
+        }
+        auto &child = child_of(pid);
+        if (near) {
+            child.hurdle = hurdle(child.path);
+        }
+        if (next == end || (child.hurdle.name != name && known_to_hang(child.hurdle, pid))) {
+            child_of(pid).overdue = true;
             return false;
         }
     }
@@ -448,7 +501,7 @@ struct Errand::State : std::enable_shared_from_this<State> {
     Loop &loop;
     Options options;
     Loop::Timer end_soon;
-    std::string obstacle;
+    Hurdle obstacle;
     std::string data;
     Fd pipe;
     Loop::Watch watch;
@@ -462,7 +515,7 @@ std::vector<Errand::State *> Errand::State::waiting;
 
 Errand::Errand(Loop &loop, Options options)
     : state_(std::make_shared<State>(loop, std::move(options))) {
-    state_->obstacle = hurdle(state_->options.path).name;
+    state_->obstacle = hurdle(state_->options.path);
     forget_ended();
     if (children.size() >= most_children && !state_->options.must_finish) {
         State::waiting.push_back(state_.get());
@@ -503,12 +556,12 @@ void Errand::wait(Clock::time_point until) {
         state->deliver();
         return;
     }
-    if (!state->options.must_finish && known_to_hang(state->obstacle)) {
+    if (state->pid > 0 && !state->options.must_finish &&
+        known_to_hang(child_of(state->pid).hurdle)) {
         return;
     }
     while (!state->ended && state->pid > 0) {
-        if (!wait_for(state->pipe.get(), until)) {
-            child_of(state->pid).overdue = true;
+        if (!wait_for_answer(state->pid, state->pipe.get(), until, until)) {
             return;
         }
         state->ready();
@@ -520,21 +573,21 @@ Result<std::string> Errand::ask(const std::string &path, const std::function<std
         return failure("The drive with " + path + " does not answer", ETIMEDOUT);
     };
     auto what = hurdle(path);
-    if (known_to_hang(what.name) || children.size() >= most_children) {
+    if (known_to_hang(what) || children.size() >= most_children) {
         return no_answer();
     }
     auto child = start_child({.path = path, .work = [&](const Send &send) { send(work()); }},
-                             std::move(what.name));
+                             std::move(what));
     if (!child) {
         return no_answer();
     }
-    const auto until =
-        Clock::now() + (what.near ? std::max(drive_patience, disk_patience) : drive_patience);
+    const auto now = Clock::now();
+    const auto until = now + drive_patience;
+    const auto until_near = now + std::max(drive_patience, disk_patience);
     std::string data;
     while (true) {
-        if (!wait_for(child->pipe.get(), until)) {
+        if (!wait_for_answer(child->pid, child->pipe.get(), until, until_near)) {
             // It stays, so that everybody knows about this drive until it answers.
-            child_of(child->pid).overdue = true;
             let_go(child->pid);
             return no_answer();
         }
