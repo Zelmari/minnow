@@ -169,8 +169,15 @@ TEST_F(LateSettingsTest, NobodySavesADefaultOverThem) {
         settings->go_on(settings->start_again());
         EXPECT_FALSE(settings->set("other", "2"));
         static_cast<void>(settings->start_again());
-        EXPECT_EQ(add_a_pin(), "");
+        // Or it has read the file itself, but the old one stays.
+        settings->go_on({.names = {"unknown"}});
         EXPECT_EQ(late, 1);
+        settings->go_on({.names = {"unknown", "pins"}});
+        EXPECT_EQ(late, 2);
+        EXPECT_FALSE(settings->set("other", "2"));
+        static_cast<void>(settings->start_again());
+        EXPECT_EQ(add_a_pin(), "");
+        EXPECT_EQ(late, 2);
     });
 }
 
