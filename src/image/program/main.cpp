@@ -82,8 +82,10 @@ struct Request {
     Fd file; // instead of a source
     // The version of the file that the shell has.
     std::optional<wire::Stamp> known;
-    // What the icon theme has for the source, if no other folder came with it.
+    // What the icon theme has for the source, unless the process of the picture
+    // has to search for it. Another folder came with it, or a drive may be slow.
     std::string found;
+    bool slow_themes = false;
     // librsvg was loaded for it.
     bool again = false;
     Share share = Share::small;
@@ -322,9 +324,15 @@ Result<End> make_picture(const Request &request, IconThemes *themes, const DiskC
     const auto &wire = request.wire;
     const auto target = request.target();
     auto path = request.by_name() ? request.found : request.source;
-    if (request.by_name() && !request.folder.empty()) {
-        if (!approach(request.folder + "/index.theme", enter)) {
+    if (request.by_name() && path.empty()) {
+        if (!request.folder.empty() && !approach(request.folder + "/index.theme", enter)) {
             return End::held;
+        }
+        for (const auto &place :
+             request.slow_themes ? themes->places() : std::vector<std::string>()) {
+            if (!approach(place, enter)) {
+                return End::held;
+            }
         }
         auto found = themes->find({.name = request.source,
                                    .theme = request.theme,
@@ -691,10 +699,12 @@ class Service {
         if (request.by_name()) {
             if (!themes_) {
                 themes_ = std::make_unique<IconThemes>(IconThemes::from_environment());
+                slow_themes_ = !on_local_disks(themes_->places());
             }
+            request.slow_themes = slow_themes_;
             // Knowing the theme makes the next search faster. The folder of an
             // app can be anywhere, so that search has a process of its own.
-            if (request.folder.empty()) {
+            if (request.folder.empty() && !slow_themes_) {
                 auto found =
                     themes_->find({.name = request.source,
                                    .theme = request.theme,
@@ -718,7 +728,7 @@ class Service {
     bool answer_at_once(const Request &request) const {
         const auto &wire = request.wire;
         if (request.attached() || wire.fit != Fit::icon ||
-            (request.by_name() && !request.folder.empty())) {
+            (request.by_name() && request.found.empty())) {
             return false;
         }
         const auto &path = request.by_name() ? request.found : request.source;
@@ -914,6 +924,8 @@ class Service {
     // Counts the processes that have asked for a turn.
     Fd wake_;
     std::unique_ptr<IconThemes> themes_;
+    // Not all of them are on disks of this computer, so nothing here may touch them.
+    bool slow_themes_ = false;
     bool svg_loaded_ = false;
     // Has asked the shell to let it run on.
     bool staying_ = false;
