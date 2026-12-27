@@ -157,6 +157,8 @@ class Window {
     virtual bool can_have_popups() const noexcept { return true; }
     // Whether to ask for a size with a commit before the first frame.
     virtual bool asks_first() const noexcept { return true; }
+    // Whether it may take the size and place it was given last.
+    virtual bool may_confirm() const noexcept { return true; }
     virtual zwlr_layer_surface_v1 *layer_surface() const noexcept { return nullptr; }
     virtual xdg_surface *shell_surface() const noexcept { return nullptr; }
 
@@ -172,6 +174,7 @@ class Window {
     // The window can only be on this monitor, and closes when it is removed.
     void stay_on(const Monitor &monitor) noexcept;
     WindowOwner &owner() const noexcept { return owner_; }
+    const std::vector<Popup *> &popups() const noexcept { return popups_; }
 
   private:
     friend class Connection;
@@ -279,6 +282,11 @@ class LayerWindow final : public Window {
     // Changes a visible window in place, without drawing it again unless its size
     // changes. A new name or monitor takes effect with the next show().
     Result<void> change(Options options);
+    // If the room around the content grows at the top or left, popups would be at
+    // the wrong place for one frame. Call this before change(). When it returns
+    // true, the compositor has been asked for their new places. After its answer,
+    // call change(), and everything moves at once.
+    bool move_popups_first(const Options &options);
 
   private:
     struct Events;
@@ -289,10 +297,12 @@ class LayerWindow final : public Window {
     zwlr_layer_surface_v1 *layer_surface() const noexcept override { return role_.get(); }
     // What the compositor is told, which knows nothing about the room around.
     Options sent_options() const noexcept;
+    static Margins room_around(const Options &options) noexcept;
     void send_options(const Options *previous);
 
     Options options_;
     Owned<zwlr_layer_surface_v1> role_;
+    bool popups_asked_ = false; // move_popups_first() waits for the answer
 };
 
 // A menu, tooltip or anything else that belongs to another window and may reach
@@ -348,6 +358,7 @@ class Popup final : public Window {
 
   private:
     struct Events;
+    friend class LayerWindow;
     friend class Window;
     Result<void> create_role() override;
     void destroy_role() noexcept override;
@@ -355,13 +366,22 @@ class Popup final : public Window {
     void send_geometry(); // which part is the content
     bool wants_keyboard() const noexcept override;
     bool asks_first() const noexcept override;
+    bool may_confirm() const noexcept override { return !waits_for_parent_; }
     xdg_surface *shell_surface() const noexcept override { return shell_surface_.get(); }
     Owned<xdg_positioner> make_positioner() const;
     void attach_to_parent();
+    void reposition();
+    // The content of the parent is about to move this far inside of its window.
+    // Returns false if this popup cannot get ready for that.
+    bool expect_parent(int x, int y);
+    // The parent sends the change, or has changed its mind and moves by nothing.
+    void follow_parent(int x, int y);
 
     Window *parent_; // null after it was destroyed
     Options options_;
     Area place_;
+    bool waits_for_parent_ = false;
+    int expected_x_ = 0, expected_y_ = 0;
     bool has_geometry_ = false; // the compositor knows which part is the content
     Owned<xdg_surface> shell_surface_;
     Owned<xdg_popup> role_;

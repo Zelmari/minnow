@@ -112,6 +112,8 @@ struct Surface {
     std::vector<std::uint32_t> configures; // sent and not yet acknowledged
     Size configured, acknowledged_size;
     std::map<std::uint32_t, Size> sizes; // for each serial
+    std::map<std::uint32_t, Area> places;
+    Area acknowledged_place, place; // of a popup; the second is on the screen
     int acknowledgements = 0;
 
     // The logical size on the screen.
@@ -234,6 +236,8 @@ class Compositor {
     Fd paste(const std::string &type);
 
     Release release = Release::when_replaced;
+    // What a client has sent together is done, so the monitor could show it.
+    std::function<void()> on_frame;
     // Frames end at once, or only with finish_frames().
     bool hold_frames = false;
     // Whether a lock is granted.

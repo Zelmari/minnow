@@ -126,6 +126,8 @@ Owned<xdg_positioner> Popup::make_positioner() const {
     } else {
         anchor = inside(anchor, parent_->size());
     }
+    anchor.x += expected_x_;
+    anchor.y += expected_y_;
     xdg_positioner_set_size(positioner, options_.size.width, options_.size.height);
     xdg_positioner_set_anchor_rect(positioner, anchor.x, anchor.y, anchor.width, anchor.height);
     xdg_positioner_set_anchor(positioner, static_cast<std::uint32_t>(options_.attach));
@@ -156,7 +158,8 @@ void Popup::destroy_role() noexcept {
     role_.reset();
     shell_surface_.reset();
     place_ = {};
-    has_geometry_ = false;
+    has_geometry_ = waits_for_parent_ = false;
+    expected_x_ = expected_y_ = 0;
 }
 
 void Popup::acknowledge(std::uint32_t serial) {
@@ -202,12 +205,43 @@ Result<void> Popup::change(Options options) {
         return {};
     }
     if (xdg_popup_get_version(role_.get()) >= XDG_POPUP_REPOSITION_SINCE_VERSION) {
-        // The answer is a configure event with the new place.
-        xdg_popup_reposition(role_.get(), make_positioner().get(), 0);
+        reposition();
         return {};
     }
     hide();
     return show();
+}
+
+// The answer is a configure event with the new place.
+void Popup::reposition() {
+    xdg_popup_reposition(role_.get(), make_positioner().get(), 0);
+}
+
+bool Popup::expect_parent(int x, int y) {
+    // The first picture has to come together with the first answer.
+    if (role_ == nullptr || !mapped_ ||
+        xdg_popup_get_version(role_.get()) < XDG_POPUP_REPOSITION_SINCE_VERSION) {
+        return false;
+    }
+    waits_for_parent_ = true;
+    expected_x_ = x;
+    expected_y_ = y;
+    reposition();
+    return true;
+}
+
+void Popup::follow_parent(int x, int y) {
+    if (!std::exchange(waits_for_parent_, false)) {
+        return;
+    }
+    const bool right = x == expected_x_ && y == expected_y_;
+    options_.anchor.x += x;
+    options_.anchor.y += y;
+    expected_x_ = expected_y_ = 0;
+    if (!right) {
+        reposition();
+    }
+    changed();
 }
 
 } // namespace minnow::wayland

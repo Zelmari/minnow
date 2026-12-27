@@ -34,6 +34,10 @@ class LayerView final : public ConfigView {
         const auto before = layer_->options();
         const auto now = std::visit([&](const auto &options) { return wanted(options); },
                                     described()->options());
+        if (layer_->move_popups_first(now)) {
+            window().request_frame();
+            return true;
+        }
         if (now == before) {
             return false;
         }

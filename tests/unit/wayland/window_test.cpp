@@ -983,6 +983,46 @@ TEST_F(WindowTest, RoomAroundAMenuDoesNotMoveIt) {
     EXPECT_FALSE(menu->change(options));
 }
 
+TEST_F(WindowTest, PopupsMoveTogetherWithTheContent) {
+    Owner owner, menu_owner;
+    auto options = bar();
+    options.margins = {.top = 20, .left = 20};
+    const auto window = show(owner, options);
+    EXPECT_FALSE(window->move_popups_first(options));
+    auto larger = options;
+    larger.around = {.top = 7, .left = 9};
+    EXPECT_FALSE(window->move_popups_first(larger)) << "there are none";
+    const auto menu = popup(*window, menu_owner, this->menu());
+    settle();
+    const auto before = surface(1).place;
+
+    // The window changes its mind.
+    EXPECT_TRUE(window->move_popups_first(larger));
+    settle();
+    EXPECT_EQ(surface(1).place, before) << "it waits for the window";
+    EXPECT_FALSE(window->move_popups_first(options));
+    settle();
+    EXPECT_EQ(surface(1).place, before);
+    EXPECT_TRUE(surface(1).configures.empty());
+
+    EXPECT_TRUE(window->move_popups_first(larger));
+    settle();
+    EXPECT_FALSE(window->move_popups_first(larger)) << "it has been asked already";
+    EXPECT_TRUE(window->change(larger));
+    settle();
+    EXPECT_EQ(surface(1).place, (Area{before.x + 9, before.y + 7, before.width, before.height}));
+
+    // Another change than the one it is prepared for.
+    auto other = larger;
+    other.around.top = 12;
+    EXPECT_TRUE(window->move_popups_first(other));
+    other.around.top = 10;
+    EXPECT_TRUE(window->change(other));
+    settle();
+    EXPECT_EQ(surface(1).place, (Area{before.x + 9, before.y + 10, before.width, before.height}));
+    EXPECT_TRUE(surface(1).configures.empty());
+}
+
 TEST_F(WindowTest, OldShellsReopenAPopupThatMoves) {
     start({.versions = {{"xdg_wm_base", 2}}});
     Owner owner, menu_owner;

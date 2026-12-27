@@ -145,6 +145,42 @@ TEST_F(PopupTest, ShadowsDoNotMoveThem) {
     EXPECT_EQ(popups().at(1)->geometry, std::nullopt);
 }
 
+TEST_F(PopupTest, AShadowThatGrowsMovesNoPopup) {
+    start(R"(
+        local ui, minnow = require("minnow.ui"), require("minnow")
+        local state = minnow.state { active = false }
+        ui.bar { id = "main", height = 30, margin = 40, background = "#ff0000",
+                 shadow = function() return state.active
+                   and { blur = 20, color = "#000000" } or { y = 4, blur = 8, color = "#000000" } end,
+                 content = function() return ui.row {
+                   ui.box { id = "b", margin_left = 100, width = 50, height = 30 } } end }
+        ui.popup { id = "p", attach_to = "b", open = true, width = 60, height = 40,
+                   background = "#00ff00", content = function() return ui.box { id = "c" } end }
+        ui.popup { attach_to = "c", open = true, width = 30, height = 20,
+                   content = function() return ui.row {} end }
+        minnow.command("grow", function() state.active = true end)
+    )");
+    auto &bar = window("minnow-main");
+    ASSERT_EQ(popups().size(), 2U);
+    auto &popup = *popups().at(0);
+    const auto on_monitor = [&] {
+        const auto [x, y, width, height] = popup.place;
+        return wayland::Area{x + bar.layer.left, y + bar.layer.top, width, height};
+    };
+    const auto before = on_monitor();
+    EXPECT_EQ(before, (wayland::Area{40 + 100 - 5, 40 + 30 + 4, 60, 40}));
+    int frames = 0;
+    compositor->on_frame = [&] {
+        ++frames;
+        EXPECT_EQ(on_monitor(), before) << "in frame " << frames;
+    };
+    command("grow");
+    compositor->on_frame = {};
+    EXPECT_GT(frames, 0);
+    EXPECT_EQ(bar.input->at(0).y, 31);
+    EXPECT_EQ(popup.configures.size(), 0U) << "each place was taken";
+}
+
 TEST_F(PopupTest, ShadowsFollowTheScale) {
     start(menu("top", R"(shadow = { y = 4, blur = 8, color = "#000000" }, blur = true, )"));
     click(window("minnow-main"), 120, 10);

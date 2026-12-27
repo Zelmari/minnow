@@ -103,9 +103,13 @@ bool LayerWindow::wants_keyboard() const noexcept {
 }
 
 Margins LayerWindow::around() const noexcept {
-    const auto &[top, bottom, left, right] = options_.anchors;
-    const auto &margins = options_.margins;
-    auto result = options_.around;
+    return room_around(options_);
+}
+
+Margins LayerWindow::room_around(const Options &options) noexcept {
+    const auto &[top, bottom, left, right] = options.anchors;
+    const auto &margins = options.margins;
+    auto result = options.around;
     const auto limit = [](int &near, int &far, bool at_near, bool at_far, int size, int near_margin,
                           int far_margin) {
         if (at_near == at_far && size != 0) {
@@ -116,9 +120,8 @@ Margins LayerWindow::around() const noexcept {
         near = at_near ? std::clamp(near_margin, 0, near) : near;
         far = at_far ? std::clamp(far_margin, 0, far) : far;
     };
-    limit(result.left, result.right, left, right, options_.size.width, margins.left, margins.right);
-    limit(result.top, result.bottom, top, bottom, options_.size.height, margins.top,
-          margins.bottom);
+    limit(result.left, result.right, left, right, options.size.width, margins.left, margins.right);
+    limit(result.top, result.bottom, top, bottom, options.size.height, margins.top, margins.bottom);
     return result;
 }
 
@@ -180,10 +183,31 @@ void LayerWindow::send_options(const Options *previous) {
     }
 }
 
+bool LayerWindow::move_popups_first(const Options &options) {
+    const auto room = room_around(options), before = around();
+    const int x = room.left - before.left, y = room.top - before.top;
+    if (x == 0 && y == 0) {
+        if (std::exchange(popups_asked_, false)) {
+            for (auto *popup : popups()) {
+                popup->follow_parent(0, 0);
+            }
+        }
+        return false;
+    }
+    if (popups_asked_ || !visible() || !check(options)) {
+        return false;
+    }
+    for (auto *popup : popups()) {
+        popups_asked_ = popup->expect_parent(x, y) || popups_asked_;
+    }
+    return popups_asked_;
+}
+
 Result<void> LayerWindow::change(Options options) {
     if (auto valid = check(options); !valid) {
         return valid;
     }
+    popups_asked_ = false;
     const auto room = around();
     const auto sent = sent_options();
     const auto previous = std::exchange(options_, std::move(options));

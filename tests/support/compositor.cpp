@@ -176,6 +176,7 @@ void Surface::configure(Size size) {
     configured = size;
     const auto serial = compositor.serial();
     sizes[serial] = size;
+    places[serial] = positioner.place();
     configures.push_back(serial);
     const auto width = static_cast<std::uint32_t>(size.width);
     const auto height = static_cast<std::uint32_t>(size.height);
@@ -218,6 +219,7 @@ void Surface::acknowledge(std::uint32_t serial) {
     acknowledged = true;
     ++acknowledgements;
     acknowledged_size = sizes[serial];
+    acknowledged_place = places[serial];
 }
 
 void Surface::close() {
@@ -283,6 +285,7 @@ void Surface::commit() {
     if (pending.destination) {
         destination = *std::exchange(pending.destination, std::nullopt);
     }
+    place = acknowledged_place;
     buffer_scale = pending.buffer_scale;
     frames.insert(frames.end(), pending.frames.begin(), pending.frames.end());
     pending.frames.clear();
@@ -1416,6 +1419,9 @@ void Compositor::freeze(bool frozen) {
     watch_ = std::move(
         *loop_.watch(wl_event_loop_get_fd(events), EPOLLIN, [this, events](std::uint32_t) {
             wl_event_loop_dispatch(events, 0);
+            if (on_frame) {
+                on_frame();
+            }
             if (display_ != nullptr) {
                 wl_display_flush_clients(display_);
             }

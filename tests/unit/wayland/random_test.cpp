@@ -120,7 +120,10 @@ class RandomTest : public WaylandTest {
                     } else {
                         options.size.height = roll(50) + 1;
                     }
-                    EXPECT_TRUE(panel->change(options));
+                    // The answer may come much later, or the change never.
+                    if (!panel->move_popups_first(options) || roll(2) == 0) {
+                        EXPECT_TRUE(panel->change(options));
+                    }
                 } else if (auto *popup = dynamic_cast<Popup *>(item.window.get())) {
                     auto options = popup->options();
                     options.around = {roll(9), roll(9), roll(9), roll(9)};

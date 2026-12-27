@@ -433,6 +433,9 @@ void Window::ask_for_callback() {
 void Window::send_state() {
     commit_wanted_ = false;
     if (const auto room = around(); room != sent_around_) {
+        for (auto *popup : popups_) {
+            popup->follow_parent(room.left - sent_around_.left, room.top - sent_around_.top);
+        }
         sent_around_ = room;
         if (mapped_) {
             // The answer comes just before the commit has an effect.
@@ -443,7 +446,7 @@ void Window::send_state() {
         }
     }
     // A new size is only confirmed together with a picture of that size.
-    if (unconfirmed_ && !resized_) {
+    if (unconfirmed_ && !resized_ && may_confirm()) {
         unconfirmed_ = false;
         acknowledge(serial_);
     }
