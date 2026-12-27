@@ -282,7 +282,7 @@ class Tree {
     // Runs what wake_at() asked for.
     void wake(Time now);
 
-    // --- Pointer and touch, in logical pixels from the top left ---
+    // --- Pointer and touch, in logical pixels from the top left of the root ---
 
     void pointer_move(paint::Point position, Time now);
     void pointer_leave();
@@ -438,6 +438,7 @@ class Tree {
     bool start_leave(Node &node);
 
     // input.cpp
+    paint::Point to_pixels(paint::Point position) const noexcept;
     bool emit(Node &node, Event &event);
     bool emit(Handle node, Event event);
     void set_hover(Node *node);
@@ -485,7 +486,7 @@ class Tree {
     bool shown_ = false;
     bool updating_ = false;
     bool frame_requested_ = false;
-    paint::Edges around_;
+    paint::Edges around_, placed_around_; // the second is from the last layout
     bool resized_ = true;
     bool autofocus_ = false;
     bool closing_ = false;

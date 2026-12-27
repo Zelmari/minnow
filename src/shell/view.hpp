@@ -122,7 +122,7 @@ class View : public wayland::WindowOwner {
     virtual bool arrange() = 0;
     // given: what the config says about it. before: the room it has so far.
     wayland::Margins shadow_room(const std::optional<api::Edges> &given,
-                                 const wayland::Margins &before) const;
+                                 const wayland::Margins &before);
     // The user wants it to go away: with Escape, or with a click elsewhere.
     virtual void escaped() {}
     virtual void clicked_outside(View & /*where*/, const ui::Node * /*element*/) {}
@@ -149,6 +149,7 @@ class View : public wayland::WindowOwner {
     void show_text_input(const ui::TextInput &input);
     void faded_out();
     void left() noexcept;
+    void hold_place(int buttons);
     void begin();
     void fit();
     void hold();
@@ -169,6 +170,8 @@ class View : public wayland::WindowOwner {
         bool operator==(const Shape &) const = default;
     } shape_;
     std::shared_ptr<View *> self_; // for answers that may come too late
+    int held_ = 0;                 // buttons and fingers that are down
+    bool room_waits_ = false;      // for them, to change
     bool has_keyboard_ = false;
     bool composing_ = false;
     bool resized_ = false;

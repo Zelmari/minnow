@@ -422,6 +422,101 @@ TEST_F(ShellTest, ALargerShadowMovesNothing) {
     bar.on_commit = {};
 }
 
+// Its content moves down and to the right in the window when that has to be larger.
+constexpr std::string_view growing = R"(
+    local ui, minnow = require("minnow.ui"), require("minnow")
+    local state = minnow.state { active = false, log = "" }
+    local function log(what) return function() state.log = state.log .. what .. " " end end
+    local function grow(what) return function() log(what)(); state.active = true end end
+    minnow.command("log", function() local log = state.log; state.log = ""; return log end)
+    minnow.command("reset", function() state.active = false end)
+    ui.bar { id = "main", height = 30, margin = { 40, 40, 0, 40 }, background = "#ff0000",
+             shadow = function() return state.active
+               and { blur = 20, color = "#000000" } or { y = 4, blur = 8, color = "#000000" } end,
+             content = function() return ui.row { )";
+
+TEST_F(ShellTest, ThePointerRestsWhileTheShadowGrows) {
+    // The compositor says again and again where the pointer is, as far as it knows
+    // about the window, also between a request from Minnow and its effect.
+    bool resting = false;
+    const auto tell = loop->on_prepare([&] {
+        if (resting) {
+            const auto content = window("minnow-main").input->at(0);
+            seat().motion(content.x + 5, content.y + 1);
+        }
+    });
+    start(std::string(growing) + R"(
+        ui.box { width = 50, height = 30, on_enter = grow("enter"), on_leave = log("leave"),
+                 on_click = log("click"), on_scroll = log("scroll") } } end })");
+    auto &bar = window("minnow-main");
+    const auto before = bar.input->at(0);
+    seat().enter(bar, before.x + 5, before.y + 1);
+    resting = true;
+    settle();
+    ASSERT_EQ(bar.input->at(0).y, before.y + 22);
+    EXPECT_EQ(command("log"), "enter ");
+    resting = false;
+    press();
+    auto *pointer = seat().pointers.at(0);
+    wl_pointer_send_axis(pointer, 1, WL_POINTER_AXIS_VERTICAL_SCROLL, wl_fixed_from_int(10));
+    seat().frame();
+    settle();
+    EXPECT_EQ(command("log"), "click scroll ");
+    seat().leave(bar);
+    settle();
+    EXPECT_EQ(command("log"), "leave ");
+}
+
+TEST_F(ShellTest, TheWindowStaysInPlaceWhileAButtonIsHeld) {
+    start(std::string(growing) + R"(
+        ui.box { width = 50, height = 30, on_press = grow("press"),
+                 on_drag = function(event) log(event.phase .. event.delta_x)() end },
+        ui.slider { width = 100, height = 30, knob_size = 0, max = 100, step = 1,
+                    on_change = function(value) grow(tostring(value))() end } } end })");
+    auto &bar = window("minnow-main");
+    const auto before = bar.input->at(0);
+    const auto larger = before.y + 22;
+    // Sway counts from the place that the window had at the click.
+    const auto drag = [&](int from, int to) {
+        const auto content = bar.input->at(0);
+        seat().enter(bar, content.x + from, content.y + 1);
+        seat().button(BTN_LEFT, true);
+        settle();
+        EXPECT_EQ(bar.input->at(0), content);
+        seat().motion(content.x + to, content.y + 1);
+        settle();
+        seat().button(BTN_LEFT, false);
+        settle();
+        EXPECT_EQ(bar.input->at(0).y, larger);
+    };
+    drag(5, 25);
+    EXPECT_EQ(command("log"), "press start0 move20 end20 ");
+    drag(60, 100);
+    EXPECT_EQ(command("log"), "10 50 50 ");
+}
+
+TEST_F(ShellTest, FingersStayWhereTheyAreWhileTheShadowGrows) {
+    start(std::string(growing) + R"(
+        ui.box { width = 50, height = 30, on_press = grow("press"), on_click = log("click") } } end })");
+    auto &bar = window("minnow-main");
+    const auto before = bar.input->at(0);
+    auto *touch = seat().touches.at(0);
+    for (int i = 0; i < 2; ++i) {
+        const auto content = bar.input->at(0);
+        const auto x = wl_fixed_from_int(content.x + 5), y = wl_fixed_from_int(content.y + 1);
+        wl_touch_send_down(touch, compositor->serial(), 1, bar.resource, 0, x, y);
+        wl_touch_send_frame(touch);
+        settle();
+        EXPECT_EQ(bar.input->at(0), content);
+        wl_touch_send_motion(touch, 2, 0, x, y);
+        wl_touch_send_up(touch, compositor->serial(), 3, 0);
+        wl_touch_send_frame(touch);
+        settle();
+        EXPECT_EQ(command("log"), "press click ");
+        EXPECT_EQ(bar.input->at(0).y, before.y + 22);
+    }
+}
+
 TEST_F(ShellTest, ShadowsOfFullPanelsStayOnTheMonitor) {
     start(R"(
         local ui = require("minnow.ui")

@@ -64,6 +64,11 @@ struct Window::Events {
         }
     }
 
+    static void around(Window &self, std::uint32_t) {
+        self.around_callback_.reset();
+        self.placed_around_ = self.sent_around_;
+    }
+
     static constexpr wl_surface_listener surface{
         .enter = Callback<enter>::call,
         .leave = Callback<leave>::call,
@@ -73,6 +78,7 @@ struct Window::Events {
     static constexpr wp_fractional_scale_v1_listener scale{.preferred_scale =
                                                                Callback<fractional_scale>::call};
     static constexpr wl_callback_listener callback{.done = Callback<frame>::call};
+    static constexpr wl_callback_listener around_callback{.done = Callback<around>::call};
 };
 
 Window::Window(Connection &connection, WindowOwner &owner)
@@ -141,6 +147,8 @@ void Window::hide() noexcept {
     }
     connection_.internal().window_hidden(*this);
     frame_callback_.reset();
+    around_callback_.reset();
+    placed_around_ = sent_around_ = {};
     effect_.reset();
     fractional_scale_.reset();
     viewport_.reset();
@@ -424,6 +432,16 @@ void Window::ask_for_callback() {
 // Everything that takes effect with the next commit, other than the picture.
 void Window::send_state() {
     commit_wanted_ = false;
+    if (const auto room = around(); room != sent_around_) {
+        sent_around_ = room;
+        if (mapped_) {
+            // The answer comes just before the commit has an effect.
+            around_callback_.reset(wl_display_sync(connection_.display()));
+            wl_callback_add_listener(around_callback_.get(), &Events::around_callback, this);
+        } else {
+            placed_around_ = room;
+        }
+    }
     // A new size is only confirmed together with a picture of that size.
     if (unconfirmed_ && !resized_) {
         unconfirmed_ = false;

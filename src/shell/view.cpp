@@ -222,7 +222,7 @@ void View::fit() {
 }
 
 wayland::Margins View::shadow_room(const std::optional<api::Edges> &given,
-                                   const wayland::Margins &before) const {
+                                   const wayland::Margins &before) {
     auto room = shell::shadow_room(given, scene()->tree());
     if (!given && window().visible()) {
         // A shadow that fades out needs its room until the end.
@@ -232,7 +232,21 @@ wayland::Margins View::shadow_room(const std::optional<api::Edges> &given,
                              .left = std::max(room.left, before.left)},
                             window().scale());
     }
+    // Some compositors count from where the window was at the click until the
+    // button or finger goes up, so it has to stay there.
+    if (held_ > 0 && window().visible() && (room.top != before.top || room.left != before.left)) {
+        room.top = before.top;
+        room.left = before.left;
+        room_waits_ = true;
+    }
     return room;
+}
+
+void View::hold_place(int buttons) {
+    held_ = std::max(held_ + buttons, 0);
+    if (held_ == 0 && std::exchange(room_waits_, false)) {
+        window_->request_frame();
+    }
 }
 
 void View::begin() {
@@ -302,7 +316,8 @@ void View::left() noexcept {
     pointer_.reset();
     text_field_ = {};
     shape_ = {};
-    has_keyboard_ = composing_ = resized_ = holding_ = false;
+    has_keyboard_ = composing_ = resized_ = holding_ = room_waits_ = false;
+    held_ = 0;
     screen_.tidy_later();
 }
 
@@ -417,15 +432,19 @@ void View::pointer(const wayland::PointerEvent &event) {
     const auto position = to_point(event.x, event.y);
     switch (event.kind) {
     case Kind::enter:
+        hold_place(-held_);
+        [[fallthrough]];
     case Kind::move:
         pointer_ = position;
         tree.pointer_move(position, now);
         break;
     case Kind::leave:
+        hold_place(-held_);
         pointer_.reset();
         tree.pointer_leave();
         break;
     case Kind::press: {
+        hold_place(1);
         screen_.acted(*this, event.action);
         const auto *element = tree.hit(position);
         for (auto *view : std::vector(screen_.views_)) {
@@ -437,6 +456,7 @@ void View::pointer(const wayland::PointerEvent &event) {
         break;
     }
     case Kind::release:
+        hold_place(-1);
         screen_.acted(*this, event.action);
         tree.pointer_button(to_button(event.button), false, modifiers_, now);
         break;
@@ -453,6 +473,7 @@ void View::touch(const wayland::TouchEvent &event) {
     const auto position = to_point(event.x, event.y);
     switch (event.kind) {
     case Kind::down: {
+        hold_place(1);
         screen_.acted(*this, event.action);
         const auto *element = tree.hit(position);
         for (auto *view : std::vector(screen_.views_)) {
@@ -467,10 +488,12 @@ void View::touch(const wayland::TouchEvent &event) {
         tree.touch_move(event.id, position, now);
         break;
     case Kind::up:
+        hold_place(-1);
         screen_.acted(*this, event.action);
         tree.touch_up(event.id, now);
         break;
     case Kind::cancel:
+        hold_place(-held_);
         tree.touch_cancel();
         break;
     }

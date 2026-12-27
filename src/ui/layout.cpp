@@ -690,6 +690,7 @@ void Tree::arrange() {
     }
     measure_ends();
     calculate();
+    placed_around_ = around_;
     if (YGNodeGetHasNewLayout(root_->yoga_) || resized_ ||
         root_->has(flag::moved | flag::moved_inside)) {
         place(*root_, static_cast<double>(around_.left), static_cast<double>(around_.top),

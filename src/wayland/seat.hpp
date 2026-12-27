@@ -4,6 +4,7 @@
 #include "wayland/keyboard.hpp"
 
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace minnow::wayland {
@@ -41,6 +42,8 @@ class Seat {
     void update_keyboard();
     UserAction action(std::uint32_t serial) const noexcept { return {name_, serial}; }
 
+    static std::pair<double, double> in_content(const Window &window, wl_fixed_t x, wl_fixed_t y);
+    void pointer_at(wl_fixed_t x, wl_fixed_t y);
     void tell_pointer(PointerEvent &event);
     void pointer_left();
     void apply_cursor();

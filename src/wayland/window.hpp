@@ -76,6 +76,8 @@ class WindowOwner {
     // The user wants to close a Toplevel. Nothing happens unless this hides it.
     virtual void close_requested() {}
 
+    // Positions count from the content, without around(). They stay the same
+    // when the room around it changes under a pointer that rests.
     // There is no leave when the window is hidden with the pointer in it.
     virtual void pointer(const PointerEvent &) {}
     virtual void touch(const TouchEvent &) {}
@@ -199,6 +201,7 @@ class Window {
     Owned<wp_fractional_scale_v1> fractional_scale_;
     Owned<ext_background_effect_surface_v1> effect_;
     Owned<wl_callback> frame_callback_;
+    Owned<wl_callback> around_callback_;
     std::unique_ptr<Buffers> buffers_;
     Owned<wl_buffer> solid_buffer_;
     Loop::Timer quiet_;
@@ -212,6 +215,8 @@ class Window {
     std::vector<Area> blur_area_;
     std::optional<TextField> text_field_;
 
+    // around() as the compositor knows it, and as it counts in positions.
+    Margins sent_around_, placed_around_;
     Size size_;
     Size drawn_size_; // real pixels of the last frame, or empty to paint everything
     std::optional<std::uint32_t> solid_; // the color of the last frame, if it had only one
