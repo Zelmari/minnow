@@ -45,7 +45,8 @@ inline void with_drives(const std::string &folder, const std::function<void(Driv
         std::ofstream("/proc/self/uid_map") << user;
         std::ofstream("/proc/self/setgroups") << "deny";
         std::ofstream("/proc/self/gid_map") << group;
-        drives.connection.reset(open("/dev/fuse", O_RDWR | O_CLOEXEC));
+        // A request goes away if whoever made it is stopped. Reading must not wait then.
+        drives.connection.reset(open("/dev/fuse", O_RDWR | O_CLOEXEC | O_NONBLOCK));
         const auto fuse = "fd=" + std::to_string(drives.connection.get()) +
                           ",rootmode=40000,user_id=0,group_id=0";
         const auto overlay = "userxattr,lowerdir=" + folder + "/live,upperdir=" + folder +

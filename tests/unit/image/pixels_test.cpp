@@ -13,6 +13,7 @@
 #include <span>
 #include <sys/mman.h>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 
 namespace minnow::image {
@@ -298,13 +299,20 @@ TEST(Raw, HugePicturesLookLikeSmallOnes) {
         return data;
     };
     constexpr int shown = 64;
-    // At this size, every pixel still counts.
-    const auto exact = draw(shown * 3);
-    const auto wanted = from_raw(
-        {.data = exact, .width = shown * 3, .height = shown * 3, .format = RawImage::Format::rgba},
-        {.width = shown, .height = shown});
-    ASSERT_TRUE(wanted);
-    for (const int side : {shown * 4, 777, 1999}) {
+    // Every pixel of a fine drawing counts for this one.
+    constexpr int fine = 24;
+    const auto drawing = draw(shown * fine);
+    std::vector<std::array<double, 4>> wanted(std::size_t{shown} * shown);
+    for (std::size_t i = 0; i < drawing.size() / 4; ++i) {
+        const auto x = i % (shown * fine) / fine;
+        const auto y = i / (shown * fine) / fine;
+        const double alpha = drawing[i * 4 + 3];
+        for (std::size_t channel = 0; channel < 4; ++channel) {
+            const double value = channel == 3 ? 255 : drawing[i * 4 + channel];
+            wanted[y * shown + x][channel] += value * alpha / 255 / (fine * fine);
+        }
+    }
+    for (const int side : {shown * 4, 777, 1999, 4096}) {
         const auto data = draw(side);
         const auto result = from_raw(
             {.data = data, .width = side, .height = side, .format = RawImage::Format::rgba},
@@ -312,14 +320,17 @@ TEST(Raw, HugePicturesLookLikeSmallOnes) {
         ASSERT_TRUE(result);
         double difference = 0;
         for (int i = 0; i < shown * shown; ++i) {
-            for (const unsigned shift : {0U, 8U, 16U, 24U}) {
-                const int one = static_cast<int>(result->data()[i] >> shift & 0xff);
-                const int other = static_cast<int>(wanted->data()[i] >> shift & 0xff);
-                ASSERT_NEAR(one, other, 64) << side << " at " << i;
-                difference += std::abs(one - other);
+            const auto &colors = wanted[static_cast<std::size_t>(i)];
+            const std::uint32_t pixel = result->data()[i];
+            for (const auto &[shift, value] :
+                 {std::pair(16U, colors[0]), std::pair(8U, colors[1]), std::pair(0U, colors[2]),
+                  std::pair(24U, colors[3])}) {
+                const double got = pixel >> shift & 0xff;
+                ASSERT_NEAR(got, value, 64) << side << " at " << i;
+                difference += std::abs(got - value);
             }
         }
-        EXPECT_LT(difference / (shown * shown * 4), 1) << side;
+        EXPECT_LT(difference / (shown * shown * 4), 0.5) << side;
     }
 }
 
@@ -336,8 +347,9 @@ TEST(Raw, FinePatternsBecomeTheirAverage) {
          {Pattern{"checkerboard", [](int x, int y) { return (x + y) % 2 == 0; }, 128, 8},
           Pattern{"stripes", [](int x, int) { return x % 2 == 0; }, 128, 8},
           Pattern{"one row in eight", [](int, int y) { return y % 8 == 0; }, 223, 16},
+          Pattern{"two rows in sixteen", [](int, int y) { return y % 16 / 2 == 2; }, 223, 16},
           Pattern{"one column in three", [](int x, int) { return x % 3 == 0; }, 170, 16}}) {
-        for (const int side : {1000, 1024, 2048, 3001}) {
+        for (const int side : {1000, 1024, 2048, 3001, 4096}) {
             SCOPED_TRACE(testing::Message() << name << " of " << side);
             minnow::Pixels source{.width = side, .height = side, .data = {}};
             for (int y = 0; y < side; ++y) {
