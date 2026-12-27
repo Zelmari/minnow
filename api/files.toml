@@ -3,9 +3,9 @@ summary = "Read, write and watch files."
 description = """
 Paths start with `/` or with `~/` for your home folder. What you show updates when the file changes, also if it did not exist before.
 
-A network drive that is gone does not hold up Minnow. What you show appears as soon as the drive answers. Handlers and timers wait 0.1 seconds for it, and then `read` and `list` fail with an error. Changes that other computers make on a network drive go unnoticed.
+A network drive that is gone does not hold up Minnow. What you show appears as soon as the drive answers. Handlers and timers wait 0.1 seconds for it, and then `read` and `list` fail with an error. For a disk of this computer it is one second, because it may be asleep: then try again a little later. Code that runs while your config loads waits like a handler, and when Minnow starts, it gives every drive one second. Changes that other computers make on a network drive go unnoticed.
 
-Lua's own `io.open`, `io.lines`, `os.remove` and `os.rename` work too. They also wait 0.1 seconds for a drive, and then return an error. But if a drive goes away while a file from `io.open` is in use, Minnow stands still until it is back. So use this module for files on a network drive.
+Lua's own `io.open`, `io.lines`, `os.remove` and `os.rename` work too. They wait just as long, and then return an error. In that case `os.remove` and `os.rename` have changed nothing, unless the message says otherwise. But if a drive goes away while a file from `io.open` is in use, Minnow stands still until it is back. So use this module for files on a network drive.
 """
 example = '''
 local ui = require("minnow.ui")
@@ -33,7 +33,7 @@ It is meant for small files, up to 1 MiB. Files in `/proc` and `/sys` do not tel
 parameters = [{ name = "path", type = "string", summary = "Which file." }]
 returns = "string?"
 returns_summary = "The text, or nil if the file does not exist, is too large or may not be read. In what you show, also nil until its drive has answered."
-errors = "The path starts with something else, or a handler asks a drive that does not answer."
+errors = "The path starts with something else, or a handler asks a drive that does not answer in time."
 synonyms = ["text", "open", "load", "cat"]
 example = '''
 local files = require("minnow.files")
@@ -46,7 +46,7 @@ summary = "The names in a folder, in alphabetical order. What reads it updates w
 parameters = [{ name = "path", type = "string", summary = "Which folder." }]
 returns = "string[]"
 returns_summary = "The names, without those that start with a dot. Empty if there is no such folder. In what you show, also empty until its drive has answered."
-errors = "The path starts with something else, or a handler asks a drive that does not answer."
+errors = "The path starts with something else, or a handler asks a drive that does not answer in time."
 synonyms = ["folder", "ls", "dir"]
 example = '''
 local files = require("minnow.files")
@@ -57,7 +57,7 @@ for _, name in ipairs(files.list("~/Pictures")) do print(name) end
 name = "write"
 summary = "Replaces a file, or creates it and the folders it is in."
 description = """
-Other programs see the old text or the new one, never half of it. The file is written shortly after the call. If its drive does not answer for 30 seconds, `on_done` hears about a problem. The file is still written if the drive comes back.
+Other programs see the old text or the new one, never half of it. The file is written shortly after the call, also if Minnow ends in that moment. Several texts for one file are written in their order. Those for different files may overtake each other if a drive is slow. If its drive does not answer for 30 seconds, `on_done` hears about a problem. The file is still written if the drive comes back.
 """
 options = [
   { name = "path", type = "string", required = true, summary = "Which file." },

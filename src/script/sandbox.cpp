@@ -220,37 +220,55 @@ bool writes(const char *mode) {
     return std::strpbrk(mode, "wa+") != nullptr;
 }
 
+Error no_answer(const char *path, const Error &error) {
+    return {std::string(path) + (error.code == EAGAIN
+                                     ? ": its disk takes too long to answer. Try again in a moment"
+                                     : ": its drive does not answer"),
+            error.code};
+}
+
 // Why io.open and io.lines may not have a file: pipes and devices could block,
 // and so could a drive that does not answer. Once a file is open, nothing can
 // help any more if its drive goes away.
-std::string reason_against(const char *path) {
-    const auto look = [&] {
+std::optional<Error> reason_against(const char *path) {
+    const auto regular = [&] {
         struct stat info{};
-        return std::string(
-            stat(path, &info) == 0 && !S_ISREG(info.st_mode) ? "it is not a regular file" : "");
+        return stat(path, &info) != 0 || S_ISREG(info.st_mode);
     };
+    std::string found;
     if (reach(path) != Reach::away) {
-        return look();
+        found = regular() ? "" : "no";
+    } else if (const auto answer = Errand::ask(path, [&] {
+                   if (!regular()) {
+                       return "no";
+                   }
+                   // The drive may remember what the file is, but not what is in it.
+                   const Fd file(::open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK));
+                   char byte = 0;
+                   static_cast<void>(!read(file.get(), &byte, 1));
+                   return "";
+               })) {
+        found = *answer;
+    } else {
+        return no_answer(path, answer.error());
     }
-    const auto found = Errand::ask(path, [&] {
-        auto reason = look();
-        if (reason.empty()) {
-            // The drive may remember what the file is, but not what is in it.
-            const Fd file(::open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK));
-            char byte = 0;
-            static_cast<void>(!read(file.get(), &byte, 1));
-        }
-        return reason;
-    });
-    return found ? *found : "its drive does not answer";
+    return found.empty()
+               ? std::nullopt
+               : std::optional<Error>({std::string(path) + ": it is not a regular file", EINVAL});
+}
+
+// What io and os functions return if something fails.
+int push_error(lua_State *state, const Error &error) {
+    luaL_pushfail(state);
+    lua_pushlstring(state, error.message.data(), error.message.size());
+    lua_pushinteger(state, error.code);
+    return 3;
 }
 
 int open_file(lua_State *state) {
     const char *path = luaL_checkstring(state, 1);
-    if (const auto reason = reason_against(path); !reason.empty()) {
-        luaL_pushfail(state);
-        lua_pushfstring(state, "%s: %s", path, reason.c_str());
-        return 2;
+    if (const auto reason = reason_against(path)) {
+        return push_error(state, *reason);
     }
     if (Engine::from(state).simulated() && writes(luaL_optstring(state, 2, "r"))) {
         lua_pushliteral(state, "/dev/null");
@@ -264,8 +282,8 @@ int open_file(lua_State *state) {
 
 int read_lines(lua_State *state) {
     const char *path = luaL_checkstring(state, 1);
-    if (const auto reason = reason_against(path); !reason.empty()) {
-        raise(state, {.message = std::string(path) + ": " + reason});
+    if (const auto reason = reason_against(path)) {
+        raise(state, {.message = reason->message});
     }
     lua_pushvalue(state, lua_upvalueindex(1));
     lua_insert(state, 1);
@@ -287,8 +305,19 @@ int change_file(lua_State *state, const char *path, const char *new_path) {
     const char *away = nullptr;
     for (const char *name : {path, new_path}) {
         // A link itself is changed, and not what it leads to.
-        if (name && reach(name, false) == Reach::away) {
-            away = name;
+        if (!name || reach(name, false) != Reach::away) {
+            continue;
+        }
+        away = name;
+        // If this fails, nothing has been changed, and nothing will be later, when
+        // there may be another file with that name.
+        const auto answer = Errand::ask(name, [&] {
+            struct stat info{};
+            static_cast<void>(lstat(name, &info));
+            return "";
+        });
+        if (!answer) {
+            return push_error(state, no_answer(name, answer.error()));
         }
     }
     int error = 0;
@@ -297,10 +326,9 @@ int change_file(lua_State *state, const char *path, const char *new_path) {
     } else if (const auto done = Errand::ask(away, [&] { return Packer().add(change()).take(); })) {
         error = Unpacker(*done).number<int>();
     } else {
-        luaL_pushfail(state);
-        lua_pushfstring(state, "%s: its drive does not answer. It may still happen later", away);
-        lua_pushinteger(state, ETIMEDOUT);
-        return 3;
+        auto problem = no_answer(away, done.error());
+        problem.message += ". It has begun and may still happen";
+        return push_error(state, problem);
     }
     errno = error;
     return luaL_fileresult(state, error == 0, new_path ? nullptr : path);

@@ -26,7 +26,7 @@ function files.list(path) end
 
 ---Replaces a file, or creates it and the folders it is in.
 ---
----Other programs see the old text or the new one, never half of it. The file is written shortly after the call. If its drive does not answer for 30 seconds, `on_done` hears about a problem. The file is still written if the drive comes back.
+---Other programs see the old text or the new one, never half of it. The file is written shortly after the call, also if Minnow ends in that moment. Several texts for one file are written in their order. Those for different files may overtake each other if a drive is slow. If its drive does not answer for 30 seconds, `on_done` hears about a problem. The file is still written if the drive comes back.
 ---@param options minnow.files.write_options
 function files.write(options) end
 
