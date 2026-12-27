@@ -3,6 +3,7 @@
 #include "../support/loop_fixture.hpp"
 #include "base/pack.hpp"
 #include "support/drives.hpp"
+#include "support/slow_folder.hpp"
 
 #include <algorithm>
 #include <cerrno>
@@ -151,21 +152,36 @@ TEST_F(ErrandTest, ADeadDriveTakesNoTurnsFromOthers) {
         }
         const auto good = look(drives.live + "/a");
         ASSERT_TRUE(until([&] { return got == "x."; }));
-        // Nobody looks after those that are given up. The others still get their
-        // turn once these have ended.
-        got.clear();
-        const auto last = look(drives.dead + "/last");
-        errands.clear();
-        const auto processes = [] {
-            int count = 0;
-            const auto children =
-                text_of("/proc/self/task/" + std::to_string(getpid()) + "/children");
-            count += static_cast<int>(std::ranges::count(children, ' '));
-            return count;
+    });
+}
+
+TEST_F(ErrandTest, TakesTheTurnsOfThoseThatEndLate) {
+    testing::with_drives(folder, [&](testing::Drives &drives) {
+        std::filesystem::create_directory(path("real"));
+        put("real/a", "fine");
+        std::optional<testing::SlowFolder> drive(std::in_place, drives.connection.get(),
+                                                 path("real"));
+        drive->hang();
+        const auto look = [&](const std::string &name) {
+            return Errand(
+                *loop, {.path = drives.dead + "/" + name,
+                        .work = [&drives](const auto &send) { send(text_of(drives.dead + "/a")); },
+                        .answer = collect()});
         };
-        EXPECT_LE(processes(), 9);
-        drives.connection.reset();
-        ASSERT_TRUE(until([&] { return got == "x."; }));
+        std::vector<Errand> errands;
+        for (int i = 0; i < 8; ++i) {
+            errands.push_back(look(std::to_string(i)));
+        }
+        ASSERT_TRUE(until([&] { return drive->waiting() >= 1; }));
+        run_for(100ms);
+        // Nobody looks after them any more, but they cannot end.
+        errands.clear();
+        const auto last = look("a");
+        run_for(100ms);
+        EXPECT_EQ(got, "");
+        drive->go_on();
+        ASSERT_TRUE(until([&] { return got == "fine."; }));
+        drive.reset();
     });
 }
 
