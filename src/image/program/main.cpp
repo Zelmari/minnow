@@ -355,16 +355,24 @@ Result<End> make_picture(const Request &request, IconThemes *themes, const DiskC
     }
     const int file = request.attached() ? request.file.get() : opened.get();
     struct stat info;
+    const auto note = [&] {
+        outcome.stamp = {.seconds = info.st_mtim.tv_sec,
+                         .size = static_cast<std::uint64_t>(info.st_size),
+                         .inode = info.st_ino,
+                         .nanoseconds = static_cast<std::uint32_t>(info.st_mtim.tv_nsec)};
+    };
     if (file < 0 || fstat(file, &info) != 0) {
-        if (errno == ENOENT) {
+        const int error = errno;
+        if (error == ENOENT) {
             return End::missing;
         }
-        return failure(std::strerror(errno));
+        // Then it is known which version may not be read.
+        if (error == EACCES && stat(path.c_str(), &info) == 0) {
+            note();
+        }
+        return failure(std::strerror(error));
     }
-    outcome.stamp = {.seconds = info.st_mtim.tv_sec,
-                     .size = static_cast<std::uint64_t>(info.st_size),
-                     .inode = info.st_ino,
-                     .nanoseconds = static_cast<std::uint32_t>(info.st_mtim.tv_nsec)};
+    note();
     if (request.known == outcome.stamp) {
         return End::unchanged;
     }
@@ -687,9 +695,11 @@ class Service {
                     reply({.id = 0, .status = wire::Status::stay});
                 }
                 job->has_turn = false;
-                fail(job->request.wire.id, job->progress->turn.used()
-                                               ? "It takes too long to draw"
-                                               : "It takes too long to load");
+                if (job->progress->turn.used()) {
+                    fail(job->request.wire.id, "It takes too long to draw", job->outcome->stamp);
+                } else {
+                    fail(job->request.wire.id, "It takes too long to load");
+                }
             } else if (job->has_turn && now >= job->started + prompt &&
                        job->progress->turn.take_back()) {
                 job->has_turn = false;

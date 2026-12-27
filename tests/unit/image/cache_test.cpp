@@ -377,6 +377,16 @@ TEST_F(CacheTest, FilesTheKernelIsUnsureAboutAreCheckedOutside) {
     until([&] { return middle(request(file)) == 0xff00ff00U; });
 }
 
+TEST_F(CacheTest, AFileThatMayNoLongerBeReadIsAnError) {
+    const auto file = files.write("a.png", make_png(8, 8, 0xffff0000));
+    const auto shown = request("/proc/self/root" + file);
+    until_loaded(shown);
+    ASSERT_EQ(shown.state(), State::ready) << shown.error();
+    files.write("a.png", make_png(9, 9, 0xff0000ff));
+    ASSERT_EQ(chmod(file.c_str(), 0), 0);
+    until([&] { return request("/proc/self/root" + file).state() == State::failed; });
+}
+
 TEST_F(CacheTest, FilesTheKernelIsUnsureAboutAreNotDecodedAgain) {
     const auto good = "/proc/self/root" + files.write("a.png", make_png(8, 8, 0xffff0000));
     const auto bad = "/proc/self/root" + files.write("b.png", "nonsense");
@@ -601,6 +611,27 @@ TEST_F(CacheTest, PicturesStayWhenTheirDriveGoes) {
         EXPECT_EQ(again.state(), State::ready);
         EXPECT_EQ(middle(shown), 0xffff0000U);
         EXPECT_EQ(changes, 1);
+    });
+}
+
+TEST_F(CacheTest, ANewVersionThatTakesTooLongReplacesTheOldOneOnASlowDrive) {
+    const auto folder = files.path() + "/drive";
+    with_dead_drive(folder, [&](Fd &connection) {
+        {
+            SlowDrive drive(connection.get(), {{"a.png", make_png(8, 8, 0xffff0000)}},
+                            SlowDrive::Mode::keep_second_look);
+            const auto shown = request(folder + "/a.png");
+            until_loaded(shown);
+            ASSERT_EQ(shown.state(), State::ready) << shown.error();
+            // So large that it is only read again once it may be drawn.
+            auto content = make_png(8, 8, 0xff0000ff);
+            content.resize(std::size_t{300} << 10);
+            drive.replace("a.png", content);
+            until([&] { return request(folder + "/a.png").state() == State::failed; });
+            drive.answer_all();
+        }
+        connection.reset();
+        until_helper_gone();
     });
 }
 
