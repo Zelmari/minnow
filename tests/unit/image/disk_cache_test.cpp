@@ -72,9 +72,7 @@ TEST_F(DiskCacheTest, DamagedFilesCountAsMissing) {
         auto bad = good;
         bad[i] = static_cast<char>(bad[i] ^ 0x55);
         write(bad);
-        const auto found = cache.load("key");
-        // The natural size and flags are not worth a checksum of their own.
-        EXPECT_TRUE(!found || found->pixels.data()[0] == 0xff123456U) << i;
+        EXPECT_FALSE(cache.load("key")) << i;
         write(good.substr(0, i));
         EXPECT_FALSE(cache.load("key")) << i;
     }

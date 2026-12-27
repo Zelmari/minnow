@@ -146,11 +146,13 @@ To run `minnow` from a build folder, set `MINNOW_IMAGE` to `build/src/image/prog
 
 ## Icons and pictures
 
-The shell never decodes a file. `image::Cache` sends requests to `minnow-image`, which finds icons in the theme, starts one process for each file and returns the pixels in sealed memory files. It exits 200 ms after the last answer.
+The shell never decodes a file. `image::Cache` sends requests to `minnow-image`, which finds icons in the theme, starts one process for each picture and returns the pixels in sealed memory files. It exits 200 ms after the last answer.
 
-- **The process that decodes** can compute and read fonts, and nothing else: no other files, no network, no new programs, 2 seconds of processor time. Up to four run at once, so an endless file does not hold up the others.
+- **No drive can hold up the shell.** `Cache` only asks the kernel what it remembers about a file, to notice changes. Everything that may wait for a disk or a network drive, such as opening the file or looking into the icon folder of an app, happens in the process for that picture. If its file does not come within 0.1 seconds, the next picture starts without waiting for it. After ten seconds the picture fails. At most about eight processes wait for the same drive, because not even `SIGKILL` ends them while it is gone. Other pictures from there start when one of the eight has its file. The helper runs on until such processes are gone, so that no later helper adds more.
+- **The process that decodes** has read the file before. From then on it can compute and read fonts, and nothing else: no other files, no network, no new programs.
+- **Large pictures take turns.** Up to three pictures are decoded at once, each with 128 MiB of memory and 0.3 seconds of processor time, which is enough for nearly all. One that needs more starts again when no other such picture is at work, with 640 MiB and 2 seconds. So files that are made to unpack to a gigabyte neither fill the memory nor hold up the others. A picture whose file comes late waits for its turn as well, so this also holds when many arrive in the same moment.
 - **librsvg gets no address** for the drawing, so it refuses references to other files.
-- **Drawn icons are kept** in `~/.cache/minnow/images`, at most 16 MiB. Then even librsvg is not needed.
+- **Drawn icons are kept** in `~/.cache/minnow/images`, at most 16 MiB. Then even librsvg is not needed. If the kernel still has such an icon in memory, the helper returns it without starting a process.
 - **Raw pixels** from tray icons and notifications need no decoder. `image::from_raw` checks them inside the shell.
 - **Pictures from other programs** have names such as `memory:5`, see `src/base/picture.hpp`. A config uses them like any other icon or picture, and never sees the pixels. If one comes as a file, it goes to `minnow-image` in a memory file and is not kept on disk.
 
