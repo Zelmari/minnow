@@ -322,6 +322,7 @@ Looks, layout, times that can be seen and formats belong to the config: `src/ui/
 | The limits above, those in `base/limits.hpp` and the sizes of caches | No program and no config can use up the memory |
 | A click counts for 1 second as the reason to open a menu | Later, a menu could take the keyboard while the user types elsewhere |
 | 5 attempts, 1 second apart, to show a window that the compositor closed. They count anew after 60 seconds | Minnow and the compositor must not fight |
+| 1 to 64 seconds before a reload that the config asks for by itself, while something is wrong with it. The time doubles while new mistakes come up, and handlers, commands and changed files do not wait | The message about mistakes is made by the config too. If it asked for a reload, that would never end |
 | 8 moves of the focus by handlers that answer each other | They would never end |
 | A shortened text ends in at most 16 characters of `shorten_text` | It is made again for each text that does not fit |
 | At most 32 bytes of `password_character` | They are repeated for each letter of a password |

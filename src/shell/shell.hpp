@@ -15,6 +15,7 @@
 
 #include <functional>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -63,12 +64,15 @@ class Shell {
     desktop::Desktop &desktop();
     // For modules that tell programs about clicks.
     std::function<std::string()> activation_tokens();
+    void check();
     // The config wants a reload.
     void plan_reload();
     void finish_reload(bool worked);
     void log(script::Engine::Level level, std::string_view text) const;
     // Returns false if it is known already, or if there are too many.
     bool add_problem(const script::Problem &problem);
+    // For the result of a reload. Returns false if the user need not be told.
+    bool replace_problems(std::span<const script::Problem> problems);
     void show_problems();
     api::MistakesOptions message_options();
     void show_message(script::Message message);
@@ -100,15 +104,19 @@ class Shell {
     std::size_t problem_count_ = 0; // of all time
     ConfigWatcher watcher_;
     Checker checker_;
-    Loop::Timer reload_;
-    Loop::Timer slow_; // says that a check takes long
-    Loop::Timer tell_; // shows mistakes, once the code that made one has ended
-    Loop::Timer end_;  // takes the message away
+    Loop::Timer reload_;        // asked for by a handler or a command of the config
+    Loop::Timer config_reload_; // asked for by the config in any other way
+    Loop::Timer slow_;          // says that a check takes long
+    Loop::Timer tell_;          // shows mistakes, once the code that made one has ended
+    Loop::Timer end_;           // takes the message away
     bool telling_ = false;
-    bool message_shown_ = false;   // and not about to go
+    bool message_shown_ = false;   // about mistakes, and not about to go
+    bool asked_by_user_ = true;    // the reload that is running
     bool running_command_ = false; // of the config, for minnowctl
     bool own_message_ = true;      // false once the content of the config has failed
     int reloads_ = 0;
+    int retries_ = 0;     // reloads the config asked for while something was wrong
+    std::string failure_; // what was wrong at the last reload, empty if it worked
     std::vector<std::function<void(bool)>> waiting_; // for the end of the reload
     Signal<>::Listener ready_;
     Signal<const Error &>::Listener lost_, problem_;

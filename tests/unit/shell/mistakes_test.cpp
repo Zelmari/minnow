@@ -32,6 +32,12 @@ class MistakesTest : public ShellTest {
         ASSERT_FALSE(reload(broken));
         EXPECT_FALSE(take_messages().empty()) << "mistakes are always in the log";
     }
+    void turn_for(Loop::Duration time) {
+        for (const auto end = Loop::Clock::now() + time; Loop::Clock::now() < end;) {
+            loop->turn(20ms);
+        }
+        settle();
+    }
     std::vector<std::string> take_messages() { return std::exchange(messages, {}); }
     static bool shows(const test::Surface &surface, std::uint32_t color) {
         return std::ranges::contains(surface.content, color);
@@ -185,15 +191,81 @@ TEST_P(EndlessContentTest, IsNotMadeAgainAndAgain) {
     take_messages();
     EXPECT_FALSE(reload(broken));
     const int reloads = shell->reloads();
-    const auto end = Loop::Clock::now() + 500ms;
-    while (Loop::Clock::now() < end) {
-        loop->turn(20ms);
-    }
-    settle();
-    // The change of the file can cause one more reload.
+    turn_for(500ms);
+    // The change of the file can cause one more reload, and the content another one.
     EXPECT_LE(std::ranges::count(take_messages(), "made"), 6);
-    EXPECT_LE(shell->reloads(), reloads + 1);
+    EXPECT_LE(shell->reloads(), reloads + 2);
     EXPECT_EQ(window(name).pixels.width, 90) << "it is still the one of the config";
+}
+
+TEST_F(MistakesTest, AreNotMadeAgainForAReloadThatTheirContentAskedFor) {
+    start(config("content = function() print('made') minnow.reload() "
+                 "return ui.box { width = 90, height = 40 } end"));
+    take_messages();
+    EXPECT_FALSE(reload(broken));
+    turn_for(500ms); // the change of the file
+    const auto made = std::ranges::count(take_messages(), "made");
+    EXPECT_GE(made, 1);
+    const int reloads = shell->reloads();
+    until([&] { return shell->reloads() > reloads; });
+    turn_for(1500ms);
+    EXPECT_EQ(shell->reloads(), reloads + 1);
+    EXPECT_EQ(std::ranges::count(take_messages(), "made"), 0);
+    EXPECT_EQ(windows(name).size(), 1U);
+}
+
+// The mistake is in a file that Minnow does not watch, but the config does.
+TEST_F(MistakesTest, GoWhenAReloadThatTheConfigAskedForWorks) {
+    write("one", "theme");
+    start("local minnow = require('minnow')\n"
+          "local function read()\n"
+          "  local file = io.open('" +
+          (folder / "theme").string() +
+          "')\n"
+          "  local text = file:read('a')\n"
+          "  file:close()\n"
+          "  return text\n"
+          "end\n"
+          "local theme = read()\n"
+          "if theme:find('bad') then error(theme) end\n"
+          "print(theme)\n"
+          "minnow.every(0.1, function() if read() ~= theme then minnow.reload() end end)\n");
+    write("bad blue", "theme");
+    until([this] { return windows(name).size() == 1; });
+    settle();
+    // Once the user has closed it, it does not come back for the same mistake.
+    click(window(name), 20, 20);
+    EXPECT_TRUE(windows(name).empty());
+    const int reloads = shell->reloads();
+    until([&] { return shell->reloads() > reloads + 1; });
+    settle();
+    EXPECT_TRUE(windows(name).empty());
+    write("bad green", "theme");
+    until([this] { return windows(name).size() == 1; });
+    take_messages();
+    write("two", "theme");
+    until([this] { return std::ranges::contains(messages, "two"); });
+    settle();
+    EXPECT_TRUE(windows(name).empty());
+    EXPECT_TRUE(shell->problems().empty());
+    take_messages();
+}
+
+// Each reload works, but the mistake comes back, and with it what asks for the next.
+TEST_F(MistakesTest, MakeReloadsOfTheConfigWaitLongerEachTime) {
+    start(config("content = function() minnow.reload() return ui.text { 'x' } end",
+                 "print('loaded')\n"
+                 "local count = 0\n"
+                 "minnow.every(0.1, function() count = count + 1\n"
+                 "  if count == 5 then error('late') end end)")); // the check runs it less often
+    const auto loaded = [this] { return std::ranges::count(messages, "loaded"); };
+    const auto before = Loop::Clock::now();
+    until([&] { return loaded() == 4; });
+    EXPECT_GE(Loop::Clock::now() - before, 6900ms) << "1, 2 and 4 seconds";
+    // A handler, a command or a changed file does not wait.
+    shell->reload();
+    until([&] { return loaded() == 5; });
+    take_messages();
 }
 
 TEST_F(MistakesTest, HaveAButtonToReload) {
@@ -201,10 +273,7 @@ TEST_F(MistakesTest, HaveAButtonToReload) {
                  "on_click = function() minnow.reload() end } end"));
     EXPECT_FALSE(reload(broken));
     // Not the reload that the change of the file can cause.
-    for (const auto end = Loop::Clock::now() + 500ms; Loop::Clock::now() < end;) {
-        loop->turn(20ms);
-    }
-    settle();
+    turn_for(500ms);
     const int reloads = shell->reloads();
     click(window(name), 20, 20);
     until([&] { return shell->reloads() > reloads; });

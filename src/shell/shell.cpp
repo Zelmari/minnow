@@ -50,7 +50,7 @@ void add_text(yyjson_mut_doc *doc, yyjson_mut_val *object, const char *key, std:
 Shell::Shell(Loop &loop, std::unique_ptr<wayland::Connection> connection, Options options)
     : loop_(loop), options_(std::move(options)), connection_(std::move(connection)), reactor_(loop),
       watcher_(loop, [this] { reload(); }), checker_(loop, options_.program),
-      reload_(loop, [this] { reload(); }),
+      reload_(loop, [this] { reload(); }), config_reload_(loop, [this] { check(); }),
       slow_(loop,
             [this] {
                 log(Level::warning, "Checking the config takes longer than usual");
@@ -151,11 +151,17 @@ void Shell::reload(std::function<void(bool)> done) {
     if (done) {
         waiting_.push_back(std::move(done));
     }
+    asked_by_user_ = true;
+    retries_ = 0;
     if (const double time = message_options().check_time; time > 0) {
         slow_.start(seconds(time));
     } else {
         slow_.stop();
     }
+    check();
+}
+
+void Shell::check() {
     watcher_.add_folder(options_.config.folder);
     checker_.check(options_.config, [this](const auto &problems) {
         slow_.stop();
@@ -173,18 +179,18 @@ void Shell::reload(std::function<void(bool)> done) {
             added |= !problem.file.empty() && watcher_.add(options_.config.folder, problem.file);
         }
         if (added) {
-            reload();
+            check();
             return;
         }
-        problems_.clear();
-        for (const auto &problem : *problems) {
-            add_problem(problem);
+        if (replace_problems(*problems)) {
+            show_problems();
         }
         finish_reload(false);
     });
 }
 
 void Shell::load() {
+    config_reload_.stop(); // this is what it was for
     watcher_.add_folder(options_.config.folder);
     auto loaded = Config::load(
         *screen_, *modules_, options_.config,
@@ -209,18 +215,22 @@ void Shell::load() {
         config_.get());
     if (!loaded) {
         log(Level::error, loaded.error().message);
+        if (asked_by_user_ && !message_shown_) {
+            show_problems();
+        }
         finish_reload(false);
         return;
     }
     auto next = std::move(*loaded);
-    problems_.clear();
-    for (const auto &problem : next->problems()) {
-        add_problem(problem);
-    }
     const bool fine = !broken(next->problems());
     const auto files = next->engine().files();
     // At the start, a config with a small mistake is better than none.
-    if (config_ ? fine : next->usable()) {
+    const bool use = config_ ? fine : next->usable();
+    if (use) {
+        failure_.clear(); // the message looks as the new one wants
+    }
+    const bool news = replace_problems(next->problems());
+    if (use) {
         next->show(config_.get());
         for (const auto &notice : notices_) {
             notice->forget_config();
@@ -231,25 +241,34 @@ void Shell::load() {
     if (fine) {
         watcher_.complete(files);
     }
+    if (news) {
+        show_problems();
+    }
     finish_reload(fine);
 }
 
-// After a reload that fails, the message is made again. If its content, or a timer
-// in there, asked for the next reload, that would never end.
+// While something is wrong, the message about it can be what asks, or a timer that
+// its content has started. So each of these reloads waits longer than the one before.
 void Shell::plan_reload() {
-    const bool by_user =
-        running_command_ || (config_ && config_->engine().elements()->in_handler());
-    if (telling_ || (message_shown_ && !by_user)) {
-        log(Level::warning, "minnow.reload() does nothing while the message about the config is "
-                            "shown, except in a command or a handler of an element");
+    if (running_command_ || (config_ && config_->engine().elements()->in_handler())) {
+        reload_.start({});
         return;
     }
-    reload_.start({});
+    if (config_reload_.running()) {
+        return;
+    }
+    if (failure_.empty() && !message_shown_ && !telling_) {
+        retries_ = 0;
+        config_reload_.start({});
+        return;
+    }
+    constexpr int most_doublings = 6;
+    config_reload_.start(std::chrono::seconds(1 << std::min(retries_++, most_doublings)));
 }
 
 void Shell::finish_reload(bool worked) {
     ++reloads_;
-    show_problems();
+    asked_by_user_ = false;
     screen_->tidy_later(std::chrono::seconds(1)); // loading leaves the most behind
     for (const auto &done : std::exchange(waiting_, {})) {
         done(worked);
@@ -265,6 +284,29 @@ void Shell::log(Level level, std::string_view text) const {
                        : level == Level::warning ? "warning: "
                                                  : "";
     std::fprintf(stderr, "minnow: %s%.*s\n", word, static_cast<int>(text.size()), text.data());
+}
+
+// If the config asks again and again, mistakes that are known are not shown again,
+// also when the user has closed the message.
+bool Shell::replace_problems(std::span<const script::Problem> problems) {
+    std::string failure;
+    if (broken(problems)) {
+        for (const auto &problem : problems) {
+            failure += problem.text() + "\n";
+        }
+    }
+    const bool known =
+        !failure.empty() && failure == failure_ && (message_shown_ || !asked_by_user_);
+    failure_ = std::move(failure);
+    if (known) {
+        retries_ = 0; // nobody makes the message, so nothing in there can ask again
+    } else {
+        problems_.clear();
+    }
+    for (const auto &problem : problems) {
+        add_problem(problem);
+    }
+    return !known;
 }
 
 bool Shell::add_problem(const script::Problem &problem) {
@@ -332,7 +374,7 @@ void Shell::show_message(script::Message message) {
         }
         fill_message(message, options, false);
     }
-    message_shown_ = !notices_.empty();
+    message_shown_ = message.kind == script::Message::Kind::mistakes && !notices_.empty();
     if (options.timeout > 0) {
         end_.start(seconds(options.timeout));
     } else {
