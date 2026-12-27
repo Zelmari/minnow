@@ -64,6 +64,9 @@ constexpr std::size_t kept_file = std::size_t{256} << 10;
 // if it is stopped. A few more get through when they start at the same moment.
 constexpr std::size_t drive_limit = 8;
 constexpr std::size_t job_limit = 64;
+// Of so many that wait for the full share, the shell learns that they do, and
+// sends others. Each may have brought an open file, so there is an end to it.
+constexpr std::size_t large_limit = 512;
 // The limit on processor time usually comes first. This one is for a disk that
 // does not respond.
 constexpr auto time_limit = 10s;
@@ -788,6 +791,9 @@ class Service {
         if ((end == End::none || end == End::failed) && outcome.turn.used() &&
             job.request.share == Share::small) {
             job.request.share = Share::full;
+            if (large_.size() < large_limit) {
+                tell(job.request);
+            }
             large_.push_back(std::move(job.request));
             return;
         }

@@ -949,6 +949,23 @@ TEST_F(CacheTest, EndlessFilesTakeTurns) {
         << "it had to wait for them";
 }
 
+TEST_F(CacheTest, ManyEndlessFilesDoNotHoldUpOthers) {
+    // More than the helper gets at one time.
+    constexpr int count = 90;
+    const auto file = files.write("endless.svg", endless_svg());
+    std::vector<Handle> endless;
+    for (int i = 0; i < count; ++i) {
+        endless.push_back(request(file, 16 + i));
+    }
+    const auto red = request(files.write("red.png", make_png(8, 8, 0xffff0000)));
+    until_loaded(red);
+    EXPECT_EQ(middle(red), 0xffff0000U);
+    EXPECT_GT(std::ranges::count_if(
+                  endless, [](const Handle &handle) { return handle.state() == State::loading; }),
+              64)
+        << "it had to wait until some of them had failed";
+}
+
 TEST_F(CacheTest, OddFilesAreErrors) {
     const auto mode = [](const std::string &file) {
         struct stat info;
