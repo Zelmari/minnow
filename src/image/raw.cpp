@@ -1,31 +1,67 @@
 #include "image/raw.hpp"
 
 #include <algorithm>
-#include <array>
-#include <span>
+#include <cstdint>
 
 namespace minnow::image {
 namespace {
 
-constexpr int most_samples = 2;
-using Samples = std::array<int, most_samples>;
+// A row or column of the converted picture stands for a range of the source. At
+// most this many places in it count, in runs that lie side by side: a run holds
+// every phase of a fine pattern, so stripes and checkerboards become an even
+// grey, where single places could all fall on the dark ones.
+constexpr int most_samples = 16;
+constexpr int run = 8;
 
-// Where to look in the source for one pixel of the result. Returns how many places.
-std::size_t samples(int index, int size, int source, Samples &places) {
-    const int begin = static_cast<int>(std::int64_t{index} * source / size);
-    const int length = static_cast<int>((std::int64_t{index} + 1) * source / size) - begin;
-    const int count = std::min(length, most_samples);
-    for (int i = 0; i < count; ++i) {
-        places[static_cast<std::size_t>(i)] = begin + (2 * i + 1) * length / (2 * count);
+struct Range {
+    int begin, length;
+
+    static Range of(int index, int size, int source) {
+        const auto edge = [&](int i) { return static_cast<int>(std::int64_t{i} * source / size); };
+        return {.begin = edge(index), .length = edge(index + 1) - edge(index)};
     }
-    return static_cast<std::size_t>(count);
-}
+    int samples() const { return std::min(length, most_samples); }
+    // Calls it with the start and the length of each run.
+    template <typename Visit> void visit(const Visit &visit) const {
+        if (length <= most_samples) {
+            visit(begin, length);
+            return;
+        }
+        constexpr int runs = most_samples / run;
+        for (int i = 0; i < runs; ++i) {
+            visit(begin + (2 * i + 1) * length / (2 * runs) - run / 2, run);
+        }
+    }
+};
+
+// One pixel of the source. The colors only become premultiplied with the weight,
+// which is much faster for a sum than doing it for each.
+struct Sample {
+    std::uint64_t red_blue, alpha_green; // each a pair of 32 bits
+    std::uint32_t weight;
+
+    static Sample of(std::uint32_t red, std::uint32_t green, std::uint32_t blue,
+                     std::uint32_t alpha) {
+        return {std::uint64_t{red} << 32 | blue, std::uint64_t{255} << 32 | green, alpha};
+    }
+    static Sample premultiplied(std::uint32_t pixel) {
+        return {std::uint64_t{pixel >> 16 & 0xff} << 32 | (pixel & 0xff),
+                std::uint64_t{pixel >> 24} << 32 | (pixel >> 8 & 0xff), 255};
+    }
+    std::uint32_t pixel() const {
+        const auto part = [this](std::uint64_t value) {
+            return (static_cast<std::uint32_t>(value) * weight + 127) / 255;
+        };
+        return part(alpha_green >> 32) << 24 | part(red_blue >> 32) << 16 | part(alpha_green) << 8 |
+               part(red_blue);
+    }
+};
 
 // Converts a picture that is much larger than it will be shown to about twice
 // that size in the same go, which leaves enough detail to shrink the rest well.
-// Each square is the average of up to four of its pixels. So the work and the
-// memory depend on the size shown, and no program can hold up the shell by
-// sending a huge picture. `read` returns the premultiplied pixel at x and y.
+// Each pixel is the average of a square, or of parts of it if it is large. So
+// the work and the memory depend on the size shown, and no program can hold up
+// the shell by sending a huge picture. `read` returns the sample at x and y.
 template <typename Read>
 Result<Pixels> convert(int width, int height, const Target &target, const Read &read) {
     const auto shown = place(width, height, false, target);
@@ -37,30 +73,33 @@ Result<Pixels> convert(int width, int height, const Target &target, const Read &
     }
     auto *to = pixels->data();
     for (int row = 0; row < pixels->height(); ++row) {
-        Samples down;
-        const auto rows = samples(row, pixels->height(), height, down);
+        const auto down = Range::of(row, pixels->height(), height);
         for (int column = 0; column < pixels->width(); ++column) {
             if (square == 1) {
-                *to++ = read(column, row);
+                *to++ = read(column, row).pixel();
                 continue;
             }
-            Samples across;
-            const auto columns = samples(column, pixels->width(), width, across);
-            std::array<std::uint32_t, 4> sum{};
-            for (const int y : std::span(down).first(rows)) {
-                for (const int x : std::span(across).first(columns)) {
-                    const std::uint32_t pixel = read(x, y);
-                    for (unsigned i = 0; i < 4; ++i) {
-                        sum[i] += pixel >> (8 * i) & 0xff;
-                    }
+            const auto across = Range::of(column, pixels->width(), width);
+            // Two channels in each, with room for the sum of all samples.
+            std::uint64_t red_blue = 0;
+            std::uint64_t alpha_green = 0;
+            down.visit([&](int top, int rows) {
+                for (int y = top; y < top + rows; ++y) {
+                    across.visit([&](int left, int columns) {
+                        for (int x = left; x < left + columns; ++x) {
+                            const Sample sample = read(x, y);
+                            red_blue += sample.red_blue * sample.weight;
+                            alpha_green += sample.alpha_green * sample.weight;
+                        }
+                    });
                 }
-            }
-            const auto count = static_cast<std::uint32_t>(rows * columns);
-            std::uint32_t pixel = 0;
-            for (unsigned i = 0; i < 4; ++i) {
-                pixel |= (sum[i] + count / 2) / count << (8 * i);
-            }
-            *to++ = pixel;
+            });
+            const auto total = static_cast<std::uint32_t>(down.samples() * across.samples()) * 255;
+            const auto mean = [total](std::uint64_t sum) {
+                return (static_cast<std::uint32_t>(sum) + total / 2) / total;
+            };
+            *to++ = mean(alpha_green >> 32) << 24 | mean(red_blue >> 32) << 16 |
+                    mean(alpha_green) << 8 | mean(red_blue);
         }
     }
     return fit(std::move(*pixels), width, height, target);
@@ -86,9 +125,9 @@ Result<Pixels> from_raw(const RawImage &raw, const Target &target) {
     return convert(width, height, target, [&](int x, int y) {
         const auto *from = raw.data.data() + y * stride + x * pixel_bytes;
         return raw.format == RawImage::Format::argb
-                   ? premultiply(from[1], from[2], from[3], from[0])
-                   : premultiply(from[0], from[1], from[2],
-                                 raw.format == RawImage::Format::rgba ? from[3] : 255);
+                   ? Sample::of(from[1], from[2], from[3], from[0])
+                   : Sample::of(from[0], from[1], from[2],
+                                raw.format == RawImage::Format::rgba ? from[3] : 255);
     });
 }
 
@@ -101,8 +140,9 @@ Result<Pixels> from_memory(const minnow::Pixels &source, const Target &target) {
         return failure("The picture has less data than its size needs");
     }
     return convert(source.width, source.height, target, [&source](int x, int y) {
-        return source.data[static_cast<std::size_t>(y) * static_cast<std::size_t>(source.width) +
-                           static_cast<std::size_t>(x)];
+        return Sample::premultiplied(
+            source.data[static_cast<std::size_t>(y) * static_cast<std::size_t>(source.width) +
+                        static_cast<std::size_t>(x)]);
     });
 }
 

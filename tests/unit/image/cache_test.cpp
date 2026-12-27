@@ -2,6 +2,7 @@
 #include "files.hpp"
 #include "image/cache.hpp"
 #include "image/protocol.hpp"
+#include "slow_drive.hpp"
 #include "support/drives.hpp"
 
 #include <algorithm>
@@ -16,6 +17,7 @@
 #include <optional>
 #include <string>
 #include <sys/stat.h>
+#include <sys/uio.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <vector>
@@ -372,6 +374,28 @@ TEST_F(CacheTest, FilesTheKernelIsUnsureAboutAreCheckedOutside) {
     until([&] { return middle(request(file)) == 0xff00ff00U; });
 }
 
+TEST_F(CacheTest, FilesTheKernelIsUnsureAboutAreNotDecodedAgain) {
+    const auto good = "/proc/self/root" + files.write("a.png", make_png(8, 8, 0xffff0000));
+    const auto bad = "/proc/self/root" + files.write("b.png", "nonsense");
+    const auto first = request(good);
+    const auto second = request(bad);
+    until([&] { return changes == 2; });
+    const auto id = first.picture()->id;
+    for (int round = 1; round <= 2; ++round) {
+        const auto start = Loop::Clock::now();
+        until([&] { return Loop::Clock::now() - start >= 1050ms; });
+        until_helper_gone();
+        const auto again = request(good);
+        const auto still_bad = request(bad);
+        EXPECT_EQ(again.state(), State::ready);
+        EXPECT_EQ(still_bad.state(), State::failed);
+        until([&] { return starts() == round + 1; });
+        until_helper_gone();
+        EXPECT_EQ(changes, 2);
+        EXPECT_EQ(first.picture()->id, id);
+    }
+}
+
 TEST_F(CacheTest, ADeadDriveHoldsUpNothingElse) {
     theme("hicolor");
     files.write("usr/icons/hicolor/s/mail.png", make_png(24, 24, 0xffff0000));
@@ -407,6 +431,192 @@ TEST_F(CacheTest, ADeadDriveHoldsUpNothingElse) {
     });
 }
 
+// Of the helpers, those that have ended included.
+int processes() {
+    int count = 0;
+    std::error_code gone;
+    for (const auto &entry : std::filesystem::directory_iterator("/proc", gone)) {
+        std::string name;
+        std::getline(std::ifstream(entry.path() / "comm"), name);
+        // Other tests may run at the same time, but not in this namespace.
+        std::error_code hidden;
+        count += name == "minnow-image" && std::filesystem::equivalent(entry.path() / "ns/user",
+                                                                       "/proc/self/ns/user", hidden)
+                     ? 1
+                     : 0;
+    }
+    return count;
+}
+
+TEST_F(CacheTest, ManyPicturesOnADeadDriveDoNotHoldUpOthers) {
+    testing::with_drives(files.path(), [&](testing::Drives &drives) {
+        const auto &folder = drives.dead;
+        {
+            const SlowDrive drive(drives.connection.get(), {}, SlowDrive::Mode::dead);
+            std::vector<Handle> covers;
+            for (int i = 0; i < 200; ++i) {
+                // They need not lie in the same folder, and links may lead there.
+                std::filesystem::create_symlink(folder + "/" + std::to_string(i),
+                                                files.path() + "/link" + std::to_string(i));
+                covers.push_back(request(folder + "/" + std::to_string(i) + "/cover.png"));
+                covers.push_back(request(files.path() + "/link" + std::to_string(i)));
+            }
+            const auto good = request(files.write("good.png", make_png(8, 8, 0xffff0000)));
+            until_loaded(good);
+            EXPECT_EQ(middle(good), 0xffff0000U) << good.error();
+            const auto loading = [&] {
+                return std::ranges::count_if(
+                    covers, [](const Handle &handle) { return handle.state() == State::loading; });
+            };
+            EXPECT_EQ(loading(), 400) << "it had to wait for them";
+            EXPECT_LE(processes(), 12);
+            // And they do not take turns in failing.
+            const auto start = Loop::Clock::now();
+            until([&] { return loading() == 0; });
+            EXPECT_LT(Loop::Clock::now() - start, 25s);
+            EXPECT_EQ(starts(), 1);
+        }
+        drives.connection.reset();
+        until_helper_gone();
+        EXPECT_EQ(processes(), 0);
+    });
+}
+
+TEST_F(CacheTest, PicturesStayWhenTheirDriveGoes) {
+    testing::with_drives(files.path(), [&](testing::Drives &drives) {
+        const auto &folder = drives.dead;
+        std::optional<SlowDrive> drive(
+            std::in_place, drives.connection.get(),
+            std::map<std::string, std::string>{{"a.png", make_png(8, 8, 0xffff0000)}},
+            SlowDrive::Mode::answer);
+        const auto shown = request(folder + "/a.png");
+        until_loaded(shown);
+        ASSERT_EQ(shown.state(), State::ready) << shown.error();
+        until_helper_gone();
+        drive.reset();
+        drives.connection.reset();
+        const auto start = Loop::Clock::now();
+        until([&] { return Loop::Clock::now() - start >= 1050ms; });
+        const auto again = request(folder + "/a.png");
+        until([&] { return starts() == 2; });
+        until_helper_gone();
+        EXPECT_EQ(again.state(), State::ready);
+        EXPECT_EQ(middle(shown), 0xffff0000U);
+        EXPECT_EQ(changes, 1);
+    });
+}
+
+TEST_F(CacheTest, AFailedPictureGetsAnotherChanceWhenItsDriveIsBack) {
+    options.missing = 1500ms;
+    testing::with_drives(files.path(), [&](testing::Drives &drives) {
+        const auto &folder = drives.dead;
+        const auto good = make_png(8, 8, 0xffff0000);
+        {
+            // It delivers nonsense at first, for a file that never looks different.
+            SlowDrive drive(drives.connection.get(), {{"a.png", std::string(good.size(), 'x')}},
+                            SlowDrive::Mode::answer);
+            const auto shown = request(folder + "/a.png");
+            until_loaded(shown);
+            EXPECT_EQ(shown.state(), State::failed);
+            drive.replace("a.png", good);
+            // Asking for it all the time does not put that off.
+            until([&] {
+                static_cast<void>(request(folder + "/a.png"));
+                return shown.state() == State::ready;
+            });
+            EXPECT_EQ(middle(shown), 0xffff0000U);
+        }
+        drives.connection.reset();
+        until_helper_gone();
+    });
+}
+
+TEST_F(CacheTest, StuckProcessesDoNotAddUp) {
+    options.linger = 1ms;
+    options.missing = 0s;
+    testing::with_drives(files.path(), [&](testing::Drives &drives) {
+        const auto &folder = drives.dead;
+        {
+            SlowDrive drive(drives.connection.get(), {}, SlowDrive::Mode::dead);
+            // Each round has as many as may wait for one drive.
+            for (int round = 0; round < 2; ++round) {
+                std::vector<Handle> covers;
+                for (int i = 0; i < 8; ++i) {
+                    covers.push_back(request(folder + "/" + std::to_string(i) + ".png"));
+                }
+                for (const auto &handle : covers) {
+                    until_loaded(handle);
+                    EXPECT_EQ(handle.state(), State::failed);
+                }
+                const auto good = request(
+                    files.write(std::to_string(round) + ".png", make_png(8, 8, 0xffff0000)));
+                until_loaded(good);
+                EXPECT_EQ(middle(good), 0xffff0000U) << good.error();
+                for (int i = 0; i < 20; ++i) {
+                    loop->turn(5ms);
+                }
+                EXPECT_LE(processes(), 12);
+                EXPECT_EQ(starts(), 1);
+            }
+            EXPECT_GE(processes(), 8) << "or there is nothing to test";
+            // Once the drive is back, all of them go.
+            drive.answer_all();
+            until_helper_gone();
+        }
+        drives.connection.reset();
+        EXPECT_EQ(processes(), 0);
+    });
+}
+
+TEST_F(CacheTest, StuckHelpersDoNotAddUp) {
+    options.linger = 1ms;
+    options.patience = 100ms;
+    testing::with_drives(files.path(), [&](testing::Drives &drives) {
+        const auto &folder = drives.dead;
+        script("exec cat \"" + folder + "/theme\"");
+        {
+            const SlowDrive drive(drives.connection.get(), {}, SlowDrive::Mode::dead);
+            const auto red = files.write("red.png", make_png(8, 8, 0xffff0000));
+            for (int size = 1; size <= 10; ++size) {
+                const auto handle = request(red, size);
+                until_loaded(handle);
+                EXPECT_EQ(handle.state(), State::failed);
+            }
+            EXPECT_GE(starts(), 3) << "or there is nothing to test";
+            // One that was only just stopped may not have ended yet.
+            EXPECT_LE(starts(), 4);
+        }
+        drives.connection.reset();
+        until_helper_gone();
+    });
+}
+
+TEST_F(CacheTest, EveryPictureComesOnceASlowDriveAnswers) {
+    testing::with_drives(files.path(), [&](testing::Drives &drives) {
+        const auto &folder = drives.dead;
+        std::map<std::string, std::string> pictures;
+        for (int i = 0; i < 100; ++i) {
+            pictures[std::to_string(i) + ".png"] = make_png(8, 8, 0xffff0000);
+        }
+        {
+            SlowDrive drive(drives.connection.get(), pictures, SlowDrive::Mode::keep_content);
+            std::vector<Handle> covers;
+            for (const auto &[name, unused] : pictures) {
+                covers.push_back(request(folder + "/" + name));
+            }
+            until([&] { return drive.files_waited_for() >= 8; });
+            EXPECT_LE(processes(), 12);
+            drive.answer_all();
+            for (const auto &handle : covers) {
+                until_loaded(handle);
+                EXPECT_EQ(middle(handle), 0xffff0000U) << handle.error();
+            }
+        }
+        drives.connection.reset();
+        until_helper_gone();
+    });
+}
+
 TEST_F(CacheTest, PicturesOnADeadDriveFailInTheEnd) {
     testing::with_drives(files.path(), [&](testing::Drives &drives) {
         const auto cover = request(drives.dead + "/cover.png");
@@ -439,6 +649,33 @@ TEST_F(CacheTest, DrawnIconsComeFromTheDiskNextTime) {
     // A new version of the icon is drawn again.
     files.write("usr/icons/hicolor/s/app.svg", make_svg("#0000ff"));
     EXPECT_EQ(load(), 0xff0000ffU);
+}
+
+TEST_F(CacheTest, DrawnIconsNeedNoProcessOfTheirOwn) {
+    const auto drawn = files.write("drawn.svg", make_svg("red"));
+    const auto fresh = files.write("fresh.svg", make_svg("red"));
+    // Unlike /tmp, this is on a disk everywhere, and only disks can say what is
+    // in memory.
+    const TemporaryFolder disk("/var/tmp");
+    setenv("XDG_CACHE_HOME", disk.path().c_str(), 1);
+    const Fd file(open(disk.write("probe", "x").c_str(), O_RDONLY | O_CLOEXEC));
+    char letter = 0;
+    const iovec part{.iov_base = &letter, .iov_len = 1};
+    if (geteuid() == 0 || preadv2(file.get(), &part, 1, 0, RWF_NOWAIT) != 1) {
+        GTEST_SKIP() << "This needs a limit for processes, and files that can be read from memory";
+    }
+    options.linger = 1ms;
+    until_loaded(request(drawn));
+    until_helper_gone();
+    cache().shrink();
+    // A helper that cannot start any process.
+    script("ulimit -u 1; exec \"" MINNOW_IMAGE "\"");
+    const auto from_memory = request(drawn);
+    const auto needs_process = request(fresh);
+    until_loaded(from_memory);
+    until_loaded(needs_process);
+    EXPECT_EQ(middle(from_memory), 0xffff0000U) << from_memory.error();
+    EXPECT_EQ(needs_process.state(), State::failed);
 }
 
 TEST_F(CacheTest, DrawnIconsAreKeptForEachColorOnlyIfItMatters) {
@@ -530,7 +767,7 @@ TEST_F(CacheTest, BrokenAndEndlessFilesDoNotHoldUpOthers) {
 }
 
 #ifndef __SANITIZE_ADDRESS__
-// The memory of the helper and the processes it has started.
+// The memory that belongs only to the helper and the processes it has started.
 std::size_t helpers_memory() {
     std::map<pid_t, pid_t> parents;
     std::error_code gone;
@@ -548,16 +785,16 @@ std::size_t helpers_memory() {
             std::ifstream file("/proc/" + std::to_string(pid) + "/statm");
             std::size_t total = 0;
             std::size_t used = 0;
-            file >> total >> used;
-            pages += used;
+            std::size_t shared = 0;
+            file >> total >> used >> shared;
+            pages += used - shared;
         }
     }
     return pages * static_cast<std::size_t>(sysconf(_SC_PAGESIZE));
 }
 
-TEST_F(CacheTest, PicturesThatUnpackToALotTakeTurns) {
-    // A few KiB on the disk, 137 MiB in memory.
-    constexpr int side = 6000;
+// A few KiB on the disk, 4 bytes for each pixel in memory.
+std::string make_bomb(unsigned side) {
     png_image image{};
     image.version = PNG_IMAGE_VERSION;
     image.width = image.height = side;
@@ -565,10 +802,14 @@ TEST_F(CacheTest, PicturesThatUnpackToALotTakeTurns) {
     const std::vector<std::uint8_t> black(std::size_t{side} * side);
     std::string bomb(std::size_t{1} << 20, '\0');
     png_alloc_size_t size = bomb.size();
-    ASSERT_NE(png_image_write_to_memory(&image, bomb.data(), &size, 0, black.data(), 0, nullptr),
+    EXPECT_NE(png_image_write_to_memory(&image, bomb.data(), &size, 0, black.data(), 0, nullptr),
               0);
     bomb.resize(size);
+    return bomb;
+}
 
+TEST_F(CacheTest, PicturesThatUnpackToALotTakeTurns) {
+    const auto bomb = make_bomb(6000);
     std::vector<Handle> bombs;
     for (int i = 0; i < 5; ++i) {
         bombs.push_back(request(files.write("bomb" + std::to_string(i) + ".png", bomb)));
@@ -593,6 +834,63 @@ TEST_F(CacheTest, PicturesThatUnpackToALotTakeTurns) {
         EXPECT_EQ(handle.state(), State::ready) << handle.error();
         EXPECT_EQ(middle(handle), 0xff000000U);
     }
+}
+
+// All files arrive in the same moment, after everybody has waited for a while.
+// Returns the most memory the helpers had.
+std::size_t memory_after_a_wait(Loop &loop, Cache &cache, const std::string &folder, Fd &connection,
+                                const std::string &content, std::size_t count) {
+    std::map<std::string, std::string> pictures;
+    for (std::size_t i = 0; i < count; ++i) {
+        pictures[std::to_string(i) + ".png"] = content;
+    }
+    std::size_t most = 0;
+    {
+        SlowDrive drive(connection.get(), pictures, SlowDrive::Mode::keep_content);
+        std::vector<Handle> handles;
+        for (const auto &[name, unused] : pictures) {
+            handles.push_back(cache.request({.source = folder + "/" + name, .width = 24}, {}));
+        }
+        const auto deadline = Loop::Clock::now() + 9s;
+        while (drive.files_waited_for() < count && Loop::Clock::now() < deadline) {
+            loop.turn(20ms);
+        }
+        EXPECT_EQ(drive.files_waited_for(), count);
+        drive.answer_all();
+        while (std::ranges::any_of(
+            handles, [](const Handle &handle) { return handle.state() == State::loading; })) {
+            loop.turn(1ms);
+            most = std::max(most, helpers_memory());
+        }
+        for (const auto &handle : handles) {
+            EXPECT_EQ(handle.state(), State::ready) << handle.error();
+        }
+    }
+    connection.reset();
+    return most;
+}
+
+TEST_F(CacheTest, PicturesFromASlowDriveTakeTurnsToo) {
+    testing::with_drives(files.path(), [&](testing::Drives &drives) {
+        const auto &folder = drives.dead;
+        const auto most =
+            memory_after_a_wait(*loop, cache(), folder, drives.connection, make_bomb(4800), 8);
+        EXPECT_GT(most, std::size_t{100} << 20) << "or there is nothing to test";
+        EXPECT_LT(most, std::size_t{450} << 20);
+        until_helper_gone();
+    });
+}
+
+TEST_F(CacheTest, LargeFilesDoNotWaitForTheirTurnInMemory) {
+    // Followed by 40 MiB that no decoder looks at.
+    auto file = make_png(8, 8, 0xffff0000);
+    file.resize(std::size_t{40} << 20);
+    testing::with_drives(files.path(), [&](testing::Drives &drives) {
+        const auto &folder = drives.dead;
+        const auto most = memory_after_a_wait(*loop, cache(), folder, drives.connection, file, 8);
+        EXPECT_LT(most, std::size_t{160} << 20);
+        until_helper_gone();
+    });
 }
 #endif
 
@@ -630,7 +928,10 @@ TEST_F(CacheTest, OddFilesAreErrors) {
         EXPECT_EQ(handle.error().ends_with("It is not a file"), !S_ISREG(mode(file)))
             << handle.error();
     }
-    EXPECT_EQ(request("/does/not/exist.png").state(), State::missing);
+    // The kernel may not know that yet, and the answer comes later then.
+    const auto nothing = request("/does/not/exist.png");
+    until_loaded(nothing);
+    EXPECT_EQ(nothing.state(), State::missing);
 }
 
 TEST_F(CacheTest, WorksWithoutAHelper) {

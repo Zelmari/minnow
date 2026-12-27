@@ -257,7 +257,7 @@ TEST(Raw, ShrinksToTheSizeShown) {
 // The shell does this itself, so a huge picture must not take it long.
 TEST(Raw, LooksAtFewPixelsOfAHugePicture) {
     constexpr int side = 4096;
-    constexpr Target small{.width = 64, .height = 64};
+    constexpr Target small{.width = 16, .height = 16};
     // Memory that nobody has touched costs nothing until it is read.
     constexpr std::size_t bytes = std::size_t{side} * side * 4;
     void *memory = mmap(nullptr, bytes, PROT_READ | PROT_WRITE,
@@ -268,13 +268,13 @@ TEST(Raw, LooksAtFewPixelsOfAHugePicture) {
     const auto result = from_raw(
         {.data = data, .width = side, .height = side, .format = RawImage::Format::rgba}, small);
     ASSERT_TRUE(result);
-    EXPECT_EQ(result->width(), 64);
+    EXPECT_EQ(result->width(), 16);
     const auto page = static_cast<std::size_t>(sysconf(_SC_PAGESIZE));
     std::vector<unsigned char> pages(bytes / page);
     ASSERT_EQ(mincore(memory, bytes, pages.data()), 0);
     const auto read = std::ranges::count_if(pages, [](auto flags) { return (flags & 1) != 0; });
     EXPECT_GT(read, 0);
-    EXPECT_LT(static_cast<std::size_t>(read), pages.size() / 8);
+    EXPECT_LT(static_cast<std::size_t>(read), pages.size() / 4);
     munmap(memory, bytes);
 }
 
@@ -320,6 +320,39 @@ TEST(Raw, HugePicturesLookLikeSmallOnes) {
             }
         }
         EXPECT_LT(difference / (shown * shown * 4), 1) << side;
+    }
+}
+
+TEST(Raw, FinePatternsBecomeTheirAverage) {
+    struct Pattern {
+        const char *name;
+        bool (*dark)(int x, int y);
+        int average;
+        // Patterns that do not fit into the size shown a whole number of times
+        // leave a trace of themselves.
+        int tolerance;
+    };
+    for (const auto &[name, dark, average, tolerance] :
+         {Pattern{"checkerboard", [](int x, int y) { return (x + y) % 2 == 0; }, 128, 8},
+          Pattern{"stripes", [](int x, int) { return x % 2 == 0; }, 128, 8},
+          Pattern{"one row in eight", [](int, int y) { return y % 8 == 0; }, 223, 16},
+          Pattern{"one column in three", [](int x, int) { return x % 3 == 0; }, 170, 16}}) {
+        for (const int side : {1000, 1024, 2048, 3001}) {
+            SCOPED_TRACE(testing::Message() << name << " of " << side);
+            minnow::Pixels source{.width = side, .height = side, .data = {}};
+            for (int y = 0; y < side; ++y) {
+                for (int x = 0; x < side; ++x) {
+                    source.data.push_back(dark(x, y) ? 0xff000000U : 0xffffffffU);
+                }
+            }
+            const auto result = from_memory(source, {.width = 64, .height = 64});
+            ASSERT_TRUE(result);
+            const auto [least, most] =
+                std::ranges::minmax(std::span(result->data(), result->size()));
+            EXPECT_EQ(least >> 24, 0xffU);
+            EXPECT_NEAR(static_cast<int>(least & 0xff), average, tolerance);
+            EXPECT_NEAR(static_cast<int>(most & 0xff), average, tolerance);
+        }
     }
 }
 

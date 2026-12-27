@@ -9,8 +9,10 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <functional>
+#include <linux/openat2.h>
 #include <memory>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/uio.h>
 #include <unistd.h>
 #include <vector>
@@ -89,16 +91,23 @@ DiskCache::DiskCache(std::string folder, std::size_t limit)
     }
 }
 
-std::optional<DiskCache::Picture> DiskCache::load(std::string_view key) const {
+std::optional<DiskCache::Picture> DiskCache::load(std::string_view key, bool wait) const {
     if (!directory_) {
         return {};
     }
-    const Fd file(openat(directory_.get(), file_name(key).data(),
-                         O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK));
+    open_how how{};
+    how.flags = O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK;
+    how.resolve = RESOLVE_CACHED;
+    const auto name = file_name(key);
+    const Fd file(wait ? openat(directory_.get(), name.data(), static_cast<int>(how.flags))
+                       : static_cast<int>(syscall(SYS_openat2, directory_.get(), name.data(), &how,
+                                                  sizeof(how))));
+    const int flags = wait ? 0 : RWF_NOWAIT;
     Header header;
+    const iovec start{.iov_base = &header, .iov_len = sizeof(header)};
     struct stat info;
     if (!file || fstat(file.get(), &info) != 0 ||
-        read(file.get(), &header, sizeof(header)) != sizeof(header) ||
+        preadv2(file.get(), &start, 1, 0, flags) != sizeof(header) ||
         header.version != Header::current || !size_allowed(header.width, header.height) ||
         header.key_size != key.size()) {
         return {};
@@ -111,7 +120,7 @@ std::optional<DiskCache::Picture> DiskCache::load(std::string_view key) const {
     }
     const std::array<iovec, 2> parts{{{.iov_base = stored.data(), .iov_len = stored.size()},
                                       {.iov_base = pixels->data(), .iov_len = pixels->bytes()}}};
-    if (readv(file.get(), parts.data(), parts.size()) !=
+    if (preadv2(file.get(), parts.data(), parts.size(), sizeof(header), flags) !=
             static_cast<ssize_t>(stored.size() + pixels->bytes()) ||
         stored != key || checksum(header, key, *pixels) != header.checksum) {
         return {};

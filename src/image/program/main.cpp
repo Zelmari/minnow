@@ -1,9 +1,12 @@
 #include "base/fd.hpp"
 #include "base/limits.hpp"
+#include "image/known.hpp"
 #include "image/program/decode.hpp"
 #include "image/program/disk_cache.hpp"
+#include "image/program/drive.hpp"
 #include "image/program/icon_theme.hpp"
 #include "image/program/sandbox.hpp"
+#include "image/program/turn.hpp"
 #include "image/protocol.hpp"
 
 #include <algorithm>
@@ -16,12 +19,14 @@
 #include <cstring>
 #include <deque>
 #include <fcntl.h>
+#include <functional>
 #include <list>
 #include <memory>
 #include <optional>
 #include <poll.h>
 #include <span>
 #include <string>
+#include <sys/eventfd.h>
 #include <sys/mman.h>
 #include <sys/pidfd.h>
 #include <sys/prctl.h>
@@ -29,6 +34,7 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 
 // Reads requests from the shell and starts one process for each picture. That
@@ -47,13 +53,23 @@ constexpr int shell = STDIN_FILENO;
 // has it. So a few hostile files neither fill the memory nor hold up the rest.
 constexpr std::size_t small_limit = 3;
 constexpr std::size_t full_limit = 1;
-// Those that still wait for their file after this time do not count as working.
+// Those that still wait for their file after this time lose their turn, and get
+// a new one when they have it.
 constexpr auto prompt = 100ms;
-// All together, as many as the shell asks for at once.
+// So many wait for a turn that only the smallest files stay in memory until then.
+// The others are read twice, which costs little, because the kernel keeps them.
+constexpr std::size_t kept_file = std::size_t{256} << 10;
+// How many may wait for files from the same drive. The others only start when one
+// of them has its file, because a process that waits for a dead drive stays, even
+// if it is stopped. A few more get through when they start at the same moment.
+constexpr std::size_t drive_limit = 8;
 constexpr std::size_t job_limit = 64;
 // The limit on processor time usually comes first. This one is for a disk that
 // does not respond.
 constexpr auto time_limit = 10s;
+// A process that has not ended this long after it was stopped waits for a drive
+// that may be gone.
+constexpr auto stop_limit = 1s;
 // Larger pictures are not icons, and would push many icons out.
 constexpr std::size_t cached_bytes = std::size_t{256} << 10;
 
@@ -61,11 +77,18 @@ struct Request {
     wire::Request wire;
     std::string source, theme, folder;
     Fd file; // instead of a source
+    // The version of the file that the shell has.
+    std::optional<wire::Stamp> known;
     // What the icon theme has for the source, if no other folder came with it.
     std::string found;
     // librsvg was loaded for it.
     bool again = false;
     Share share = Share::small;
+    // The one it waits for, once that is known. See approach().
+    std::uint32_t drive = 0;
+    Clock::time_point held_since;
+    // The shell knows that this one takes longer.
+    bool told = false;
 
     bool attached() const { return (wire.flags & wire::Request::attached) != 0; }
     bool by_name() const { return !attached() && !source.starts_with('/'); }
@@ -88,12 +111,18 @@ enum class End : std::uint8_t {
     failed,
     // Loading librsvg is worth it only once, in the main process.
     needs_svg,
+    // The shell has this version of the file.
+    unchanged,
+    // Too many wait for its drive already.
+    held,
 };
 
 // What a decoding process reports, in memory it shares with this one.
 struct Outcome {
-    // Set when it has the whole file. It waits for nothing after that.
-    std::atomic<bool> loaded;
+    // It asks for its turn when it has seen the whole file.
+    Turn turn;
+    // The last drive it had to do with.
+    std::atomic<std::uint32_t> drive;
     std::atomic<End> end;
     std::uint8_t flags;
     std::int32_t width, height, natural_width, natural_height;
@@ -114,13 +143,19 @@ struct Job {
     Fd pixels;
     std::unique_ptr<Outcome, Unmap> outcome;
     Clock::time_point started;
+    // Whether it may decode, or could start to at any moment.
+    bool has_turn = true;
     // The shell has its answer, but the process has not ended yet.
     bool given_up = false;
+    // Counted as a sign of life from its drive.
+    bool noticed = false;
 
-    // Whether it still waits for its file, although there was enough time.
-    bool stuck(Clock::time_point now) const {
-        return given_up || (!outcome->loaded && now >= started + prompt);
+    bool has_file() const { return outcome->turn.wanted() || outcome->turn.used(); }
+    std::uint32_t drive() const {
+        const auto drive = outcome->drive.load();
+        return drive != 0 ? drive : request.drive;
     }
+    bool waits_for_turn() const { return !has_turn && !given_up && outcome->turn.wanted(); }
 };
 
 void reply(const wire::Reply &reply, std::string_view message = {}, int fd = -1) {
@@ -192,6 +227,34 @@ std::string color_key(std::uint32_t color) {
     return ' ' + std::to_string(color);
 }
 
+// Which version of which file it is.
+std::string version_of(const std::string &path, const wire::Stamp &stamp) {
+    return path + '\n' + std::to_string(stamp.seconds) + '.' + std::to_string(stamp.nanoseconds) +
+           ' ' + std::to_string(stamp.size) + ' ' + std::to_string(stamp.inode);
+}
+
+// Symbolic icons get their color from a tint.
+std::optional<std::uint32_t> color_for(const Request &request, std::string_view path) {
+    if ((request.wire.flags & wire::Request::with_color) == 0 || is_symbolic(path)) {
+        return {};
+    }
+    return request.wire.color;
+}
+
+std::optional<DiskCache::Picture> load_drawn(const DiskCache &cache, const Request &request,
+                                             std::string_view version,
+                                             std::optional<std::uint32_t> color, bool wait) {
+    const auto key = cache_key(request, version);
+    auto picture = cache.load(color ? key + color_key(*color) : key, wait);
+    if (!picture && color) {
+        picture = cache.load(key, wait);
+        if (picture && (picture->flags & wire::Reply::follows_color) != 0) {
+            picture.reset();
+        }
+    }
+    return picture;
+}
+
 Result<std::string> read_all(int fd, std::size_t size) {
     std::string file;
     int error = 0;
@@ -214,14 +277,35 @@ Result<std::string> read_all(int fd, std::size_t size) {
     return file;
 }
 
+// Makes sure that the kernel has the file, without keeping it.
+Result<void> look_through(int fd) {
+    std::array<char, std::size_t{64} << 10> part;
+    off_t have = 0;
+    for (;;) {
+        const auto got = pread(fd, part.data(), part.size(), have);
+        if (got < 0) {
+            return system_failure("Could not read it", errno);
+        }
+        if (got == 0) {
+            return {};
+        }
+        have += got;
+    }
+}
+
 // Everything that happens in a process of its own, with the memory for the
-// pixels as 1. Returns how it ended, or an error for the user.
+// pixels as 1. `enter` says whether it may use a drive. Returns how it ended, or an error for the
+// user.
 Result<End> make_picture(const Request &request, IconThemes *themes, const DiskCache &cache,
-                         bool svg_loaded, Outcome &outcome) {
+                         bool svg_loaded, int wake, const std::function<bool(std::uint32_t)> &enter,
+                         Outcome &outcome) {
     const auto &wire = request.wire;
     const auto target = request.target();
     auto path = request.by_name() ? request.found : request.source;
     if (request.by_name() && !request.folder.empty()) {
+        if (!approach(request.folder + "/index.theme", enter)) {
+            return End::held;
+        }
         auto found = themes->find({.name = request.source,
                                    .theme = request.theme,
                                    .size = wire.width,
@@ -235,6 +319,9 @@ Result<End> make_picture(const Request &request, IconThemes *themes, const DiskC
     }
     Fd opened;
     if (!request.attached()) {
+        if (!approach(path, enter)) {
+            return End::held;
+        }
         // Without waiting for the other end of a pipe that has the name of a picture.
         opened.reset(open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOCTTY));
     }
@@ -250,6 +337,9 @@ Result<End> make_picture(const Request &request, IconThemes *themes, const DiskC
                      .size = static_cast<std::uint64_t>(info.st_size),
                      .inode = info.st_ino,
                      .nanoseconds = static_cast<std::uint32_t>(info.st_mtim.tv_nsec)};
+    if (request.known == outcome.stamp) {
+        return End::unchanged;
+    }
     if (!S_ISREG(info.st_mode)) {
         return failure("It is not a file");
     }
@@ -263,26 +353,14 @@ Result<End> make_picture(const Request &request, IconThemes *themes, const DiskC
 
     // Symbolic icons get their color from a tint.
     outcome.flags = is_symbolic(path) ? wire::Reply::symbolic : std::uint8_t{0};
-    std::optional<std::uint32_t> color;
-    if ((wire.flags & wire::Request::with_color) != 0 && outcome.flags == 0) {
-        color = wire.color;
-    }
+    const auto color = color_for(request, path);
     // Small bitmaps decode as quickly as a cached file loads.
     if (!request.attached() && wire.fit == Fit::icon && (svg || info.st_size > ssize_t{16} << 10)) {
-        const auto version = path + '\n' + std::to_string(info.st_mtim.tv_sec) + '.' +
-                             std::to_string(info.st_mtim.tv_nsec) + ' ' +
-                             std::to_string(info.st_size) + ' ' + std::to_string(info.st_ino);
+        const auto version = version_of(path, outcome.stamp);
         if (version.size() < outcome.version.size()) {
             std::ranges::copy(version, outcome.version.begin());
         }
-        const auto key = cache_key(request, version);
-        auto picture = cache.load(color ? key + color_key(*color) : key);
-        if (!picture && color) {
-            picture = cache.load(key);
-            if (picture && (picture->flags & wire::Reply::follows_color) != 0) {
-                picture.reset();
-            }
-        }
+        const auto picture = load_drawn(cache, request, version, color, true);
         if (picture && write_all(STDOUT_FILENO, picture->pixels.as_bytes())) {
             outcome.width = picture->pixels.width();
             outcome.height = picture->pixels.height();
@@ -295,11 +373,22 @@ Result<End> make_picture(const Request &request, IconThemes *themes, const DiskC
     if (svg && !svg_loaded) {
         return End::needs_svg;
     }
-    const auto content = read_all(file, static_cast<std::size_t>(info.st_size));
-    if (!content) {
-        return std::unexpected(content.error());
+    const auto size = static_cast<std::size_t>(info.st_size);
+    Result<std::string> content;
+    if (size <= kept_file) {
+        content = read_all(file, size);
+    } else if (auto seen = look_through(file); !seen) {
+        content = std::unexpected(std::move(seen.error()));
     }
-    outcome.loaded = true;
+    if (content) {
+        outcome.turn.use(wake);
+        if (size > kept_file) {
+            content = read_all(file, size);
+        }
+    }
+    if (!content) {
+        return std::unexpected(std::move(content.error()));
+    }
 
     // The file comes from a stranger, and this is the first look at what is in it.
     confine_decoder(request.share);
@@ -322,23 +411,22 @@ Result<End> make_picture(const Request &request, IconThemes *themes, const DiskC
 
 class Service {
   public:
-    Service() : null_(open("/dev/null", O_RDWR | O_CLOEXEC)) {
+    Service()
+        : null_(open("/dev/null", O_RDWR | O_CLOEXEC)),
+          wake_(eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK)) {
         restrict_files({{"/"}, {cache_.folder(), true}});
     }
 
     int run() {
         while (receive()) {
-            while (!waiting_.empty() && may_start(Share::small)) {
-                auto request = std::move(waiting_.front());
-                waiting_.pop_front();
-                begin(std::move(request));
+            if (staying_ && std::ranges::none_of(jobs_, &Job::given_up)) {
+                staying_ = false;
+                reply({.id = 0, .status = wire::Status::leave});
             }
-            while (!large_.empty() && may_start(Share::full)) {
-                auto request = std::move(large_.front());
-                large_.pop_front();
-                start(std::move(request));
-            }
-            if (jobs_.empty()) {
+            give_turns();
+            give_up_held();
+            start_next();
+            if (std::ranges::all_of(jobs_, &Job::given_up) && held_.empty()) {
                 // By the next request, icons may have been installed.
                 themes_.reset();
             }
@@ -387,9 +475,11 @@ class Service {
             std::memcpy(&wire, buffer.data(), sizeof(wire));
             std::string_view texts(buffer.data() + sizeof(wire),
                                    static_cast<std::size_t>(size) - sizeof(wire));
-            if (wire.version != wire::version || texts.size() != std::size_t{wire.source_size} +
-                                                                     wire.theme_size +
-                                                                     wire.folder_size) {
+            const std::size_t stamp_size =
+                (wire.flags & wire::Request::known) != 0 ? sizeof(wire::Stamp) : 0;
+            if (wire.version != wire::version ||
+                texts.size() != std::size_t{wire.source_size} + wire.theme_size + wire.folder_size +
+                                    stamp_size) {
                 // The shell understands this much of any version.
                 reply({.id = wire.id});
                 return false;
@@ -402,33 +492,131 @@ class Service {
             request.source = take(wire.source_size);
             request.theme = take(wire.theme_size);
             request.folder = take(wire.folder_size);
+            if (stamp_size != 0) {
+                std::memcpy(&request.known.emplace(), texts.data(), stamp_size);
+            }
             waiting_.push_back(std::move(request));
         }
     }
 
-    bool may_start(Share share) const {
-        const auto now = Clock::now();
-        const auto working = std::ranges::count_if(jobs_, [now, share](const Job &job) {
-            return job.request.share == share && !job.stuck(now);
-        });
-        return static_cast<std::size_t>(working) <
-                   (share == Share::small ? small_limit : full_limit) &&
-               jobs_.size() < job_limit;
+    std::size_t turns(Share share) const {
+        return static_cast<std::size_t>(std::ranges::count_if(
+            jobs_, [share](const Job &job) { return job.has_turn && job.request.share == share; }));
     }
 
+    bool turn_left(Share share) const {
+        return turns(share) < (share == Share::small ? small_limit : full_limit);
+    }
+
+    void give_turns() {
+        for (auto &job : jobs_) {
+            if (job.waits_for_turn() && turn_left(job.request.share)) {
+                job.has_turn = true;
+                job.started = Clock::now();
+                job.outcome->turn.give();
+            }
+        }
+    }
+
+    std::size_t waiting_for(std::uint32_t drive) const {
+        return static_cast<std::size_t>(std::ranges::count_if(
+            jobs_, [drive](const Job &job) { return job.drive() == drive && !job.has_file(); }));
+    }
+
+    void saw_life(std::uint32_t drive) {
+        const auto now = Clock::now();
+        const auto known = std::ranges::find(alive_, drive, &Alive::drive);
+        if (known != alive_.end()) {
+            known->when = now;
+        } else {
+            alive_.push_back({drive, now});
+        }
+    }
+
+    // As long as a drive delivers one file after the other, there is hope.
+    Clock::time_point deadline(const Request &held) const {
+        const auto known = std::ranges::find(alive_, held.drive, &Alive::drive);
+        return time_limit +
+               (known != alive_.end() ? std::max(held.held_since, known->when) : held.held_since);
+    }
+
+    // Whether everybody who waits for it has done so in vain, and cannot be stopped.
+    bool dead(std::uint32_t drive, Clock::time_point now) const {
+        return waiting_for(drive) >= drive_limit && std::ranges::all_of(jobs_, [=](const Job &job) {
+                   return job.drive() != drive || job.has_file() ||
+                          (job.given_up && now >= job.started + time_limit + stop_limit);
+               });
+    }
+
+    void tell(Request &request) {
+        if (!std::exchange(request.told, true)) {
+            reply({.id = request.wire.id, .status = wire::Status::waiting});
+        }
+    }
+
+    void give_up_held() {
+        const auto now = Clock::now();
+        std::erase_if(held_, [&](const Request &request) {
+            if (now < deadline(request) && !dead(request.drive, now)) {
+                return false;
+            }
+            fail(request.wire.id, "It takes too long to load");
+            return true;
+        });
+        // Then nothing can start until one of the drives is back.
+        if (jobs_.size() >= job_limit && std::ranges::all_of(jobs_, &Job::given_up)) {
+            for (auto *requests : {&held_, &waiting_, &large_}) {
+                for (const auto &request : std::exchange(*requests, {})) {
+                    fail(request.wire.id, "Too many drives do not respond");
+                }
+            }
+        }
+    }
+
+    void start_next() {
+        for (std::size_t i = 0; i < held_.size();) {
+            if (!may_start(held_[i].share) || waiting_for(held_[i].drive) >= drive_limit) {
+                ++i;
+                continue;
+            }
+            auto request = std::move(held_[i]);
+            held_.erase(held_.begin() + static_cast<std::ptrdiff_t>(i));
+            start(std::move(request));
+        }
+        while (!waiting_.empty() && may_start(Share::small)) {
+            auto request = std::move(waiting_.front());
+            waiting_.pop_front();
+            begin(std::move(request));
+        }
+        while (!large_.empty() && may_start(Share::full)) {
+            auto request = std::move(large_.front());
+            large_.pop_front();
+            start(std::move(request));
+        }
+    }
+
+    // A new process has a turn from the start.
+    bool may_start(Share share) const { return turn_left(share) && jobs_.size() < job_limit; }
+
     void wait() {
-        std::vector<pollfd> watched{{.fd = shell, .events = POLLIN, .revents = 0}};
+        std::vector<pollfd> watched{{.fd = shell, .events = POLLIN, .revents = 0},
+                                    {.fd = wake_.get(), .events = POLLIN, .revents = 0}};
         auto next = Clock::time_point::max();
         const auto before = Clock::now();
         for (const auto &job : jobs_) {
             watched.push_back({.fd = job.pidfd.get(), .events = POLLIN, .revents = 0});
-            if (!job.given_up) {
-                next = std::min(next, job.started + time_limit);
+            const auto hopeless = job.started + time_limit + stop_limit;
+            if (job.given_up && !held_.empty() && before < hopeless) {
+                next = std::min(next, hopeless);
             }
-            if (!(waiting_.empty() && large_.empty()) && !job.outcome->loaded &&
-                !job.stuck(before)) {
-                next = std::min(next, job.started + prompt);
+            if (job.given_up || job.waits_for_turn()) {
+                continue;
             }
+            const bool may_lose_turn = job.has_turn && !job.outcome->turn.used();
+            next = std::min(next, job.started + (may_lose_turn ? prompt : time_limit));
+        }
+        for (const auto &request : held_) {
+            next = std::min(next, deadline(request));
         }
         int timeout = -1;
         if (next != Clock::time_point::max()) {
@@ -438,24 +626,40 @@ class Service {
         if (poll(watched.data(), watched.size(), timeout) < 0) {
             return;
         }
-        std::size_t index = 0;
+        std::uint64_t wanted = 0;
+        static_cast<void>(read(wake_.get(), &wanted, sizeof(wanted)));
+        std::size_t index = 1;
         const auto now = Clock::now();
         std::list<Job> ended;
         for (auto next_job = jobs_.begin(); next_job != jobs_.end();) {
             const auto job = next_job++;
+            if (!job->noticed && job->has_file()) {
+                job->noticed = true;
+                saw_life(job->drive());
+            }
             if (watched[++index].revents != 0) {
                 ended.splice(ended.end(), jobs_, job);
                 continue;
             }
-            if (!job->given_up && now >= job->started + time_limit) {
+            if (job->given_up || job->waits_for_turn()) {
+                continue;
+            }
+            if (now >= job->started + time_limit) {
                 // Not even this ends a process while its disk does not respond.
                 kill(job->pid, SIGKILL);
                 job->given_up = true;
-                fail(job->request.wire.id, job->outcome->loaded ? "It takes too long to draw"
-                                                                : "It takes too long to load");
+                if (!std::exchange(staying_, true)) {
+                    reply({.id = 0, .status = wire::Status::stay});
+                }
+                job->has_turn = false;
+                fail(job->request.wire.id, job->outcome->turn.used() ? "It takes too long to draw"
+                                                                     : "It takes too long to load");
+            } else if (job->has_turn && now >= job->started + prompt &&
+                       job->outcome->turn.take_back()) {
+                job->has_turn = false;
+                tell(job->request);
             }
         }
-        // This may start new ones.
         for (auto &job : ended) {
             finish(job);
         }
@@ -483,7 +687,41 @@ class Service {
                 request.found = std::move(*found);
             }
         }
-        start(std::move(request));
+        if (!answer_at_once(request)) {
+            start(std::move(request));
+        }
+    }
+
+    // Most icons were drawn before, and are still in memory although they are
+    // files. Then nothing can wait, and no process of their own is needed.
+    bool answer_at_once(const Request &request) const {
+        const auto &wire = request.wire;
+        if (request.attached() || wire.fit != Fit::icon ||
+            (request.by_name() && !request.folder.empty())) {
+            return false;
+        }
+        const auto &path = request.by_name() ? request.found : request.source;
+        const auto known = look_up(path);
+        if (known.state != Known::State::file) {
+            return false;
+        }
+        const auto picture = load_drawn(cache_, request, version_of(path, known.stamp),
+                                        color_for(request, path), false);
+        const Fd pixels = picture ? memory_file() : Fd();
+        if (!pixels || !write_all(pixels.get(), picture->pixels.as_bytes()) ||
+            !seal(pixels.get())) {
+            return false;
+        }
+        reply({.id = wire.id,
+               .width = picture->pixels.width(),
+               .height = picture->pixels.height(),
+               .natural_width = picture->natural_width,
+               .natural_height = picture->natural_height,
+               .stamp = known.stamp,
+               .status = wire::Status::ready,
+               .flags = picture->flags},
+              {}, pixels.get());
+        return true;
     }
 
     void start(Request request) {
@@ -499,15 +737,24 @@ class Service {
             return;
         }
         job.outcome.reset(new (shared) Outcome{});
+        const pid_t parent = getpid();
         job.pid = fork();
         if (job.pid == 0) {
             // It must not outlive this one, not even while it waits for a disk.
             prctl(PR_SET_PDEATHSIG, SIGKILL);
+            if (getppid() != parent) {
+                _exit(0);
+            }
             dup2(null_.get(), STDIN_FILENO);
             dup2(job.pixels.get(), STDOUT_FILENO);
             dup2(null_.get(), STDERR_FILENO);
             auto &outcome = *job.outcome;
-            const auto end = make_picture(job.request, themes_.get(), cache_, svg_loaded_, outcome);
+            const auto enter = [&](std::uint32_t drive) {
+                outcome.drive = drive;
+                return waiting_for(drive) < drive_limit;
+            };
+            const auto end = make_picture(job.request, themes_.get(), cache_, svg_loaded_,
+                                          wake_.get(), enter, outcome);
             if (!end) {
                 const auto &message = end.error().message;
                 std::memcpy(outcome.message.data(), message.data(),
@@ -538,11 +785,14 @@ class Service {
             WIFEXITED(status) && WEXITSTATUS(status) == 0 ? outcome.end.load() : End::none;
         // Whatever went wrong, it may have been for lack of memory. Files that
         // are really broken fail quickly a second time.
-        if ((end == End::none || end == End::failed) && outcome.loaded &&
+        if ((end == End::none || end == End::failed) && outcome.turn.used() &&
             job.request.share == Share::small) {
             job.request.share = Share::full;
             large_.push_back(std::move(job.request));
             return;
+        }
+        if (end != End::held) {
+            saw_life(job.drive());
         }
         switch (end) {
         case End::ready:
@@ -559,8 +809,17 @@ class Service {
             } else {
                 svg_loaded_ = true;
                 job.request.again = true;
-                start(std::move(job.request));
+                waiting_.push_front(std::move(job.request));
             }
+            return;
+        case End::unchanged:
+            reply({.id = id, .stamp = stamp, .status = wire::Status::unchanged});
+            return;
+        case End::held:
+            tell(job.request);
+            job.request.drive = outcome.drive;
+            job.request.held_since = Clock::now();
+            held_.push_back(std::move(job.request));
             return;
         case End::failed: {
             std::string message(outcome.message.data(),
@@ -618,11 +877,23 @@ class Service {
 
     DiskCache cache_{DiskCache::default_folder()};
     Fd null_;
+    // Counts the processes that have asked for a turn.
+    Fd wake_;
     std::unique_ptr<IconThemes> themes_;
     bool svg_loaded_ = false;
+    // Has asked the shell to let it run on.
+    bool staying_ = false;
     std::deque<Request> waiting_;
     // For which the small share was not enough.
     std::deque<Request> large_;
+    // Whose drive has enough to do.
+    std::deque<Request> held_;
+    struct Alive {
+        std::uint32_t drive;
+        Clock::time_point when;
+    };
+    // When a drive last had a file for someone.
+    std::vector<Alive> alive_;
     std::list<Job> jobs_;
 };
 
