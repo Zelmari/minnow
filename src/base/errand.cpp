@@ -27,8 +27,9 @@ namespace {
 
 using Clock = Loop::Clock;
 
-// More wait until one of them has ended.
-constexpr std::size_t most_children = 64;
+// More wait until one of them has ended. A drive that does not answer holds up
+// nobody who asks another one.
+constexpr std::ptrdiff_t most_per_drive = 8;
 
 // What statfs(2) calls f_type. Those that are not here may need the network or
 // another program: nfs, cifs, fuse, ceph, 9p and so on. overlay is not here,
@@ -182,6 +183,8 @@ std::string remembered_link(const std::string &path) {
 struct Hurdle {
     // Paths with the same name here wait for the same drive.
     std::string name;
+    // The drive that has the first unknown part of the path.
+    std::string drive;
     // It seems to be on a disk of this computer. Only a link that the kernel does
     // not know yet could lead away.
     bool near = false;
@@ -192,19 +195,19 @@ Hurdle hurdle(std::string path) {
     constexpr int most_links = 40;
     for (int links = 0;; ++links) {
         if (const auto place = look_up(path.c_str(), true); place && !place->device.empty()) {
-            return {.name = place->device, .near = place->local};
+            return {.name = place->device, .drive = place->device, .near = place->local};
         }
         auto found = find_obstacle(path);
         const bool near = found.place.local;
         if (!near && !found.place.device.empty()) {
-            return {.name = std::move(found.place.device)};
+            return {.name = found.place.device, .drive = found.place.device};
         }
         const auto end = std::min(found.rest.find('/'), found.rest.size());
         const auto folder = found.folder + '/';
         const auto next = folder + found.rest.substr(0, end);
         const auto target = near && links < most_links ? remembered_link(next) : std::string();
         if (target.empty()) {
-            return {.name = next, .near = near};
+            return {.name = next, .drive = std::move(found.place.device), .near = near};
         }
         path = (target.starts_with('/') ? "" : folder) + target + found.rest.substr(end);
     }
@@ -219,6 +222,9 @@ struct Child {
     bool overdue = false;
     // An errand looks after it.
     bool owned = true;
+    // Only for one that nobody looks after, while others wait for it to end.
+    Fd handle{};
+    Loop::Watch end{};
 };
 
 std::vector<Child> children;
@@ -238,6 +244,24 @@ bool known_to_hang(const Hurdle &hurdle, pid_t except = -1) {
     return std::ranges::any_of(children, [&](const Child &child) {
         return child.overdue && child.pid != except && child.hurdle.name == hurdle.name;
     });
+}
+
+bool has_room(const Hurdle &hurdle) {
+    const auto full = [&] {
+        return std::ranges::count(children, hurdle.drive, [](const Child &child) {
+                   return child.hurdle.drive;
+               }) >= most_per_drive;
+    };
+    forget_ended();
+    if (full()) {
+        // Some may have followed a link to another drive in the meantime.
+        for (auto &child : children) {
+            if (child.hurdle.near) {
+                child.hurdle = minnow::hurdle(child.path);
+            }
+        }
+    }
+    return !full();
 }
 
 bool write_all(int fd, std::string_view data) {
@@ -388,7 +412,7 @@ bool wait_for(int fd, Clock::time_point until) {
 // answer.
 bool wait_for_answer(pid_t pid, int fd, Clock::time_point until, Clock::time_point until_near) {
     for (auto pause = std::chrono::milliseconds(5);; pause *= 2) {
-        const auto [name, near] = child_of(pid).hurdle;
+        const auto [name, drive, near] = child_of(pid).hurdle;
         const auto end = near ? until_near : until;
         // A link on this computer can lead to a network drive. The kernel knows
         // where as soon as the process has read it.
@@ -491,10 +515,30 @@ struct Errand::State : std::enable_shared_from_this<State> {
     }
 
     static void begin_waiting() {
-        while (!waiting.empty() && children.size() < most_children) {
-            auto *next = waiting.front();
-            waiting.erase(waiting.begin());
-            next->begin();
+        for (std::size_t i = 0; i < waiting.size();) {
+            auto *next = waiting[i];
+            if (next->obstacle.near) {
+                next->obstacle = hurdle(next->options.path);
+            }
+            if (has_room(next->obstacle)) {
+                waiting.erase(waiting.begin() + static_cast<std::ptrdiff_t>(i));
+                next->begin();
+            } else {
+                ++i;
+            }
+        }
+        // Nobody else would notice when one that was given up ends at last.
+        for (auto &child : children) {
+            if (waiting.empty()) {
+                child.end = {};
+                child.handle.reset();
+            } else if (!child.owned && !child.handle) {
+                child.handle.reset(pidfd_open(child.pid, 0));
+                if (auto end = waiting.front()->loop.watch(child.handle.get(), EPOLLIN,
+                                                           [](auto) { begin_waiting(); })) {
+                    child.end = std::move(*end);
+                }
+            }
         }
     }
 
@@ -516,9 +560,9 @@ std::vector<Errand::State *> Errand::State::waiting;
 Errand::Errand(Loop &loop, Options options)
     : state_(std::make_shared<State>(loop, std::move(options))) {
     state_->obstacle = hurdle(state_->options.path);
-    forget_ended();
-    if (children.size() >= most_children && !state_->options.must_finish) {
+    if (!state_->options.must_finish && !has_room(state_->obstacle)) {
         State::waiting.push_back(state_.get());
+        State::begin_waiting();
     } else {
         state_->begin();
     }
@@ -573,7 +617,7 @@ Result<std::string> Errand::ask(const std::string &path, const std::function<std
         return failure("The drive with " + path + " does not answer", ETIMEDOUT);
     };
     auto what = hurdle(path);
-    if (known_to_hang(what) || children.size() >= most_children) {
+    if (known_to_hang(what)) {
         return no_answer();
     }
     auto child = start_child({.path = path, .work = [&](const Send &send) { send(work()); }},

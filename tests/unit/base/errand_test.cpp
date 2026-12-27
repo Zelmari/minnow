@@ -4,6 +4,7 @@
 #include "base/pack.hpp"
 #include "support/drives.hpp"
 
+#include <algorithm>
 #include <cerrno>
 #include <csignal>
 #include <fcntl.h>
@@ -122,7 +123,7 @@ TEST_F(ErrandTest, TheAnswerMayDestroyIt) {
 
 TEST_F(ErrandTest, ManyWaitForTheirTurn) {
     std::vector<Errand> errands;
-    for (int i = 0; i < 70; ++i) {
+    for (int i = 0; i < 12; ++i) {
         errands.emplace_back(
             *loop, Errand::Options{.path = folder, .work = [](const auto &) { pause(); }});
     }
@@ -131,13 +132,41 @@ TEST_F(ErrandTest, ManyWaitForTheirTurn) {
                                                 .answer = collect()});
     run_for(100ms);
     EXPECT_EQ(got, "");
-    errands.erase(errands.begin(), errands.begin() + 10);
-    ASSERT_TRUE(until([&] {
-        static_cast<void>(Errand::ask(folder, [] { return ""; }));
-        // Any end makes room for the next.
-        const Errand last(*loop, {.path = folder, .work = [](const auto &) {}});
-        return got == "x.";
-    }));
+    errands.erase(errands.begin(), errands.begin() + 5);
+    ASSERT_TRUE(until([&] { return got == "x."; }));
+}
+
+TEST_F(ErrandTest, ADeadDriveTakesNoTurnsFromOthers) {
+    testing::with_drives(folder, [&](testing::Drives &drives) {
+        std::vector<Errand> errands;
+        const auto look = [&](const std::string &name) {
+            return Errand(*loop, {.path = name,
+                                  .work = [name](const auto &send) { send(text_of(name) + "x"); },
+                                  .answer = collect()});
+        };
+        for (int i = 0; i < 20; ++i) {
+            errands.push_back(look(drives.dead + "/" + std::to_string(i)));
+            symlink((drives.dead + "/a").c_str(), path(std::to_string(i)).c_str());
+            errands.push_back(look(path(std::to_string(i))));
+        }
+        const auto good = look(drives.live + "/a");
+        ASSERT_TRUE(until([&] { return got == "x."; }));
+        // Nobody looks after those that are given up. The others still get their
+        // turn once these have ended.
+        got.clear();
+        const auto last = look(drives.dead + "/last");
+        errands.clear();
+        const auto processes = [] {
+            int count = 0;
+            const auto children =
+                text_of("/proc/self/task/" + std::to_string(getpid()) + "/children");
+            count += static_cast<int>(std::ranges::count(children, ' '));
+            return count;
+        };
+        EXPECT_LE(processes(), 9);
+        drives.connection.reset();
+        ASSERT_TRUE(until([&] { return got == "x."; }));
+    });
 }
 
 TEST_F(ErrandTest, WaitsForADeadDriveOnlyOnce) {
