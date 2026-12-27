@@ -415,7 +415,8 @@ template <typename Action> void with_dead_drive(const std::string &folder, const
         std::ofstream("/proc/self/uid_map") << user;
         std::ofstream("/proc/self/setgroups") << "deny";
         std::ofstream("/proc/self/gid_map") << group;
-        Fd drive(open("/dev/fuse", O_RDWR | O_CLOEXEC));
+        // A request goes away if whoever made it is stopped. Reading must not wait then.
+        Fd drive(open("/dev/fuse", O_RDWR | O_CLOEXEC | O_NONBLOCK));
         const auto how =
             "fd=" + std::to_string(drive.get()) + ",rootmode=40000,user_id=0,group_id=0";
         if (!drive ||
