@@ -731,6 +731,10 @@ Result<std::string> Errand::ask(const std::string &path, const std::function<std
     return std::move(messages.front());
 }
 
+bool Errand::inside() noexcept {
+    return in_errand;
+}
+
 Result<std::string> Errand::find_out(const std::string &path, const std::function<Found()> &work) {
     std::string away = path;
     if (reachable(path)) {

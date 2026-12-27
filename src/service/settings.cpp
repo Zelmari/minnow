@@ -79,7 +79,18 @@ Settings::Settings(Loop &loop, FileWriter &writer, FileWatcher &watcher, std::st
     : writer_(writer), watcher_(watcher), timer_(loop, [this] { save(); }), path_(std::move(path)),
       self_(std::make_shared<Settings *>(this)),
       inquiry_(
-          loop, path_, [file = path_] { return pack(read_file(file, limits::settings)); },
+          loop, path_,
+          [this]() -> Found {
+              // An earlier Minnow may still be busy with saving.
+              if (!read_ && still_written(path_)) {
+                  if (Errand::inside()) {
+                      wait_for_writers(path_);
+                  } else {
+                      return std::unexpected(Away{path_});
+                  }
+              }
+              return pack(read_file(path_, limits::settings));
+          },
           [this](const std::string &found) { take_text(unpack_result(found)); }) {}
 
 Settings::~Settings() {
@@ -101,16 +112,20 @@ Settings::Entry *Settings::find(std::string_view name) noexcept {
 }
 
 std::optional<std::string_view> Settings::get(std::string_view name) {
-    load();
+    load_now();
     read(field(name));
     const auto *entry = find(name);
+    if (!read_ && !entry && !std::ranges::contains(missed_.names, name)) {
+        missed_.names.emplace_back(name);
+    }
     return entry && !entry->json.empty() ? std::optional<std::string_view>(entry->json)
                                          : std::nullopt;
 }
 
 std::vector<std::string> Settings::names() {
-    load();
+    load_now();
     read(names_field);
+    missed_.all |= !read_;
     std::vector<std::string> result;
     for (const auto &entry : entries_) {
         if (!entry.json.empty()) {
@@ -121,7 +136,9 @@ std::vector<std::string> Settings::names() {
 }
 
 Result<void> Settings::set(std::string_view name, std::string_view json) {
-    load();
+    if (auto allowed = may_change(); !allowed) {
+        return allowed;
+    }
     if (quoted(name).empty()) {
         return failure("Could not save a setting: its name is not valid UTF-8", EINVAL);
     }
@@ -156,16 +173,42 @@ Result<void> Settings::set(std::string_view name, std::string_view json) {
     return {};
 }
 
-void Settings::remove(std::string_view name) {
-    load();
+Result<void> Settings::remove(std::string_view name) {
+    if (auto allowed = may_change(); !allowed) {
+        return allowed;
+    }
     auto *entry = find(name);
-    if (!entry && inquiry_.waiting()) {
+    if (!entry && !read_) {
         // The file may still turn out to have it.
         entry = &entries_.emplace_back(std::string(name), std::string(), 0);
     } else if (!entry || entry->json.empty()) {
-        return;
+        return {};
     }
     put(*entry, {});
+    return {};
+}
+
+Result<void> Settings::may_change() {
+    load(false);
+    if (!read_ && (missed_.all || !missed_.names.empty())) {
+        load_now();
+    }
+    const auto refuse = [&](const std::string &why) {
+        return failure("Nothing was saved, because that could destroy the settings in " + path_ +
+                           ": " + why,
+                       EAGAIN);
+    };
+    if (missed_.wrong) {
+        return refuse("they were read late, and the config still uses its defaults. It has to be "
+                      "loaded again, which happens by itself unless it has a mistake. Try again "
+                      "after that");
+    }
+    if (read_ || (!missed_.all && missed_.names.empty())) {
+        // Whoever did not ask cannot be wrong about them. Saving keeps the others.
+        return {};
+    }
+    return refuse(unread_.empty() ? "their drive does not answer. Try again later"
+                                  : unread_ + ". Correct that and try again");
 }
 
 void Settings::put(Entry &entry, std::string json) {
@@ -180,7 +223,7 @@ void Settings::put(Entry &entry, std::string json) {
     }
 }
 
-void Settings::load() {
+void Settings::load(bool now) {
     if (std::exchange(loaded_, true)) {
         return;
     }
@@ -188,14 +231,57 @@ void Settings::load() {
     if (auto watch = watcher_.file(path_, [this] { inquiry_.look(); })) {
         watch_ = std::move(*watch);
     }
-    inquiry_.look();
+    waited_ = now;
+    inquiry_.look(now);
+}
+
+void Settings::load_now() {
+    const bool now = !Reactor::current();
+    if (!loaded_) {
+        load(now);
+    } else if (read_ || !now) {
+        return;
+    } else if (!inquiry_.waiting()) {
+        // There was an error, and maybe there is none any more.
+        inquiry_.look(true);
+    } else if (!std::exchange(waited_, true)) {
+        // Only once for each answer, because a config can ask very often.
+        inquiry_.wait();
+    }
+}
+
+void Settings::go_on(Missed missed) {
+    missed_ = std::move(missed);
+    if (read_ && !missed_.wrong) {
+        compare(std::exchange(missed_, {}));
+    }
+}
+
+// Now that the file has been read: is anything there that somebody has missed?
+void Settings::compare(const Missed &missed) {
+    if (std::ranges::any_of(entries_, [&](const Entry &entry) {
+            return entry.unsaved == 0 &&
+                   (missed.all || std::ranges::contains(missed.names, entry.name));
+        })) {
+        missed_.wrong = true;
+        if (on_late) {
+            on_late();
+        }
+    }
 }
 
 void Settings::take_text(const Result<std::string> &text) {
-    if (!text && text.error().code == ENOENT) {
+    waited_ = false;
+    if (!text && text.error().code != ENOENT) {
+        if (std::exchange(unread_, text.error().message) != text.error().message) {
+            report(text.error());
+        }
+        return;
+    }
+    unread_.clear();
+    const bool first = !std::exchange(read_, true);
+    if (!text) {
         take({});
-    } else if (!text) {
-        report(text.error());
     } else if (!blank(*text)) {
         if (auto file = entries_in(path_, *text)) {
             take(std::move(*file));
@@ -206,6 +292,9 @@ void Settings::take_text(const Result<std::string> &text) {
         report({.message = path_ + " is empty. The values from before are kept. To forget "
                                    "them, delete the file.",
                 .code = EINVAL});
+    }
+    if (first) {
+        compare(std::exchange(missed_, {}));
     }
 }
 

@@ -1,7 +1,9 @@
 name = "minnow.settings"
 summary = "Values that your config remembers after a restart."
 description = """
-They are saved in `~/.local/state/minnow/settings.json`, which you can edit while Minnow is running. If the file has a mistake, Minnow keeps a copy of it and starts without saved values. If the drive with the file does not answer, `get` returns the fallback until it does.
+They are saved in `~/.local/state/minnow/settings.json`, which you can edit while Minnow is running. If the file has a mistake, Minnow keeps a copy of it and starts without saved values.
+
+Your config need not care whether the drive with the file is slow. Until the file can be read, `get` returns the fallback. If your config has asked for something that turns out to be in the file, Minnow loads the config again once it can. Before that, `set` and `remove` fail, because they might replace saved values with fallbacks.
 """
 example = '''
 local ui = require("minnow.ui")
@@ -43,7 +45,7 @@ parameters = [
   { name = "name", type = "string", summary = "A name of your choice." },
   { name = "value", type = "data", summary = "The value." },
 ]
-errors = "All values together are larger than 1 MiB."
+errors = "All values together are larger than 1 MiB, or the file could not be read yet. Then nothing is changed. Try again later."
 synonyms = ["write", "save", "put"]
 example = '''
 local settings = require("minnow.settings")
@@ -55,6 +57,7 @@ settings.set("favorites", { "firefox", "kitty" })
 name = "remove"
 summary = "Forgets a value."
 parameters = [{ name = "name", type = "string", summary = "Its name." }]
+errors = "The file could not be read yet. Then nothing is changed. Try again later."
 synonyms = ["delete", "clear", "unset"]
 example = '''
 local settings = require("minnow.settings")

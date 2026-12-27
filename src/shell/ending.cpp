@@ -15,7 +15,7 @@ namespace {
 
 constexpr std::array signals{SIGTERM, SIGINT};
 // For the loop to hear of it, and then for everything to be closed.
-constexpr unsigned patience = 1, patience_to_close = 5;
+constexpr unsigned patience = 1, patience_to_close = 8;
 
 // What the handlers use. They may run at any moment, so they only make calls
 // that signal(7) allows.

@@ -3,11 +3,13 @@
 #include "../support/loop_fixture.hpp"
 #include "base/fd.hpp"
 #include "support/drives.hpp"
+#include "support/slow_folder.hpp"
 
 #include <fcntl.h>
 #include <filesystem>
 #include <sys/file.h>
 #include <sys/stat.h>
+#include <thread>
 
 namespace minnow {
 namespace {
@@ -57,7 +59,7 @@ TEST_F(SettingsTest, KeepsValues) {
     EXPECT_EQ(value("size"), "[1,2.5,true]");
     EXPECT_EQ(value("a \"name\"\n"), "{\"b\":null}");
     EXPECT_EQ(settings->names(), (std::vector<std::string>{"theme", "size", "a \"name\"\n"}));
-    settings->remove("size");
+    ASSERT_TRUE(settings->remove("size"));
     EXPECT_EQ(value("size"), "nothing");
     restart();
     EXPECT_EQ(value("size"), "nothing");
@@ -91,12 +93,12 @@ TEST_F(SettingsTest, GoesOnWithoutADriveThatDoesNotAnswer) {
         // What is changed before the answer counts, also if it was removed.
         drive_patience = 0ms;
         open_at(file);
+        ASSERT_TRUE(settings->remove("old"));
+        ASSERT_TRUE(settings->set("size", "5"));
         std::string seen;
         Reactor reactor(*loop);
         std::optional<Scope> scope(std::in_place);
         scope->add<Reader>([&] { seen = value("theme"); });
-        settings->remove("old");
-        ASSERT_TRUE(settings->set("size", "5"));
         ASSERT_TRUE(until([&] { return seen == "\"dark\""; }));
         EXPECT_EQ(value("size") + value("old"), "5nothing");
         ASSERT_TRUE(until(
@@ -104,16 +106,145 @@ TEST_F(SettingsTest, GoesOnWithoutADriveThatDoesNotAnswer) {
 
         scope.reset();
         open_at(drives.dead + "/settings.json");
-        EXPECT_EQ(value("theme"), "nothing");
         ASSERT_TRUE(settings->set("theme", "\"light\""));
         EXPECT_EQ(value("theme"), "\"light\"");
         EXPECT_TRUE(problems.empty());
         drive_patience = 100ms;
-        // Or this would wait for a few seconds before it gives up.
         drives.connection.reset();
         settings.reset();
         writer.reset();
     });
+}
+
+// "pins" is taken, changed and saved, as a config does it.
+class LateSettingsTest : public SettingsTest {
+  protected:
+    void with_late_file(const std::function<void(testing::SlowFolder &)> &action) {
+        testing::with_drives(folder, [&](testing::Drives &drives) {
+            drive_patience = disk_patience = 50ms;
+            put("real/settings.json", R"({"pins": [1,2], "other": 1})");
+            {
+                FileWatcher own_watcher(*loop);
+                testing::SlowFolder drive(drives.connection.get(), path("real"));
+                drive.hang();
+                open_at = [&] {
+                    settings = std::make_unique<Settings>(*loop, *writer, own_watcher,
+                                                          drives.dead + "/settings.json");
+                    settings->on_late = [&] { ++late; };
+                    settings->on_problem = [&](const Error &error) {
+                        problems.push_back(error.message);
+                    };
+                };
+                open_at();
+                action(drive);
+                settings.reset();
+                writer.reset();
+                EXPECT_EQ(text_of(path("real/settings.json")), expected);
+            }
+            drives.connection.reset();
+        });
+    }
+    std::string add_a_pin() {
+        auto pins = std::string(settings->get("pins").value_or("[]"));
+        pins.insert(pins.size() - 1, pins == "[]" ? "3" : ",3");
+        const auto result = settings->set("pins", pins);
+        return result ? "" : result.error().message;
+    }
+    std::function<void()> open_at;
+    int late = 0;
+    std::string expected = "{\n  \"pins\": [1,2,3],\n  \"other\": 1\n}\n";
+};
+
+TEST_F(LateSettingsTest, NobodySavesADefaultOverThem) {
+    with_late_file([&](testing::SlowFolder &drive) {
+        EXPECT_TRUE(add_a_pin().ends_with("their drive does not answer. Try again later"));
+        EXPECT_FALSE(settings->set("other", "2")) << "it could depend on what is missing";
+        EXPECT_FALSE(settings->remove("other"));
+        drive.go_on();
+        ASSERT_TRUE(until([&] { return late == 1; }));
+        // The config may still have its default somewhere.
+        EXPECT_TRUE(add_a_pin().contains("It has to be loaded again")) << add_a_pin();
+        EXPECT_EQ(value("pins"), "[1,2]");
+        // A new one did not work.
+        settings->go_on(settings->start_again());
+        EXPECT_FALSE(settings->set("other", "2"));
+        static_cast<void>(settings->start_again());
+        EXPECT_EQ(add_a_pin(), "");
+        EXPECT_EQ(late, 1);
+    });
+}
+
+TEST_F(LateSettingsTest, EffectsAndNamesCountToo) {
+    with_late_file([&](testing::SlowFolder &drive) {
+        {
+            Reactor reactor(*loop);
+            Scope scope;
+            scope.add<Reader>([&] { value("pins"); });
+        }
+        EXPECT_FALSE(settings->set("pins", "[3]"));
+        open_at();
+        EXPECT_TRUE(settings->names().empty());
+        EXPECT_FALSE(settings->set("pins", "[3]"));
+        // As if there was a new config each time.
+        drive.go_on();
+        ASSERT_TRUE(until([&] {
+            static_cast<void>(settings->start_again());
+            return value("pins") == "[1,2]";
+        }));
+        static_cast<void>(settings->start_again());
+        EXPECT_EQ(add_a_pin(), "");
+    });
+}
+
+TEST_F(LateSettingsTest, NothingWasMissed) {
+    expected = "{\n  \"pins\": [1,2],\n  \"other\": 1,\n  \"new\": 1\n}\n";
+    with_late_file([&](testing::SlowFolder &drive) {
+        EXPECT_EQ(value("new"), "nothing");
+        EXPECT_FALSE(settings->set("new", "1"));
+        drive.go_on();
+        ASSERT_TRUE(until([&] { return settings->set("new", "1").has_value(); }));
+        EXPECT_EQ(late, 0);
+    });
+}
+
+TEST_F(SettingsTest, NobodySavesADefaultOverAFileThatFailsForAWhile) {
+    const auto file = put("config/settings.json", R"({"pins": [1,2]})");
+    chmod(file.c_str(), 0);
+    int late = 0;
+    settings->on_late = [&] { ++late; };
+    EXPECT_EQ(value("pins"), "nothing");
+    const auto refused = settings->set("pins", "[3]");
+    ASSERT_FALSE(refused);
+    EXPECT_TRUE(refused.error().message.contains("Permission denied. Correct that"))
+        << refused.error().message;
+    EXPECT_EQ(problems.size(), 1U);
+    chmod(file.c_str(), 0600);
+    EXPECT_FALSE(settings->set("pins", "[3]"));
+    EXPECT_EQ(late, 1);
+    static_cast<void>(settings->start_again());
+    EXPECT_EQ(value("pins"), "[1,2]");
+    EXPECT_TRUE(settings->set("pins", "[1,2,3]"));
+}
+
+// The next Minnow must not begin with what the last one was about to replace.
+TEST_F(SettingsTest, WaitsForWhatAnEarlierMinnowSaves) {
+    setenv("XDG_RUNTIME_DIR", folder.c_str(), 1);
+    const auto file = put("config/settings.json", R"({"a": 1})");
+    writer->update(
+        file,
+        [&](const Result<std::string> &) {
+            while (!fs::exists(path("go"))) {
+                std::this_thread::sleep_for(1ms);
+            }
+            return R"({"a": 2})";
+        },
+        limits::settings);
+    writer = std::make_unique<FileWriter>(*loop);
+    EXPECT_EQ(value("a"), "nothing");
+    EXPECT_FALSE(settings->set("a", "3"));
+    put("go", "");
+    ASSERT_TRUE(until([&] { return value("a") == "2"; }));
+    unsetenv("XDG_RUNTIME_DIR");
 }
 
 TEST_F(SettingsTest, WritesOnceSomeTimeAfterTheFirstChange) {
@@ -133,7 +264,7 @@ TEST_F(SettingsTest, SkipsWritingWhatIsTheSame) {
     restart();
     const auto before = fs::last_write_time(path("config/settings.json"));
     ASSERT_TRUE(settings->set("a", " 1 "));
-    settings->remove("missing");
+    ASSERT_TRUE(settings->remove("missing"));
     restart();
     EXPECT_EQ(fs::last_write_time(path("config/settings.json")), before);
 }
@@ -333,7 +464,7 @@ TEST_F(SettingsTest, FollowsChangesToTheFile) {
 TEST_F(SettingsTest, MergesWhatChangedOnBothSides) {
     put("config/settings.json", R"({"a": 1, "b": 1, "gone": 1})");
     ASSERT_TRUE(settings->set("a", "2"));
-    settings->remove("gone");
+    ASSERT_TRUE(settings->remove("gone"));
     put("config/settings.json", R"({"a": 3, "b": 3, "gone": 3, "new": 3})");
     restart();
     EXPECT_EQ(file(), "{\n  \"a\": 2,\n  \"b\": 3,\n  \"new\": 3\n}\n");

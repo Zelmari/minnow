@@ -18,6 +18,10 @@
 #include <string>
 #include <vector>
 
+namespace minnow {
+class Settings;
+}
+
 namespace minnow::shell {
 
 // Minnow while it runs: the connection to the compositor, what all windows
@@ -81,6 +85,8 @@ class Shell {
     std::unique_ptr<desktop::Desktop> desktop_;
     std::unique_ptr<desktop::WaylandBackend> desktop_backend_;
     std::unique_ptr<script::Modules> modules_;
+    // What configs have saved. Null until one asks for it.
+    Settings *settings_ = nullptr;
     std::unique_ptr<text::Engine> text_;
     std::unique_ptr<Toolkit> toolkit_;
     std::unique_ptr<Screen> screen_;

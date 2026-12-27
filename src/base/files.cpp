@@ -358,7 +358,7 @@ namespace {
 constexpr auto overtaken_after = std::chrono::seconds(1);
 // Several writers may end one after another, and after a few seconds Minnow ends
 // itself by force. Whatever is late is still written.
-constexpr auto patience_at_end = std::chrono::seconds(1);
+constexpr auto patience_at_end = std::chrono::milliseconds(1500);
 
 } // namespace
 

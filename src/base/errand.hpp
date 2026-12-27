@@ -107,6 +107,8 @@ class Errand {
     // The same, but it does the work here if nobody has to wait for that.
     static Result<std::string> find_out(const std::string &path,
                                         const std::function<Found()> &work);
+    // Whether this is the process of an errand.
+    static bool inside() noexcept;
 
   private:
     struct State;

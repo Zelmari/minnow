@@ -10,6 +10,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace minnow {
@@ -20,8 +21,12 @@ namespace minnow {
 //
 // Values are JSON text, for example `"dark"` or `[1,2]`. Changes to the file
 // show up at once. If somebody else changes the file at the same time, only the
-// values that were changed here are written over. If its drive does not answer,
-// there are no values until it does.
+// values that were changed here are written over.
+//
+// If its drive does not answer, get() has nothing to tell, and whoever gets
+// nothing may take a default, change it and save that. So from then on, nothing
+// can be changed until the file has been read and the config has started again
+// with what is in it. That is not needed if nothing it asked for is there.
 class Settings : public Source {
   public:
     // The writer and the watcher must outlive this.
@@ -29,11 +34,13 @@ class Settings : public Source {
     // Hands unsaved values to the writer.
     ~Settings() override;
 
-    // Valid until the next change.
+    // Valid until the next change. Outside of an effect it waits for the drive, for
+    // as long as Errand::ask() does.
     std::optional<std::string_view> get(std::string_view name);
-    // Fails if the value is not JSON, or if everything together gets too large.
+    // Fails if the value is not JSON, if everything together gets too large, or if
+    // the caller may not know what is in the file.
     Result<void> set(std::string_view name, std::string_view json);
-    void remove(std::string_view name);
+    Result<void> remove(std::string_view name);
     std::vector<std::string> names();
 
     // Hears about a file that cannot be read or written. A file with a mistake
@@ -42,6 +49,21 @@ class Settings : public Source {
     // nothing about the values, because editors and full disks leave one behind.
     // Only a file that is gone means that all values are.
     std::function<void(const Error &)> on_problem;
+
+    // The file was read after somebody had asked in vain for something in it. The
+    // config has to start again.
+    std::function<void()> on_late;
+    // What somebody asked for in vain.
+    struct Missed {
+        std::vector<std::string> names{};
+        bool all = false;
+        // It was there after all.
+        bool wrong = false;
+    };
+    // A new config has not asked for anything yet. If the old one stays, give it
+    // back what this returned.
+    Missed start_again() { return std::exchange(missed_, {}); }
+    void go_on(Missed missed);
 
   private:
     struct Entry {
@@ -56,7 +78,12 @@ class Settings : public Source {
     static Result<std::string> new_text(const std::string &path, const Entries &ours,
                                         Result<std::string> old);
     Entry *find(std::string_view name) noexcept;
-    void load();
+    // now: the caller needs the file at once.
+    void load(bool now);
+    // Tries again if the file could not be read, unless an effect asks.
+    void load_now();
+    Result<void> may_change();
+    void compare(const Missed &missed);
     void put(Entry &entry, std::string json);
     void take(Entries file);
     void take_text(const Result<std::string> &text);
@@ -74,7 +101,13 @@ class Settings : public Source {
     std::uint32_t last_change_ = 0;
     std::shared_ptr<Settings *> self_; // lets the writer notice that this is gone
     Inquiry inquiry_;
+    Missed missed_;
+    // Why the file could not be read so far, if a drive has answered.
+    std::string unread_;
     bool loaded_ = false;
+    // Whether it is known what the file says.
+    bool read_ = false;
+    bool waited_ = false;
 };
 
 } // namespace minnow

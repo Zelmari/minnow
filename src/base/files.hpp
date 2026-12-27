@@ -59,7 +59,7 @@ class FileWriter {
     using Done = std::function<void(Result<void>)>;
 
     explicit FileWriter(Loop &loop);
-    // Waits a second at most until everything is written. Whatever takes longer is
+    // Waits 1.5 seconds at most until everything is written. Whatever takes longer is
     // written later, even if Minnow is gone by then.
     ~FileWriter();
     FileWriter(const FileWriter &) = delete;

@@ -4,6 +4,7 @@
 #include "desktop/clipboard.hpp"
 #include "desktop/modules.hpp"
 #include "service/notifications.hpp"
+#include "service/settings_module.hpp"
 #include "service/tray.hpp"
 
 #include <algorithm>
@@ -91,6 +92,13 @@ Result<void> Shell::start() {
         static_cast<Notifications &>(*notifications).activation_token = activation_tokens();
         return notifications;
     });
+    modules_->provide(script::Settings_type, [this] {
+        auto module = std::make_unique<SettingsModule>(loop_);
+        settings_ = &module->file();
+        // The config may have taken a default for something that is there.
+        settings_->on_late = [this] { reload_.start({}); };
+        return module;
+    });
     toolkit_ = std::make_unique<Toolkit>(
         loop_, *text_, options_.images,
         [this](const std::string &message) { log(Level::warning, message); });
@@ -173,6 +181,7 @@ void Shell::reload(std::function<void(bool)> done) {
 void Shell::load() {
     watcher_.add_folder(options_.config.folder);
     const auto patience = std::exchange(drive_patience, config_ ? drive_patience : disk_patience);
+    auto missed = settings_ ? settings_->start_again() : Settings::Missed();
     auto loaded = Config::load(
         *screen_, *modules_, options_.config,
         {
@@ -190,8 +199,14 @@ void Shell::load() {
         },
         config_.get());
     drive_patience = patience;
+    const auto keep_old = [&] {
+        if (settings_ && config_) {
+            settings_->go_on(std::move(missed));
+        }
+    };
     if (!loaded) {
         log(Level::error, loaded.error().message);
+        keep_old();
         finish_reload(false);
         return;
     }
@@ -206,6 +221,8 @@ void Shell::load() {
     if (config_ ? fine : next->usable()) {
         next->show(config_.get());
         config_ = std::move(next);
+    } else {
+        keep_old();
     }
     if (fine) {
         watcher_.complete(files);
