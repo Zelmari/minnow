@@ -71,4 +71,15 @@ std::string Suggestion::question() const {
     return best_.empty() ? std::string{} : " Did you mean '" + std::string(best_) + "'?";
 }
 
+bool in_list(std::string_view words, std::string_view word) noexcept {
+    while (!words.empty()) {
+        const auto end = std::min(words.find('|'), words.size());
+        if (words.substr(0, end) == word) {
+            return true;
+        }
+        words.remove_prefix(std::min(end + 1, words.size()));
+    }
+    return false;
+}
+
 } // namespace minnow::script

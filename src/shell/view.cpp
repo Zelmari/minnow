@@ -46,7 +46,12 @@ std::vector<wayland::Area> rounded(wayland::Size size, const paint::Corners &cor
 
 Screen::Screen(Toolkit &toolkit, wayland::Connection &connection)
     : toolkit_(toolkit), connection_(connection), quiet_(toolkit.loop, [this] { empty(); }),
-      activation_(connection), hook_(toolkit.loop.on_prepare([this] { retired_.clear(); })) {}
+      activation_(connection), hook_(toolkit.loop.on_prepare([this] {
+          if (tooltip_ && tooltip_->empty()) {
+              hide_tooltip(); // its function returns nothing any more
+          }
+          retired_.clear();
+      })) {}
 
 Screen::~Screen() = default;
 
@@ -127,25 +132,25 @@ void Screen::read_clipboard() {
     });
 }
 
-void Screen::show_tooltip(View &view, const ui::Node *node, std::string_view text) {
-    if (!node || text.empty()) {
-        if (tooltip_) {
-            // Destroyed later, because this can come while its parent draws.
-            tooltip_->hide();
-            retire(std::exchange(tooltip_, nullptr));
-        }
+void Screen::show_tooltip(View &view, const ui::Node *node) {
+    if (node && tooltip_ && &tooltip_->parent() == &view && tooltip_->window().visible() &&
+        tooltip_->update(*node)) {
         return;
     }
-    const auto place = node->box();
-    if (tooltip_ && &tooltip_->parent() == &view && tooltip_->window().visible()) {
-        tooltip_->update(place, text);
+    hide_tooltip();
+    if (!node) {
         return;
     }
+    tooltip_ = std::make_unique<Tooltip>(*this, view, *node);
+    if (tooltip_->empty() || !tooltip_->show()) {
+        hide_tooltip();
+    }
+}
+
+void Screen::hide_tooltip() {
     if (tooltip_) {
-        retire(std::exchange(tooltip_, nullptr));
-    }
-    tooltip_ = std::make_unique<Tooltip>(*this, view, place, text);
-    if (!tooltip_->show()) {
+        // Destroyed later, because this can come while its parent draws.
+        tooltip_->hide();
         retire(std::exchange(tooltip_, nullptr));
     }
 }
@@ -187,7 +192,7 @@ void View::set_scene(std::unique_ptr<Scene> scene) {
     const auto old = std::exchange(scene_, std::move(scene));
     if (old) {
         // Its tooltip has to go now, because it cannot say so any more.
-        screen_.show_tooltip(*this, nullptr, {});
+        screen_.show_tooltip(*this, nullptr);
         old->view_ = nullptr;
     }
     scene_->view_ = this;
@@ -485,10 +490,6 @@ void View::edit_text(const wayland::TextEdit &edit) {
 
 void View::show_cursor(ui::Cursor cursor) {
     window_->set_cursor(to_wayland(cursor));
-}
-
-void View::show_tooltip(const ui::Node *node, std::string_view text) {
-    screen_.show_tooltip(*this, node, text);
 }
 
 void View::show_text_input(const ui::TextInput &input) {

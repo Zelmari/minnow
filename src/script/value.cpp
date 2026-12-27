@@ -1,6 +1,7 @@
 #include "script/value.hpp"
 
 #include "script/binding.hpp"
+#include "script/element.hpp"
 #include "script/state.hpp"
 #include "script/suggest.hpp"
 
@@ -21,6 +22,12 @@ constexpr std::size_t max_items = 10000;
 std::unexpected<ValueError> wrong(std::string message, std::string word = {},
                                   std::string suggestion = {}) {
     return std::unexpected(ValueError{std::move(message), std::move(word), std::move(suggestion)});
+}
+
+// What a shadow, a gradient or a transition is like if it does not say.
+const ui::Parts &parts(lua_State *state) {
+    const auto *elements = Engine::from(state).elements();
+    return elements && elements->defaults() ? elements->defaults()->parts : ui::first_parts;
 }
 
 // Colors people write by name, and what they mean.
@@ -157,7 +164,8 @@ class TableReader {
         if (lua_type(state_, index) != LUA_TNUMBER || !std::isfinite(number)) {
             return fail("has a wrong '" + name + "', which must be a number", name);
         }
-        value = static_cast<float>(number);
+        // Beyond what a float can hold, the nearest limit is meant.
+        value = static_cast<float>(std::clamp(number, -1e30, 1e30));
     }
 
     lua_State *state_;
@@ -229,6 +237,23 @@ Read read_corners(lua_State *state, int index) {
     return reader.finish(ui::Value::corners(corners));
 }
 
+void read_kind(TableReader &reader, paint::Fill::Kind &kind) {
+    if (const std::string word(reader.text("kind")); word == "radial") {
+        kind = paint::Fill::Kind::radial;
+    } else if (word == "conic") {
+        kind = paint::Fill::Kind::conic;
+    } else if (word == "linear") {
+        kind = paint::Fill::Kind::linear;
+    } else if (!word.empty()) {
+        reader.fail("has an unknown 'kind', which can be 'linear', 'radial' or 'conic'", word);
+    }
+}
+
+// Where a gradient goes or begins if neither it nor the config says.
+float plain_angle(paint::Fill::Kind kind) noexcept {
+    return kind == ui::first_parts.gradient ? ui::first_parts.angle : 0;
+}
+
 Read read_gradient(lua_State *state, int index) {
     TableReader reader(state, index);
     reader.only("angle|kind|");
@@ -237,15 +262,9 @@ Read read_gradient(lua_State *state, int index) {
         return wrong("must be a color, or a gradient with 2 or more colors such as { \"#ff0000\", "
                      "\"#0000ff\", angle = 90 }");
     }
-    auto kind = paint::Fill::Kind::linear;
-    if (const std::string word(reader.text("kind")); word == "radial") {
-        kind = paint::Fill::Kind::radial;
-    } else if (word == "conic") {
-        kind = paint::Fill::Kind::conic;
-    } else if (!word.empty() && word != "linear") {
-        reader.fail("has an unknown 'kind', which can be 'linear', 'radial' or 'conic'", word);
-    }
-    float angle = kind == paint::Fill::Kind::linear ? 180 : 0;
+    auto kind = parts(state).gradient;
+    read_kind(reader, kind);
+    float angle = kind == parts(state).gradient ? parts(state).angle : plain_angle(kind);
     reader.number("angle", angle);
     std::vector<paint::Stop> stops;
     for (std::size_t i = 0; i < count; ++i) {
@@ -269,25 +288,38 @@ Read read_gradient(lua_State *state, int index) {
     return reader.finish(ui::Value::gradient(kind, angle, stops));
 }
 
-std::optional<ValueError> read_shadow(lua_State *state, int index, paint::Shadow &shadow) {
+std::optional<ValueError> read_shadow(lua_State *state, int index, paint::Shadow &shadow,
+                                      From from) {
     TableReader reader(state, index);
     reader.only("x|y|blur|spread|color|inside|");
-    shadow.color = {0, 0, 0, 128};
-    reader.number("x", shadow.x);
-    reader.number("y", shadow.y);
-    reader.number("blur", shadow.blur);
-    reader.number("spread", shadow.spread);
+    shadow = parts(state).shadow;
+    const auto number = [&](const char *name, float &value, float low) {
+        reader.number(name, value);
+        const float nearest = std::clamp(value, low, ui::farthest_shadow);
+        if (from == From::config && nearest != value) {
+            std::array<char, 80> message;
+            std::snprintf(message.data(), message.size(),
+                          "has a wrong '%s', which must be from %g to %g", name,
+                          static_cast<double>(low), static_cast<double>(ui::farthest_shadow));
+            reader.fail(message.data(), name);
+        }
+        value = nearest;
+    };
+    number("x", shadow.x, -ui::farthest_shadow);
+    number("y", shadow.y, -ui::farthest_shadow);
+    number("blur", shadow.blur, 0);
+    number("spread", shadow.spread, -ui::farthest_shadow);
     reader.color("color", shadow.color);
     reader.boolean("inside", shadow.inside);
     return reader.error();
 }
 
-Read read_shadows(lua_State *state, int index) {
+Read read_shadows(lua_State *state, int index, From from) {
     TableReader reader(state, index);
     std::vector<paint::Shadow> shadows(
         std::min<std::size_t>(std::max<std::size_t>(reader.size(), 1), 16));
     if (reader.size() == 0) {
-        if (auto error = read_shadow(state, index, shadows[0])) {
+        if (auto error = read_shadow(state, index, shadows[0], from)) {
             return std::unexpected(std::move(*error));
         }
     }
@@ -296,15 +328,46 @@ Read read_shadows(lua_State *state, int index) {
         if (!lua_istable(state, entry)) {
             return wrong("must be a table such as { y = 2, blur = 8 }, or a list of them");
         }
-        if (auto error = read_shadow(state, entry, shadows[i])) {
+        if (auto error = read_shadow(state, entry, shadows[i], from)) {
             return std::unexpected(std::move(*error));
         }
     }
     return ui::Value::shadows(shadows);
 }
 
+void read_easing(TableReader &reader, ui::Easing &into) {
+    auto *state = reader.state();
+    const int easing = reader.push("easing");
+    if (lua_istable(state, easing)) {
+        TableReader curve(state, easing);
+        for (const auto &[position, value] : {std::pair{1, &into.x1}, std::pair{2, &into.y1},
+                                              std::pair{3, &into.x2}, std::pair{4, &into.y2}}) {
+            curve.number(static_cast<std::size_t>(position), *value);
+        }
+        into.x1 = std::clamp(into.x1, 0.0F, 1.0F);
+        into.x2 = std::clamp(into.x2, 0.0F, 1.0F);
+        if (curve.size() != 4) {
+            reader.fail("has an 'easing' that must have 4 numbers", "easing");
+        } else if (curve.error()) {
+            reader.fail(curve.error()->message, "easing");
+        }
+    } else if (!lua_isnil(state, easing)) {
+        const std::string name(reader.text("easing"));
+        if (const auto *known = ui::easing::find(name)) {
+            into = *known;
+        } else {
+            Suggestion suggestion(name);
+            suggestion.consider_all("linear|ease|ease_in|ease_out|ease_in_out");
+            reader.fail("has an unknown easing '" + name + "'." + suggestion.question(), name,
+                        std::string(suggestion.best()));
+        }
+    }
+}
+
 // 0.2, or { duration = 0.2, easing = "ease_out", delay = 0.1 }
 std::optional<ValueError> read_transition(lua_State *state, int index, ui::Transition &transition) {
+    transition.delay = parts(state).delay;
+    transition.easing = parts(state).easing;
     if (lua_type(state, index) == LUA_TNUMBER) {
         transition.duration = static_cast<float>(lua_tonumber(state, index));
     } else if (lua_istable(state, index)) {
@@ -312,32 +375,7 @@ std::optional<ValueError> read_transition(lua_State *state, int index, ui::Trans
         reader.only("duration|delay|easing|");
         reader.number("duration", transition.duration);
         reader.number("delay", transition.delay);
-        const int easing = reader.push("easing");
-        if (lua_istable(state, easing)) {
-            TableReader curve(state, easing);
-            for (const auto &[position, value] :
-                 {std::pair{1, &transition.easing.x1}, std::pair{2, &transition.easing.y1},
-                  std::pair{3, &transition.easing.x2}, std::pair{4, &transition.easing.y2}}) {
-                curve.number(static_cast<std::size_t>(position), *value);
-            }
-            transition.easing.x1 = std::clamp(transition.easing.x1, 0.0F, 1.0F);
-            transition.easing.x2 = std::clamp(transition.easing.x2, 0.0F, 1.0F);
-            if (curve.size() != 4) {
-                reader.fail("has an 'easing' that must have 4 numbers", "easing");
-            } else if (curve.error()) {
-                reader.fail(curve.error()->message, "easing");
-            }
-        } else if (!lua_isnil(state, easing)) {
-            const std::string name(reader.text("easing"));
-            if (const auto *known = ui::easing::find(name)) {
-                transition.easing = *known;
-            } else {
-                Suggestion suggestion(name);
-                suggestion.consider_all("linear|ease|ease_in|ease_out|ease_in_out");
-                reader.fail("has an unknown easing '" + name + "'." + suggestion.question(), name,
-                            std::string(suggestion.best()));
-            }
-        }
+        read_easing(reader, transition.easing);
         if (reader.error()) {
             return reader.error();
         }
@@ -405,6 +443,31 @@ Read read_numbers(lua_State *state, int index) {
 
 } // namespace
 
+std::optional<ValueError> read_parts(lua_State *state, int index, std::string_view table,
+                                     ui::Parts &parts) {
+    if (table == "shadow") {
+        return read_shadow(state, index, parts.shadow, From::config);
+    }
+    TableReader reader(state, index);
+    if (table == "gradient") {
+        reader.only("kind|angle|");
+        const auto before = parts.gradient;
+        read_kind(reader, parts.gradient);
+        if (parts.gradient != before) {
+            parts.angle = plain_angle(parts.gradient);
+        }
+        reader.number("angle", parts.angle);
+    } else {
+        reader.only("easing|delay|");
+        read_easing(reader, parts.easing);
+        reader.number("delay", parts.delay);
+        if (parts.delay < 0 || parts.delay > 60) {
+            reader.fail("has a wrong 'delay', which must be from 0 to 60 seconds", "delay");
+        }
+    }
+    return reader.error();
+}
+
 std::string shown_value(lua_State *state, int index) {
     switch (lua_type(state, index)) {
     case LUA_TNIL:
@@ -461,7 +524,7 @@ Read read_string(std::string_view text, const ui::PropInfo &info) {
     return wrong({});
 }
 
-Read read_table(lua_State *state, int index, const ui::PropInfo &info) {
+Read read_table(lua_State *state, int index, const ui::PropInfo &info, From from) {
     if (info.accepts(Kind::edges)) {
         return read_edges(state, index);
     }
@@ -472,7 +535,7 @@ Read read_table(lua_State *state, int index, const ui::PropInfo &info) {
         return read_gradient(state, index);
     }
     if (info.accepts(Kind::shadows)) {
-        return read_shadows(state, index);
+        return read_shadows(state, index, from);
     }
     if (info.accepts(Kind::transitions)) {
         return read_transitions(state, index);
@@ -587,7 +650,7 @@ Read read_value(lua_State *state, int index, ui::Prop prop, From from) {
         const char *text = lua_tolstring(state, index, &size);
         result = read_string({text, size}, info);
     } else if (type == LUA_TTABLE) {
-        result = read_table(state, index, info);
+        result = read_table(state, index, info, from);
     }
     if (!result && result.error().message.empty()) {
         auto &error = result.error();

@@ -45,7 +45,7 @@ constexpr std::string_view without_underscore(std::string_view name) {
 }
 
 constexpr PropInfo table[] = {
-#define PROPERTY(name, kind, initial, effect, types, low, high, choices)                           \
+#define PROPERTY(name, kind, effect, types, low, high, choices)                                    \
     {without_underscore(#name),                                                                    \
      [] {                                                                                          \
          using namespace kinds;                                                                    \
@@ -62,11 +62,6 @@ constexpr PropInfo table[] = {
 #include "ui/props.def"
 };
 
-constinit const Value initial_values[] = {
-#define PROPERTY(name, kinds, initial, ...) initial,
-#include "ui/props.def"
-};
-
 constexpr Prop props[] = {
 #define PROPERTY(name, ...) Prop::name,
 #include "ui/props.def"
@@ -79,6 +74,16 @@ constexpr Type types[] = {
 
 constexpr std::string_view type_names[] = {
 #define ELEMENT(name) without_underscore(#name),
+#include "ui/props.def"
+};
+
+constexpr Surface surfaces[] = {
+#define WINDOW(name) Surface::name,
+#include "ui/props.def"
+};
+
+constexpr std::string_view surface_names[] = {
+#define WINDOW(name) #name,
 #include "ui/props.def"
 };
 
@@ -129,6 +134,19 @@ const Type *find_type(std::string_view name) noexcept {
     return nullptr;
 }
 
+std::string_view name(Surface surface) noexcept {
+    return surface_names[number_of(surface)];
+}
+
+const Surface *find_surface(std::string_view name) noexcept {
+    for (const Surface &surface : surfaces) {
+        if (surface_names[number_of(surface)] == name) {
+            return &surface;
+        }
+    }
+    return nullptr;
+}
+
 std::string_view choice_name(Choices choices, std::uint32_t index) noexcept {
     std::string_view list = choice_lists[number_of(choices)];
     std::string_view word = next_word(list);
@@ -146,93 +164,6 @@ int find_choice(Choices choices, std::string_view name) noexcept {
         }
     }
     return -1;
-}
-
-const Value &initial_value(Type type, Prop prop) noexcept {
-    static constinit const Value zero = Value::number(0);
-    static constinit const Value one = Value::number(1);
-    static constinit const Value no = Value::boolean(false);
-    static constinit const Value yes = Value::boolean(true);
-    static constinit const Value centered = Value::choice(Align::center);
-    static constinit const Value stretched = Value::choice(Align::stretch);
-    static constinit const Value middle = Value::choice(Justify::center);
-    static constinit const Value begin = Value::choice(Justify::start);
-    static constinit const Value text_size = Value::number(13);
-    static constinit const Value icon_size = Value::number(16);
-    static constinit const Value hairline = Value::number(1);
-    static constinit const Value bar = Value::number(4);
-    static constinit const Value knob = Value::number(14);
-    static constinit const Value blue = Value::color({72, 132, 240, 255});
-
-    switch (prop) {
-    case Prop::fill_color:
-        // The knob is white, as text usually is.
-        return type == Type::switch_ ? blue : initial_values[number_of(prop)];
-    case Prop::grow:
-        return type == Type::spacer ? one : zero;
-    case Prop::shrink:
-        switch (type) {
-        case Type::icon:
-        case Type::image:
-        case Type::separator:
-        case Type::ring:
-        case Type::switch_:
-            return zero;
-        default:
-            return one;
-        }
-    case Prop::align:
-        return type == Type::button || type == Type::row ? centered : stretched;
-    case Prop::justify:
-        return type == Type::button ? middle : begin;
-    case Prop::size:
-        return type == Type::icon ? icon_size : text_size;
-    case Prop::thickness:
-        return type == Type::separator || type == Type::graph ? hairline : bar;
-    case Prop::knob_size:
-        return knob;
-    case Prop::focusable:
-        return type == Type::button || type == Type::slider || type == Type::switch_ ||
-                       type == Type::entry
-                   ? yes
-                   : no;
-    case Prop::role: {
-        static constinit const Value roles[] = {
-            Value::choice(Role::none),    Value::choice(Role::button),
-            Value::choice(Role::list),    Value::choice(Role::text),
-            Value::choice(Role::image),   Value::choice(Role::separator),
-            Value::choice(Role::slider),  Value::choice(Role::progress),
-            Value::choice(Role::switch_), Value::choice(Role::text_entry),
-        };
-        switch (type) {
-        case Type::button:
-            return roles[1];
-        case Type::list:
-            return roles[2];
-        case Type::text:
-            return roles[3];
-        case Type::icon:
-        case Type::image:
-        case Type::graph:
-            return roles[4];
-        case Type::separator:
-            return roles[5];
-        case Type::slider:
-            return roles[6];
-        case Type::progress:
-        case Type::ring:
-            return roles[7];
-        case Type::switch_:
-            return roles[8];
-        case Type::entry:
-            return roles[9];
-        default:
-            return roles[0];
-        }
-    }
-    default:
-        return initial_values[number_of(prop)];
-    }
 }
 
 bool inherited(Prop prop) noexcept {
@@ -255,6 +186,40 @@ bool allowed_in(Prop prop, State state) noexcept {
     default:
         return prop != Prop::password && prop != Prop::count;
     }
+}
+
+bool is_common(Prop prop) noexcept {
+    switch (prop) {
+    case Prop::visible:
+    case Prop::text:
+    case Prop::name:
+    case Prop::source:
+    case Prop::value:
+    case Prop::points:
+    case Prop::checked:
+    case Prop::placeholder:
+    case Prop::password:
+    case Prop::count:
+    case Prop::enabled:
+    case Prop::autofocus:
+    case Prop::tooltip:
+    case Prop::id:
+    case Prop::label:
+        return false;
+    default:
+        return !info(prop).accepts(Value::Kind::callback) &&
+               (info(prop).kinds & PropInfo::is_style) == 0;
+    }
+}
+
+bool breaks_lines(Prop prop) noexcept {
+    return prop == Prop::wrap || prop == Prop::max_lines || prop == Prop::shorten ||
+           prop == Prop::shorten_text;
+}
+
+bool for_tooltip(Prop prop) noexcept {
+    return breaks_lines(prop) || (is_common(prop) && allowed_in(prop, State::tooltip) &&
+                                  info(prop).accepts(Type::column));
 }
 
 bool animatable(Prop prop) noexcept {

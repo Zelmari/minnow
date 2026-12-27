@@ -65,13 +65,7 @@ WifiError wifi_error(WifiProblem problem, std::string message) {
 }
 
 WifiError wifi_error(const BusError &error) {
-    auto problem = WifiProblem::failed;
-    if (error.timed_out()) {
-        problem = WifiProblem::timed_out;
-    } else if (error.name.ends_with("PermissionDenied") || error.name.ends_with("AccessDenied")) {
-        problem = WifiProblem::denied;
-    }
-    return wifi_error(problem, error.message);
+    return wifi_error(wifi_problem(error), error.message);
 }
 
 const char *password_key(WifiSecurity security) {
@@ -143,11 +137,17 @@ std::string_view to_string(WifiSecurity security) noexcept {
 }
 
 std::string_view to_string(WifiProblem problem) noexcept {
-    constexpr std::array<std::string_view, 8> names = {"password_required", "password_rejected",
-                                                       "timed_out",         "not_found",
-                                                       "no_address",        "denied",
-                                                       "cancelled",         "failed"};
+    constexpr std::array<std::string_view, 9> names = {
+        "password_required", "password_rejected", "timed_out", "not_found", "no_address", "denied",
+        "cancelled",         "unavailable",       "failed"};
     return names.at(static_cast<std::size_t>(problem));
+}
+
+WifiProblem wifi_problem(const BusError &error) noexcept {
+    return error.timed_out()     ? WifiProblem::timed_out
+           : error.denied()      ? WifiProblem::denied
+           : error.unavailable() ? WifiProblem::unavailable
+                                 : WifiProblem::failed;
 }
 
 // One try to connect to one network.
@@ -416,9 +416,9 @@ const Property WifiNetworks::wireless_properties[] = {
     property<&Device::access_points>("AccessPoints"),
 };
 
-WifiNetworks::WifiNetworks(Bus &system)
+WifiNetworks::WifiNetworks(Bus &system, Loop::Duration scan_interval)
     : bus_(system), rebuild_(system.loop(), [this] { rebuild(); }),
-      scan_(system.loop(), [this] { scan(); }) {}
+      scan_(system.loop(), [this] { scan(); }), scan_interval_(scan_interval) {}
 
 WifiNetworks::~WifiNetworks() = default;
 
@@ -625,7 +625,14 @@ void WifiNetworks::scan() {
                      Bus::patient, nullptr);
         }
     }
-    scan_.start(scan_interval, 5s);
+    scan_.start(scan_interval_, std::min<Loop::Duration>(scan_interval_ / 3, 5s));
+}
+
+void WifiNetworks::set_scan_interval(Loop::Duration every) {
+    scan_interval_ = every;
+    if (scan_.running()) {
+        scan();
+    }
 }
 
 void WifiNetworks::connect(const std::string &id, std::string password, Done done) {
@@ -697,6 +704,15 @@ void WifiNetworks::cancel() {
 }
 
 void WifiNetworks::forget(const std::string &id, Bus::Done done) {
+    if (owner_.empty()) {
+        bus_.loop().defer([done = std::move(done)] {
+            if (done) {
+                done(std::unexpected(
+                    BusError{{"NetworkManager is not running"}, SD_BUS_ERROR_SERVICE_UNKNOWN}));
+            }
+        });
+        return;
+    }
     std::vector<std::string> paths;
     for (const auto &[path, profile] : profiles_) {
         if (profile.wifi && id_of(profile.ssid, profile.security) == id) {

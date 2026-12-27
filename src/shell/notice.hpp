@@ -1,29 +1,44 @@
 #pragma once
 
+#include "api/ui.hpp"
+#include "script/engine.hpp"
+#include "script/message.hpp"
 #include "shell/view.hpp"
 
 #include <functional>
 #include <string>
-#include <string_view>
 
 namespace minnow::shell {
 
-// A small message in the corner of the screen, for mistakes in the config. It
-// does not use the config, so it also works without one. A click closes it.
+// The message about mistakes in the config, on one monitor. How it looks and
+// what it says comes from the config that is running, or from defaults.toml.
 class Notice final : public View {
   public:
-    // closed: the user has seen it.
-    Notice(Screen &screen, std::function<void()> closed);
-    void set(std::string_view title, std::string_view text);
+    struct Events {
+        std::function<void()> clicked;
+        std::function<void(Notice &)> gone;
+    };
+    // monitor: a name, or empty for the one where the user works.
+    Notice(Screen &screen, std::string monitor, Events events);
+
+    // engine: of the config that is running, or null.
+    // own_content: whether to use what the config has for the content.
+    void set(const script::Message &message, const api::MistakesOptions &options,
+             script::Engine *engine, bool own_content);
+    // The config is about to go. What is on screen stays as it is.
+    void forget_config();
+    const std::string &wanted_monitor() const noexcept { return monitor_; }
 
   private:
     class Content;
+    std::string monitor() const override { return monitor_; }
     bool arrange() override;
-    void gone(bool /*by_compositor*/) override { closed_(); }
+    void gone(bool /*by_compositor*/) override { events_.gone(*this); }
+    bool wants_blur() const override { return options_.blur; }
 
-    std::function<void()> closed_;
-    ui::Node *title_ = nullptr;
-    ui::Node *text_ = nullptr;
+    std::string monitor_;
+    Events events_;
+    api::MistakesOptions options_;
     wayland::LayerWindow *layer_ = nullptr;
 };
 
