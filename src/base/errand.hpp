@@ -49,6 +49,8 @@ inline Loop::Duration drive_patience = std::chrono::milliseconds(100);
 // config loads: nothing is on the screen yet that could freeze, and the config
 // may ask only once.
 inline Loop::Duration disk_patience = std::chrono::seconds(1);
+// For an errand that asks about another drive on its way. Nobody waits for it.
+inline Loop::Duration errand_patience = std::chrono::seconds(5);
 
 // Work with files in a process of its own, a copy of this one that ends
 // afterwards. It costs about half a millisecond, so look at reach() first.
@@ -86,11 +88,16 @@ class Errand {
     bool running() const noexcept;
     // Waits for the end, but not after this moment. If the drive is known not to
     // answer, it waits only for work that must finish.
-    void wait(Loop::Clock::time_point until);
+    void wait(Loop::Clock::time_point until) { wait(until, until); }
+    // With another limit for a disk of this computer.
+    void wait(Loop::Clock::time_point until, Loop::Clock::time_point until_near);
     void wait() { wait(Loop::Clock::now() + drive_patience); }
 
     // For whoever needs the answer right now: returns what the work returns, or
-    // fails with ETIMEDOUT if the drive does not answer in time.
+    // fails with ETIMEDOUT if the drive does not answer in time. For a disk of
+    // this computer that is EAGAIN: it is only asleep or busy, so go on without
+    // the answer only if that does no harm. An errand can use this too, and only
+    // starts another process for drives that have not answered it before.
     static Result<std::string> ask(const std::string &path,
                                    const std::function<std::string()> &work);
     // The same, but it does the work here if nobody has to wait for that.
@@ -116,8 +123,10 @@ class Inquiry {
 
     // The answer comes before this returns, unless a drive takes too long. If it
     // was looking already, it looks once more after that. Returns whether the
-    // work could be done here.
-    bool look();
+    // work could be done here. needed: as patient as Errand::ask().
+    bool look(bool needed = false);
+    // Waits for an answer that is still to come, for as long as Errand::ask().
+    void wait();
     // Forgets what it was looking for.
     void stop() noexcept;
     // Whether an answer is still to come.

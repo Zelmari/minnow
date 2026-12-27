@@ -231,10 +231,17 @@ std::vector<Child> children;
 
 // Whether this is the process of an errand.
 bool in_errand = false;
+// Drives that have answered this errand.
+std::vector<std::string> answered;
 
 void forget_ended() {
     std::erase_if(children, [](const Child &child) {
-        return !child.owned && waitpid(child.pid, nullptr, WNOHANG) != 0;
+        if (child.owned) {
+            return false;
+        }
+        const auto ended = waitpid(child.pid, nullptr, WNOHANG);
+        // An errand also knows about those of the shell.
+        return ended > 0 || (ended < 0 && kill(child.pid, 0) != 0);
     });
 }
 
@@ -597,7 +604,7 @@ bool Errand::running() const noexcept {
     return state_ && !state_->ended;
 }
 
-void Errand::wait(Clock::time_point until) {
+void Errand::wait(Clock::time_point until, Clock::time_point until_near) {
     // The answer may destroy this.
     const auto state = state_;
     if (!state || state->ended) {
@@ -609,11 +616,11 @@ void Errand::wait(Clock::time_point until) {
         return;
     }
     if (state->pid > 0 && !state->options.must_finish &&
-        known_to_hang(child_of(state->pid).hurdle)) {
+        known_to_hang(child_of(state->pid).hurdle, state->pid)) {
         return;
     }
     while (!state->ended && state->pid > 0) {
-        if (!wait_for_answer(state->pid, state->pipe.get(), until, until)) {
+        if (!wait_for_answer(state->pid, state->pipe.get(), until, until_near)) {
             return;
         }
         state->ready();
@@ -621,37 +628,56 @@ void Errand::wait(Clock::time_point until) {
 }
 
 Result<std::string> Errand::ask(const std::string &path, const std::function<std::string()> &work) {
-    const auto no_answer = [&] {
-        return failure("The drive with " + path + " does not answer", ETIMEDOUT);
-    };
     auto what = hurdle(path);
+    if (in_errand) {
+        // The next unknown part is on this computer, so looking at it is safe. That
+        // shows whether it leads away.
+        struct stat info{};
+        for (std::string last; what.near && what.name != last; what = hurdle(path)) {
+            last = what.name;
+            static_cast<void>(lstat(last.c_str(), &info));
+        }
+        if (what.near || std::ranges::contains(answered, what.name)) {
+            return work();
+        }
+    }
+    const auto no_answer = [&](bool near) {
+        return near ? failure("The disk with " + path +
+                                  " takes too long to answer. Try again in a moment",
+                              EAGAIN)
+                    : failure("The drive with " + path + " does not answer", ETIMEDOUT);
+    };
     if (known_to_hang(what)) {
-        return no_answer();
+        return no_answer(what.near);
     }
     auto child = start_child({.path = path, .work = [&](const Send &send) { send(work()); }},
                              std::move(what));
     if (!child) {
-        return no_answer();
+        return system_failure("Could not ask for " + path, errno);
     }
     const auto now = Clock::now();
-    const auto until = now + drive_patience;
+    const auto until = now + (in_errand ? errand_patience : drive_patience);
     const auto until_near = now + std::max(drive_patience, disk_patience);
     std::string data;
     while (true) {
         if (!wait_for_answer(child->pid, child->pipe.get(), until, until_near)) {
             // It stays, so that everybody knows about this drive until it answers.
+            const bool near = child_of(child->pid).hurdle.near;
             let_go(child->pid);
-            return no_answer();
+            return no_answer(near);
         }
         if (!read_some(child->pipe.get(), data)) {
             break;
         }
     }
+    if (in_errand) {
+        answered.push_back(child_of(child->pid).hurdle.name);
+    }
     child->pipe.reset();
     reap(child->pid);
     auto messages = take_messages(data);
     if (messages.empty()) {
-        return no_answer();
+        return failure("Could not ask for " + path + ": it was stopped", EIO);
     }
     return std::move(messages.front());
 }
@@ -671,7 +697,7 @@ Result<std::string> Errand::find_out(const std::string &path, const std::functio
 Inquiry::Inquiry(Loop &loop, std::string path, Work work, Answer answer)
     : loop_(loop), path_(std::move(path)), work_(std::move(work)), answer_(std::move(answer)) {}
 
-bool Inquiry::look() {
+bool Inquiry::look(bool needed) {
     std::string away = path_;
     if (reachable(path_)) {
         auto found = work_();
@@ -688,9 +714,18 @@ bool Inquiry::look() {
         return false;
     }
     ask(std::move(away));
-    // The answer may destroy this, but not the errand.
-    errand_.wait();
+    if (needed) {
+        wait();
+    } else {
+        // The answer may destroy this, but not the errand.
+        errand_.wait();
+    }
     return false;
+}
+
+void Inquiry::wait() {
+    const auto now = Clock::now();
+    errand_.wait(now + drive_patience, now + std::max(drive_patience, disk_patience));
 }
 
 void Inquiry::stop() noexcept {

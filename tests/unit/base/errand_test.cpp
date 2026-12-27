@@ -207,7 +207,7 @@ TEST_F(ErrandTest, WaitsForADeadDriveOnlyOnce) {
         drive_patience = 1h;
         EXPECT_FALSE(look(drives.dead + "/other/file"));
         Errand errand(*loop, {.path = drives.dead + "/third",
-                              .work = [&](const auto &send) { send(*look(drives.dead)); },
+                              .work = [&](const auto &) { access(drives.dead.c_str(), F_OK); },
                               .answer = collect()});
         errand.wait();
         EXPECT_TRUE(errand.running());
@@ -291,7 +291,40 @@ TEST_F(ErrandTest, HasMorePatienceWithDisksOfThisComputer) {
         disk_patience = 1h;
         EXPECT_FALSE(Errand::ask(drives.dead + "/a", [&] { return text_of(drives.dead + "/a"); }));
     });
+    // Whoever can do something else without an answer has to know which it is.
+    disk_patience = 1ms;
+    const auto asleep = Errand::ask(path("missing"), [] {
+        std::this_thread::sleep_for(500ms);
+        return "";
+    });
     disk_patience = 1s;
+    ASSERT_FALSE(asleep);
+    EXPECT_EQ(asleep.error().code, EAGAIN);
+}
+
+TEST_F(ErrandTest, AsksEachDriveOnlyOnceInsideAnErrand) {
+    testing::with_drives(folder, [&](testing::Drives &drives) {
+        errand_patience = 200ms;
+        const auto look = [&](const std::string &path) {
+            const auto here = getpid();
+            const auto found = Errand::ask(path, [&] {
+                access(path.c_str(), F_OK);
+                return getpid() == here ? "h" : "o";
+            });
+            return found.value_or("-");
+        };
+        const auto start = Loop::Clock::now();
+        const auto found = Errand::ask(path("missing"), [&] {
+            std::string all;
+            for (const auto &name : {path("near"), drives.live, drives.live + "/a", drives.dead,
+                                     drives.dead + "/a", path("near")}) {
+                all += look(name);
+            }
+            return all;
+        });
+        EXPECT_EQ(found, "hoh--h");
+        EXPECT_GE(Loop::Clock::now() - start, 200ms);
+    });
 }
 
 TEST_F(ErrandTest, LooksAgainAfterASlowAnswer) {
