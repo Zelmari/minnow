@@ -47,7 +47,7 @@ struct LaunchOptions {
 // first, which is remembered in a file.
 //
 // Folders on a drive that does not answer hold up nothing. Their apps join the
-// list as soon as the drive does.
+// list as soon as the drive does. The same goes for apps that need a program there.
 class Apps final : public Service {
   public:
     struct Options {
@@ -109,6 +109,8 @@ class Apps final : public Service {
     // inside that nobody watched before.
     bool merge();
     bool watch(const std::string &folder);
+    void find_programs();
+    void forget_listings();
     void sort();
     Result<Installed> find_entry(std::string_view id) const;
     std::optional<Installed> find_window(std::string_view app_id) const;
@@ -133,12 +135,18 @@ class Apps final : public Service {
     FileWriter writer_;
     std::map<std::string, FileWatcher::Watch, std::less<>> watches_;
     std::vector<Folder> folders_;
+    // Programs that apps need, if the kernel alone does not know whether they are
+    // there. Until that is found out, it is false.
+    std::map<std::string, bool, std::less<>> programs_;
+    Errand look_for_programs_;
+    std::size_t looked_for_ = 0;
     std::vector<App> apps_;
     std::vector<Item> items_;
     std::optional<std::map<std::string, Uses, std::less<>>> history_;
     int writing_ = 0;
     bool running_ = false;
     bool scanning_ = false;
+    bool near_ = false; // no listing has needed another process
 };
 
 } // namespace minnow

@@ -3,6 +3,7 @@
 #include "../support/loop_fixture.hpp"
 #include "service/app_search.hpp"
 #include "support/drives.hpp"
+#include "support/slow_folder.hpp"
 
 #include <algorithm>
 #include <ctime>
@@ -371,6 +372,56 @@ TEST_F(AppsTest, NoDriveHoldsUpTheList) {
             EXPECT_EQ(turns, 1);
         }
         EXPECT_EQ(problems, Lines{});
+    });
+}
+
+TEST_F(AppsTest, WaitsForSlowProgramsThatAppsNeed) {
+    testing::with_drives(folder, [&](testing::Drives &drives) {
+        chmod(put("real/there", "#!/bin/sh\n").c_str(), 0755);
+        add("system/a.desktop", "Alpha", "TryExec=there\n");
+        add("system/b.desktop", "Beta", "TryExec=" + drives.dead + "/there\n");
+        add("system/c.desktop", "Gamma", "TryExec=not-there\n");
+        add("live/d.desktop", "Delta", "TryExec=there\n");
+        add("live/e.desktop", "Epsilon");
+        setenv("PATH", (drives.dead + ":" + std::getenv("PATH")).c_str(), 1);
+        options.folders = {path("system"), drives.live};
+        {
+            testing::SlowFolder drive(drives.connection.get(), path("real"));
+            drive.hang();
+            drive_patience = disk_patience = 50ms;
+            create();
+            Lines seen;
+            Scope readers;
+            readers.add<Reader>([&] { seen = ids(); });
+            ASSERT_TRUE(until([&] { return seen == Lines{"e.desktop"}; }));
+            drive.delay = 20ms;
+            drive.go_on();
+            ASSERT_TRUE(until([&] { return seen.size() == 4; }));
+            EXPECT_EQ(seen, (Lines{"a.desktop", "b.desktop", "d.desktop", "e.desktop"}));
+        }
+        drives.connection.reset();
+    });
+}
+
+TEST_F(AppsTest, NeverStartsAnotherVersionThanTheUsersOwn) {
+    testing::with_drives(folder, [&](testing::Drives &) {
+        // The kernel does not remember where these lead, like after a new start.
+        const auto asleep = "/proc/self/root" + folder;
+        add("user/x.desktop", "Mine", "Exec=true\n");
+        add("system/x.desktop", "Theirs", "Exec=true\n");
+        options.folders = {asleep + "/user", path("system")};
+        create();
+        drive_patience = disk_patience = 0ms;
+        const auto result = apps->launch("x");
+        ASSERT_FALSE(result);
+        EXPECT_TRUE(result.error().message.contains("Try again in a moment"))
+            << result.error().message;
+        drive_patience = disk_patience = 20s;
+        // As soon as the disk has said something.
+        ASSERT_TRUE(until([&] {
+            const auto app = apps->find("x");
+            return app && app->name == "Mine";
+        }));
     });
 }
 

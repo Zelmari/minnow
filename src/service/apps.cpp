@@ -48,15 +48,29 @@ std::string home() {
     return folder.empty() ? "/" : folder;
 }
 
-bool has_program(const std::string &name) {
-    // Nearly always this one is enough. It may go past a folder whose drive
-    // would have to be asked, because any folder will do.
-    const auto near = [&](const std::string &folder) {
-        const auto path = folder + '/' + name;
-        return reach(path) == Reach::ready && find_program(path);
+enum class Answer : std::uint8_t { no, yes, unknown };
+
+// Whether there is such a program, as far as that is known without waiting. Any
+// folder will do.
+Answer has_program(const std::string &name) {
+    auto answer = Answer::no;
+    const auto look = [&](const std::string &path) {
+        const auto where = reach(path);
+        if (where == Reach::ready && find_program(path)) {
+            answer = Answer::yes;
+        } else if (where == Reach::away) {
+            answer = Answer::unknown;
+        }
+        return answer == Answer::yes;
     };
-    return (!name.contains('/') && std::ranges::any_of(split(variable("PATH"), ':'), near)) ||
-           find_program(name);
+    if (name.contains('/')) {
+        look(name);
+    } else {
+        static_cast<void>(std::ranges::any_of(split(variable("PATH"), ':'), [&](const auto &path) {
+            return look(path + '/' + name);
+        }));
+    }
+    return answer;
 }
 
 bool is_folder(const std::string &path) {
@@ -99,7 +113,8 @@ std::optional<DesktopEntry> parse(const Result<std::string> &text, const Apps::O
 
 // What a folder has is packed, because another process may have to look. Each
 // part starts with one of these letters and a name.
-constexpr char folder_part = 'f', app_part = 'a', hidden_part = 'h';
+// After uncertain_part comes a program without which the app is hidden.
+constexpr char folder_part = 'f', app_part = 'a', uncertain_part = 'u', hidden_part = 'h';
 
 void pack_app(Packer &into, const DesktopEntry &entry) {
     std::string other = entry.generic_name;
@@ -186,10 +201,18 @@ class Listing {
     void add_app(const std::string &id, const std::string &path) {
         ++count_;
         const auto entry = parse(read_file(path, largest_entry), options_);
-        const bool shown = entry && !entry->hidden && !entry->no_display &&
-                           (entry->try_exec.empty() || has_program(entry->try_exec));
-        packed_.add(shown ? app_part : hidden_part).add(id);
-        if (shown) {
+        const bool shown = entry && !entry->hidden && !entry->no_display;
+        const auto works = !shown                    ? Answer::no
+                           : entry->try_exec.empty() ? Answer::yes
+                                                     : has_program(entry->try_exec);
+        packed_.add(works == Answer::yes  ? app_part
+                    : works == Answer::no ? hidden_part
+                                          : uncertain_part);
+        packed_.add(id);
+        if (works == Answer::unknown) {
+            packed_.add(entry->try_exec);
+        }
+        if (works != Answer::no) {
             pack_app(packed_, *entry);
         }
     }
@@ -337,6 +360,8 @@ void Apps::start() {
 void Apps::stop() noexcept {
     running_ = false;
     folders_.clear();
+    programs_.clear();
+    look_for_programs_ = {};
     watches_.clear();
     apps_ = std::vector<App>();
     items_ = std::vector<Item>();
@@ -346,19 +371,30 @@ void Apps::stop() noexcept {
 }
 
 void Apps::scan() {
-    bool here = true, again = true;
+    look_for_programs_ = {};
+    programs_.clear();
+    looked_for_ = 0;
+    scanning_ = true;
+    bool again = true;
     // A second time if something may have happened before it was watched.
     for (int round = 0; again && round < 2; ++round) {
-        scanning_ = true;
-        here = true;
+        near_ = true;
         for (auto &folder : folders_) {
-            here = folder.inquiry->look() && here;
+            near_ = folder.inquiry->look() && near_;
         }
-        scanning_ = false;
         again = merge();
     }
-    if (here) {
-        // The next look at them is as quick as this one.
+    if (look_for_programs_.running()) {
+        look_for_programs_.wait();
+        merge();
+    }
+    scanning_ = false;
+    forget_listings();
+}
+
+// The next look at them is as quick as this one.
+void Apps::forget_listings() {
+    if (near_ && !look_for_programs_.running()) {
         for (auto &folder : folders_) {
             folder.listing = {};
         }
@@ -378,10 +414,13 @@ bool Apps::merge() {
                 found_folders = watch(id) || found_folders;
                 continue;
             }
-            const bool shown = part == app_part;
+            bool shown = part == app_part;
+            if (part == uncertain_part) {
+                shown = programs_.try_emplace(from.text(), false).first->second;
+            }
             Item item;
             App app;
-            if (shown) {
+            if (part != hidden_part) {
                 app = unpack_app(from, item.name, item.other);
             }
             const auto place = std::ranges::lower_bound(ids, id);
@@ -398,7 +437,45 @@ bool Apps::merge() {
         }
     }
     sort();
+    if (!programs_.empty() && !look_for_programs_.running()) {
+        find_programs();
+    }
     return found_folders;
+}
+
+// The list is shown without the apps that are not certain, and they join it later.
+void Apps::find_programs() {
+    std::vector<std::string> names;
+    for (const auto &[name, found] : programs_) {
+        names.push_back(name);
+    }
+    if (names.size() == looked_for_) {
+        return;
+    }
+    looked_for_ = names.size();
+    look_for_programs_ =
+        Errand(loop_, {.path = programs_.begin()->first,
+                       .work =
+                           [names](const Errand::Send &send) {
+                               Packer found;
+                               for (const auto &name : names) {
+                                   found.add(name).add(find_program(name).has_value());
+                               }
+                               send(found.take());
+                           },
+                       .answer =
+                           [this](const std::vector<std::string> &messages) {
+                               const std::string found = messages.empty() ? "" : messages.front();
+                               for (Unpacker from(found); !from.empty();) {
+                                   auto name = from.text();
+                                   programs_[std::move(name)] = from.number<bool>();
+                               }
+                               if (!scanning_) {
+                                   merge();
+                                   changed(apps_field);
+                                   forget_listings();
+                               }
+                           }});
 }
 
 bool Apps::watch(const std::string &folder) {
@@ -466,6 +543,10 @@ Result<Apps::Installed> Apps::find_entry(std::string_view id) const {
                 return path.empty() ? "" : pack_file(name, path);
             });
         });
+        if (!found && found.error().code != ETIMEDOUT) {
+            // This disk is only asleep. A later folder may have another version.
+            return failure(found.error().message, found.error().code);
+        }
         if (!found) {
             silent += ". " + found.error().message;
         } else if (!found->empty()) {
@@ -528,7 +609,18 @@ Result<std::vector<std::string>> Apps::terminal() const {
         {"xterm", "-e"},
     };
     for (const auto &terminal : known) {
-        if (!terminal[0].empty() && has_program(terminal[0])) {
+        if (terminal[0].empty()) {
+            continue;
+        }
+        auto answer = has_program(terminal[0]);
+        if (answer == Answer::unknown) {
+            const auto found = find_program(terminal[0]);
+            if (!found && found.error().code != ENOENT && found.error().code != ETIMEDOUT) {
+                return std::unexpected(found.error()); // it may well be the one to use
+            }
+            answer = found ? Answer::yes : Answer::no;
+        }
+        if (answer == Answer::yes) {
             return terminal;
         }
     }
@@ -592,7 +684,7 @@ Result<void> Apps::load_history() {
         return {};
     }
     const auto text = read_file_in_time(options_.history, limits::settings);
-    if (!text && text.error().code == ETIMEDOUT) {
+    if (!text && text.error().code != ENOENT && text.error().code != EFBIG) {
         return std::unexpected(text.error());
     }
     history_.emplace();
