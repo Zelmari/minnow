@@ -132,6 +132,9 @@ int run(const std::string &config) {
             return fail(control.error().message);
         }
         const int code = (*loop)->run();
+        if (Ending::asked()) {
+            return success; // perhaps in the same moment as the connection was lost
+        }
         if (!(*shell)->lost()) {
             return code;
         }

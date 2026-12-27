@@ -2,6 +2,7 @@
 #include "support/compositor.hpp"
 
 #include <chrono>
+#include <csignal>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -108,6 +109,15 @@ TEST_F(RestartTest, EndsWithTheCompositor) {
     compositor->die();
     until([this] { return ended.has_value(); });
     EXPECT_EQ(ended->code, 1) << log;
+    EXPECT_FALSE(log.contains("Starting again")) << log;
+}
+
+TEST_F(RestartTest, EndsIfItIsAskedToInTheSameMoment) {
+    until([this] { return shows_bar(); });
+    compositor->throw_out();
+    minnow.send_signal(SIGTERM);
+    until([this] { return ended.has_value(); });
+    EXPECT_EQ(ended->code, 0) << log;
     EXPECT_FALSE(log.contains("Starting again")) << log;
 }
 
