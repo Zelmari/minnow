@@ -653,11 +653,6 @@ void Process::stop(Loop::Duration patience) noexcept {
     }
 }
 
-struct Commands::Launched {
-    Fd pidfd;
-    Loop::Watch watch;
-};
-
 Commands::Commands(Loop &loop) : loop_(loop) {
     std::signal(SIGPIPE, SIG_IGN);
     // Ignoring this, which can be inherited, would throw away exit codes.
@@ -762,21 +757,14 @@ Result<void> Commands::launch(const Command &command) {
     if (!spawned) {
         return std::unexpected(std::move(spawned.error()));
     }
-    // It stays our child, so somebody has to notice its end. If Minnow ends
-    // first, the init process does.
-    auto launched = std::make_unique<Launched>(std::move(spawned->pidfd));
-    auto watch = loop_.watch(launched->pidfd.get(), EPOLLIN, [this, item = launched.get()](auto) {
-        siginfo_t info{};
-        waitid(P_PIDFD, static_cast<id_t>(item->pidfd.get()), &info, WEXITED | WNOHANG);
-        std::erase_if(launched_, [&](const auto &other) { return other.get() == item; });
-    });
-    if (!watch) {
-        end_now(spawned->pid);
-        return std::unexpected(std::move(watch.error()));
+    // It stays our child, so somebody has to notice its end, also after a restart
+    // of the shell. If Minnow ends first, the init process does.
+    const pid_t pid = spawned->pid;
+    auto watched = loop_.once(std::move(spawned->pidfd), [pid] { waitpid(pid, nullptr, 0); });
+    if (!watched) {
+        end_now(pid);
     }
-    launched->watch = std::move(*watch);
-    launched_.push_back(std::move(launched));
-    return {};
+    return watched;
 }
 
 } // namespace minnow

@@ -117,10 +117,8 @@ class Commands {
 
   private:
     friend Process::Child;
-    struct Launched;
     Loop &loop_;
     std::vector<std::shared_ptr<Process::Child>> children_;
-    std::vector<std::unique_ptr<Launched>> launched_;
 };
 
 } // namespace minnow

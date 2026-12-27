@@ -389,7 +389,7 @@ TEST_F(ProcessTest, LaunchedProgramsSurvive) {
     EXPECT_EQ(getsid(pid), pid);
     EXPECT_EQ(std::filesystem::read_symlink("/proc/" + std::to_string(pid) + "/fd/2"), "/dev/null");
     kill(pid, SIGKILL);
-    waitpid(pid, nullptr, 0);
+    EXPECT_TRUE(until([&] { return !has_children(); })) << "it stays as a zombie";
 }
 
 TEST_F(ProcessTest, LaunchedProgramsLeaveNoZombies) {
