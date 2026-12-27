@@ -43,22 +43,30 @@ Result<void> update_file(const std::string &path, const FileChange &change,
                          std::size_t limit = limits::file,
                          Loop::Duration patience = std::chrono::seconds(5));
 
+// Whether a FileWriter still writes this file, maybe one of an earlier Minnow that
+// has ended. This never waits for a drive.
+bool still_written(const std::string &path);
+// Waits until that is over. For use in an errand.
+void wait_for_writers(const std::string &path);
+
 // Writes files the same way without holding up the loop, one after another. A
 // process does the waiting and ends when the file is written. One that takes
-// long, such as on a dead network drive, does not hold up other files.
+// long, such as on a dead network drive, does not hold up other files. Several
+// writes to one file always happen in their order, also after a new start of
+// Minnow. Those to different files may overtake each other after a second.
 class FileWriter {
   public:
     using Done = std::function<void(Result<void>)>;
 
     explicit FileWriter(Loop &loop);
-    // Waits until everything is written, but not long for a drive that does not
-    // answer.
+    // Waits a second at most until everything is written. Whatever takes longer is
+    // written later, even if Minnow is gone by then.
     ~FileWriter();
     FileWriter(const FileWriter &) = delete;
     FileWriter &operator=(const FileWriter &) = delete;
 
     // A newer text for a file that is still waiting replaces the older one, and
-    // both callbacks get the result of the newer one. After a time without an
+    // both callbacks get the result of the newer one. After 30 seconds without an
     // answer from the drive they get an error, but the file is still written
     // if the drive comes back.
     void write(std::string path, std::string text, Done done = {});
@@ -66,6 +74,9 @@ class FileWriter {
     // it does to the memory of the shell has an effect. Here, too, a newer one
     // replaces one that waits.
     void update(std::string path, FileChange change, std::size_t limit, Done done = {});
+
+    // Until callbacks hear that a drive does not answer.
+    static inline Loop::Duration give_up_after = std::chrono::seconds(30);
 
   private:
     struct Job;

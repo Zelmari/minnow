@@ -7,6 +7,8 @@
 #include <cerrno>
 #include <charconv>
 #include <csignal>
+#include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
@@ -245,11 +247,103 @@ Result<void> update_file(const std::string &path, const FileChange &change, std:
     return text ? write_file(path, *text) : std::unexpected(text.error());
 }
 
+namespace {
+
+// Several processes can be about to write the same file, also one that an earlier
+// Minnow has left behind. They take turns in the order in which they were started,
+// so that the newest text wins. Each has a file here with a lock on it, and waits
+// for those before it. The lock is gone when its process is, whatever happens.
+class Turn {
+  public:
+    explicit Turn(const std::string &path) {
+        const char *const runtime = std::getenv("XDG_RUNTIME_DIR");
+        if (!runtime || *runtime != '/') {
+            return;
+        }
+        folder_ = runtime + std::string("/minnow/writing");
+        std::array<char, 40> text;
+        // The clock is the same for all processes and never goes back.
+        timespec now{};
+        clock_gettime(CLOCK_BOOTTIME, &now);
+        static std::uint64_t last = 0;
+        last = std::max(last + 1, static_cast<std::uint64_t>(now.tv_sec) * 1'000'000'000U +
+                                      static_cast<std::uint64_t>(now.tv_nsec));
+        std::snprintf(text.data(), text.size(), "%016zx-%020llu", std::hash<std::string>{}(path),
+                      static_cast<unsigned long long>(last));
+        name_ = text.data();
+    }
+
+    // Only one with this has a place that others respect.
+    void take() {
+        const auto file = folder_ + '/' + name_;
+        if (name_.empty() || make_folders(folder_) != 0) {
+            return;
+        }
+        lock_.reset(open(file.c_str(), O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600));
+        if (lock_ && flock(lock_.get(), LOCK_EX | LOCK_NB) != 0) {
+            lock_.reset();
+        }
+    }
+    int lock() const noexcept { return lock_.get(); }
+    // Another process has it now.
+    void pass_on() noexcept { lock_.reset(); }
+
+    // Waits for all that came before.
+    void wait() const {
+        for (const auto &name : earlier()) {
+            const Fd other(open((folder_ + '/' + name).c_str(), O_RDWR | O_CLOEXEC));
+            while (other && flock(other.get(), LOCK_SH) != 0 && errno == EINTR) {
+            }
+            unlink((folder_ + '/' + name).c_str());
+        }
+    }
+    // Whether one that came before is still at work.
+    bool must_wait() const {
+        return std::ranges::any_of(earlier(), [&](const std::string &name) {
+            const Fd other(open((folder_ + '/' + name).c_str(), O_RDWR | O_CLOEXEC));
+            return other && flock(other.get(), LOCK_SH | LOCK_NB) != 0;
+        });
+    }
+    void done() const { unlink((folder_ + '/' + name_).c_str()); }
+
+  private:
+    std::vector<std::string> earlier() const {
+        std::vector<std::string> names;
+        const auto group = std::string_view(name_).substr(0, name_.find('-') + 1);
+        const std::unique_ptr<DIR, decltype([](DIR *dir) { closedir(dir); })> entries(
+            name_.empty() ? nullptr : opendir(folder_.c_str()));
+        while (const auto *entry = entries ? readdir(entries.get()) : nullptr) {
+            const std::string_view name(entry->d_name);
+            if (name.starts_with(group) && name < name_) {
+                names.emplace_back(name);
+            }
+        }
+        return names;
+    }
+
+    std::string folder_;
+    std::string name_;
+    Fd lock_;
+};
+
+} // namespace
+
+bool still_written(const std::string &path) {
+    return Turn(remembered_path(path)).must_wait();
+}
+
+void wait_for_writers(const std::string &path) {
+    Turn(remembered_path(path)).wait();
+}
+
 struct FileWriter::Job {
     Job(FileWriter &writer, std::string path)
-        : path(std::move(path)), slow(writer.loop_, [this, &writer] { writer.late(*this); }) {}
+        : path(std::move(path)), file(remembered_path(this->path)),
+          slow(writer.loop_, [this, &writer] { writer.late(*this); }) {}
 
     std::string path;
+    // The same for all names of the file, if possible.
+    std::string file;
     std::function<Result<void>(const std::string &path)> work;
     std::vector<Done> done;
     Errand errand;
@@ -262,9 +356,9 @@ struct FileWriter::Job {
 namespace {
 
 constexpr auto overtaken_after = std::chrono::seconds(1);
-constexpr auto give_up_after = std::chrono::seconds(30);
-// Less than the time after which Minnow ends itself by force.
-constexpr auto patience_at_end = std::chrono::seconds(4);
+// Several writers may end one after another, and after a few seconds Minnow ends
+// itself by force. Whatever is late is still written.
+constexpr auto patience_at_end = std::chrono::seconds(1);
 
 } // namespace
 
@@ -275,13 +369,14 @@ FileWriter::~FileWriter() {
     for (auto &job : jobs_) {
         job.done.clear();
     }
+    // Each process waits for those before it, so all of them can start now.
     start_next();
     const auto until = Loop::Clock::now() + patience_at_end;
     for (auto job = jobs_.begin(); job != jobs_.end();) {
-        const auto left = jobs_.size();
+        // One that has finished is gone afterwards.
+        const auto next = std::next(job);
         job->errand.wait(until);
-        // One that has finished is gone, and may have started another one.
-        job = jobs_.size() < left ? jobs_.begin() : std::next(job);
+        job = next;
     }
 }
 
@@ -303,10 +398,14 @@ void FileWriter::update(std::string path, FileChange change, std::size_t limit, 
 
 void FileWriter::add(std::string path, std::function<Result<void>(const std::string &path)> work,
                      Done done) {
+    const auto file = remembered_path(path);
     auto job = std::ranges::find_if(
-        jobs_, [&](const Job &other) { return !other.started && other.path == path; });
+        jobs_, [&](const Job &other) { return !other.started && other.file == file; });
     if (job == jobs_.end()) {
         job = jobs_.emplace(jobs_.end(), *this, std::move(path));
+    }
+    if (!job->slow.running()) {
+        // It is new, or has already told everybody that the drive does not answer.
         job->slow.start(give_up_after);
     }
     job->work = std::move(work);
@@ -319,9 +418,9 @@ void FileWriter::add(std::string path, std::function<Result<void>(const std::str
 void FileWriter::start_next() {
     for (auto &job : jobs_) {
         const bool blocked = std::ranges::any_of(jobs_, [&](const Job &other) {
-            return other.started && (other.path == job.path || (!other.overtaken && !ending_));
+            return other.started && (other.file == job.file || !other.overtaken);
         });
-        if (!job.started && !blocked) {
+        if (!job.started && (ending_ || !blocked)) {
             start(job);
         }
     }
@@ -330,12 +429,20 @@ void FileWriter::start_next() {
 void FileWriter::start(Job &job) {
     job.started = true;
     job.slow.start(overtaken_after);
+    Turn turn(job.file);
+    turn.take();
     job.errand = Errand(
         loop_,
         {.path = job.path,
          .work =
-             [&job](const Errand::Send &send) {
-                 send(pack(job.work(job.path).transform([] { return std::string(); })));
+             [&job, &turn, shell = getpid()](const Errand::Send &send) {
+                 // If the shell has to do this itself, it must not wait.
+                 if (getpid() != shell) {
+                     turn.wait();
+                 }
+                 const auto result = job.work(job.path);
+                 turn.done();
+                 send(pack(result.transform([] { return std::string(); })));
              },
          .answer =
              [this, &job](const std::vector<std::string> &messages) {
@@ -344,7 +451,9 @@ void FileWriter::start(Job &job) {
                               ? failure("Could not write " + job.path + ": it was stopped")
                               : unpack_result(messages.front()).transform([](const auto &) {}));
              },
+         .keep = turn.lock(),
          .must_finish = true});
+    turn.pass_on();
 }
 
 void FileWriter::late(Job &job) {

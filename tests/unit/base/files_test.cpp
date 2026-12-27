@@ -2,6 +2,7 @@
 
 #include "../support/loop_fixture.hpp"
 #include "support/drives.hpp"
+#include "support/slow_folder.hpp"
 
 #include <algorithm>
 #include <cerrno>
@@ -23,6 +24,16 @@ using namespace std::chrono_literals;
 
 class ReadWriteTest : public testing::LoopFixture {
   protected:
+    ~ReadWriteTest() override {
+        if (runtime.empty()) {
+            unsetenv("XDG_RUNTIME_DIR");
+        } else {
+            setenv("XDG_RUNTIME_DIR", runtime.c_str(), 1);
+        }
+    }
+    const std::string runtime =
+        std::getenv("XDG_RUNTIME_DIR") ? std::getenv("XDG_RUNTIME_DIR") : "";
+
     std::vector<std::string> names() const {
         std::vector<std::string> result;
         for (const auto &entry : fs::directory_iterator(folder)) {
@@ -301,6 +312,97 @@ TEST_F(ReadWriteTest, EndsAlthoughADriveDoesNotAnswer) {
             writer.write(path("c"), "1");
         }
         EXPECT_EQ(text_of(path("c")), "1");
+    });
+}
+
+TEST_F(ReadWriteTest, EveryTextIsWrittenEvenIfItTakesLongerThanTheEnd) {
+    setenv("XDG_RUNTIME_DIR", folder.c_str(), 1);
+    put("a", "old");
+    {
+        FileWriter writer(*loop);
+        writer.update(
+            path("a"),
+            [&](const Result<std::string> &old) {
+                while (access(path("go").c_str(), F_OK) != 0) {
+                    std::this_thread::sleep_for(1ms);
+                }
+                return *old + "+1";
+            },
+            limits::file);
+        // Minnow ends before this one has its turn.
+        writer.update(
+            path("a"), [&](const Result<std::string> &old) { return *old + "+2"; }, limits::file);
+    }
+    EXPECT_EQ(text_of(path("a")), "old");
+    EXPECT_TRUE(still_written(path("a")));
+    EXPECT_FALSE(still_written(path("b")));
+    // The next one knows other names of the file.
+    fs::create_symlink("a", path("link"));
+    FileWriter writer(*loop);
+    bool ended = false;
+    writer.update(
+        folder + "/./link", [&](const Result<std::string> &old) { return *old + "+3"; },
+        limits::file, [&](const Result<void> &result) { ended = result.has_value(); });
+    run_for(100ms);
+    EXPECT_FALSE(ended);
+    put("go", "");
+    ASSERT_TRUE(until([&] { return ended; }));
+    EXPECT_EQ(text_of(path("a")), "old+1+2+3");
+    EXPECT_FALSE(still_written(path("a")));
+    EXPECT_TRUE(fs::is_empty(path("minnow/writing")));
+}
+
+TEST_F(ReadWriteTest, TheNewestTextWinsOnASlowDrive) {
+    testing::with_drives(folder, [&](testing::Drives &drives) {
+        setenv("XDG_RUNTIME_DIR", folder.c_str(), 1);
+        fs::create_directory(path("real"));
+        {
+            testing::SlowFolder drive(drives.connection.get(), path("real"));
+            std::optional<FileWriter> writer(std::in_place, *loop);
+            writer->write(drives.dead + "/a", "1");
+            ASSERT_TRUE(until([&] { return fs::exists(path("real/a")); }));
+            drive.hang();
+            writer->write(drives.dead + "/a", "2");
+            ASSERT_TRUE(until([&] { return drive.waiting() > 0; }));
+            writer->write(drives.dead + "/a", "3");
+            const auto start = Loop::Clock::now();
+            writer.emplace(*loop);
+            EXPECT_GE(Loop::Clock::now() - start, 1s);
+            bool ended = false;
+            writer->write(drives.dead + "/a", "4",
+                          [&](const Result<void> &result) { ended = result.has_value(); });
+            run_for(50ms);
+            EXPECT_FALSE(ended);
+            drive.delay = 5ms;
+            drive.go_on();
+            ASSERT_TRUE(until([&] { return ended; }));
+            EXPECT_EQ(text_of(path("real/a")), "4");
+            EXPECT_FALSE(still_written(drives.dead + "/a"));
+        }
+        drives.connection.reset();
+    });
+}
+
+TEST_F(ReadWriteTest, EveryCallbackHearsAboutADeadDrive) {
+    testing::with_drives(folder, [&](testing::Drives &drives) {
+        const auto usual = std::exchange(FileWriter::give_up_after, 1200ms);
+        FileWriter writer(*loop);
+        std::string order;
+        const auto write = [&](const char *text) {
+            writer.write(drives.dead + "/a", text, [&order, text](const Result<void> &result) {
+                order += text;
+                order += result ? "+ " : "- ";
+            });
+        };
+        write("1");
+        write("2");
+        ASSERT_TRUE(until([&] { return order.size() == 6; }));
+        // It joins the second one, which has already said so.
+        write("3");
+        ASSERT_TRUE(until([&] { return order.size() == 9; }));
+        EXPECT_TRUE(order.ends_with("3- ")) << order;
+        FileWriter::give_up_after = usual;
+        drives.connection.reset();
     });
 }
 

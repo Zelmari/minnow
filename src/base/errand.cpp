@@ -180,6 +180,33 @@ std::string remembered_link(const std::string &path) {
                : std::string(target.data(), static_cast<std::size_t>(size));
 }
 
+// The path up to which the kernel knows it, with links followed as far as possible.
+struct Known {
+    // Set if it knows all of it.
+    std::optional<Place> place;
+    Obstacle obstacle;
+    std::string path;
+};
+
+Known follow(std::string path) {
+    constexpr int most_links = 40;
+    for (int links = 0;; ++links) {
+        if (auto place = look_up(path.c_str(), true); place && !place->device.empty()) {
+            return {.place = std::move(*place), .obstacle = {}, .path = std::move(path)};
+        }
+        auto found = find_obstacle(path);
+        const auto end = std::min(found.rest.find('/'), found.rest.size());
+        const auto folder = found.folder + '/';
+        const auto target = found.place.local && links < most_links
+                                ? remembered_link(folder + found.rest.substr(0, end))
+                                : std::string();
+        if (target.empty()) {
+            return {.place = {}, .obstacle = std::move(found), .path = std::move(path)};
+        }
+        path = (target.starts_with('/') ? "" : folder) + target + found.rest.substr(end);
+    }
+}
+
 struct Hurdle {
     // Paths with the same name here wait for the same drive.
     std::string name;
@@ -191,26 +218,18 @@ struct Hurdle {
 };
 
 // What keeps a path from being ready.
-Hurdle hurdle(std::string path) {
-    constexpr int most_links = 40;
-    for (int links = 0;; ++links) {
-        if (const auto place = look_up(path.c_str(), true); place && !place->device.empty()) {
-            return {.name = place->device, .drive = place->device, .near = place->local};
-        }
-        auto found = find_obstacle(path);
-        const bool near = found.place.local;
-        if (!near && !found.place.device.empty()) {
-            return {.name = found.place.device, .drive = found.place.device};
-        }
-        const auto end = std::min(found.rest.find('/'), found.rest.size());
-        const auto folder = found.folder + '/';
-        const auto next = folder + found.rest.substr(0, end);
-        const auto target = near && links < most_links ? remembered_link(next) : std::string();
-        if (target.empty()) {
-            return {.name = next, .drive = std::move(found.place.device), .near = near};
-        }
-        path = (target.starts_with('/') ? "" : folder) + target + found.rest.substr(end);
+Hurdle hurdle(const std::string &path) {
+    const auto known = follow(path);
+    if (known.place) {
+        return {
+            .name = known.place->device, .drive = known.place->device, .near = known.place->local};
     }
+    const auto &[folder, place, rest] = known.obstacle;
+    return {.name = place.local || place.device.empty()
+                        ? folder + '/' + rest.substr(0, rest.find('/'))
+                        : place.device,
+            .drive = place.device,
+            .near = place.local};
 }
 
 // Every process that has not ended yet, also those that nobody waits for any more.
@@ -469,6 +488,36 @@ Reach reach(const std::string &path, bool follow) {
 
 bool reachable(const std::string &path) {
     return in_errand || reach(path) != Reach::away;
+}
+
+std::string remembered_path(const std::string &path) {
+    const auto known = follow(path);
+    const auto &start = known.place ? known.path : known.obstacle.folder;
+    std::string result;
+    open_how how{};
+    how.flags = O_PATH | O_CLOEXEC;
+    how.resolve = RESOLVE_CACHED;
+    if (const Fd file(
+            static_cast<int>(syscall(SYS_openat2, AT_FDCWD, start.c_str(), &how, sizeof(how))));
+        file) {
+        std::array<char, 4096> name;
+        const auto size = readlink(("/proc/self/fd/" + std::to_string(file.get())).c_str(),
+                                   name.data(), name.size());
+        result.assign(name.data(), static_cast<std::size_t>(std::max<ssize_t>(size, 0)));
+    }
+    if (result.empty()) {
+        result = start;
+    }
+    std::string_view rest = known.place ? std::string_view() : known.obstacle.rest;
+    while (!rest.empty()) {
+        const auto name = rest.substr(0, rest.find('/'));
+        rest.remove_prefix(std::min(name.size() + 1, rest.size()));
+        if (!name.empty() && name != ".") {
+            result += result.ends_with('/') ? "" : "/";
+            result += name;
+        }
+    }
+    return result;
 }
 
 struct Errand::State : std::enable_shared_from_this<State> {
