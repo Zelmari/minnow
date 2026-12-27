@@ -95,7 +95,7 @@ So a `color` on your bar also counts for a text, whatever `ui.defaults` says. St
 
 Tooltips and the message about mistakes in the config have a `color` and a `background` that go together. In there, these two do not come from `all` and `text`, so a dark text color for your light bar cannot make them unreadable. Change them in the tables `tooltip` and `mistakes`.
 
-`padding` and `padding_left` follow the same order: a `padding` in the element counts more than a `padding_left` in `ui.defaults`. If both are in the same place, the one for the side counts.
+`padding` and `padding_left` follow the same order: a `padding` in the element counts more than a `padding_left` in `ui.defaults`. If both are in the same place, the one for the side counts. An element and its `style` are one place.
 
 ## Hover, pressed, focused and disabled
 
