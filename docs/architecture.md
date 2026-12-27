@@ -88,13 +88,14 @@ Other parts bind their own protocols with `connection.bind<T>()`.
 | `finder` | Asks Fontconfig which font file fits a style or a character |
 | `font` | Opens font files and remembers which one shows which characters |
 | `shaper` | Splits text where font, script or direction change, and lets HarfBuzz turn it into glyphs |
-| `glyphs` | Draws glyphs with FreeType and keeps the pictures, up to 768 KiB |
+| `glyphs` | Draws glyphs with FreeType and keeps the pictures, up to 768 KiB. More only while it is on the screen, such as a grid of emoji |
 | `engine`, `layout` | Lines, shortening and alignment, then drawing and carets |
 
-Two things may look odd, and both save memory:
+Three things may look odd. The first two save memory:
 
-- **Fontconfig runs in a child process.** It leaves about 0.5 MiB behind when it is unloaded, and nothing when the process ends. The child starts when a font has to be found and ends at the next `draw()` or `shrink()`.
+- **Fontconfig runs in a child process.** It leaves about 0.5 MiB behind when it is unloaded, and nothing when the process ends. The child starts when a font has to be found and ends at the next `draw()` or `shrink()`. Only if it is needed again within two seconds, it stays a little longer. If it does not answer within two seconds, for example because a network drive is gone, texts are shown with the fonts that are known. When the answer comes, `Engine::on_outdated()` tells the shell, which lays out everything again.
 - **FreeType has its own small allocator.** What it needs while drawing would otherwise leave holes in the heap.
+- **Fonts are checked before they are used.** Their files are mapped, not read, so somebody who writes to one could end Minnow with a SIGBUS. `FontBook::check_files()` notices it before the next text and opens the font again. It asks once every few milliseconds, and again after waiting for Fontconfig, so only a font that is cut off at the very moment of drawing is still a danger. A signal handler would not help much there: HarfBuzz and FreeType trust what they checked before, and other bytes in the same place are as bad as missing ones. Texts that were already laid out lose letters then. They are laid out again as well.
 
 `tests/budget/text_memory.cpp` holds the accepted memory of each step, from a Latin bar to Chinese and Arabic.
 

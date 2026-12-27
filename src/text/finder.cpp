@@ -1,5 +1,7 @@
 #include "text/finder.hpp"
 
+#include "base/fd.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cerrno>
@@ -7,13 +9,17 @@
 #include <memory>
 #include <optional>
 #include <type_traits>
+#include <utility>
 
 #include <dlfcn.h>
 #include <fontconfig/fontconfig.h>
 #include <hb.h>
 #include <poll.h>
 #include <signal.h>
+#include <sys/epoll.h>
+#include <sys/pidfd.h>
 #include <sys/prctl.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -24,6 +30,10 @@ namespace {
 
 constexpr std::uint32_t largest_message = 16U << 20;
 constexpr std::size_t most_matches = 4;
+constexpr std::chrono::seconds longest_work{60};
+constexpr std::chrono::seconds while_asked_often{2};
+constexpr int message_timeout_ms = 1000; // for the rest of an answer that has begun
+constexpr int kill_timeout_ms = 1000;    // usually it takes less than one
 
 class Writer {
   public:
@@ -80,15 +90,21 @@ bool send_all(int socket, const char *data, std::size_t size) {
     return true;
 }
 
-bool receive_all(int socket, char *data, std::size_t size, int timeout_ms) {
-    while (size > 0) {
+bool wait_for_data(int socket, int timeout_ms) {
+    while (true) {
         pollfd ready{socket, POLLIN, 0};
         const int count = poll(&ready, 1, timeout_ms);
         if (count < 0 && errno == EINTR)
             continue;
         if (count == 0)
             errno = ETIMEDOUT;
-        if (count <= 0)
+        return count > 0;
+    }
+}
+
+bool receive_all(int socket, char *data, std::size_t size, int timeout_ms) {
+    while (size > 0) {
+        if (!wait_for_data(socket, timeout_ms))
             return false;
         const auto received = recv(socket, data, size, 0);
         if (received < 0 && errno == EINTR)
@@ -392,6 +408,12 @@ class Answerer {
     // The other files of this process must close when it closes them.
     dup2(socket, 3);
     close_range(4, ~0U, 0);
+    // With too few files, Fontconfig would leave out fonts without an error.
+    rlimit files{};
+    if (getrlimit(RLIMIT_NOFILE, &files) == 0) {
+        files.rlim_cur = files.rlim_max;
+        setrlimit(RLIMIT_NOFILE, &files);
+    }
     Fontconfig fc;
     if (!fc.load())
         _exit(1);
@@ -466,9 +488,12 @@ CharacterRange script_range(char32_t character) noexcept {
 bool FontFinder::start() {
     if (socket_ >= 0)
         return true;
+    // Too many files or processes may be a matter of moments too.
+    busy_ = true;
     std::array<int, 2> sockets{};
-    if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sockets.data()) != 0)
+    if (stuck() || socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sockets.data()) != 0)
         return false;
+    often_ = asked_ != Clock::time_point() && Clock::now() - asked_ < while_asked_often;
     const auto parent = getpid();
     child_ = fork();
     if (child_ == 0)
@@ -476,26 +501,89 @@ bool FontFinder::start() {
     ::close(sockets[1]);
     socket_ = sockets[0];
     if (child_ < 0)
-        close();
+        end();
+    busy_ = child_ < 0;
     return child_ > 0;
 }
 
+// Sets busy_ if there is no answer yet. If there will be none, the child is gone.
+std::optional<std::string> FontFinder::receive(int timeout_ms) {
+    if (wait_for_data(socket_, timeout_ms)) {
+        if (auto answer = receive_message(socket_, message_timeout_ms))
+            return answer;
+    } else if (errno == ETIMEDOUT && (late_.empty() || Clock::now() < give_up_)) {
+        busy_ = true;
+        return std::nullopt;
+    }
+    end();
+    return std::nullopt;
+}
+
 std::string FontFinder::ask(std::string_view request) {
+    busy_ = false;
     // Something may have ended the child since the last question, such as the
     // kernel when memory ran out. Then a new one gets the question.
     for (int attempt = 0; attempt < 2; ++attempt) {
         if (!start())
             return {};
-        errno = 0;
-        if (send_message(socket_, request))
-            if (auto answer = receive_message(socket_, timeout_ms_))
-                return std::move(*answer);
-        const bool too_slow = errno == ETIMEDOUT;
-        close();
-        if (too_slow)
-            break;
+        if (!late_.empty()) {
+            auto answer = receive(0);
+            if (busy_)
+                return {};
+            if (!answer)
+                continue;
+            keep_late_answer(std::move(*answer));
+        }
+        if (!answered_.empty() && answered_ == request) {
+            answered_.clear();
+            return std::exchange(answer_, {});
+        }
+        if (!send_message(socket_, request)) {
+            end();
+            continue;
+        }
+        asked_ = Clock::now();
+        if (auto answer = receive(timeout_ms_))
+            return std::move(*answer);
+        if (busy_) {
+            late_ = request;
+            give_up_ = Clock::now() + longest_work;
+            if (loop_ != nullptr)
+                if (auto watch = loop_->watch(socket_, EPOLLIN,
+                                              [this](std::uint32_t) { late_answer_ready(); }))
+                    watch_ = std::move(*watch);
+            return {};
+        }
     }
     return {};
+}
+
+void FontFinder::keep_late_answer(std::string answer) {
+    watch_ = {};
+    answered_ = std::exchange(late_, {});
+    answer_ = std::move(answer);
+    if (loop_ != nullptr)
+        found_();
+}
+
+void FontFinder::late_answer_ready() {
+    busy_ = false;
+    auto answer = receive(0);
+    // If the child is gone instead, asking again could go wrong in the same way each
+    // time, so that waits until a text needs it.
+    if (answer)
+        keep_late_answer(std::move(*answer));
+}
+
+void FontFinder::watch(Loop &loop, std::function<void()> found) {
+    stop_watching();
+    loop_ = &loop;
+    found_ = std::move(found);
+}
+
+void FontFinder::stop_watching() noexcept {
+    watch_ = {};
+    loop_ = nullptr;
 }
 
 std::vector<FontSource> FontFinder::match(const FontQuery &query) {
@@ -504,21 +592,49 @@ std::vector<FontSource> FontFinder::match(const FontQuery &query) {
 
 FontAnswer FontFinder::cover(const FontQuery &query, char32_t character) {
     auto answer = read_answer(ask(make_request(query, character)));
-    if (answer.ranges.empty())
+    if (answer.ranges.empty() && !busy_)
         answer.ranges.push_back({character, character + 1, FontRange::none});
     return answer;
 }
 
 void FontFinder::close() noexcept {
+    end();
+    answered_.clear();
+    answer_ = {};
+}
+
+void FontFinder::end() noexcept {
+    watch_ = {}; // before the socket is closed and its number used again
     if (socket_ >= 0)
         ::close(socket_);
+    socket_ = -1;
     if (child_ > 0) {
         kill(child_, SIGKILL);
-        while (waitpid(child_, nullptr, 0) < 0 && errno == EINTR) {
-        }
+        const Fd ended(pidfd_open(child_, 0));
+        if (ended)
+            wait_for_data(ended.get(), kill_timeout_ms);
+        stuck_ = child_;
     }
-    socket_ = -1;
+    stuck();
     child_ = -1;
+    late_.clear();
+}
+
+bool FontFinder::stuck() noexcept {
+    if (stuck_ > 0 && waitpid(stuck_, nullptr, WNOHANG) != 0)
+        stuck_ = -1;
+    return stuck_ > 0;
+}
+
+void FontFinder::rest() noexcept {
+    stuck();
+    if (child_ > 0 && (late_.empty() || Clock::now() >= give_up_))
+        end();
+}
+
+void FontFinder::pause() noexcept {
+    if (child_ > 0 && !(often_ && Clock::now() - asked_ < while_asked_often))
+        rest();
 }
 
 } // namespace minnow::text
