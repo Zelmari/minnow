@@ -22,6 +22,9 @@ wayland::LayerWindow::Options place(const api::PanelOptions &panel, wayland::Siz
                                     const Measure &measure);
 wayland::LayerWindow::Options place(const api::MistakesOptions &message, wayland::Size room,
                                     const Measure &measure);
+// Rounds up to lengths that are whole real pixels, if there are such at this
+// scale. Otherwise the content could be one pixel off.
+wayland::Margins whole_pixels(const wayland::Margins &room, double scale);
 // The room for the shadow of a window: what its config says, or else as much as
 // the shadow needs.
 wayland::Margins shadow_room(const std::optional<api::Edges> &given, const ui::Tree &tree);

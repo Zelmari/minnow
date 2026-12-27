@@ -226,10 +226,11 @@ wayland::Margins View::shadow_room(const std::optional<api::Edges> &given,
     auto room = shell::shadow_room(given, scene()->tree());
     if (!given && window().visible()) {
         // A shadow that fades out needs its room until the end.
-        room = {.top = std::max(room.top, before.top),
-                .right = std::max(room.right, before.right),
-                .bottom = std::max(room.bottom, before.bottom),
-                .left = std::max(room.left, before.left)};
+        room = whole_pixels({.top = std::max(room.top, before.top),
+                             .right = std::max(room.right, before.right),
+                             .bottom = std::max(room.bottom, before.bottom),
+                             .left = std::max(room.left, before.left)},
+                            window().scale());
     }
     return room;
 }

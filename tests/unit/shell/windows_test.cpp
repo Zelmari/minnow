@@ -306,10 +306,30 @@ TEST_F(ShellTest, BarsHaveRoomForTheirShadow) {
 
     bar.set_scale(180);
     settle();
-    EXPECT_EQ(bar.pixels, (wayland::Size{2880, 77}));
+    EXPECT_EQ(bar.pixels, (wayland::Size{2880, 78}));
     EXPECT_EQ(bar.pixel(11, 6), green);
     EXPECT_NE(bar.pixel(10, 6), green);
     EXPECT_NE(bar.pixel(11, 5), green);
+}
+
+TEST_F(ShellTest, RoomForShadowsIsWholePixelsAtEveryScale) {
+    start(R"(
+        local ui = require("minnow.ui")
+        ui.panel { id = "main", position = "top_left", margin = 60, width = 101, height = 51,
+                   open = true, background = "#ff0000", )" +
+          std::string(shadow) + R"(, content = function() return ui.row {} end }
+    )");
+    auto &panel = window("minnow-main");
+    for (const int scale : {120, 150, 180, 210, 132}) {
+        SCOPED_TRACE(scale);
+        panel.set_scale(static_cast<std::uint32_t>(scale));
+        settle();
+        const auto content = panel.input->at(0);
+        EXPECT_EQ(content.x * scale % 120, 0) << content.x;
+        EXPECT_EQ(content.y * scale % 120, 0) << content.y;
+        EXPECT_EQ(content.x + panel.layer.left, 60);
+        EXPECT_EQ(panel.pixel(content.x * scale / 120, content.y * scale / 120), red);
+    }
 }
 
 TEST_F(ShellTest, PanelsHaveRoomForTheirShadow) {

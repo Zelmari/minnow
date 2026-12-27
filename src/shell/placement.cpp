@@ -143,18 +143,34 @@ wayland::LayerWindow::Options place(const api::PanelOptions &panel, Size room,
     return options;
 }
 
+wayland::Margins whole_pixels(const wayland::Margins &room, double scale) {
+    constexpr int most = 10;
+    int step = 1;
+    while (step <= most && std::abs(step * scale - std::round(step * scale)) > 0.001) {
+        ++step;
+    }
+    const auto side = [&](int length) {
+        return step > most ? length : (length + step - 1) / step * step;
+    };
+    return {.top = side(room.top),
+            .right = side(room.right),
+            .bottom = side(room.bottom),
+            .left = side(room.left)};
+}
+
 wayland::Margins shadow_room(const std::optional<api::Edges> &given, const ui::Tree &tree) {
-    const auto pixels = [](const auto &edges) {
+    const auto room = [&](const auto &edges) {
         const auto side = [](double length) {
             constexpr double most = 1000; // a larger window would only cost memory
             return static_cast<int>(std::ceil(std::clamp(length, 0.0, most)));
         };
-        return wayland::Margins{.top = side(edges.top),
-                                .right = side(edges.right),
-                                .bottom = side(edges.bottom),
-                                .left = side(edges.left)};
+        return whole_pixels({.top = side(edges.top),
+                             .right = side(edges.right),
+                             .bottom = side(edges.bottom),
+                             .left = side(edges.left)},
+                            static_cast<double>(tree.scale()));
     };
-    return given ? pixels(*given) : pixels(tree.shadow_reach());
+    return given ? room(*given) : room(tree.shadow_reach());
 }
 
 wayland::LayerWindow::Options place(const api::MistakesOptions &message, Size room,

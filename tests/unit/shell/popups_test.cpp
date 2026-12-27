@@ -151,12 +151,13 @@ TEST_F(PopupTest, ShadowsFollowTheScale) {
     auto &popup = *popups().at(0);
     popup.set_scale(180);
     settle();
-    EXPECT_EQ(popup.pixels, (wayland::Size{339, 189}));
-    EXPECT_EQ(popup.geometry, (wayland::Area{13, 9, 200, 100}));
-    EXPECT_EQ(popup.opaque, (std::vector<wayland::Area>{{13, 9, 200, 100}}));
-    EXPECT_EQ(popup.pixel(20, 160), green);
-    EXPECT_NE(popup.pixel(18, 160), green);
-    EXPECT_NE(popup.pixel(20, 165), green);
+    // The room is a whole number of pixels, which it was not with 13 and 9.
+    EXPECT_EQ(popup.pixels, (wayland::Size{342, 192}));
+    EXPECT_EQ(popup.geometry, (wayland::Area{14, 10, 200, 100}));
+    EXPECT_EQ(popup.opaque, (std::vector<wayland::Area>{{14, 10, 200, 100}}));
+    EXPECT_EQ(popup.pixel(21, 160), green);
+    EXPECT_NE(popup.pixel(20, 160), green);
+    EXPECT_NE(popup.pixel(21, 165), green);
 }
 
 TEST_F(PopupTest, HearsTheKeyboard) {

@@ -71,7 +71,7 @@ window.request_frame();                   // calls both once the monitor is read
 
 - **Nothing changed, nothing sent.** Without damage there is no commit and no frame callback.
 - **One buffer when idle.** A second one exists only while a window changes, and goes a few seconds later. Old parts of a buffer are copied from the one on the screen, so owners only paint what they reported. With `Buffers` the GPU can take the place of shared memory. It may ask for a larger area.
-- **Room for shadows.** `around` in the options is room for a shadow outside of the content. Sizes, margins, reserved space and popups all count from the content, only `size()` and the picture include the room. If just the room changes, the window sends everything together with the next picture, without waiting for the compositor.
+- **Room for shadows.** `around` in the options is room for a shadow outside of the content. Sizes, margins, reserved space and popups all count from the content, only `size()` and the picture include the room. If just the room changes, the window sends everything together with the next picture, without waiting for the compositor. At fractional scales the room is rounded up to whole real pixels.
 - **Changes in any order.** The owner may hide or destroy windows in every call, except that `prepare()` and `paint()` may only hide. `closed()` always comes from the loop, never from inside `hide()`.
 - **Nothing blocks.** `Connection::connect` returns at once, and `on_ready` follows. If the compositor is gone, `on_lost` says why.
 - **Protocols, not names.** `connection.supports(Protocol::layer_shell)` tells what works. Nothing asks which compositor is running.
