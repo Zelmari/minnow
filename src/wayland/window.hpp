@@ -113,6 +113,8 @@ class Window {
     // How much of that is only room around the content, for its shadow. Nothing
     // is ever placed or sized by it, and it lets clicks through.
     virtual Margins around() const noexcept { return {}; }
+    // The size without around().
+    Size content_size() const noexcept;
     Size pixel_size() const noexcept;
     // Real pixels for each logical one, for example 1.5.
     double scale() const noexcept { return scale_ / 120.0; }
@@ -164,8 +166,6 @@ class Window {
     void around_changed();
     // Also if only that has changed, and not the size of the content.
     void resize_around(const Margins &before);
-    // The size without around().
-    Size content_size() const noexcept;
     void close();
     // The window can only be on this monitor, and closes when it is removed.
     void stay_on(const Monitor &monitor) noexcept;

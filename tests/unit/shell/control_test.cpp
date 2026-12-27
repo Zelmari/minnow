@@ -104,6 +104,18 @@ TEST_F(ControlTest, ThereIsOneForEachDisplay) {
     EXPECT_TRUE(ask("status").contains(R"("ok":true)"));
 }
 
+TEST_F(ControlTest, TellsSizesWithoutTheRoomForShadows) {
+    start(R"(
+        local ui = require("minnow.ui")
+        ui.panel { id = "main", width = 100, height = 50, open = true, background = "#ff0000",
+                   shadow = { blur = 20, color = "#000000" },
+                   content = function() return ui.row {} end }
+    )");
+    listen();
+    EXPECT_GT(window("minnow-main").pixels.width, 100);
+    EXPECT_TRUE(ask("status").contains(R"("width":100,"height":50)")) << ask("status");
+}
+
 TEST_F(ControlTest, AnswersQuestions) {
     start(config);
     listen();

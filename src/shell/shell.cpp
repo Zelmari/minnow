@@ -484,8 +484,8 @@ void Shell::describe(yyjson_mut_doc *doc, yyjson_mut_val *result, const Windows:
     add_text(doc, result, "id", shown.window.id());
     yyjson_mut_obj_add_str(doc, result, "kind", name(shown.window.kind()));
     add_text(doc, result, "monitor", shown.view.monitor());
-    yyjson_mut_obj_add_int(doc, result, "width", window.size().width);
-    yyjson_mut_obj_add_int(doc, result, "height", window.size().height);
+    yyjson_mut_obj_add_int(doc, result, "width", window.content_size().width);
+    yyjson_mut_obj_add_int(doc, result, "height", window.content_size().height);
     yyjson_mut_obj_add_real(doc, result, "scale", window.scale());
 }
 

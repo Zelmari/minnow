@@ -270,6 +270,9 @@ void Window::resize_around(const Margins &before) {
 }
 
 Size Window::content_size() const noexcept {
+    if (size_.empty()) {
+        return {};
+    }
     const auto [top, right, bottom, left] = around();
     return {std::max(size_.width - left - right, 1), std::max(size_.height - top - bottom, 1)};
 }
