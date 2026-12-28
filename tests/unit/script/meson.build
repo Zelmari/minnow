@@ -15,6 +15,7 @@ foreach name : [
   'desktop',
   'engine',
   'memory',
+  'parts',
   'services',
   'shelf',
   'state',

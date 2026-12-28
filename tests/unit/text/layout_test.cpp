@@ -439,6 +439,83 @@ TEST_F(LayoutTest, SpansChangeColorAndStyle) {
     EXPECT_GT(larger->height(), 2 * layout->height());
 }
 
+TEST_F(LayoutTest, SpansHaveBackgrounds) {
+    const std::vector<Span> spans{
+        {.begin = 2, .end = 5, .style = {.size = 20}, .background = red},
+        {.begin = 5, .end = 7, .background = {0, 0, 255, 255}},
+    };
+    const auto layout = lay("a bcdef g", {}, {}, spans);
+    const auto canvas = drawn(*layout);
+    ASSERT_EQ(canvas.boxes.size(), 2U);
+    const auto &large = canvas.boxes[0], &small = canvas.boxes[1];
+    EXPECT_EQ(large.color, red);
+    EXPECT_EQ(large.rect.x, std::round(10 + layout->caret(2).x));
+    EXPECT_EQ(small.rect.x, large.rect.x + large.rect.width) << "nothing between them";
+    EXPECT_EQ(small.rect.x + small.rect.width, std::round(10 + layout->caret(7).x));
+    // As high as their own letters, on the same baseline.
+    EXPECT_GT(large.rect.height, small.rect.height);
+    EXPECT_LE(large.rect.height, layout->height());
+    EXPECT_GT(small.rect.y, large.rect.y);
+    EXPECT_LT(small.rect.y + small.rect.height, large.rect.y + large.rect.height);
+    EXPECT_TRUE(drawn(*lay("a bcdef g")).boxes.empty());
+
+    // One for each line, as wide as what is there, also with an ellipsis.
+    const std::string text = "one two three four";
+    const std::vector<Span> all{{.begin = 0, .end = text.size(), .background = red}};
+    const auto lines = lay(text, {.max_width = 60, .max_lines = 2, .wrap = Wrap::word}, {}, all);
+    ASSERT_EQ(lines->lines(), 2);
+    ASSERT_TRUE(lines->shortened());
+    const auto on_lines = drawn(*lines);
+    ASSERT_EQ(on_lines.boxes.size(), 2U);
+    float widest = 0;
+    for (const auto &box : on_lines.boxes) {
+        EXPECT_EQ(box.rect.x, 10);
+        widest = std::max(widest, box.rect.width);
+    }
+    EXPECT_NEAR(widest, lines->width(), 1);
+    EXPECT_GE(on_lines.boxes[1].rect.y, on_lines.boxes[0].rect.y + on_lines.boxes[0].rect.height);
+}
+
+TEST_F(LayoutTest, FindsTheSpanAtAPoint) {
+    // The second one is overwritten in part by the third.
+    const std::string text = "ab cd שלום xy";
+    const std::vector<Span> spans{{.begin = 100, .end = 200},
+                                  {.begin = 3, .end = 14, .style = {.weight = 700}},
+                                  {.begin = 6, .end = 14, .color = red, .has_color = true}};
+    const auto layout = lay(text, {}, {}, spans);
+    const float middle = layout->height() / 2;
+    const auto at = [&](std::size_t begin, std::size_t end) {
+        const auto parts = layout->selection(begin, end);
+        return layout->span_at({parts.at(0).x + parts.at(0).width / 2, middle});
+    };
+    EXPECT_EQ(at(0, 1), -1);
+    EXPECT_EQ(at(3, 4), 1);
+    EXPECT_EQ(at(6, 8), 2) << "the first letter of a word that runs to the left";
+    EXPECT_EQ(at(12, 14), 2);
+    EXPECT_EQ(at(15, 16), -1);
+    EXPECT_EQ(layout->span_at({layout->caret(3).x + 1, -1}), -1);
+    EXPECT_EQ(layout->span_at({layout->caret(3).x + 1, layout->height()}), -1);
+    EXPECT_EQ(layout->span_at({-1, middle}), -1);
+    EXPECT_EQ(layout->span_at({layout->width() + 1, middle}), -1);
+    EXPECT_EQ(lay(text)->span_at({1, middle}), -1);
+
+    // Both halves of a part that goes on in the next line.
+    const std::vector<Span> link{{.begin = 4, .end = 13}};
+    const auto lines = lay("one two three four", {.max_width = 60, .wrap = Wrap::word}, {}, link);
+    ASSERT_GE(lines->lines(), 2);
+    const auto parts = lines->selection(4, 13);
+    ASSERT_GE(parts.size(), 2U);
+    for (const auto &part : parts)
+        EXPECT_EQ(lines->span_at({part.x + part.width / 2, part.y + part.height / 2}), 0);
+    EXPECT_EQ(lines->span_at({1, 1}), -1);
+
+    // The ellipsis belongs to what is cut off.
+    const std::vector<Span> end{{.begin = 4, .end = 18}};
+    const auto cut = lay("one two three four", {.max_width = 60}, {}, end);
+    ASSERT_TRUE(cut->shortened());
+    EXPECT_EQ(cut->span_at({cut->width() - 1, middle}), 0);
+}
+
 TEST_F(LayoutTest, BrokenSpansDoNoHarm) {
     const std::vector<Span> spans{{.begin = 5, .end = 2, .color = red, .has_color = true},
                                   {.begin = 100, .end = 200, .color = red, .has_color = true},
