@@ -989,8 +989,13 @@ local function card(n)
         function() return n.body_parts end, wrap = true, max_lines = 4,
         link_style = { color = "#89b4fa", underline = true },
         on_link = function(link) process.launch { command = { "xdg-open", link } } end,
-        -- Where the links lead, because their text may promise something else.
-        tooltip = function() return table.concat(n.links, "\n") end,
+        -- Where the links lead, because their text may promise something else. Each has a
+        -- line of its own, so that a long one does not push the others off the screen.
+        tooltip = function()
+          return #n.links > 0 and ui.column {
+            ui.each { items = function() return n.links end, function(link) return ui.text { link } end },
+          } or nil
+        end,
       },
     },
   }
