@@ -1,16 +1,20 @@
 #include "shell/shot.hpp"
 
 #include "base/files.hpp"
+#include "base/limits.hpp"
 #include "base/picture.hpp"
 #include "script/samples.hpp"
+#include "script/types.hpp"
 #include "shell/config_scene.hpp"
 #include "shell/overlap.hpp"
 #include "shell/placement.hpp"
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <cmath>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -27,6 +31,111 @@ using wayland::Size;
 constexpr std::uint32_t backdrop = 0xff5a6374;
 constexpr std::uint32_t dark = 0xff50586a;
 
+// About as many bytes as it takes in the file of the settings.
+std::size_t size_of(const Data &data) {
+    std::size_t size = 4;
+    if (const auto *text = std::get_if<std::string>(&data.value)) {
+        size += text->size();
+    } else if (const auto *list = std::get_if<Data::List>(&data.value)) {
+        for (const auto &entry : *list) {
+            size += size_of(entry);
+        }
+    } else if (const auto *table = std::get_if<Data::Table>(&data.value)) {
+        for (const auto &[name, entry] : *table) {
+            size += name.size() + size_of(entry);
+        }
+    }
+    return size;
+}
+
+// minnow.settings without a file, so that a click on a switch shows what it does.
+class Remembered final : public api::Settings {
+  public:
+    std::vector<std::string> names() override {
+        std::vector<std::string> names;
+        for (const auto &[name, value] : values_) {
+            names.push_back(name);
+        }
+        return names;
+    }
+    std::optional<Data> get(std::string_view name, const std::optional<Data> &fallback) override {
+        read(field(name));
+        const auto found = values_.find(name);
+        return found == values_.end() ? fallback : found->second;
+    }
+    Result<void> set(std::string_view name, const Data &value) override {
+        const auto found = values_.find(name);
+        const bool known = found != values_.end();
+        if (known && found->second == value) {
+            return {};
+        }
+        const auto size = size_ + name.size() + size_of(value) -
+                          (known ? name.size() + size_of(found->second) : 0);
+        if (size > limits::settings) {
+            return failure(
+                "Could not save \"" + std::string(name) + "\": there are too many settings", EFBIG);
+        }
+        size_ = size;
+        values_.insert_or_assign(std::string(name), value);
+        if (!known) {
+            changed(names_field);
+        }
+        changed(field(name));
+        return {};
+    }
+    Result<void> remove(std::string_view name) override {
+        if (const auto found = values_.find(name); found != values_.end()) {
+            size_ -= name.size() + size_of(found->second);
+            values_.erase(found);
+            changed(names_field);
+            changed(field(name));
+        }
+        return {};
+    }
+
+  protected:
+    void start() override {}
+    void stop() noexcept override {}
+
+  private:
+    // One for each name, so that a change only reaches those who read this value.
+    static Source::Field field(std::string_view name) noexcept {
+        constexpr Source::Field above_members = 0x40000000;
+        return above_members |
+               static_cast<Source::Field>(std::hash<std::string_view>{}(name) % above_members);
+    }
+
+    std::map<std::string, Data, std::less<>> values_;
+    std::size_t size_ = 0;
+};
+
+// The keys for "--key", with the names that on_key has.
+std::optional<ui::KeyInput> find_key(std::string_view name) {
+    using ui::Key;
+    constexpr std::array<std::pair<std::string_view, Key>, 14> keys{{
+        {"enter", Key::enter},
+        {"escape", Key::escape},
+        {"tab", Key::tab},
+        {"space", Key::space},
+        {"backspace", Key::backspace},
+        {"delete", Key::remove},
+        {"up", Key::up},
+        {"down", Key::down},
+        {"left", Key::left},
+        {"right", Key::right},
+        {"home", Key::home},
+        {"end", Key::end},
+        {"page_up", Key::page_up},
+        {"page_down", Key::page_down},
+    }};
+    for (const auto &[known, key] : keys) {
+        if (known == name) {
+            return ui::KeyInput{.key = key, .text = key == Key::space ? " " : "", .modifiers = {}};
+        }
+    }
+    return std::nullopt;
+}
+
 // The windows of a config on a monitor that does not exist.
 class Studio final : public script::WindowHost {
   public:
@@ -38,6 +147,8 @@ class Studio final : public script::WindowHost {
                            {.severity = script::Problem::Severity::warning, .message = message});
                    }),
           modules_(loop) {
+        modules_.provide_simulated(script::Settings_type,
+                                   [] { return std::make_unique<Remembered>(); });
         toolkit_.pictures.cache().set_icon_theme(icon_theme());
         toolkit_.pictures.set_folder(options.config.folder);
         monitor_.name = "DP-1";
@@ -45,7 +156,7 @@ class Studio final : public script::WindowHost {
         monitor_.scale = options.scale;
     }
     ~Studio() override {
-        drawn_.clear();
+        drop([](const auto &) { return true; });
         engine_.reset();
         Reactor::run_effects();
     }
@@ -60,6 +171,7 @@ class Studio final : public script::WindowHost {
             .windows = this,
             .simulate = true,
             .problem = [this](const auto &problem) { shot_.problems.push_back(problem); },
+            .log = [this](auto, std::string_view text) { print(text); },
         });
         if (!engine) {
             return std::unexpected(std::move(engine.error()));
@@ -97,13 +209,20 @@ class Studio final : public script::WindowHost {
     void changed(script::Window & /*window*/) override {}
     void removed(script::Window &window) noexcept override {
         std::erase(windows_, &window);
-        std::erase_if(drawn_, [&](const auto &drawn) { return drawn->window == &window; });
+        drop([&](const auto &drawn) { return drawn->window == &window; });
     }
 
   private:
+    void print(std::string_view text) {
+        constexpr std::size_t longest = 100'000;
+        if (shot_.output.size() < longest) {
+            shot_.output.append(text) += '\n';
+        }
+    }
     struct Drawn {
         script::Window *window;
         std::unique_ptr<ConfigScene> scene;
+        bool by_user; // opened by a click or a key
         Area place{}; // on the monitor, in logical pixels, without its shadow
         // Room for the shadow.
         wayland::Margins around() const {
@@ -125,8 +244,19 @@ class Studio final : public script::WindowHost {
         }
     };
 
+    // What a window shows can have made other windows. They go with it, and removed()
+    // hears of them in the middle of this.
+    void drop(const auto &which) {
+        const auto [from, to] = std::ranges::stable_partition(drawn_, std::not_fn(which));
+        std::vector<std::unique_ptr<Drawn>> gone(std::make_move_iterator(from),
+                                                 std::make_move_iterator(to));
+        drawn_.erase(from, to);
+        while (!gone.empty()) {
+            gone.pop_back(); // the one that was made last goes first
+        }
+    }
     Drawn &make(script::Window &window) {
-        auto drawn = std::make_unique<Drawn>(&window);
+        auto drawn = std::make_unique<Drawn>(&window, nullptr, by_user_);
         drawn->scene = std::make_unique<ConfigScene>(toolkit_, *engine_, window, monitor_);
         Reactor::run_effects();
         drawn->scene->tree().resize(0, 0, static_cast<float>(options_.scale));
@@ -159,6 +289,7 @@ class Studio final : public script::WindowHost {
             return failure("There is no window '" + options_.window +
                            "'. The config has: " + (names.empty() ? "none" : names));
         }
+        by_user_ = true; // nobody has opened it, so this shows what it can do
         auto &drawn = make(**found);
         const auto lay_out_again = [&] {
             const auto size = lay_out(drawn);
@@ -202,7 +333,7 @@ class Studio final : public script::WindowHost {
 
     // Makes what is open, and puts everything where it belongs.
     void show_open() {
-        std::erase_if(drawn_, [](const auto &drawn) { return !drawn->window->is_open(); });
+        drop([](const auto &drawn) { return !drawn->window->is_open(); });
         for (const bool popups : {false, true}) {
             // Content can open more windows.
             for (std::size_t i = 0; i < windows_.size(); ++i) {
@@ -237,16 +368,33 @@ class Studio final : public script::WindowHost {
     // Does what a user would do. after: runs when something may have changed.
     Result<void> act(const std::function<void()> &after) {
         for (const auto &[kind, value] : options_.actions) {
-            auto done = kind == ShotOptions::Action::Kind::click ? click(value) : type(value);
-            if (!done) {
+            if (auto done = act(kind, value); !done) {
                 return done;
             }
             Reactor::run_effects();
+            by_user_ = kind != ShotOptions::Action::Kind::hover;
             after();
         }
         return {};
     }
-    Result<void> click(const std::string &id) {
+    Result<void> act(ShotOptions::Action::Kind kind, const std::string &value) {
+        using enum ShotOptions::Action::Kind;
+        switch (kind) {
+        case click:
+            return point_at(value, ui::Button::left);
+        case right_click:
+            return point_at(value, ui::Button::right);
+        case hover:
+            return point_at(value, std::nullopt);
+        case type:
+            return type_text(value);
+        case key:
+            return press(value);
+        }
+        return {};
+    }
+    // Without a button, the pointer only goes there.
+    Result<void> point_at(const std::string &id, std::optional<ui::Button> button) {
         const auto *node = engine_->elements()->find(id);
         if (!node || !node->tree()) {
             return failure("There is no element with the id '" + id +
@@ -257,20 +405,79 @@ class Studio final : public script::WindowHost {
         const auto now = Loop::Clock::now() + 1h; // see update()
         tree.pointer_move({box.x + box.width / 2, box.y + box.height / 2}, now);
         for (const bool pressed : {true, false}) {
-            tree.pointer_button(ui::Button::left, pressed, {}, now);
+            if (button) {
+                tree.pointer_button(*button, pressed, {}, now);
+            }
         }
         return {};
     }
-    Result<void> type(const std::string &text) {
+    Result<void> type_text(const std::string &text) {
         for (auto drawn = drawn_.rbegin(); drawn != drawn_.rend(); ++drawn) {
             auto &tree = (*drawn)->scene->tree();
-            if (const auto *entry = tree.focused(); entry && entry->type() == ui::Type::entry) {
+            const auto *entry = tree.focused();
+            if (entry && entry->type() == ui::Type::entry && gets_keys(**drawn)) {
                 tree.commit(text);
                 return {};
             }
         }
         return failure("There is no entry with the focus to type into. Click on one first, or "
-                       "give it autofocus = true");
+                       "give it autofocus = true. " +
+                       std::string(keyboard_option));
+    }
+    static constexpr std::string_view keyboard_option =
+        "A bar or panel needs keyboard = \"always\" or \"on_click\", and a popup that no click "
+        "or key has opened needs \"always\"";
+    // As on compositors other than Sway, where a popup without an entry gets none.
+    static bool gets_keys(const Drawn &drawn) {
+        return std::visit(
+            [&]<typename T>(const T &options) {
+                if constexpr (std::same_as<T, api::PopupOptions>) {
+                    using enum api::PopupKeyboard;
+                    return options.keyboard == always ||
+                           (options.keyboard != none && drawn.by_user);
+                } else if constexpr (requires { options.keyboard; }) {
+                    return options.keyboard != api::KeyboardMode::none;
+                } else {
+                    return true;
+                }
+            },
+            drawn.window->options());
+    }
+    // The key goes to the element with the focus, or else to the window that opened last.
+    Result<void> press(const std::string &name) {
+        const auto key = find_key(name);
+        if (!key) {
+            return failure("There is no key '" + name +
+                           "'. Use enter, escape, tab, space, backspace, delete, up, down, left, "
+                           "right, home, end, page_up or page_down, and --type for letters");
+        }
+        const auto focused =
+            std::ranges::find_if(drawn_.rbegin(), drawn_.rend(), [](const auto &drawn) {
+                return drawn->scene->tree().focused() && gets_keys(*drawn);
+            });
+        const auto last =
+            std::ranges::find_if(drawn_.rbegin(), drawn_.rend(), [](const auto &drawn) {
+                return drawn->window->kind() != script::WindowKind::bar && gets_keys(*drawn);
+            });
+        const auto target = focused != drawn_.rend() ? focused : last;
+        if (target == drawn_.rend()) {
+            return failure("There is no window that could get the key '" + name + "'. " +
+                           std::string(keyboard_option));
+        }
+        auto &tree = (*target)->scene->tree();
+        const auto now = Loop::Clock::now() + 1h; // see update()
+        if (!tree.key_press(*key, now) && key->key == ui::Key::escape) {
+            escape(*(*target)->window);
+            return {};
+        }
+        tree.key_release(*key, now);
+        return {};
+    }
+    static void escape(script::Window &window) {
+        const auto *panel = std::get_if<api::PanelOptions>(&window.options());
+        if (window.kind() == script::WindowKind::popup || (panel && panel->close_on_escape)) {
+            window.dismiss();
+        }
     }
     void draw_all() {
         start_picture(options_.monitor);
@@ -503,6 +710,7 @@ class Studio final : public script::WindowHost {
     std::unique_ptr<script::Engine> engine_;
     std::vector<script::Window *> windows_;
     std::vector<std::unique_ptr<Drawn>> drawn_;
+    bool by_user_ = false; // what opens now does so because of a click or a key
 };
 
 // Stripes in the colors of a sunset, as the cover of an album or a copied picture.

@@ -152,6 +152,259 @@ TEST_F(ShotTest, ShowsWhatClickingAndTypingDoes) {
     }
 }
 
+TEST_F(ShotTest, RunsOnlyWhatTheUserDoes) {
+    constexpr const char *config = R"(
+        local minnow = require("minnow")
+        local ui = require("minnow.ui")
+        local state = minnow.state { touched = "", names = { "a" } }
+        local function touch(name) return function() state.touched = state.touched .. name end end
+        minnow.command("one", touch("command "))
+        minnow.after(1, touch("after "))
+        minnow.watch(function() return state.names end, touch("watch "))
+        ui.bar { height = 30, content = function()
+          return ui.row {
+            ui.button { id = "shown", width = 20, height = 20, on_click = touch("shown ") },
+            ui.when { condition = function() return false end, function()
+              touch("when ")()
+              return ui.button { on_click = touch("hidden ") }
+            end },
+            ui.row { visible = function() return false end, ui.button { on_click = touch("invisible ") } },
+            ui.list { items = function() return state.names end, width = 20, height = 20, row_height = 20,
+                      function() return ui.button { on_click = touch("row ") } end },
+          }
+        end }
+        ui.bar { id = "result", height = 30,
+                 background = function() return state.touched == "" and "#00ff00"
+                   or state.touched == "shown " and "#0000ff" or "#ff0000" end,
+                 content = function() return ui.row {} end }
+    )";
+    EXPECT_EQ(at(take(config, {.window = "result"}), 5, 5), green);
+    EXPECT_EQ(at(take(config), 200, 40), green);
+    EXPECT_EQ(at(take(config, {.actions = {{ShotOptions::Action::Kind::click, "shown"}}}), 200, 40),
+              blue);
+}
+
+TEST_F(ShotTest, FindsTheRealElements) {
+    constexpr const char *config = R"(
+        local ui = require("minnow.ui")
+        local state = require("minnow").state { good = false }
+        ui.bar { height = 30, keyboard = "on_click",
+                 background = function() return state.good and "#00ff00" or "#ff0000" end,
+                 content = function()
+          return ui.row {
+            ui.entry { id = "entry", width = 50, autofocus = true },
+            ui.button { id = "button", width = 20, height = 20, on_click = function()
+              local entry = ui.find("entry")
+              local before = entry.text
+              entry:clear()
+              state.good = before == "word" and entry.text == "" and ui.find("other") == nil
+            end },
+          }
+        end }
+    )";
+    using enum ShotOptions::Action::Kind;
+    EXPECT_EQ(at(take(config, {.actions = {{type, "word"}}}), 200, 5), red);
+    EXPECT_EQ(at(take(config, {.actions = {{type, "word"}, {click, "button"}}}), 200, 5), green);
+}
+
+TEST_F(ShotTest, RemembersSettingsAndWhatWasPrinted) {
+    constexpr const char *config = R"(
+        local ui = require("minnow.ui")
+        local settings = require("minnow.settings")
+        print("loaded", settings.get("dark"), #settings.names)
+        ui.bar { height = 30, content = function()
+          return ui.row { ui.button { id = "dark", width = 20, height = 20, on_click = function()
+            settings.set("dark", { on = not settings.get("dark", { on = false }).on })
+            print("now", settings.get("dark").on, settings.names[1])
+          end }, ui.button { id = "forget", width = 20, height = 20,
+                             on_click = function() settings.remove("dark") end } }
+        end, background = function()
+          return settings.get("dark", { on = false }).on and "#0000ff" or "#00ff00"
+        end }
+    )";
+    using enum ShotOptions::Action::Kind;
+    const auto before = take(config);
+    EXPECT_EQ(at(before, 200, 5), green);
+    EXPECT_EQ(before.output, "loaded\tnil\t0\n");
+    const auto after = take(config, {.actions = {{click, "dark"}}});
+    EXPECT_EQ(at(after, 200, 5), blue);
+    EXPECT_EQ(after.output, "loaded\tnil\t0\nnow\ttrue\tdark\n");
+    EXPECT_EQ(at(take(config, {.actions = {{click, "dark"}, {click, "forget"}}}), 200, 5), green);
+    const auto samples = (folder / "samples.lua").string();
+    std::ofstream(samples) << "return { settings = { get = function() return { on = true } end } }";
+    EXPECT_EQ(at(take(config, {.samples = samples}), 200, 5), blue);
+}
+
+std::string problems_of(const Shot &shot) {
+    std::string text;
+    for (const auto &problem : shot.problems) {
+        text += problem.text() + "\n";
+    }
+    return text;
+}
+
+TEST_F(ShotTest, SettingsWorkAsInTheShell) {
+    constexpr const char *config = R"(
+        local minnow = require("minnow")
+        local ui = require("minnow.ui")
+        local settings = require("minnow.settings")
+        minnow.watch(function() return settings.get("tasks", {}) end, function(tasks)
+          print("tasks", #tasks)
+          settings.set("count", #tasks)
+        end)
+        ui.bar { height = 30, content = function() return ui.row {
+          ui.button { id = "add", width = 20, height = 20,
+                      on_click = function() settings.set("tasks", { "one" }) end },
+          ui.button { id = "fill", width = 20, height = 20, on_click = function()
+            local text = ("x"):rep(400000)
+            for i = 1, 2 do settings.set("text", text) end
+            settings.set("more", text)
+            settings.remove("more")
+            settings.set("more", text)
+            print(pcall(settings.set, "most", text))
+            print(settings.get("most"), #settings.names)
+          end },
+        } end }
+    )";
+    using enum ShotOptions::Action::Kind;
+    const auto added = take(config, {.actions = {{click, "add"}}});
+    EXPECT_EQ(problems_of(added), "");
+    EXPECT_EQ(added.output, "tasks\t1\n");
+    const auto filled = take(config, {.actions = {{click, "fill"}}}).output;
+    EXPECT_TRUE(filled.contains("too many settings")) << filled;
+    EXPECT_TRUE(filled.ends_with("\nnil\t2\n")) << filled;
+}
+
+TEST_F(ShotTest, OpensTheMenuOfATrayIcon) {
+    constexpr const char *config = R"(
+        local ui = require("minnow.ui")
+        local tray = require("minnow.tray")
+        local state = require("minnow").state { item = nil }
+        local menu = ui.popup { id = "menu", attach_to = "steam", content = function()
+          return ui.box { width = 50, height = 50,
+                          background = state.item.app_id == "steam" and "#0000ff" or "#ff0000" }
+        end }
+        tray.on_menu(function(item) state.item = item menu:open() end)
+        ui.bar { height = 30, content = function()
+          return ui.row { ui.button { id = "steam", width = 50, height = 30,
+            on_right_click = function() tray.items[2]:click("right") end } }
+        end }
+    )";
+    using enum ShotOptions::Action::Kind;
+    EXPECT_EQ(take(config, {.actions = {{click, "steam"}}}).closed.size(), 1U);
+    const auto open = take(config, {.actions = {{right_click, "steam"}}});
+    EXPECT_TRUE(open.closed.empty());
+    EXPECT_EQ(at(open, 20, 60), blue);
+}
+
+TEST_F(ShotTest, WindowsCanBeMadeByContent) {
+    constexpr const char *config = R"(
+        local ui = require("minnow.ui")
+        local outer
+        outer = ui.panel { id = "outer", open = true, content = function()
+          local inner = ui.popup { id = "inner", content = function()
+            return ui.button { id = "close", width = 20, height = 20, on_click = function() outer:close() end }
+          end }
+          return ui.button { id = "open", width = 20, height = 20, on_click = function() inner:open() end }
+        end }
+        ui.panel { id = "last", open = true, position = "top", content = function() return ui.row {} end }
+    )";
+    using enum ShotOptions::Action::Kind;
+    EXPECT_TRUE(take(config, {.actions = {{click, "open"}}}).closed.empty());
+    const auto closed = take(config, {.actions = {{click, "open"}, {click, "close"}}});
+    EXPECT_EQ(closed.closed, (std::vector<std::string>{"outer"}));
+}
+
+TEST_F(ShotTest, KeysNeedAWindowThatGetsThem) {
+    const auto attempt = [&](const std::string &panel, std::vector<ShotOptions::Action> actions) {
+        std::ofstream(folder / "init.lua") << R"(
+            local ui = require("minnow.ui")
+            local panel
+            ui.bar { height = 30, content = function()
+              return ui.row { ui.button { id = "menu", width = 20, height = 20,
+                                          on_click = function() panel:toggle() end } }
+            end }
+            panel = ui.panel { id = "panel", content = function()
+              return ui.entry { width = 50, autofocus = true, on_change = print }
+            end, )" + panel + " }";
+        return take_shot(*loop,
+                         {.config = {.folder = folder.string()}, .actions = std::move(actions)});
+    };
+    using enum ShotOptions::Action::Kind;
+    const auto open =
+        attempt("keyboard = 'on_click'", {{click, "menu"}, {type, "a"}, {key, "escape"}});
+    ASSERT_TRUE(open) << open.error().message;
+    EXPECT_EQ(open->output, "a\n");
+    EXPECT_EQ(open->closed.size(), 1U) << "the button in the bar does not get the key";
+    for (const auto &action :
+         {ShotOptions::Action{type, "a"}, ShotOptions::Action{key, "escape"}}) {
+        const auto shot = attempt("open = true", {action});
+        ASSERT_FALSE(shot);
+        EXPECT_TRUE(shot.error().message.contains("keyboard = \"always\"")) << shot.error().message;
+    }
+}
+
+TEST_F(ShotTest, PopupsGetKeysAfterAClick) {
+    const auto attempt = [&](const std::string &keyboard, const std::string &open,
+                             const std::vector<ShotOptions::Action> &actions,
+                             const std::string &window = {}) {
+        std::ofstream(folder / "init.lua") << R"(
+            local ui = require("minnow.ui")
+            local popup
+            ui.bar { height = 30, content = function()
+              return ui.row { ui.button { id = "menu", width = 20, height = 20,
+                                          on_click = function() popup:open() end,
+                                          on_enter = function() )" +
+                                                  open + R"( end } }
+            end }
+            popup = ui.popup { id = "popup", attach_to = "menu", content = function()
+              return ui.text { "Menu" }
+            end, )" + keyboard + " }";
+        return take_shot(
+            *loop, {.config = {.folder = folder.string()}, .window = window, .actions = actions});
+    };
+    using enum ShotOptions::Action::Kind;
+    const std::vector<ShotOptions::Action> click_first{{click, "menu"}, {key, "escape"}};
+    const std::vector<ShotOptions::Action> hover_first{{hover, "menu"}, {key, "escape"}};
+    for (const auto *keyboard : {"", "keyboard = 'on_click'", "keyboard = 'always'"}) {
+        const auto shot = attempt(keyboard, "", click_first);
+        ASSERT_TRUE(shot) << keyboard << shot.error().message;
+        EXPECT_EQ(shot->closed.size(), 1U) << keyboard;
+    }
+    EXPECT_FALSE(attempt("keyboard = 'none'", "", click_first));
+    EXPECT_FALSE(attempt("", "popup:open()", hover_first));
+    EXPECT_TRUE(attempt("keyboard = 'always'", "popup:open()", hover_first));
+    EXPECT_TRUE(attempt("", "", {{key, "down"}}, "popup"));
+}
+
+TEST_F(ShotTest, HoversAndPressesKeys) {
+    constexpr const char *config = R"(
+        local ui = require("minnow.ui")
+        ui.bar { height = 30, content = function()
+          return ui.row { ui.button { id = "button", width = 50, height = 30, radius = 0,
+                                      background = "#00ff00", hover = { background = "#0000ff" } } }
+        end }
+        ui.panel { id = "launcher", open = true, keyboard = "always",
+                   on_key = function(event) if event.key == "down" then print("down") return true end end,
+                   content = function()
+          return ui.entry { width = 50, autofocus = true, on_submit = function(text) print(text) end }
+        end }
+    )";
+    using enum ShotOptions::Action::Kind;
+    EXPECT_EQ(at(take(config), 5, 5), green);
+    EXPECT_EQ(at(take(config, {.actions = {{hover, "button"}}}), 5, 5), blue);
+    const auto typed = take(
+        config, {.actions = {{type, "hello"}, {key, "backspace"}, {key, "down"}, {key, "enter"}}});
+    EXPECT_EQ(typed.output, "down\nhell\n");
+    EXPECT_TRUE(typed.closed.empty());
+    EXPECT_EQ(take(config, {.actions = {{key, "escape"}}}).closed,
+              (std::vector<std::string>{"launcher"}));
+    ShotOptions options{.config = {.folder = folder.string()}, .actions = {{key, "x"}}};
+    const auto wrong = take_shot(*loop, options);
+    ASSERT_FALSE(wrong);
+    EXPECT_TRUE(wrong.error().message.contains("no key 'x'")) << wrong.error().message;
+}
+
 TEST_F(ShotTest, TakesOtherSampleValues) {
     const auto samples = (folder / "samples.lua").string();
     constexpr const char *config = R"(
@@ -183,14 +436,6 @@ std::string asserting(std::string_view statements) {
            std::string(statements) + R"( return "" end }
         end }
     )";
-}
-
-std::string problems_of(const Shot &shot) {
-    std::string text;
-    for (const auto &problem : shot.problems) {
-        text += problem.text() + "\n";
-    }
-    return text;
 }
 
 TEST_F(ShotTest, SampleValuesFitEachOther) {
@@ -320,6 +565,61 @@ TEST_F(ShotTest, WarnsWhenElementsCoverEachOther) {
          }) {
         EXPECT_EQ(warnings(fine), "") << fine;
     }
+}
+
+TEST_F(ShotTest, ModulesCanBeMissing) {
+    const auto samples = (folder / "samples.lua").string();
+    std::ofstream(samples) << R"(return {
+        audio = { available = false }, battery = { available = false }, media = { available = false },
+        network = { available = false }, notifications = { available = false, waiting = 1 },
+        workspaces = { available = false }, windows = { available = false },
+    })";
+    EXPECT_EQ(problems_of(take(asserting(R"(
+        assert(not all.audio.available and all.audio.output.percent == nil)
+        assert(all.audio.output.name == "" and all.audio.input.percent == nil)
+        assert(all.battery.state == "unknown" and all.battery.plugged_in)
+        assert(all.media.active == nil and #all.media.players == 0)
+        assert(all.network.kind == "none" and all.network.state == "disconnected")
+        assert(not all.network.wifi_enabled and all.network.scan_interval == 15)
+        assert(#all.workspaces.all == 0 and #all.workspaces.on("DP-1") == 0)
+        assert(#all.windows.all == 0 and not all.windows.supports("minimize"))
+        assert(all.notifications.waiting == 1 and not all.notifications.do_not_disturb)
+    )"),
+                               {.samples = samples})),
+              "");
+}
+
+TEST_F(ShotTest, ShowsTheFirstIconThatExists) {
+    for (const auto &[name, color] : {std::pair{"red", red}, std::pair{"blue", blue}}) {
+        std::ofstream(folder / (std::string(name) + ".png"), std::ios::binary)
+            << to_png(8, 8, std::vector<std::uint32_t>(64, color));
+    }
+    const auto show = [&](const std::string &name) {
+        return take("local ui = require('minnow.ui') local app = {}\n"
+                    "local folder = '" +
+                        folder.string() +
+                        "/'\n"
+                        "ui.bar { height = 8, content = function() return ui.row {\n"
+                        "  ui.icon { size = 8, name = " +
+                        name + " } } end }",
+                    {.images = {.helper = MINNOW_IMAGE}});
+    };
+    for (const auto *name : {
+             "folder .. 'blue.png'",
+             "{ folder .. 'blue.png', folder .. 'red.png' }",
+             "{ 'no-such-icon', folder .. 'none.png', folder .. 'blue.png', 'nor-this' }",
+             "{ app.icon, false, '', folder .. 'blue.png' }",
+             "function() return { 'no-such-icon', folder .. 'blue.png' } end",
+         }) {
+        const auto shot = show(name);
+        EXPECT_EQ(at(shot, 4, 4), blue) << name;
+        EXPECT_EQ(problems_of(shot), "") << name;
+    }
+    const auto none = show("{ 'no-such-icon', 'nor-this' }");
+    ASSERT_EQ(none.problems.size(), 1U);
+    EXPECT_TRUE(none.problems[0].message.contains("'nor-this'")) << none.problems[0].message;
+    EXPECT_TRUE(problems_of(show("{ {} }")).contains("must have names of icons"));
+    EXPECT_EQ(problems_of(show("{}")), "");
 }
 
 TEST_F(ShotTest, WaitsForPictures) {

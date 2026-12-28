@@ -53,6 +53,9 @@ It prints each mistake with its file and line. The exit code is 0 if there are
 no errors, 1 if there are, and 2 if the command is wrong. FILE is
 ~/.config/minnow/init.lua if it is not given.
 
+An error ends the function it is in, so what comes after it is not checked. Run
+it again when you have corrected one.
+
 It does not look for the files of icons and pictures: "minnow shot" does, and
 warns about those it cannot find. It cannot find mistakes in elements that are
 never put into a window.
@@ -72,11 +75,22 @@ values and without showing anything.
                    two shades of gray if it is not given
   --click ID       Click on the element with this id first, such as a button
                    that opens a menu
+  --right-click ID The same with the right mouse button
+  --hover ID       Put the pointer on this element. Its tooltip is not drawn
   --type TEXT      Type a text into the entry that has the focus
+  --key NAME       Press a key, such as enter, escape, tab, up or down
   --samples FILE   Other sample values, to see the config without a battery, with
                    a long title or with many networks
 
-You can give --click and --type several times. They happen in this order.
+You can give the last five several times. They happen in this order, and only
+the handlers for them run. What print() writes is shown here, and
+minnow.settings remembers values until the picture is done. Nothing else happens
+outside of the config: a click changes no volume and starts no program, and
+timers do not run. The monitor is called DP-1.
+
+Keys go only to windows that would get them on the screen, see "keyboard" of a
+window. Popups are as on most compositors: one that a click opens gets keys. On
+Sway, it also needs an entry for that.
 
 The FILE for --samples is Lua. It returns the modules and fields that differ:
 
@@ -279,8 +293,14 @@ int shot(std::span<const std::string> arguments) {
             options.samples = value;
         } else if (argument == "--click") {
             options.actions.push_back({ShotOptions::Action::Kind::click, value});
+        } else if (argument == "--right-click") {
+            options.actions.push_back({ShotOptions::Action::Kind::right_click, value});
+        } else if (argument == "--hover") {
+            options.actions.push_back({ShotOptions::Action::Kind::hover, value});
         } else if (argument == "--type") {
             options.actions.push_back({ShotOptions::Action::Kind::type, value});
+        } else if (argument == "--key") {
+            options.actions.push_back({ShotOptions::Action::Kind::key, value});
         } else if (argument == "--scale") {
             const auto *end = value.data() + value.size();
             const auto read = std::from_chars(value.data(), end, options.scale);
@@ -307,6 +327,7 @@ int shot(std::span<const std::string> arguments) {
     if (!taken) {
         return fail(taken.error().message);
     }
+    print(taken->output);
     bool broken = false;
     for (const auto &problem : taken->problems) {
         std::fprintf(stderr, "%s\n", problem.text().c_str());

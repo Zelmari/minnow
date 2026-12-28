@@ -165,6 +165,8 @@ minnow.command("menu", function() menu:toggle() end)
 
 `opacity`, `translate_x`, `translate_y` and colors are cheap to animate. Sizes move everything around them, which costs more.
 
+The `width` and `height` of a window itself change at once, whatever its `transition`. To let a window grow slowly, leave them out and animate the size of an element in its content: the window is always as large as that.
+
 ## Tooltips
 
 `tooltip` is a text that appears when the pointer stays on an element. As a function, it can return any element, and it only runs while the tooltip is there:

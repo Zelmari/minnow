@@ -225,6 +225,8 @@ def without_value(field):
         return "lua_pushnil(state)"
     if field.name == "available":
         return "lua_pushboolean(state, 0)"
+    if "missing" in field.table:
+        return api_name(field.type, sample_value(field.type, field.table["missing"]))
     return "lua_newtable(state)" if field.type.kind == "list" else None
 
 
@@ -253,6 +255,12 @@ def cases(entries):
 
 
 def binding_call(owner, member):
+    if member.table.get("changes"):
+        return "note_read(state);\n" + binding_code(owner, member)
+    return binding_code(owner, member)
+
+
+def binding_code(owner, member):
     if member.custom:
         call = getattr(member, "call", f"custom::{owner.name}_{member.name}(state)")
         return f"return {call};\n"
@@ -265,7 +273,9 @@ def binding_call(owner, member):
                  f"(state, first, {{.name = {quoted(member.name)}, .event = true}});\n"
                  "if (self) {\n"
                  f"    Engine::from(state).scope().add<Listening>(*self, self->{member.cpp}, "
-                 "std::move(callback));\n}\nreturn 0;\n")
+                 f"std::move(callback));\n}} else {{\n"
+                 f"    keep_listener(state, {owner.cpp}_type, {quoted(member.name)}, first);\n"
+                 "}\nreturn 0;\n")
         return text
     names = []
     if member.options:
@@ -291,7 +301,14 @@ def binding_call(owner, member):
         text += (f"    return call_sample(state, {owner.cpp}_type, "
                  f"{quoted(member.table['sample_code'].strip())}, first);\n}}\n")
     elif member.returns:
+        if "missing" in member.table:
+            value = api_name(member.returns, sample_value(member.returns, member.table["missing"]))
+            text += (f"    if (is_missing(state, {owner.cpp}_type)) {{\n"
+                     f"        {value};\n        return 1;\n    }}\n")
         text += f"    {api_name(member.returns, sample_value(member.returns, member.table.get('sample')))};\n    return 1;\n}}\n"
+    elif "raises" in member.table:
+        text += (f"    return raise_sample_event(state, {owner.module.cpp}_type, "
+                 f"{quoted(member.table['raises'])});\n}}\n")
     else:
         text += "    return 0;\n}\n"
     call = f"self->{member.cpp}({', '.join(f'std::move({name})' for name in names)})"

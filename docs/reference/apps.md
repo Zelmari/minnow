@@ -26,7 +26,8 @@ launcher = ui.panel {
         key = "id",
         function(app)
           return ui.button {
-            ui.icon { name = app.icon },
+            justify = "start", gap = 8,
+            ui.icon { name = { app.icon, "application-x-executable" } },
             ui.text { app.name },
             tooltip = app.description,
             on_click = function() apps.launch { id = app.id }; launcher:close() end,
@@ -89,7 +90,14 @@ It ignores accents and capital letters, and understands parts of words, first le
 
 ```lua
 local apps = require("minnow.apps")
-for _, app in ipairs(apps.search("web")) do print(app.name) end
+local minnow = require("minnow")
+
+-- minnowctl call find-app web
+minnow.command("find-app", function(text)
+  local names = {}
+  for i, app in ipairs(apps.search(text or "", 5)) do names[i] = app.name end
+  return table.concat(names, "\n")
+end)
 ```
 
 ## `apps.find(id)`
@@ -102,8 +110,14 @@ Returns [app](#app) or `nil`. The app, or nil if none has this name.
 
 ```lua
 local apps = require("minnow.apps")
-local app = apps.find("firefox")
-if app then print(app.name, app.icon) end
+local ui = require("minnow.ui")
+
+ui.icon {
+  name = function()
+    local app = apps.find("firefox")
+    return { app and app.icon, "application-x-executable" }
+  end,
+}
 ```
 
 ## `apps.launch { ... }`

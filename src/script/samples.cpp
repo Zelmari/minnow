@@ -109,6 +109,12 @@ void read_fields(lua_State *state, int table, const Type &type, unsigned which,
                  const std::string &name) {
     for (lua_pushnil(state); lua_next(state, table) != 0;) {
         const int value = lua_gettop(state), key = value - 1;
+        // Every module can be missing, also one that does not tell the config.
+        if (type.module && lua_isboolean(state, value) && lua_type(state, key) == LUA_TSTRING &&
+            lua_tostring(state, key) == std::string_view("available")) {
+            lua_settop(state, key);
+            continue;
+        }
         const auto member = need_member(state, type, key);
         const auto path = name + "." + lua_tostring(state, key);
         lua_pushvalue(state, key);

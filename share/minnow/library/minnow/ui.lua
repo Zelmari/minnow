@@ -39,7 +39,7 @@
 
 ---@alias minnow.keyboard_mode
 ---| '"none"' # Never.
----| '"on_click"' # After the user clicked it.
+---| '"on_click"' # After the user clicked it, until they click another window.
 ---| '"always"' # As long as it is open.
 
 ---What handlers for the pointer get.
@@ -127,7 +127,7 @@
 ---@field line_height? (number|fun(): any) The height of a line as a multiple of the size, such as `1.5`. 0 leaves it to the font.
 ---@field tab_width? (number|fun(): any) How far apart the places are where a text goes on after a tab, in spaces.
 ---@field text_align? ("start"|"center"|"end"|"left"|"right"|fun(): any) Where lines are if there is room left. `"start"` is the right side for Arabic and Hebrew.
----@field wrap? (boolean|"none"|"word"|"anywhere"|fun(): any) `true` or `"word"` starts a new line when the text is too wide, `"anywhere"` also inside of words. Without it, the end is cut off.
+---@field wrap? (boolean|"none"|"word"|"anywhere"|fun(): any) `true` or `"word"` starts a new line between words when the text is too wide, and breaks a word only if it does not fit on a line. `"anywhere"` fills each line and breaks any word, for long addresses and codes. Without it, the end is cut off.
 ---@field id? (string|fun(): any) A name for `ui.find` and for `attach_to` of a popup.
 ---@field style? table A table with options that several elements share, or a list of such tables. Options of the element itself win.
 ---@field enabled? (boolean|fun(): any) `false` makes it and everything inside ignore the user.
@@ -249,7 +249,7 @@
 ---@field flick_pause? (number|fun(): any) Nor one that rested for longer than this before it let go.
 ---@field flick_smoothing? (number|fun(): any) Over how much time the speed of the finger is measured. More gives calmer flicks, less follows the last moment.
 ---@field page_step? (number|string|fun(): any) How far the Page Up and Page Down keys go. In percent, it is a part of what can be seen, or of the range of a slider.
----@field row_height? (number|fun(): any) The height of each row of a list.
+---@field row_height? (number|fun(): any) The height of each row of a list. An element with a background fills its row if it has `grow = 1`.
 ---@field row_height_varies? (boolean|fun(): any) Rows are as high as their content, and `row_height` is only a guess for rows that were never seen.
 ---@field items table|fun(): any Returns the list of items. It runs again when something it read has changed.
 
@@ -260,7 +260,7 @@
 ---@field shorten_text? (string|fun(): any) What stands for the part that is not shown, up to 16 letters. `""` only cuts it off.
 
 ---@class minnow.icon_options: minnow.style
----@field name? (string|fun(): any) The name of an icon, such as `"firefox"`, or the path of a picture, which starts with `/` or `~`.
+---@field name? (string|string[]|fun(): any) The name of an icon, such as `"firefox"`, or the path of a picture, which starts with `/` or `~`. Of a list, it shows the first that exists: `{ app.icon, "application-x-executable" }`. `nil`, `false` and empty names in it are skipped.
 
 ---@class minnow.image_options: minnow.style
 ---@field source? (string|fun(): any) The path of a picture, or a picture from another program, such as `item.icon` of a tray icon. `~` is your home folder.
@@ -320,7 +320,7 @@
 ---@field natural_width? (number|fun(): any) Its width if nothing else decides: no `width`, no `grow` and nothing that stretches it.
 ---@field natural_height? (number|fun(): any) The same for its height. A `vertical` slider or progress bar is this long.
 ---@field page_step? (number|string|fun(): any) How far the Page Up and Page Down keys go. In percent, it is a part of what can be seen, or of the range of a slider.
----@field on_change? (fun(value: any)) The user changed it. The value is a number for `ui.slider`, `true` or `false` for `ui.switch`, and a text for `ui.entry`.
+---@field on_change? (fun(value: any)) The user changed it. The value is a number for `ui.slider`, which calls it again and again while it is dragged, `true` or `false` for `ui.switch`, and a text for `ui.entry`.
 
 ---@class minnow.switch_options: minnow.style
 ---@field checked? (boolean|fun(): any) Whether a switch is on.
@@ -331,7 +331,7 @@
 ---@field knob_radius? (number|string|fun(): any) How round the knob is. `"auto"` is a circle.
 ---@field natural_width? (number|fun(): any) Its width if nothing else decides: no `width`, no `grow` and nothing that stretches it.
 ---@field natural_height? (number|fun(): any) The same for its height. A `vertical` slider or progress bar is this long.
----@field on_change? (fun(value: any)) The user changed it. The value is a number for `ui.slider`, `true` or `false` for `ui.switch`, and a text for `ui.entry`.
+---@field on_change? (fun(value: any)) The user changed it. The value is a number for `ui.slider`, which calls it again and again while it is dragged, `true` or `false` for `ui.switch`, and a text for `ui.entry`.
 
 ---@class minnow.entry_options: minnow.style
 ---@field text? (string|fun(): any) What it shows. The same as an entry without a name: `ui.text { "Hello" }`.
@@ -345,7 +345,7 @@
 ---@field password? (boolean|fun(): any) Shows dots, and keeps the text in protected memory. `on_change` gets an empty text.
 ---@field read_only? (boolean|fun(): any) The text can be selected but not changed.
 ---@field max_length? (number|fun(): any) The most letters.
----@field on_change? (fun(value: any)) The user changed it. The value is a number for `ui.slider`, `true` or `false` for `ui.switch`, and a text for `ui.entry`.
+---@field on_change? (fun(value: any)) The user changed it. The value is a number for `ui.slider`, which calls it again and again while it is dragged, `true` or `false` for `ui.switch`, and a text for `ui.entry`.
 ---@field on_submit? (fun(text: string)) Enter in an entry.
 
 ---Options that every window has.
@@ -368,7 +368,7 @@
 ---@field line_height? (number|fun(): any) The height of a line as a multiple of the size, such as `1.5`. 0 leaves it to the font.
 ---@field tab_width? (number|fun(): any) How far apart the places are where a text goes on after a tab, in spaces.
 ---@field text_align? ("start"|"center"|"end"|"left"|"right"|fun(): any) Where lines are if there is room left. `"start"` is the right side for Arabic and Hebrew.
----@field wrap? (boolean|"none"|"word"|"anywhere"|fun(): any) `true` or `"word"` starts a new line when the text is too wide, `"anywhere"` also inside of words. Without it, the end is cut off.
+---@field wrap? (boolean|"none"|"word"|"anywhere"|fun(): any) `true` or `"word"` starts a new line between words when the text is too wide, and breaks a word only if it does not fit on a line. `"anywhere"` fills each line and breaks any word, for long addresses and codes. Without it, the end is cut off.
 ---@field padding? (number|string|number[]|table|fun(): any) Empty space inside, around its content. Written like `margin`.
 ---@field padding_top? (number|string|fun(): any) Only at the top.
 ---@field padding_right? (number|string|fun(): any) Only on the right.
@@ -383,7 +383,7 @@
 ---@field style? table A table with options that several elements share, or a list of such tables. Options of the element itself win.
 ---@field on_key? (fun(event: minnow.key_event): boolean?) A key went down while this or something inside has the focus. Return `true` if you used it. Letters for a password never come here.
 ---@field id? string A name of its own, which appears in messages. Without it, `bar`, `bar-2` and so on.
----@field content? (fun(monitor: any): minnow.node?) Returns the element to show. It runs each time the window opens, once for each monitor the window is on, and gets that monitor: a table with `name`, such as `"DP-1"`, `description`, `width` and `height` in logical pixels, and `scale`.
+---@field content? (fun(monitor: any): minnow.node?) Returns the element to show. It runs each time the window opens, once for each monitor the window is on, and gets that monitor: a table with `name`, such as `"DP-1"`, `description`, `width` and `height` of the whole monitor in logical pixels, and `scale`. Functions for other options of the window do not get it.
 ---@field open? (boolean|fun(): any) Whether it is on screen. A bar is by default. If this is a function, it decides alone, and the functions `open` and `close` cannot be used.
 ---@field blur? (boolean|fun(): any) Blurs what is behind the window, if the compositor can. Use it with a background that is not quite opaque.
 ---@field on_open? (fun()) It appeared.
@@ -402,7 +402,7 @@
 
 ---@class minnow.panel_options: minnow.shared_window_options
 ---@field position? (minnow.panel_position|fun(): any) Where on the monitor it is. When its content grows, one at `"center"` grows up and down, and one at `"top"` only down.
----@field monitor? (string|string[]|fun(): any) Where to show it.
+---@field monitor? (string|string[]|fun(): any) Where to show it. `"focused"` is where you work when it opens, as the compositor sees it. It stays there until it is closed.
 ---@field width? (number|"fill"|fun(): any) Its width, or `"fill"` for the whole monitor. With `"fill"` for the height too, it also covers the room of bars, and `layer = "overlay"` puts it in front of them. Without it, as wide as its content.
 ---@field height? (number|"fill"|fun(): any) Its height, or `"fill"`. Without it, as high as its content.
 ---@field margin? (number|number[]|table|fun(): any) Space between it and the edges it is at. A bar at that edge counts as the edge.
@@ -411,7 +411,7 @@
 ---@field layer? (minnow.layer|fun(): any) What it is in front of. Use `"overlay"` only for what should cover fullscreen windows too, and `"background"` for a wallpaper.
 ---@field keyboard? (minnow.keyboard_mode|fun(): any) When it gets the keyboard.
 ---@field click_through? (boolean|fun(): any) Clicks go to what is behind it.
----@field close_on_escape? (boolean|fun(): any) Whether Escape closes it. Without `keyboard`, it never gets that key.
+---@field close_on_escape? (boolean|fun(): any) Whether Escape closes it. Without `keyboard`, it never gets that key. Say `false` for something that stays on the desktop.
 ---@field close_on_click_outside? (boolean|fun(): any) Whether it closes when the user clicks somewhere else. A click on the button that opened it is left to that button. It needs `keyboard`. The whole window counts as inside, also where it is transparent.
 
 ---@class minnow.popup_options: minnow.shared_window_options

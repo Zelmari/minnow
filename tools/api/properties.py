@@ -120,6 +120,8 @@ class Property:
                 result += [f'`"{word}"`' for word in choices[self.row["choices"]]]
             else:
                 result.append(KINDS[kind][0])
+        if self.table.get("list"):
+            result.append(f"list of {result[-1]}s")
         return ", ".join(result)
 
     def range(self):
@@ -158,6 +160,8 @@ class Property:
                 kinds += [f'"{word}"' for word in choices[self.row["choices"]]]
             else:
                 kinds.append(KINDS[kind][1])
+        if self.table.get("list"):
+            kinds.append(f"{kinds[-1]}[]")
         kinds = list(dict.fromkeys(kinds))
         if self.row["kinds"] == ["style"]:
             return "minnow.style"

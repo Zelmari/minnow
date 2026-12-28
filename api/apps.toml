@@ -23,7 +23,8 @@ launcher = ui.panel {
         key = "id",
         function(app)
           return ui.button {
-            ui.icon { name = app.icon },
+            justify = "start", gap = 8,
+            ui.icon { name = { app.icon, "application-x-executable" } },
             ui.text { app.name },
             tooltip = app.description,
             on_click = function() apps.launch { id = app.id }; launcher:close() end,
@@ -80,6 +81,7 @@ ui.panel {
 
 [[function]]
 name = "search"
+changes = true
 summary = "Finds apps by name, keywords or program, the best match first."
 description = """
 It ignores accents and capital letters, and understands parts of words, first letters such as `vsc`, and missing letters. Without text it gives the first apps of `all`.
@@ -106,11 +108,19 @@ returns_summary = "The apps that fit."
 synonyms = ["find_all", "query", "filter"]
 example = '''
 local apps = require("minnow.apps")
-for _, app in ipairs(apps.search("web")) do print(app.name) end
+local minnow = require("minnow")
+
+-- minnowctl call find-app web
+minnow.command("find-app", function(text)
+  local names = {}
+  for i, app in ipairs(apps.search(text or "", 5)) do names[i] = app.name end
+  return table.concat(names, "\n")
+end)
 '''
 
 [[function]]
 name = "find"
+changes = true
 summary = "Looks up one app, for example to show the icon of a window."
 parameters = [
   { name = "id", type = "string", summary = "The `id` of an app, with or without `.desktop`, or the `app_id` of a window. `\"Firefox\"` finds `firefox.desktop` too." },
@@ -129,8 +139,14 @@ returns_summary = "The app, or nil if none has this name."
 synonyms = ["get", "lookup"]
 example = '''
 local apps = require("minnow.apps")
-local app = apps.find("firefox")
-if app then print(app.name, app.icon) end
+local ui = require("minnow.ui")
+
+ui.icon {
+  name = function()
+    local app = apps.find("firefox")
+    return { app and app.icon, "application-x-executable" }
+  end,
+}
 '''
 
 [[function]]

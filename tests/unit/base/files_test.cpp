@@ -368,11 +368,22 @@ TEST_F(ReadWriteTest, TextsStayInOrderWithoutAPlaceForLocks) {
                 writer.write(drives.dead + "/a", "2");
             }
             drive.go_on();
-            // Until nobody writes any more.
-            ASSERT_TRUE(until([&] {
-                const auto entries = fs::directory_iterator(path("real"));
-                return fs::exists(path("real/a")) && std::distance(begin(entries), {}) == 1;
-            }));
+            // Until nobody writes any more. Between the two texts, no process may have a
+            // file open for a moment, so this looks at the processes.
+            const auto writing = [] {
+                siginfo_t info{};
+                std::ifstream list("/proc/self/task/" + std::to_string(getpid()) + "/children");
+                for (int pid = 0; list >> pid;) {
+                    info.si_pid = 0;
+                    if (waitid(P_PID, static_cast<id_t>(pid), &info, WEXITED | WNOHANG | WNOWAIT) ==
+                            0 &&
+                        info.si_pid == 0) {
+                        return true;
+                    }
+                }
+                return false;
+            };
+            ASSERT_TRUE(until([&] { return !writing(); }));
             EXPECT_EQ(text_of(path("real/a")).substr(0, 10), "2");
         }
         drives.connection.reset();

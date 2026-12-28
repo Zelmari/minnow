@@ -101,8 +101,12 @@ class Engine {
         ui::Context *elements = nullptr;
         WindowHost *windows = nullptr;
         // Shows sample values instead of real ones and does nothing that has an
-        // effect outside of Minnow. For checking a config.
+        // effect outside of Minnow. For checking and drawing a config.
         bool simulate = false;
+        // Besides, tries every handler and both sides of each condition, to find
+        // their mistakes. This changes the state of the config as if somebody had
+        // used everything, so what it shows then means nothing.
+        bool rehearse = false;
         // Which sample values are nil or empty, to find what a config forgets.
         enum class Missing : std::uint8_t {
             nothing,
@@ -159,6 +163,7 @@ class Engine {
     // Null if there are no windows.
     Elements *elements() const noexcept { return elements_.get(); }
     bool simulated() const noexcept { return options_.simulate; }
+    bool rehearses() const noexcept { return options_.rehearse; }
     const Options &options() const noexcept { return options_; }
 
     // Effects and timers that the running code creates belong to this scope:
@@ -261,8 +266,12 @@ class Engine {
         bool previous_;
     };
 
-    // While simulating: remembers a callback, to try it out after loading.
-    void rehearse(std::function<void()> callback) { rehearsals_.push_back(std::move(callback)); }
+    // Remembers a callback, to try it out after loading. See Options::rehearse.
+    void rehearse(std::function<void()> callback) {
+        if (options_.rehearse) {
+            rehearsals_.push_back(std::move(callback));
+        }
+    }
     std::vector<std::function<void()>> take_rehearsals() { return std::exchange(rehearsals_, {}); }
     // Runs those that were remembered after there were this many.
     void rehearse_since(std::size_t count);

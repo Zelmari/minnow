@@ -4,10 +4,12 @@ Each recipe is a whole config. Copy it into `~/.config/minnow/init.lua`, or into
 
 - [A clock with a calendar](#a-clock-with-a-calendar)
 - [A bar with workspaces, volume and battery](#a-bar-with-workspaces-volume-and-battery)
+- [A bar that hides itself](#a-bar-that-hides-itself)
 - [A taskbar](#a-taskbar)
 - [A dock](#a-dock)
 - [An app launcher](#an-app-launcher)
 - [Clipboard history with search](#clipboard-history-with-search)
+- [Choosing the sound output](#choosing-the-sound-output)
 - [Popups for volume and brightness](#popups-for-volume-and-brightness)
 - [Notification popups](#notification-popups)
 - [A notification list with a bell](#a-notification-list-with-a-bell)
@@ -17,7 +19,9 @@ Each recipe is a whole config. Copy it into `~/.config/minnow/init.lua`, or into
 - [How busy the computer is](#how-busy-the-computer-is)
 - [A timer](#a-timer)
 - [A clock on the desktop](#a-clock-on-the-desktop)
+- [A to-do list on the desktop](#a-to-do-list-on-the-desktop)
 - [The output of a program](#the-output-of-a-program)
+- [Moving from Waybar](#moving-from-waybar)
 - [Keys, and starting with the session](#keys-and-starting-with-the-session)
 
 ## A clock with a calendar
@@ -174,9 +178,67 @@ ui.bar {
 }
 ```
 
+## A bar that hides itself
+
+Windows get the whole screen. When the pointer touches the upper edge, the bar slides out, and it goes away again after the pointer has left.
+
+```lua
+local minnow = require("minnow")
+local ui = require("minnow.ui")
+local time = require("minnow.time")
+
+local look = {
+  height = 36,
+  edge = 1, -- how much of the edge waits for the pointer
+  slide = 0.2, -- seconds to slide in or out
+  wait = 0.5, -- seconds until it hides after the pointer has left
+}
+
+-- "shown" is the monitor whose bar is out. The window itself is high only while it has to be,
+-- because what is below it gets no clicks.
+local state = minnow.state { shown = "", high = false }
+
+local shrink = minnow.after(look.slide, function() state.high = false end)
+local hide = minnow.after(look.wait, function()
+  state.shown = ""
+  shrink:restart()
+end)
+
+local function show(monitor)
+  hide:stop()
+  shrink:stop()
+  state.shown, state.high = monitor.name, true
+end
+
+ui.bar {
+  id = "hiding", position = "top",
+  reserve = false, -- other windows leave no room for it
+  height = function() return state.high and look.height or look.edge end,
+  content = function(monitor)
+    return ui.box {
+      id = "edge-" .. monitor.name, overflow = "hidden",
+      on_enter = function() show(monitor) end,
+      on_leave = function() hide:restart() end,
+      ui.row {
+        position = "absolute", top = 0, left = 0, right = 0, height = look.height,
+        padding = { x = 12 }, background = "#1e1e2e", color = "#cdd6f4",
+        translate_y = function() return state.shown == monitor.name and 0 or -look.height end,
+        transition = { translate_y = { duration = look.slide, easing = "ease_out" } },
+        ui.text { "Hello" },
+        ui.spacer(),
+        ui.text { function() return time.format("%a %d %b  %H:%M") end },
+      },
+    }
+  end,
+}
+```
+
+- **At another edge:** change `position`. At the bottom, use `bottom = 0` instead of `top = 0`, and `look.height` without the minus. On the left or right, use `width` instead of `height`, `ui.column` and `translate_x`.
+- **With a popup:** the pointer leaves the bar when it goes to the popup. Start the function of `hide` with `if menu.is_open then return end`, and give the popup `on_close = function() hide:restart() end`.
+
 ## A taskbar
 
-One button for each open window, with the icon of its app. A click focuses the window, or minimizes it if it has the focus already. The middle mouse button closes it.
+One button for each open window, with the icon of its app. A click focuses the window, or minimizes it if it has the focus already and the compositor can do that. The middle mouse button closes it.
 
 ```lua
 local ui = require("minnow.ui")
@@ -185,7 +247,7 @@ local apps = require("minnow.apps")
 
 local function icon_of(window)
   local app = apps.find(window.app_id)
-  return app and app.icon or "application-x-executable"
+  return { app and app.icon, "application-x-executable" } -- the first that exists
 end
 
 ui.bar {
@@ -204,7 +266,11 @@ ui.bar {
             ui.icon { name = function() return icon_of(window) end, size = 20, shrink = 0 },
             ui.text { function() return window.title end },
             on_click = function()
-              if window.active then window.minimized = true else window:focus() end
+              if window.active and windows.supports("minimize") then
+                window.minimized = true
+              else
+                window:focus()
+              end
             end,
             on_middle_click = function() window:close() end,
           }
@@ -290,7 +356,7 @@ local function item(key)
         size = look.icon,
         name = function()
           local app = apps.find(key)
-          return app and app.icon ~= "" and app.icon or "application-x-executable"
+          return { app and app.icon, "application-x-executable" } -- the first that exists
         end,
       },
       ui.box { width = look.dot, height = look.dot, radius = look.dot / 2, background = dot },
@@ -365,7 +431,7 @@ launcher = ui.panel {
               return selected and selected.id == app.id and "#45475a" or "#00000000"
             end,
             hover = { background = "#313244" },
-            ui.icon { name = app.icon, size = 28 },
+            ui.icon { name = { app.icon, "application-x-executable" }, size = 28 },
             ui.column { ui.text { app.name }, ui.text { app.description, size = 11, opacity = 0.7 } },
             on_click = function() start(app) end,
           }
@@ -467,6 +533,76 @@ panel = ui.panel {
 
 minnow.command("clipboard", function() panel:toggle() end)
 ```
+
+## Choosing the sound output
+
+The bar shows the volume. A click opens a slider and all speakers and headphones, and a click on one of them uses it from now on.
+
+```lua
+local ui = require("minnow.ui")
+local audio = require("minnow.audio")
+
+local colors = { back = "#1e1e2e", text = "#cdd6f4", raised = "#313244", accent = "#89b4fa" }
+
+local function percent() return math.floor((audio.output.percent or 0) + 0.5) end
+
+local function device_button(device)
+  return ui.button {
+    justify = "start", gap = 10, padding = 8, radius = 8,
+    background = function() return device.active and colors.raised or "#00000000" end,
+    hover = { background = "#ffffff20" },
+    ui.icon { name = function() return { device.icon, "audio-card" } end, size = 20, shrink = 0 },
+    ui.column {
+      grow = 1, shrink = 1,
+      ui.text { function() return device.name end },
+      ui.text {
+        visible = function() return device.detail ~= "" end,
+        function() return device.detail end, size = 11, opacity = 0.7,
+      },
+    },
+    ui.text { "✓", color = colors.accent, visible = function() return device.active end },
+    on_click = function() device:activate() end,
+  }
+end
+
+local menu = ui.popup {
+  id = "sound", width = 300, background = colors.back, color = colors.text, radius = 12, padding = 12,
+  content = function()
+    return ui.column {
+      gap = 8,
+      ui.row {
+        gap = 10,
+        ui.slider {
+          grow = 1, label = "Volume", fill_color = colors.accent,
+          value = percent,
+          on_change = function(value) audio.output.percent = value end,
+        },
+        ui.text { function() return percent() .. "%" end, width = 40, text_align = "end" },
+      },
+      ui.each { items = function() return audio.outputs end, key = "id", device_button },
+    }
+  end,
+}
+
+ui.bar {
+  height = 32, background = colors.back, color = colors.text, padding = { x = 8 },
+  content = function()
+    return ui.row {
+      justify = "end",
+      ui.button {
+        padding = { x = 8, y = 4 }, radius = 6, hover = { background = "#ffffff20" },
+        visible = function() return audio.output.percent ~= nil end,
+        function() return audio.output.muted and "Muted" or "Volume " .. percent() .. "%" end,
+        on_click = function() menu:toggle() end,
+        on_right_click = function() audio.output.muted = not audio.output.muted end,
+        on_scroll = function(event) audio.output:change(-5 * event.steps_y) end,
+      },
+    }
+  end,
+}
+```
+
+Microphones work the same way with `audio.inputs` and `audio.input`. Scrolling stops at 100%. `audio.output:change(5, 150)` goes further.
 
 ## Popups for volume and brightness
 
@@ -850,9 +986,8 @@ local function card(n)
   }
 end
 
-local list = ui.panel {
-  id = "notification-list", position = "top_right", margin = 8, width = 380,
-  keyboard = "on_click", close_on_click_outside = true,
+local list = ui.popup {
+  id = "notification-list", width = 380,
   background = "#1e1e2e", color = "#cdd6f4", radius = 12, padding = 12, gap = 10,
   content = function()
     return ui.column {
@@ -1130,23 +1265,25 @@ ui.bar {
 
 ## How busy the computer is
 
-A graph of the last minute. `minnow.system` measures only while something shows it.
+A graph of the last minute. `minnow.system` measures only what something shows, here the text next to the graph. (In a picture of `minnow shot` the graph is empty, because no time passes.) Reading a value in a timer alone does not keep it up to date.
 
 ```lua
 local minnow = require("minnow")
 local ui = require("minnow.ui")
 local system = require("minnow.system")
 
+-- One history for all monitors: 30 points, one every 2 seconds.
 local history = minnow.state { cpu = {} }
+
+minnow.every(2, function()
+  local points = { table.unpack(history.cpu, math.max(1, #history.cpu - 28)) }
+  points[#points + 1] = system.cpu_percent or 0
+  history.cpu = points
+end)
 
 ui.bar {
   height = 36, background = "#1e1e2e", color = "#cdd6f4", padding = { x = 8 },
   content = function()
-    minnow.watch(function() return system.cpu_percent end, function(percent)
-      local points = { table.unpack(history.cpu, math.max(1, #history.cpu - 28)) }
-      points[#points + 1] = percent or 0
-      history.cpu = points
-    end)
     return ui.row {
       gap = 12,
       ui.graph {
@@ -1212,7 +1349,7 @@ ui.bar {
 
 ## A clock on the desktop
 
-A panel on the layer `"background"` is behind all windows.
+A panel on the layer `"bottom"` is behind all windows and in front of the wallpaper.
 
 ```lua
 local ui = require("minnow.ui")
@@ -1220,12 +1357,96 @@ local time = require("minnow.time")
 
 ui.panel {
   id = "desktop-clock", open = true, position = "bottom_right", margin = 48,
-  layer = "background", click_through = true, color = "#ffffff",
+  layer = "bottom", click_through = true, color = "#ffffff",
   content = function()
     return ui.column {
       align = "end",
       ui.text { function() return time.format("%H:%M") end, size = 96, weight = 200 },
       ui.text { function() return time.format("%A, %d %B") end, size = 24, opacity = 0.8 },
+    }
+  end,
+}
+```
+
+## A to-do list on the desktop
+
+A card behind your windows. Click into the line, type and press Enter. A click on a task ticks it off. The list is saved and still there after a restart. It is on the monitor where you work when Minnow starts, and `monitor = "DP-1"` puts it on a certain one.
+
+```lua
+local ui = require("minnow.ui")
+local settings = require("minnow.settings")
+
+local colors = { back = "#1e1e2ee0", text = "#cdd6f4", raised = "#313244", accent = "#a6e3a1" }
+
+-- Each call of "get" gives a new table. Changing it saves nothing until "set" gets it.
+local function tasks() return settings.get("tasks", {}) end
+
+local function add(text)
+  if not text:find("%S") then return end
+  local list, id = tasks(), 1
+  for _, task in ipairs(list) do id = math.max(id, task.id + 1) end
+  list[#list + 1] = { id = id, text = text, done = false }
+  settings.set("tasks", list)
+end
+
+local function tick(id)
+  local list = tasks()
+  for _, task in ipairs(list) do
+    if task.id == id then task.done = not task.done end
+  end
+  settings.set("tasks", list)
+end
+
+local function remove(id)
+  local list = {}
+  for _, task in ipairs(tasks()) do
+    if task.id ~= id then list[#list + 1] = task end
+  end
+  settings.set("tasks", list)
+end
+
+local function row(task)
+  return ui.row {
+    gap = 4,
+    ui.button {
+      id = "task-" .. task.id, grow = 1, shrink = 1, justify = "start", gap = 10, padding = 8, radius = 8,
+      hover = { background = "#ffffff18" },
+      on_click = function() tick(task.id) end,
+      ui.text { task.done and "✓" or "○", width = 16, shrink = 0, color = colors.accent },
+      ui.text {
+        task.text, grow = 1, shrink = 1, wrap = true,
+        strikethrough = task.done, opacity = task.done and 0.5 or 1,
+      },
+    },
+    ui.button {
+      "×", label = "Delete", shrink = 0, padding = { x = 8, y = 4 }, radius = 6,
+      hover = { background = "#ffffff18" },
+      on_click = function() remove(task.id) end,
+    },
+  }
+end
+
+ui.panel {
+  id = "tasks", open = true, position = "top_right", margin = 48, width = 320,
+  layer = "bottom", -- behind windows, in front of the wallpaper
+  keyboard = "on_click", -- it can be typed into, but never takes the keyboard by itself
+  close_on_escape = false,
+  background = colors.back, color = colors.text, radius = 16, padding = 16,
+  content = function()
+    return ui.column {
+      gap = 10,
+      ui.text { "To do", size = 18, weight = 700 },
+      ui.entry {
+        id = "new-task", placeholder = "Add a task", padding = 8, radius = 8, background = colors.raised,
+        on_submit = function(text)
+          add(text)
+          ui.find("new-task"):clear()
+        end,
+      },
+      ui.scroll {
+        max_height = 400,
+        ui.column { ui.each { items = tasks, key = "id", row } },
+      },
     }
   end,
 }
@@ -1256,6 +1477,33 @@ ui.bar {
   end,
 }
 ```
+
+## Moving from Waybar
+
+Minnow does not read the files of Waybar. This is where you find what its modules do:
+
+| Waybar | Minnow |
+|---|---|
+| `sway/workspaces`, `hyprland/workspaces`, `ext/workspaces` | [`workspaces.on(monitor)`](reference/workspaces.md) |
+| `sway/window`, `hyprland/window` | [`windows.active`](reference/windows.md) |
+| `wlr/taskbar` | [A taskbar](#a-taskbar) |
+| `sway/mode`, `sway/language` | A [program that reports changes](#the-output-of-a-program), such as `swaymsg --monitor` |
+| `clock` | [`time.format`](reference/time.md) with the same `%` letters. For `{calendar}`, see [the calendar](#a-clock-with-a-calendar) |
+| `cpu`, `memory`, `temperature`, `disk`, `load` | [`minnow.system`](reference/system.md) |
+| `network`, `bluetooth` | [`minnow.network`](reference/network.md), [`minnow.bluetooth`](reference/bluetooth.md) |
+| `pulseaudio`, `wireplumber` | [`minnow.audio`](reference/audio.md) |
+| `battery`, `backlight` | [`minnow.battery`](reference/battery.md), [`minnow.brightness`](reference/brightness.md) |
+| `power-profiles-daemon` | [`power.profile`](reference/power.md) |
+| `mpris` | [Music in the bar](#music-in-the-bar) |
+| `tray` | [`minnow.tray`](reference/tray.md) |
+| `idle_inhibitor` | Does not exist in Minnow yet |
+| `custom/...` with `interval` | [`minnow.every`](reference/minnow.md) and [`process.run`](reference/process.md) |
+| `custom/...` without it | [`process.run`](reference/process.md) with `on_line` |
+| `states`, `format-icons` | An `if` in the function of `color`, `background` or the text |
+| `tooltip-format` | `tooltip`, with a text or a function that returns an element |
+| `format-alt` | A value in `minnow.state` that `on_click` changes |
+| `on-click`, `on-click-right`, `on-scroll-up` | `on_click`, `on_right_click`, `on_scroll` |
+| `style.css` | Options of the elements, see [Colors, fonts and animations](styling.md) |
 
 ## Keys, and starting with the session
 

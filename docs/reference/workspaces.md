@@ -74,14 +74,18 @@ Returns list of [workspace](#workspace). Empty if there is no such monitor.
 
 ```lua
 local workspaces = require("minnow.workspaces")
-for _, workspace in ipairs(workspaces.on("DP-1")) do
-  print(workspace.name, workspace.active)
-end
+local minnow = require("minnow")
+
+minnow.watch(function()
+  for _, workspace in ipairs(workspaces.on("DP-1")) do
+    print(workspace.name, workspace.active)
+  end
+end)
 ```
 
 ## workspace
 
-One workspace.
+One workspace. `exists` is false once it is gone.
 
 - `id`: whole number. A number that stays the same and is never used again. It is not the number the compositor shows.
 - `name`: string. Its name, which is often a number.

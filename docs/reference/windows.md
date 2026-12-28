@@ -143,7 +143,7 @@ end)
 
 ## window
 
-One window.
+One window. `exists` is false once it is gone.
 
 - `id`: whole number. A number that stays the same and is never used again.
 - `title`: string. Its title. It can be empty.

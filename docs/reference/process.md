@@ -43,7 +43,7 @@ Starts a program and tells you what it prints and how it ends.
 - `keep_output`: true or false. Whether `on_exit` gets what it prints. Use `false` for programs that run for a long time: then it is thrown away and needs no memory. Default: `true`.
 - `input`: string. Text that the program reads.
 - `keep_input`: true or false. Whether you want to `write` more later. Without it, the program knows that nothing more comes, which many wait for. Default: `false`.
-- `folder`: string. The folder it runs in, instead of the home folder.
+- `folder`: string. The folder it runs in, instead of the home folder. It may start with `~/`.
 - `environment`: any value. Changes to its environment, such as `{ LANG = "C" }`. `false` removes a variable.
 - `time_limit`: number, 0.01 to 86400, seconds. Stops the program after this time.
 
@@ -97,7 +97,7 @@ Starts a program that keeps running when Minnow ends, such as an app.
 
 - `command`: list of string. The program and its arguments, as in `run`.
 - `shell`: string. A line for the shell instead.
-- `folder`: string. The folder it runs in, instead of the home folder.
+- `folder`: string. The folder it runs in, instead of the home folder. It may start with `~/`.
 - `environment`: any value. Changes to its environment.
 
 Fails if: The program does not exist or cannot be started.
@@ -111,7 +111,7 @@ process.launch { command = { "kitty", "--hold", "htop" } }
 
 ## program
 
-A program that was started with `run`.
+A program that was started with `run`. `exists` is false once it is gone.
 
 - `id`: whole number. The number that Linux gave it.
 - `running`: true or false. Whether it has not ended yet.

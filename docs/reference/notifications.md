@@ -258,7 +258,7 @@ end)
 
 ## notification
 
-A message from a program. Its text and pictures can change at any time.
+A message from a program. Its text and pictures can change at any time. `exists` is false once it is gone.
 
 - `id`: whole number. Different for every notification.
 - `app_name`: string. The name of the program, to show. It can be empty.

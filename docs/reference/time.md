@@ -92,8 +92,9 @@ A `-` after the percent sign leaves out the zero in front: `%-d` gives `5`. Name
 
 ```lua
 local time = require("minnow.time")
-print(time.format("%A, %-d %B %Y"))
-print(time.format("%H:%M", "America/New_York"))
+local minnow = require("minnow")
+minnow.command("date", function() return time.format("%A, %-d %B %Y") end)
+minnow.command("new-york", function() return time.format("%H:%M", "America/New_York") end)
 ```
 
 ## `time.now()`

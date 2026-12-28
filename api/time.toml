@@ -84,6 +84,7 @@ ui.bar {
 
 [[function]]
 name = "format"
+changes = true
 summary = "Writes the current time or date as you like."
 description = """
 | Part | Meaning | Example |
@@ -110,8 +111,9 @@ returns_summary = "The text."
 errors = "The format has an unknown part, or there is no such time zone."
 example = '''
 local time = require("minnow.time")
-print(time.format("%A, %-d %B %Y"))
-print(time.format("%H:%M", "America/New_York"))
+local minnow = require("minnow")
+minnow.command("date", function() return time.format("%A, %-d %B %Y") end)
+minnow.command("new-york", function() return time.format("%H:%M", "America/New_York") end)
 '''
 
 [[function]]
