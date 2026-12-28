@@ -4,6 +4,7 @@
 #include "base/files.hpp"
 #include "base/pack.hpp"
 #include "support/drives.hpp"
+#include "support/mounting.hpp"
 #include "support/slow_folder.hpp"
 
 #include <algorithm>
@@ -62,23 +63,34 @@ TEST_F(ErrandTest, KnowsWhatIsNear) {
 }
 
 // When a link was read is noted once per tick of the kernel's clock, and then the kernel
-// follows it only after waiting. That can happen at any point. While another program
-// mounts something, the kernel knows nothing for a moment, so a few may stay unsure.
+// follows it only after waiting. That can happen at any point.
 TEST_F(ErrandTest, FindsTheFileBehindANewLink) {
     const auto file = put("a", "");
-    int unsure = 0;
     for (int i = 0; i < 20000; ++i) {
         std::filesystem::remove(path("link"));
         std::filesystem::create_symlink("a", path("link"));
         const auto found = destination(folder + "/./link");
-        if (found.certain) {
-            ASSERT_EQ(found.path, file) << i;
-        } else {
-            ++unsure;
-        }
+        ASSERT_EQ(found.path, file) << i;
+        ASSERT_TRUE(found.certain) << i;
     }
-    // With a second question for the same path it was at least 24.
-    EXPECT_LT(unsure, 10);
+}
+
+// Or Minnow takes a dead drive for a folder of this computer, and waits for it.
+TEST_F(ErrandTest, KnowsDrivesWhileOthersMountSomething) {
+    std::filesystem::create_directory(path("mounted"));
+    testing::with_drives(folder, [&](testing::Drives &drives) {
+        const testing::Mounting mounting(path("mounted"));
+        const auto dead = destination(drives.dead);
+        ASSERT_EQ(dead.path, drives.dead);
+        ASSERT_FALSE(dead.drive.empty());
+        const auto end = Loop::Clock::now() + 20s;
+        for (int disturbed = 0; disturbed < 2000 && Loop::Clock::now() < end;) {
+            disturbed += testing::Mounting::disturbs(drives.dead.c_str()) ? 1 : 0;
+            const auto found = destination(drives.dead);
+            ASSERT_EQ(found.drive, dead.drive) << disturbed;
+            ASSERT_TRUE(found.certain) << disturbed;
+        }
+    });
 }
 
 TEST_F(ErrandTest, BringsAnswers) {
