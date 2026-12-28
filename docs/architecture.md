@@ -74,6 +74,7 @@ window.request_frame();                   // calls both once the monitor is read
 - **Changes in any order.** The owner may hide or destroy windows in every call, except that `prepare()` and `paint()` may only hide. `closed()` always comes from the loop, never from inside `hide()`.
 - **Nothing blocks.** `Connection::connect` returns at once, and `on_ready` follows. If the compositor is gone, `on_lost` says why.
 - **Protocols, not names.** `connection.supports(Protocol::layer_shell)` tells what works. Nothing asks which compositor is running.
+- **Keys of a popup** arrive at different windows: labwc and Seaside send them to the popup, Sway and niri to the bar or panel it belongs to, and to another program if that has no keyboard. So `LayerWindow` borrows the keyboard before such a popup appears, and `Seat` passes keys and input methods on to the innermost popup that wants them. Owners never notice the difference.
 - **The keyboard costs memory**, about 400 KiB for the layout, so it is only loaded while one of our windows has the focus.
 
 Other parts bind their own protocols with `connection.bind<T>()`.

@@ -46,7 +46,7 @@ ui.bar {
 ## Popups, keys and monitors
 
 - **A popup** appears at the element whose handler opens it. To open it from an event, timer or `minnow.command`, give it `attach_to`. The menu of a tray icon needs this: copy the example of `minnow doc tray`.
-- **Typing** needs a `ui.panel` with `keyboard = "always"`, and `autofocus = true` in the entry. Not every compositor gives the keyboard to a popup, so use popups for what only needs the mouse. `close_on_click_outside = true` makes a panel go away like a popup.
+- **Typing** needs `autofocus = true` in the entry and a window with the keyboard. A popup that a click opened has it. A `ui.panel`, and a popup that a command opens, need `keyboard = "always"`. `close_on_click_outside = true` makes a panel go away like a popup.
 - **Keys of the desktop** belong to the compositor. Add `minnow.command("launcher", function() launcher:toggle() end)`, and let the compositor run `minnowctl call launcher`.
 - **Several monitors:** a bar is on all of them, and `monitor = "DP-1"` puts it on one. Sizes are logical pixels, so the scale of a monitor needs no work. An `id` that exists once for each monitor should contain `monitor.name`.
 - **The CPU draws everything:** elements, shadows, gradients, pictures and animations. Loading a graphics driver would cost more memory than the whole bar. Only shaders, blur inside a window and live previews of windows will need the GPU, and this version does not have them yet. `blur = true` on a window is done by the compositor and does not load it.
@@ -382,17 +382,17 @@ minnow.command("launcher", function() launcher:toggle() end)
 - `keyboard`: one of `"none"`, `"on_click"`, `"always"`. When it gets the keyboard. Default: `"none"`.
 - `click_through`: true or false. Clicks go to what is behind it. Default: `false`.
 - `close_on_escape`: true or false. Whether Escape closes it. Without `keyboard`, it never gets that key. Default: `true`.
-- `close_on_click_outside`: true or false. Whether it closes when the user clicks somewhere else. It needs `keyboard`. Default: `false`.
+- `close_on_click_outside`: true or false. Whether it closes when the user clicks somewhere else. A click on the button that opened it is left to that button. It needs `keyboard`. Default: `false`.
 
 ### ui.popup
 
-A menu or small window next to an element, such as a button. The user closes it with a click elsewhere, or with Escape if it has the keyboard.
+A menu or small window next to an element, such as a button. The user closes it with Escape or a click elsewhere.
 
 Open it in a handler, and it appears at the element of that handler. To open it from anywhere else, such as `minnow.command` or an event of a module, set `attach_to`.
 
 With `menu:toggle()`, a second click on the button closes it. Several buttons can share one popup: a click on another button closes it there and opens it here. 
 
-**The keyboard:** on Seaside, a popup that a click opened gets the keyboard at once. On Sway, no popup ever gets it, so nobody can type in one or close it with Escape. For something to type into, use a `ui.panel` with `keyboard = "always"` and `close_on_click_outside = true`, for example with `position = "top_right"`. That works everywhere, also if a command opens it.
+**The keyboard:** a popup that a click or key opened gets the keyboard at once, so an entry with `autofocus` is ready to type in, and Escape closes it. If a command or an event opens it, it needs `keyboard = "always"` for that. While it is open, the bar it belongs to takes the keyboard for it, also if `keyboard` of the bar is `"none"`.
 
 Functions inside of the table that use the popup itself, such as `menu:close()`, need a `local menu` on a line before it.
 
@@ -693,7 +693,7 @@ return ui.switch {
 
 A line of text that the user can edit.
 
-The window needs the keyboard: set `keyboard` of a `ui.panel` or `ui.bar` to `"always"` or `"on_click"`. A `ui.popup` does not get it on every compositor.
+The window needs the keyboard: set `keyboard` of a `ui.panel` or `ui.bar` to `"always"` or `"on_click"`. A `ui.popup` that a click opened has it already.
 
 Options that not all elements have: `text`, `natural_width`, `placeholder`, `placeholder_color`, `selection_color`, `caret_color`, `caret_width`, `password_character`, `password`, `read_only`, `max_length`, `on_change`, `on_submit`.
 

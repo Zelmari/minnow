@@ -61,7 +61,7 @@ ui.bar {
 ## Popups, keys and monitors
 
 - **A popup** appears at the element whose handler opens it. To open it from an event, timer or `minnow.command`, give it `attach_to`. The menu of a tray icon needs this: copy the example of `minnow doc tray`.
-- **Typing** needs a `ui.panel` with `keyboard = "always"`, and `autofocus = true` in the entry. Not every compositor gives the keyboard to a popup, so use popups for what only needs the mouse. `close_on_click_outside = true` makes a panel go away like a popup.
+- **Typing** needs `autofocus = true` in the entry and a window with the keyboard. A popup that a click opened has it. A `ui.panel`, and a popup that a command opens, need `keyboard = "always"`. `close_on_click_outside = true` makes a panel go away like a popup.
 - **Keys of the desktop** belong to the compositor. Add `minnow.command("launcher", function() launcher:toggle() end)`, and let the compositor run `minnowctl call launcher`.
 - **Several monitors:** a bar is on all of them, and `monitor = "DP-1"` puts it on one. Sizes are logical pixels, so the scale of a monitor needs no work. An `id` that exists once for each monitor should contain `monitor.name`.
 - **The CPU draws everything:** elements, shadows, gradients, pictures and animations. Loading a graphics driver would cost more memory than the whole bar. Only shaders, blur inside a window and live previews of windows will need the GPU, and this version does not have them yet. `blur = true` on a window is done by the compositor and does not load it.

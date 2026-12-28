@@ -404,7 +404,7 @@
 ---@field keyboard? (minnow.keyboard_mode|fun(): any) When it gets the keyboard.
 ---@field click_through? (boolean|fun(): any) Clicks go to what is behind it.
 ---@field close_on_escape? (boolean|fun(): any) Whether Escape closes it. Without `keyboard`, it never gets that key.
----@field close_on_click_outside? (boolean|fun(): any) Whether it closes when the user clicks somewhere else. It needs `keyboard`.
+---@field close_on_click_outside? (boolean|fun(): any) Whether it closes when the user clicks somewhere else. A click on the button that opened it is left to that button. It needs `keyboard`.
 
 ---@class minnow.popup_options: minnow.shared_window_options
 ---@field attach_to? (string|fun(): any) The `id` of the element it belongs to. If a bar is on several monitors, put `monitor.name` into the `id`, and remember in a state which one was clicked.
@@ -643,7 +643,7 @@ function ui.bar(options) end
 ---@return minnow.window_handle
 function ui.panel(options) end
 
----A menu or small window next to an element, such as a button. The user closes it with a click elsewhere, or with Escape if it has the keyboard.
+---A menu or small window next to an element, such as a button. The user closes it with Escape or a click elsewhere.
 ---@param options minnow.popup_options
 ---@return minnow.window_handle
 function ui.popup(options) end
