@@ -101,6 +101,8 @@ With `menu:toggle()`, a second click on the button closes it. Several buttons ca
 
 **The keyboard:** a popup that a click or key opened gets the keyboard at once, so an entry with `autofocus` is ready to type in, and Escape closes it. If a command or an event opens it, it needs `keyboard = "always"` for that. While it is open, the bar it belongs to takes the keyboard for it, also if `keyboard` of the bar is `"none"`. On Sway and niri, that needs a bar whose `layer` is `"top"` or `"overlay"`.
 
+Sway has a fault with menus that have the keyboard: after a click inside of one, Sway forgets which window had the keyboard before. When the menu closes, no window gets keys until the user clicks one. For a menu with nothing to type into, `keyboard = "none"` avoids that, but then Escape does not close it.
+
 Functions inside of the table that use the popup itself, such as `menu:close()`, need a `local menu` on a line before it.
 
 ```lua
