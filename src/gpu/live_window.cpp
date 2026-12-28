@@ -15,16 +15,6 @@ using wayland::Callback, wayland::Owned;
 using SourceManager = ext_foreign_toplevel_image_capture_source_manager_v1;
 using CaptureManager = ext_image_copy_capture_manager_v1;
 
-using namespace std::chrono_literals;
-
-namespace {
-
-// As long as windows keep what they need for the next frame.
-constexpr auto quiet_time = 5s;
-constexpr auto quiet_slack = 5s;
-
-} // namespace
-
 // Asks for the list of windows. It must not be destroyed while the compositor may
 // still send a new window, or libwayland gives up the connection. So it outlives its
 // owner a little.
@@ -151,7 +141,7 @@ const Picture *LiveWindow::picture() {
         capture();
     }
     if (state_ != State::over) {
-        quiet_.start(quiet_time, quiet_slack);
+        quiet_.start(sharing_.rest_after, sharing_.rest_after);
     }
     return newest_ != nullptr ? newest_->picture.get() : nullptr;
 }
@@ -335,15 +325,13 @@ void LiveWindow::end(const char *problem) {
     session_.reset();
     source_.reset();
     stop_search();
-    if (std::exchange(newest_, nullptr) != nullptr) {
-        changed_.start({});
-    }
+    newest_ = nullptr;
+    changed_.start({});
     filling_ = nullptr;
     buffers_.clear();
     use_ = {};
     if (problem != nullptr) {
-        sharing_.connection().report(
-            Error{"Minnow leaves out " + explain({&reason_, 1}) + ": " + problem});
+        sharing_.report(reason_, problem);
     }
 }
 

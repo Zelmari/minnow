@@ -341,15 +341,18 @@ TEST_F(GpuWindowTest, UsesTheCpuWhenDrawingFails) {
     for (const bool copies : {false, true}) {
         compositor->dmabufs.modifiers.assign(copies ? 0 : 1, 0);
         begin();
+        int given_up = 0;
+        const auto listener = sharing->on_given_up.listen([&] { ++given_up; });
+        expected_problems.push_back(problem); // the same for all windows, so only once
         for (bool FakeModule::*const when : {&FakeModule::cannot_draw, &FakeModule::no_memory}) {
             Owner owner;
             const auto window = show(owner);
             EXPECT_TRUE(owner.with_gpu);
             fake().*when = true;
-            expected_problems.push_back(problem);
             owner.draw({3, 3, 3, 3}, 0xffffffff);
             settle();
             EXPECT_FALSE(owner.with_gpu);
+            EXPECT_EQ(std::exchange(given_up, 0), 1);
             EXPECT_TRUE(owner.repainted.contains(whole));
             expect_picture(surface(), owner);
             draw_a_lot(owner);
@@ -423,8 +426,15 @@ TEST_F(GpuWindowTest, KeepsShadersWhileTheyAreUsed) {
     draw_again();
     EXPECT_EQ(owner.mistake, "wave.glsl:1: this is not a color");
     EXPECT_EQ(fake().compiled, 2) << "the mistake is still the same";
-    EXPECT_EQ(fake().shaders, 0);
     EXPECT_EQ(surface().pixel(3, 3), 0xffffffff);
+    owner.source = fake_shader;
+    draw_again();
+    EXPECT_EQ(fake().compiled, 2) << "it was only gone for some frames";
+    for (int i = 0; i < 20; i++) {
+        owner.source = "red " + std::to_string(i);
+        draw_again();
+    }
+    EXPECT_EQ(fake().shaders, 0) << "nobody uses it any more";
     EXPECT_FALSE(owner.buffers->shader(fake_shader, "wave.glsl")) << "outside of a frame";
 }
 

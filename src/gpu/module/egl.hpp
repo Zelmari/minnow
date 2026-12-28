@@ -18,7 +18,7 @@ namespace minnow::gpu {
 class GlDevice final : public Device {
   public:
     static Result<std::unique_ptr<Device>> open(const DeviceOptions &options);
-    explicit GlDevice(std::size_t texture_limit) noexcept : canvas_(texture_limit) {}
+    explicit GlDevice(const DeviceOptions &options) noexcept : canvas_(options) {}
     ~GlDevice() override;
 
     const std::string &name() const noexcept override { return name_; }

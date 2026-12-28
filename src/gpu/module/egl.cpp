@@ -227,7 +227,7 @@ class GlDevice::Counted final : public GlShader {
 
 Result<std::unique_ptr<Device>> GlDevice::open(const DeviceOptions &options) {
     if (options.software) {
-        auto device = std::make_unique<GlDevice>(options.texture_limit);
+        auto device = std::make_unique<GlDevice>(options);
         if (auto opened = device->open_software(); !opened) {
             return std::unexpected(std::move(opened.error()));
         }
@@ -236,7 +236,7 @@ Result<std::unique_ptr<Device>> GlDevice::open(const DeviceOptions &options) {
     const auto cards = graphics_cards(options.device);
     Error problem{"There is no graphics card with a driver for OpenGL"};
     for (const std::string &card : cards) {
-        auto device = std::make_unique<GlDevice>(options.texture_limit);
+        auto device = std::make_unique<GlDevice>(options);
         auto opened = device->open_graphics_card(card);
         if (opened) {
             return device;
@@ -384,7 +384,7 @@ Result<std::unique_ptr<Picture>> GlDevice::open(Dmabuf dmabuf) {
 
 Result<std::unique_ptr<Shader>> GlDevice::compile(std::string_view source, std::string_view name) {
     auto shader = std::make_unique<Counted>(*this);
-    if (auto compiled = GlCanvas::compile(*shader, source, name); !compiled) {
+    if (auto compiled = canvas_.compile(*shader, source, name); !compiled) {
         return std::unexpected(std::move(compiled.error()));
     }
     return shader;
