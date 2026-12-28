@@ -44,6 +44,14 @@ jobs:
               meson compile -C build
               UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
                 meson test -C build --print-errorlogs --timeout-multiplier 4
+          # Clang's sanitizers find faults that GCC's miss. Only the unit tests, to stay quick.
+          - name: clang
+            packages: compiler-rt
+            run: |
+              CC=clang CXX=clang++ meson setup build --buildtype=debug \
+                -Db_sanitize=address,undefined -Dcpp_rtti=true
+              UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
+                meson test -C build --suite unit --print-errorlogs --timeout-multiplier 4
           - name: code 1/3
             part: 1/3
             # clang-tidy needs the generated headers, but none of the programs.
@@ -73,7 +81,7 @@ jobs:
           wayland-protocols wlr-protocols libxkbcommon harfbuzz freetype2 fontconfig yyjson lua
           librsvg libpng libjpeg-turbo libwebp pipewire pipewire-audio systemd-libs pam libglvnd cairo pango
           grim sway labwc niri mesa wl-clipboard dbus dbus-broker glib2 libnotify wireplumber
-          adwaita-fonts ttf-dejavu noto-fonts noto-fonts-cjk noto-fonts-emoji
+          adwaita-fonts ttf-dejavu noto-fonts noto-fonts-cjk noto-fonts-emoji ${{ matrix.packages }}
       - uses: actions/checkout@v7
       - uses: actions/cache@v6
         if: ${{ !matrix.part }} # the code jobs compile nothing
