@@ -13,11 +13,14 @@ local apps = require("minnow.apps")
 
 local state = minnow.state { typed = "" }
 
-ui.panel {
-  id = "launcher",
+local launcher
+launcher = ui.panel {
+  id = "launcher", width = 480, keyboard = "always", close_on_click_outside = true,
+  background = "#181820", color = "#ffffff", radius = 12, padding = 12,
+  on_open = function() state.typed = "" end,
   content = function()
     return ui.column {
-      ui.entry { on_change = function(text) state.typed = text end },
+      ui.entry { autofocus = true, placeholder = "Search", on_change = function(text) state.typed = text end },
       ui.each {
         items = function() return apps.search(state.typed, 8) end,
         key = "id",
@@ -26,13 +29,16 @@ ui.panel {
             ui.icon { name = app.icon },
             ui.text { app.name },
             tooltip = app.description,
-            on_click = function() apps.launch { id = app.id } end,
+            on_click = function() apps.launch { id = app.id }; launcher:close() end,
           }
         end,
       },
     }
   end,
 }
+
+-- For a key: minnowctl call launcher
+minnow.command("launcher", function() launcher:toggle() end)
 ```
 
 ## Values of minnow.apps
@@ -131,7 +137,7 @@ Something an app can do from a menu.
 
 An installed app.
 
-- `id`: string. The name of its file, such as `org.gimp.GIMP.desktop`.
+- `id`: string. The name of its file, such as `org.gimp.GIMP.desktop`. Where a function takes an `id`, it also works without `.desktop`.
 - `name`: string. The name to show, in the user's language.
 - `description`: string. What it is, such as `Web Browser`. It can be empty.
 - `icon`: string. The name of its icon, or the path of a picture.

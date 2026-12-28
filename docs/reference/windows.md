@@ -44,7 +44,7 @@ ui.bar {
 
 - `available`: true or false. Whether this compositor tells about its windows.
 - `all`: list of [window](#window). All open windows, in the order in which they opened.
-- `active`: [window](#window) or `nil`. The window that has the keyboard. `nil`: No window has the keyboard, for example while a menu is open.
+- `active`: [window](#window) or `nil`. The window that has the keyboard. A title in a bar would vanish while a menu is open. To avoid that, let a `minnow.watch` copy it into a `minnow.state` whenever `active` is not `nil`. `nil`: No window has the keyboard, for example while a menu is open.
 
 `windows.available`:
 
@@ -78,9 +78,14 @@ end)
 local minnow = require("minnow")
 local windows = require("minnow.windows")
 
+-- The title stays while a menu is open.
+local shown = minnow.state { title = "Desktop" }
 minnow.watch(function()
-  local window = windows.active
-  print(window and window.title or "Desktop")
+  if windows.active then
+    shown.title = windows.active.title
+  elseif #windows.all == 0 then
+    shown.title = "Desktop"
+  end
 end)
 ```
 

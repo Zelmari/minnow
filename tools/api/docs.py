@@ -187,6 +187,11 @@ class Writer:
             text += f"{mark}# {enum['name']}\n\n{sentence(enum['summary'])}\n\n"
             text += "".join(f'- `"{value["name"]}"`: {sentence(value["summary"])}\n'
                             for value in enum["value"]) + "\n"
+        if self.short:
+            # There are no other pages to go to.
+            text = re.sub(r"\[([^\]\n]+)\]\(\w+\.md\)", r"\1", text)
+        if self.short:
+            text = without_links(text)
         return re.sub(r"\n{3,}", "\n\n", text).strip() + "\n"
 
     # -------------------------------------------------- Elements and windows
@@ -259,6 +264,15 @@ class Writer:
         default = self.default(entry, option=True)
         return (f"{self.notes(entry.table, entry.type, module)}. "
                 f"{sentence(entry.table['summary'])}{' ' + default if default else ''}\n")
+
+
+def without_links(text):
+    """Links to other pages, for a text without these pages next to it."""
+    def words(match):
+        text, guide, page, heading = match.groups()
+        name = (heading or page).replace("-", " ")
+        return f'{text} (`minnow doc "{name}"`)' if guide else text
+    return re.sub(r"\[([^]]+)\]\((\.\./)?([\w-]+)\.md(?:#([\w-]+))?\)", words, text)
 
 
 def files(api, folder):
