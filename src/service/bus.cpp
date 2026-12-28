@@ -733,6 +733,22 @@ void Bus::ready() {
     rearm();
 }
 
+bool Bus::wait(Loop::Clock::time_point deadline) {
+    if (!bus_) {
+        return false;
+    }
+    const auto left =
+        std::chrono::ceil<std::chrono::milliseconds>(deadline - Loop::Clock::now()).count();
+    pollfd item{.fd = fd_, .events = static_cast<short>(events_), .revents = 0};
+    if (left <= 0) {
+        return false;
+    }
+    if (poll(&item, 1, static_cast<int>(left)) > 0) {
+        ready();
+    }
+    return true;
+}
+
 void Bus::dispatch(const Message &message) {
     std::uint8_t type = 0;
     sd_bus_message_get_type(message.get(), &type);
