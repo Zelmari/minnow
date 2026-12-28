@@ -12,6 +12,8 @@
 #include <pwd.h>
 #include <spawn.h>
 #include <string>
+#include <sys/ptrace.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -309,6 +311,37 @@ TEST_F(AuthTest, NobodyCanLookIntoIt) {
         if (line.starts_with("Max core file size")) {
             EXPECT_TRUE(line.contains("0                    0")) << line;
         }
+    }
+}
+
+// It closes itself to others, but only after it has started. Until then somebody
+// could take a copy of the pipe that the password comes through.
+TEST_F(AuthTest, NobodyCanLookIntoItWhenItStarts) {
+    if (getuid() == 0) {
+        GTEST_SKIP() << "root can look into everything";
+    }
+    using std::filesystem::perms;
+    const auto program = folder / "minnow-auth";
+    std::filesystem::copy_file(MINNOW_AUTH, program);
+    // As it is installed, except that there the file belongs to root.
+    const auto installed = perms::owner_exec | perms::group_exec | perms::others_exec;
+    for (const bool readable : {true, false}) {
+        std::filesystem::permissions(program, readable ? installed | perms::owner_read : installed);
+        pid = fork();
+        if (pid == 0) {
+            // Stops it right after it has started.
+            ptrace(PTRACE_TRACEME, 0, nullptr, nullptr);
+            execl(program.c_str(), "minnow-auth", nullptr);
+            _exit(127);
+        }
+        int status = 0;
+        ASSERT_EQ(waitpid(pid, &status, 0), pid);
+        ASSERT_TRUE(WIFSTOPPED(status));
+        const Fd input_copy(
+            open(("/proc/" + std::to_string(pid) + "/fd/0").c_str(), O_PATH | O_CLOEXEC));
+        EXPECT_EQ(static_cast<bool>(input_copy), readable);
+        kill(pid, SIGKILL);
+        waitpid(std::exchange(pid, 0), &status, 0);
     }
 }
 

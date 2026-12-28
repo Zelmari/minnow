@@ -6,6 +6,9 @@ minnow_auth = executable('minnow-auth', 'main.cpp',
   dependencies: pam,
   link_args: auth_link_args,
   install: true,
+  # Not readable: the kernel then lets no other program of the user look into it, not
+  # even in the moment before it can say so itself.
+  install_mode: 'rwx--x--x',
   install_dir: get_option('libexecdir') / 'minnow',
 )
 install_data('minnow-lock.pam',

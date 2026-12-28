@@ -12,6 +12,7 @@ minnow_lock = executable('minnow-lock', 'main.cpp',
   cpp_args: '-DMINNOW_AUTH="@0@"'.format(
     get_option('prefix') / get_option('libexecdir') / 'minnow' / 'minnow-auth'),
   install: true,
+  install_mode: 'rwx--x--x', # as for minnow-auth
 )
 
 # Takes the program that checks passwords from MINNOW_TEST_AUTH.
