@@ -2,12 +2,10 @@
 
 #include "api/lock_screen.hpp"
 #include "script/engine.hpp"
-#include "script/types.hpp"
 #include "script/window.hpp"
 #include "shell/config_scene.hpp"
 
 #include <algorithm>
-#include <array>
 #include <utility>
 #include <vector>
 
@@ -53,7 +51,8 @@ class StatusModule final : public api::LockScreen {
 class ConfigLook final : public Look, public script::WindowHost {
   public:
     ConfigLook(Loop &loop, ConfigLookOptions options)
-        : options_(std::move(options)), reactor_(loop), modules_(loop, {.types = types}) {
+        : options_(std::move(options)), reactor_(loop),
+          modules_(loop, {.types = script::lock_screen_modules}) {
         modules_.provide(script::LockScreen_type, [this] {
             auto module = std::make_unique<StatusModule>(status_);
             module_ = module.get();
@@ -83,8 +82,7 @@ class ConfigLook final : public Look, public script::WindowHost {
             // The windows are added by effects.
             Reactor::run_effects();
             if (window_ == nullptr) {
-                report({.file = options_.file,
-                        .message = "it describes no lock screen. Use ui.lock_screen { ... }"});
+                report({.file = options_.file, .message = script::lock_screen_missing});
             }
         }
         loaded_ = true;
@@ -114,9 +112,9 @@ class ConfigLook final : public Look, public script::WindowHost {
 
     void added(script::Window &window) override {
         if (window.kind() != script::WindowKind::lock_screen) {
-            window.complain("the lock screen shows only ui.lock_screen", {});
+            window.complain(script::lock_screen_only, {});
         } else if (window_ != nullptr) {
-            window.complain("there is already a lock screen. It covers every monitor", {});
+            window.complain(script::lock_screen_twice, {});
         } else {
             window_ = &window;
         }
@@ -159,9 +157,6 @@ class ConfigLook final : public Look, public script::WindowHost {
             options_.broken();
         }
     }
-
-    static constexpr std::array types{&script::Minnow_type, &script::Ui_type, &script::Time_type,
-                                      &script::LockScreen_type};
 
     ConfigLookOptions options_;
     Status status_;

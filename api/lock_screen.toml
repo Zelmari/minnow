@@ -6,6 +6,8 @@ The lock screen is a program of its own, `minnow-lock`. It looks as `lock.lua` s
 In `lock.lua` there are only `minnow`, `minnow.ui`, `minnow.time` and this module. Every `ui.entry` shows a dot for each letter of the password. No config ever gets the password, and none can unlock the screen. Nothing on the lock screen can be clicked.
 
 Show at least `problem` and `message`, because they say what to do.
+
+Try it out before you lock the screen: `minnow check ~/.config/minnow/lock.lua` finds mistakes, and `minnow shot --config ~/.config/minnow/lock.lua lock.png` draws a picture of it.
 """
 provided_by_shell = true
 example = '''

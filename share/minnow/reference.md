@@ -1978,6 +1978,8 @@ In `lock.lua` there are only `minnow`, `minnow.ui`, `minnow.time` and this modul
 
 Show at least `problem` and `message`, because they say what to do.
 
+Try it out before you lock the screen: `minnow check ~/.config/minnow/lock.lua` finds mistakes, and `minnow shot --config ~/.config/minnow/lock.lua lock.png` draws a picture of it.
+
 ```lua
 local ui = require("minnow.ui")
 local time = require("minnow.time")
