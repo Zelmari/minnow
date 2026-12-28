@@ -78,6 +78,7 @@ window.request_frame();                   // calls both once the monitor is read
 - **Nothing blocks.** `Connection::connect` returns at once, and `on_ready` follows. If the compositor is gone, `on_lost` says why.
 - **Protocols, not names.** `connection.supports(Protocol::layer_shell)` tells what works. Nothing asks which compositor is running, except for what no protocol tells: `desktop` uses the sockets of some compositors, and `Screen::popups_lose_keyboard()` works around a fault of Sway.
 - **Keys of a popup** arrive at different windows: labwc and Seaside send them to the popup, Sway and niri to the bar or panel it belongs to, and to another program if that has no keyboard. So `LayerWindow` borrows the keyboard before such a popup appears, and `Seat` passes keys and input methods on to the innermost popup that wants them. Owners never notice the difference.
+- **Keyboard on demand** is asked for only after the first frame of a bar or panel, because niri gives the keyboard at once to a new window that wants it on demand. What works on which compositor is in [Compositors](compositors.md).
 - **The keyboard costs memory**, about 400 KiB for the layout, so it is only loaded while one of our windows has the focus.
 
 Other parts bind their own protocols with `connection.bind<T>()`.
