@@ -115,15 +115,13 @@ class FakeLayout final : public text::Layout {
                 const text::Span *span =
                     line[i].span >= 0 ? &spans_[static_cast<std::size_t>(line[i].span)] : nullptr;
                 const auto fill = [&](paint::Color with, float from, float height) {
-                    canvas.box({std::round(top_left.x + starts_[row] +
-                                           advance_ * static_cast<float>(place)),
-                                std::round(top_left.y + line_ * static_cast<float>(row) + from),
-                                std::max(std::floor(advance_), 1.F), height},
-                               {},
-                               {.kind = paint::Fill::Kind::solid,
-                                .color = with,
-                                .angle = 0,
-                                .stops = {}});
+                    canvas.box(
+                        {std::round(top_left.x + starts_[row] +
+                                    advance_ * static_cast<float>(place)),
+                         std::round(top_left.y + line_ * static_cast<float>(row) + from),
+                         std::max(std::floor(advance_), 1.F), height},
+                        {},
+                        {.kind = paint::Fill::Kind::solid, .color = with, .angle = 0, .stops = {}});
                 };
                 const paint::Color own = span != nullptr && span->has_color ? span->color : color;
                 if (span != nullptr && span->background.alpha != 0) {
@@ -140,8 +138,7 @@ class FakeLayout final : public text::Layout {
                     {std::round(top_left.x + starts_[row] + advance_ * static_cast<float>(place)),
                      std::round(top_left.y + line_ * static_cast<float>(row) + gap / 2),
                      std::max(std::floor(advance_) - 1, 1.F), std::max(ascent_ - gap, 1.F)},
-                    {},
-                    {.kind = paint::Fill::Kind::solid, .color = own, .angle = 0, .stops = {}});
+                    {}, {.kind = paint::Fill::Kind::solid, .color = own, .angle = 0, .stops = {}});
             }
         }
     }

@@ -205,6 +205,36 @@ TEST_P(ShellTest, ShowsTheBarAndReactsToClicks) {
     EXPECT_EQ(log(), "");
 }
 
+TEST_P(ShellTest, OpensLinksInATextThatWasClicked) {
+    // Backgrounds tell where the parts are.
+    start(R"(
+local minnow = require("minnow")
+local ui = require("minnow.ui")
+ui.bar { height = 30, background = "#00ff00", content = function() return ui.row {
+  ui.text { "see ", { "website", link = "there", background = "#ff0000" }, " or ",
+            { "stop", background = "#0000ff", on_click = function() print("stopped") end },
+            size = 20, color = "#00000000", on_link = function(link) print("to " .. link) end },
+} end }
+)");
+    const auto find = [&](std::uint32_t color) {
+        const auto picture = desktop->screenshot("HEADLESS-1");
+        for (int x = 0; x < 600; ++x) {
+            if (picture.at(x, 15) == color) {
+                return x;
+            }
+        }
+        return -1;
+    };
+    until([&] { return find(red) > 0 && find(blue) > 0; });
+    for (const auto &[x, expected] :
+         {std::pair{find(red) + 5, "to there"}, std::pair{find(blue) + 5, "stopped"}}) {
+        desktop->move_pointer(x, 15);
+        desktop->press(BTN_LEFT, true);
+        desktop->press(BTN_LEFT, false);
+        until([&] { return log().contains(expected); });
+    }
+}
+
 TEST_P(ShellTest, FollowsTheMonitors) {
     start(bar("#ff0000"));
     expect_color("HEADLESS-2", 500, 29, red);

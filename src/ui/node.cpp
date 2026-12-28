@@ -454,10 +454,11 @@ void Node::refresh_input() noexcept {
     each_value([&](const Value &value) {
         reacts |= (value.prop_ >= Prop::on_click && value.prop_ <= Prop::on_leave) ||
                   value.prop_ == Prop::cursor || value.prop_ == Prop::tooltip ||
-                  (value.prop_ == Prop::text &&
-                   std::ranges::any_of(
-                       value.parts(),
-                       [](const StyledPart &part) { return part.on_click != 0 || part.cursor; })) ||
+                  (value.prop_ == Prop::text && std::ranges::any_of(value.parts(),
+                                                                    [](const StyledPart &part) {
+                                                                        return part.on_click != 0 ||
+                                                                               part.cursor;
+                                                                    })) ||
                   value.state_ == static_cast<std::uint8_t>(State::hover) ||
                   value.state_ == static_cast<std::uint8_t>(State::pressed);
     });
