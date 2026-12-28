@@ -374,5 +374,28 @@ TEST(Animate, ClosingAWindow) {
     EXPECT_EQ(window.times_closed, 2);
 }
 
+// Both are kept with the element, next to its own values.
+TEST(Animate, TheLookOfATooltipIsNeverThatOfItsElement) {
+    Window window;
+    Node *node = window.add(Type::box);
+    node->set(Prop::width, px(50));
+    node->set(Prop::height, px(50));
+    node->set(Prop::background, Value::color({0, 0, 255, 255}));
+    node->set(Prop::background, Value::color({255, 0, 0, 255}), State::tooltip);
+    window.frame();
+    EXPECT_EQ(window.canvas.at(5, 5), (paint::Color{0, 0, 255, 255}));
+    node->set(Prop::transition, Value::transitions(std::array{Transition{
+                                    .duration = 1, .delay = 0, .easing = easing::linear}}));
+    node->set(Prop::background, Value::color({0, 255, 0, 255}));
+    window.frame();
+    window.frame(500ms);
+    EXPECT_EQ(window.canvas.at(5, 5).red, 0);
+    window.settle();
+    EXPECT_EQ(window.canvas.at(5, 5), (paint::Color{0, 255, 0, 255}));
+    Node *tooltip = window.add(Type::box);
+    node->style_tooltip(*tooltip);
+    EXPECT_EQ(tooltip->get(Prop::background).color(), (paint::Color{255, 0, 0, 255}));
+}
+
 } // namespace
 } // namespace minnow::ui

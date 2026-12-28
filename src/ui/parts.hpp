@@ -40,6 +40,7 @@ inline constexpr std::uint32_t to_sync = style | children | text | inside;
 
 // Where the current values of transitions are kept, above every State.
 inline constexpr std::uint8_t running = state_count;
+static_assert(running < static_cast<std::uint8_t>(State::tooltip));
 
 struct Part {
     virtual ~Part() = default;

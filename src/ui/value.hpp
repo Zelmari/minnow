@@ -24,10 +24,11 @@ enum class State : std::uint8_t {
     disabled,
     enter, // where it starts when it appears
     leave, // where it goes before it disappears
-    // Never counts for the element itself, but for the box of its tooltip.
-    tooltip = 8,
+    // Never counts for the element itself, but for the box of its tooltip. The number
+    // before it is `running` in parts.hpp.
+    tooltip = 9,
 };
-inline constexpr std::size_t state_count = 8;
+inline constexpr std::size_t state_count = 8; // that an element can be in
 
 // A CSS cubic-bezier() curve.
 struct Easing {
