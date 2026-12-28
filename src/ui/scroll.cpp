@@ -10,11 +10,8 @@
 namespace minnow::ui {
 namespace {
 
-constexpr float notch_duration = 0.12F;
 // Rows this far out of sight are kept, so small movements reuse them.
 constexpr std::size_t spare_rows = 4;
-constexpr float thumb_width = 4;
-constexpr float shortest_thumb = 24;
 
 } // namespace
 
@@ -79,34 +76,37 @@ paint::Rect Tree::scroll_thumb(const Node &node) const noexcept {
     }
     const bool sideways = node.get(Prop::horizontal).boolean();
     const paint::Rect box = to_rect(node.box_);
-    const float width = std::round(thumb_width * scale_);
-    const float inset = std::round(2 * scale_);
+    const float width = std::round(node.get(Prop::scrollbar_width).number() * scale_);
+    const float inset = std::round(node.get(Prop::scrollbar_margin).number() * scale_);
     const float track = (sideways ? box.width : box.height) - 2 * inset;
     if (track < width || (sideways ? box.height : box.width) < width + 2 * inset) {
         return {};
     }
+    // Whole pixels before anything else, so that it ends where the track does.
     const float length =
-        std::fmin(std::fmax(track * static_cast<float>(scroll.viewport / scroll.content),
-                            shortest_thumb * scale_),
-                  track);
+        std::round(std::fmin(std::fmax(track * static_cast<float>(scroll.viewport / scroll.content),
+                                       node.get(Prop::scrollbar_min_length).number() * scale_),
+                             track));
     const float at =
         std::round(inset + (track - length) * static_cast<float>(scroll.position / scroll.limit()));
     if (sideways) {
-        return {box.x + at, box.y + box.height - inset - width, std::round(length), width};
+        return {box.x + at, box.y + box.height - inset - width, length, width};
     }
-    return {box.x + box.width - inset - width, box.y + at, width, std::round(length)};
+    return {box.x + box.width - inset - width, box.y + at, width, length};
 }
 
-void Tree::set_scroll(Node &node, double position, bool smooth) {
+void Tree::set_scroll(Node &node, double position, const Transition &glide) {
     auto &scroll = node.part<ScrollPart>();
     position = std::isfinite(position) ? std::clamp(position, 0.0, scroll.limit()) : 0;
-    if (smooth && !context_.reduced_motion_ && shown_) {
+    if (glide.duration > 0 && !context_.reduced_motion_ && shown_) {
         if (position == (scroll.gliding ? scroll.to : scroll.position)) {
             return;
         }
         scroll.from = scroll.position;
         scroll.to = position;
-        scroll.duration = notch_duration;
+        scroll.duration = glide.duration;
+        scroll.delay = glide.delay;
+        scroll.easing = glide.easing;
         scroll.started = false;
         scroll.gliding = true;
         if (std::ranges::find(scrolling_, node.handle()) == scrolling_.end()) {
@@ -126,16 +126,32 @@ void Tree::set_scroll(Node &node, double position, bool smooth) {
 
 // Returns whether the area could move that way.
 bool Tree::scroll_by(Node &node, paint::Point delta, bool smooth) {
-    const auto &scroll = node.part<ScrollPart>();
     const bool sideways = node.get(Prop::horizontal).boolean();
     // A normal wheel also moves areas that only scroll sideways.
     const float by = sideways && delta.x != 0 ? delta.x : delta.y;
+    return scroll_far(node, by * node.get(Prop::scroll_speed).number(), smooth);
+}
+
+bool Tree::scroll_far(Node &node, double by, bool smooth) {
+    const auto &scroll = node.part<ScrollPart>();
     const double now = scroll.gliding ? scroll.to : scroll.position;
     if (by == 0 || (by < 0 ? now <= 0 : now >= scroll.limit())) {
         return false;
     }
-    set_scroll(node, now + by, smooth);
+    set_scroll(
+        node, now + by,
+        smooth
+            ? transition_of(node.get(Prop::scroll_transition), {}, parts()).value_or(Transition{})
+            : Transition{});
     return true;
+}
+
+// Goes on for as far as the finger was fast.
+void Tree::flick(Node &node) {
+    const auto &scroll = node.part<ScrollPart>();
+    const float distance = scroll.speed * node.get(Prop::flick_distance).number();
+    set_scroll(node, scroll.position + distance,
+               transition_of(node.get(Prop::flick_transition), {}, parts()).value_or(Transition{}));
 }
 
 // Everything inside of a node that goes away jumps to where it was going.
@@ -167,10 +183,11 @@ void Tree::advance_scrolling(Time now) {
             scroll->start = now;
         }
         const float t =
-            std::chrono::duration<float>(now - scroll->start).count() / scroll->duration;
+            (std::chrono::duration<float>(now - scroll->start).count() - scroll->delay) /
+            scroll->duration;
         const bool done = t >= 1 || context_.reduced_motion_;
         const double position =
-            done ? scroll->to : scroll->from + (scroll->to - scroll->from) * easing::ease_out.at(t);
+            done ? scroll->to : scroll->from + (scroll->to - scroll->from) * scroll->easing.at(t);
         if (position != scroll->position) {
             scroll->position = position;
             mark(*node, flag::moved, flag::moved_inside);
@@ -462,7 +479,7 @@ void Node::scroll_to(double position) {
         return;
     }
     if (tree_ != nullptr && has(flag::placed)) {
-        tree_->set_scroll(*this, position, false);
+        tree_->set_scroll(*this, position);
     } else {
         // Limited after the first layout.
         part<ScrollPart>().position = std::fmax(position, 0.0);
@@ -509,8 +526,7 @@ void Node::scroll_into_view() {
         const int by = before < 0 ? before : after > 0 ? std::min(after, before) : 0;
         if (by != 0) {
             const auto &scroll = area->part<ScrollPart>();
-            tree_->set_scroll(*area, scroll.position + by / static_cast<double>(tree_->scale_),
-                              false);
+            tree_->set_scroll(*area, scroll.position + by / static_cast<double>(tree_->scale_));
         }
     }
 }

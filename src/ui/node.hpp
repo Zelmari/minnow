@@ -1,12 +1,14 @@
 #pragma once
 
 #include "paint/canvas.hpp"
+#include "ui/defaults.hpp"
 #include "ui/props.hpp"
 #include "ui/value.hpp"
 
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -60,7 +62,7 @@ class Node {
     // small are moved to the nearest allowed one. Runs the property's
     // transition if the element is on screen.
     bool set(Prop prop, Value value, State state = State::normal);
-    // Back to the initial value.
+    // Back to the default, see defaults.hpp.
     void unset(Prop prop, State state = State::normal);
     // What counts right now: with states, inheritance and running transitions.
     const Value &get(Prop prop) const noexcept;
@@ -95,8 +97,17 @@ class Node {
         return (states_ >> static_cast<unsigned>(state) & 1U) != 0;
     }
 
+    // Gives the box of its tooltip the looks that this element wants for it. Call
+    // Tree::use() for the tooltip afterwards.
+    void style_tooltip(Node &box) const;
+    // Whether anybody said what this property is: the element or a default of the
+    // config. Then Minnow must not choose anything itself.
+    bool is_set(Prop prop) const noexcept { return configured(prop, states_) != nullptr; }
+
     // Shows where the focus is, unless the user used the pointer last.
-    void focus();
+    // Handlers of on_focus and on_blur can take the focus from each other without
+    // an end. After a few times the focus stays, and this returns false.
+    bool focus();
     // Scrolls the areas around it until it can be seen.
     void scroll_into_view();
 
@@ -123,14 +134,39 @@ class Node {
     friend struct Yoga;
     using Flags = std::uint32_t;
 
+    // Its own value.
     const Value *effective(Prop prop, unsigned states) const noexcept;
+    bool inherits(Prop prop) const noexcept;
+    bool has_fixed_look(Prop prop) const noexcept;
+    // Its own value, or the default of the config for one of these states.
+    const Value *given(Prop prop, unsigned states) const noexcept;
+    // Decides between two properties for the same thing: how near to the element
+    // the value is that counts for this one.
+    int nearness(Prop prop) const noexcept;
+    // What the config says for this element or for its kind, or null.
+    const Value *special(Prop prop, unsigned states) const noexcept;
+    // What the config says in any way, or null.
+    const Value *configured(Prop prop, unsigned states) const noexcept;
     const Value &resolved(Prop prop, unsigned states) const noexcept;
+    // Calls it with every default of the config and then every value of its own.
+    // If two are for the same property and state, the later one counts.
+    template <typename Function> void each_value(Function function) const;
+    bool has_values_for(State state) const noexcept;
+    std::optional<Defaults::Group> group() const noexcept;
     void store(Prop prop, std::uint8_t state, Value value);
     bool discard(Prop prop, std::uint8_t state) noexcept;
     void set_state(State state, bool on);
-    void refresh_ring(State state);
+    // The ring that shows the focus: its width, and how far it is from the edge.
+    struct Ring {
+        float width = 0, offset = 0;
+        bool operator==(const Ring &) const = default;
+    };
+    Ring ring() const noexcept;
+    void refresh_ring(const Ring &before);
+    void refresh_tooltip(State state);
     void changed(Prop prop, const Value &before);
     void follow(Prop prop);
+    void leave_layout() noexcept;
     void refresh_input() noexcept;
     void refresh_enabled();
     bool has(Flags flags) const noexcept { return (flags_ & flags) != 0; }

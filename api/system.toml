@@ -1,7 +1,7 @@
 name = "minnow.system"
 summary = "How busy the computer is: processor, memory, disks, network and temperatures."
 description = """
-Nothing tells when these values change, so Minnow measures them, but only those that are on screen. Load, temperatures and traffic are new every 2 seconds, memory every 5, and disks every minute. Set `interval` for another pace.
+Nothing tells when these values change, so Minnow measures them, but only those that something shows or a `minnow.watch` reads. A timer that reads one does not keep it up to date. Load, temperatures and traffic are new every 2 seconds, memory every 5, and disks every minute. Set `interval` for another pace, for example at the top of your config.
 """
 example = '''
 local ui = require("minnow.ui")
@@ -43,11 +43,11 @@ name = "interval"
 type = "number"
 unit = "seconds"
 writable = true
-low = 0.5
+default = 0
+low = 0
 high = 300
-summary = "How often to measure, for everybody who reads. Disks and sensors stay slower than this if it is short."
+summary = "How often to measure, for everybody who reads. 0 means that each value has its own pace, as above. Anything below 0.5 counts as 0.5. Disks and sensors stay slower than this if it is short."
 synonyms = ["rate", "refresh", "every"]
-sample = 2
 example = '''
 local system = require("minnow.system")
 system.interval = 5
@@ -209,7 +209,7 @@ synonyms = ["storage", "mounts"]
 [[field]]
 name = "sensors"
 type = "sensor[]"
-summary = "All temperatures that the computer knows, except those of hard disks, which would never sleep. Asking takes a few milliseconds, so prefer `cpu_temperature`."
+summary = "All temperatures that the computer knows. Hard disks are left out, because they would never sleep, and so is a graphics card while it sleeps. Asking takes a few milliseconds, so prefer `cpu_temperature`."
 synonyms = ["temperatures"]
 example = '''
 ui.each {

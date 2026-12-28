@@ -1,7 +1,7 @@
 name = "minnow.process"
 summary = "Run programs, read what they print, and start others that stay."
 description = """
-A program that you `run` belongs to the part of the config that started it: it is stopped, together with everything it started, when that part goes away or the config is loaded again. Use `launch` for programs that should stay.
+A program that you `run` belongs to the part of the config that started it: it is stopped, together with everything it started, when that part goes away or the config is loaded again. That includes what a shell left in the background, as in `shell = "wayvnc &"`. Use `launch` for programs that should stay.
 
 A service of Minnow, such as `minnow.audio`, is always lighter than a program that you run again and again.
 """
@@ -35,14 +35,15 @@ description = """
 Give either `command` or `shell`.
 """
 options = [
-  { name = "command", type = "string[]?", summary = "The program and its arguments, such as `{ \"ls\", \"-l\" }`. They reach the program exactly as you write them.", synonyms = ["cmd", "args", "arguments", "program"] },
+  { name = "command", type = "string[]?", summary = "The program and its arguments, such as `{ \"ls\", \"-l\" }`. They reach the program exactly as you write them. A program without arguments can be a plain string: `\"wl-paste\"`.", synonyms = ["cmd", "args", "arguments", "program"] },
   { name = "shell", type = "string?", summary = "A line for the shell instead, such as `\"ls | wc -l\"`. Do not put text from others into it." },
   { name = "on_exit", type = "function(result: exit)?", summary = "Runs when the program has ended.", synonyms = ["on_done", "callback"] },
   { name = "on_line", type = "function(line: string)?", summary = "Runs for every line it prints, as soon as it is there. Then `on_exit` gets no `output` and `errors`.", synonyms = ["on_output", "on_stdout"] },
   { name = "on_error_line", type = "function(line: string)?", summary = "The same for error messages. Without it, they go where the messages of Minnow go.", synonyms = ["on_stderr"] },
+  { name = "keep_output", type = "boolean", default = true, summary = "Whether `on_exit` gets what it prints. Use `false` for programs that run for a long time: then it is thrown away and needs no memory.", synonyms = ["capture", "collect"] },
   { name = "input", type = "string?", summary = "Text that the program reads.", synonyms = ["stdin"] },
   { name = "keep_input", type = "boolean", default = false, summary = "Whether you want to `write` more later. Without it, the program knows that nothing more comes, which many wait for." },
-  { name = "folder", type = "string?", summary = "The folder it runs in, instead of the home folder.", synonyms = ["cwd", "directory"] },
+  { name = "folder", type = "string?", summary = "The folder it runs in, instead of the home folder. It may start with `~/`.", synonyms = ["cwd", "directory"] },
   { name = "environment", type = "data?", summary = "Changes to its environment, such as `{ LANG = \"C\" }`. `false` removes a variable.", synonyms = ["env"] },
   { name = "time_limit", type = "number?", unit = "seconds", low = 0.01, high = 86400, summary = "Stops the program after this time.", synonyms = ["timeout"] },
 ]
@@ -60,7 +61,7 @@ process.run {
   time_limit = 10,
   on_exit = function(result)
     if result.ok then
-      print(result.output)
+      print(result.output, result.too_much_output and "and more" or "")
     else
       print("failed", result.code, result.signal, result.timed_out, result.errors)
     end
@@ -69,6 +70,11 @@ process.run {
 
 process.run { shell = "ls ~ | wc -l", on_line = print, on_error_line = print }
 process.run { command = "wl-copy", input = "Hello" }
+process.run {
+  command = "wayvnc",
+  keep_output = false,
+  on_exit = function() print("wayvnc has ended") end,
+}
 
 -- One that stays and answers.
 local minnow = require("minnow")
@@ -87,16 +93,16 @@ end)
 name = "launch"
 summary = "Starts a program that keeps running when Minnow ends, such as an app."
 description = """
-What it prints is thrown away. For installed apps, `minnow.apps` has a better `launch`.
+What it prints is thrown away. A program that starts with a click or a key may bring its window to the front, but only the first one if a function launches several. For installed apps, `minnow.apps` has a better `launch`.
 """
 options = [
-  { name = "command", type = "string[]?", summary = "The program and its arguments.", synonyms = ["cmd", "args", "arguments", "program"] },
+  { name = "command", type = "string[]?", summary = "The program and its arguments, as in `run`.", synonyms = ["cmd", "args", "arguments", "program"] },
   { name = "shell", type = "string?", summary = "A line for the shell instead." },
-  { name = "folder", type = "string?", summary = "The folder it runs in, instead of the home folder.", synonyms = ["cwd", "directory"] },
+  { name = "folder", type = "string?", summary = "The folder it runs in, instead of the home folder. It may start with `~/`.", synonyms = ["cwd", "directory"] },
   { name = "environment", type = "data?", summary = "Changes to its environment.", synonyms = ["env"] },
 ]
 errors = "The program does not exist or cannot be started."
-synonyms = ["detach", "spawn_detached"]
+synonyms = ["detach", "detached", "spawn_detached"]
 example = '''
 local process = require("minnow.process")
 process.launch { command = { "kitty", "--hold", "htop" } }
@@ -110,8 +116,9 @@ field = [
   { name = "code", type = "integer?", absent = "it was stopped", summary = "Its exit code. 0 means that it worked.", sample = 0 },
   { name = "signal", type = "integer?", absent = "it ended by itself", summary = "The number of the signal that ended it.", sample = 15 },
   { name = "timed_out", type = "boolean", summary = "Whether it took longer than `time_limit`.", sample = false },
-  { name = "output", type = "string", summary = "Everything it printed, up to 4 MiB.", sample = "text\n" },
-  { name = "errors", type = "string", summary = "Its error messages.", sample = "" },
+  { name = "too_much_output", type = "boolean", summary = "Whether it printed more than 4 MiB. The rest is missing here, but the program went on.", sample = false },
+  { name = "output", type = "string", summary = "What it printed, up to 4 MiB.", sample = "text\n" },
+  { name = "errors", type = "string", summary = "Its error messages, up to 4 MiB.", sample = "" },
 ]
 
 [[object]]

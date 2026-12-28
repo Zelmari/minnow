@@ -62,12 +62,43 @@ ui.bar {
 - `width`: number, 1 to 4096. The width of a bar on the left or right. Without it, as wide as its content.
 - `margin`: number, `{ 4, 8 }` or `{ x = 8 }`. Space between the bar and the edges of the monitor. Default: `0`.
 - `reserve`: true or false. Whether other windows leave room. Default: `true`.
+- `shadow_room`: number, `{ 4, 8 }` or `{ x = 8 }`. Room around it in which its `shadow` can be seen. Without this, as much as the shadow needs. The room costs memory, but it takes no clicks and no place from other windows.
 - `layer`: one of `"background"`, `"bottom"`, `"top"`, `"overlay"`. What it is in front of. Default: `"top"`.
 - `keyboard`: one of `"none"`, `"on_click"`, `"always"`. When it gets the keyboard. Default: `"none"`.
 
 ### ui.panel
 
-A window without a title bar at a fixed place, for launchers, notifications, volume popups and desktop widgets. Closed until you open it.
+A window without a title bar at a fixed place, for docks, launchers, notifications, volume popups and desktop widgets. Closed until you open it.
+
+**Opened by a button in a bar:** `panel:toggle()` in its `on_click` is enough, also with `close_on_click_outside`: a second click closes the panel. With several monitors, the compositor decides where `monitor = "focused"` is, and on Sway that need not be the monitor of the button. To open it there, remember which button was clicked:
+
+```lua
+local place = minnow.state { monitor = "focused" }
+
+local search = ui.panel {
+  id = "search", position = "top_right", background = "#181820", padding = 16,
+  keyboard = "always", close_on_click_outside = true,
+  monitor = function() return place.monitor end,
+  content = function() return ui.entry { width = 300, autofocus = true } end,
+}
+
+ui.bar {
+  content = function(monitor)
+    return ui.button {
+      "Search",
+      on_click = function()
+        if search.is_open and place.monitor == monitor.name then return search:close() end
+        place.monitor = monitor.name
+        search:open()
+      end,
+    }
+  end,
+}
+```
+
+A `ui.popup` always opens at its button.
+
+**Clicks in other programs** close a panel with `close_on_click_outside` only if the compositor tells Minnow about them. On labwc and niri, it does not for `keyboard = "always"`, so the panel stays open. If your compositor gives the focus to the window under the pointer, a panel with `"on_click"` that has the keyboard closes as soon as the pointer moves to a window of another program.
 
 ```lua
 local launcher = ui.panel {
@@ -79,23 +110,34 @@ local launcher = ui.panel {
 minnow.command("launcher", function() launcher:toggle() end)
 ```
 
-- `position`: one of `"center"`, `"top"`, `"bottom"`, `"left"`, `"right"`, `"top_left"`, `"top_right"`, `"bottom_left"`, `"bottom_right"`. Where on the monitor it is. Default: `"center"`.
-- `monitor`: `"all"`, `"focused"`, a name such as `"DP-1"`, or a list of names. Where to show it. Default: `"focused"`.
-- `width`: number or `"fill"`. Its width, or `"fill"` for the whole monitor. Without it, as wide as its content.
+- `position`: one of `"center"`, `"top"`, `"bottom"`, `"left"`, `"right"`, `"top_left"`, `"top_right"`, `"bottom_left"`, `"bottom_right"`. Where on the monitor it is. When its content grows, one at `"center"` grows up and down, and one at `"top"` only down. Default: `"center"`.
+- `monitor`: `"all"`, `"focused"`, a name such as `"DP-1"`, or a list of names. Where to show it. `"focused"` is where you work when it opens, as the compositor sees it. It stays there until it is closed. Default: `"focused"`.
+- `width`: number or `"fill"`. Its width, or `"fill"` for the whole monitor. With `"fill"` for the height too, it also covers the room of bars, and `layer = "overlay"` puts it in front of them. Without it, as wide as its content.
 - `height`: number or `"fill"`. Its height, or `"fill"`. Without it, as high as its content.
-- `margin`: number, `{ 4, 8 }` or `{ x = 8 }`. Space between it and the edges it is at. Default: `0`.
+- `margin`: number, `{ 4, 8 }` or `{ x = 8 }`. Space between it and the edges it is at. A bar at that edge counts as the edge. Default: `0`.
 - `reserve`: true or false. Whether other windows leave room. Default: `false`.
-- `layer`: one of `"background"`, `"bottom"`, `"top"`, `"overlay"`. What it is in front of. Use `"overlay"` for volume popups, and `"background"` for a wallpaper. Default: `"top"`.
+- `shadow_room`: number, `{ 4, 8 }` or `{ x = 8 }`. Room around it in which its `shadow` can be seen. Without this, as much as the shadow needs. The room costs memory, but it takes no clicks and no place from other windows.
+- `layer`: one of `"background"`, `"bottom"`, `"top"`, `"overlay"`. What it is in front of. Use `"overlay"` only for what should cover fullscreen windows too, and `"background"` for a wallpaper. Default: `"top"`.
 - `keyboard`: one of `"none"`, `"on_click"`, `"always"`. When it gets the keyboard. Default: `"none"`.
 - `click_through`: true or false. Clicks go to what is behind it. Default: `false`.
-- `close_on_escape`: true or false. Whether Escape closes it, if it has the keyboard. Default: `true`.
-- `close_on_click_outside`: true or false. Whether it closes when the user clicks somewhere else. It needs `keyboard`. Default: `false`.
+- `close_on_escape`: true or false. Whether Escape closes it. Without `keyboard`, it never gets that key. Say `false` for something that stays on the desktop. Default: `true`.
+- `close_on_click_outside`: true or false. Whether it closes when the user clicks somewhere else. A click on the button that opened it is left to that button. It needs `keyboard`. The whole window counts as inside, also where it is transparent. Default: `false`.
 
 ### ui.popup
 
 A menu or small window next to an element, such as a button. The user closes it with Escape or a click elsewhere.
 
-Open it in a handler, and it appears at the element of that handler. To open it from anywhere else, set `attach_to`.
+Open it in a handler, and it appears at the element of that handler. To open it from anywhere else, such as `minnow.command` or an event of a module, set `attach_to`.
+
+With `menu:toggle()`, a second click on the button closes it. Several buttons can share one popup: a click on another button closes it there and opens it here.
+
+It has no background until you give it one.
+
+**The keyboard:** a popup that a click or key opened gets the keyboard at once, so an entry with `autofocus` is ready to type in, and Escape closes it. If a command or an event opens it, it needs `keyboard = "always"` for that. While it is open, the bar it belongs to takes the keyboard for it, also if `keyboard` of the bar is `"none"`. On Sway and niri, that needs a bar whose `layer` is `"top"` or `"overlay"`.
+
+**On Sway**, a popup only gets the keyboard if it has a `ui.entry` when it opens. Escape does not close other menus there, but a click elsewhere does. The reason is a fault of Sway: after a click in a popup with the keyboard, no window gets keys until the user clicks one. That still happens with popups that have an entry. `keyboard = "on_click"` turns the keyboard on for a menu anyway, and `ui.defaults { popup = { keyboard = "on_click" } }` for all of them. Minnow notices Sway by the variable `SWAYSOCK`, which Sway sets for the programs it starts. A systemd service needs `systemctl --user import-environment SWAYSOCK`.
+
+Functions inside of the table that use the popup itself, such as `menu:close()`, need a `local menu` on a line before it.
 
 ```lua
 local menu = ui.popup {
@@ -110,9 +152,11 @@ ui.bar {
 }
 ```
 
-- `attach_to`: string. The `id` of the element it belongs to.
+- `attach_to`: string. The `id` of the element it belongs to. If a bar is on several monitors, put `monitor.name` into the `id`, and remember in a state which one was clicked.
 - `side`: one of `"auto"`, `"top"`, `"bottom"`, `"left"`, `"right"`. On which side of the element it appears. `"auto"` is away from the edge the bar is at. Default: `"auto"`.
 - `distance`: number, -1000 to 1000. Space between it and the element. Default: `4`.
+- `keyboard`: one of `"auto"`, `"none"`, `"on_click"`, `"always"`. When it gets the keyboard. `"auto"` is like `"on_click"`, but on Sway only for popups with an entry. `"on_click"` is when a click or a key in a window of Minnow opened it, and `"always"` also when a command did. With `"none"`, Minnow never asks for it, but some compositors give it to a popup that a click opened. Default: `"auto"`.
+- `shadow_room`: number, `{ 4, 8 }` or `{ x = 8 }`. Room around it in which its `shadow` can be seen. Without this, as much as the shadow needs. The room costs memory, but it takes no clicks and no place from other windows.
 - `width`: number, 1 to 16384. Its width. Without it, as wide as its content.
 - `height`: number, 1 to 16384. Its height. Without it, as high as its content.
 
@@ -134,12 +178,55 @@ minnow.command("settings", function() settings:open() end)
 - `height`: number, 1 to 16384. Its height at first. Without it, as high as its content.
 - `resizable`: true or false. Whether the user can change its size. Default: `true`.
 
+### `mistakes` in ui.defaults
+
+The message that appears when a config has a mistake. Minnow shows it by itself, so there is no function for it.
+
+It takes these options, and those that a tooltip has: colors, `radius`, `padding`, `max_width` and so on. They can be functions, which run when the message appears.
+
+`content` is a function that returns another message, as an element. It gets a table with:
+
+- `kind`: `"mistakes"`, or `"slow"` if checking a config takes long.
+- `mistakes`: a list. Each has a `message`, and `file`, `line`, `column` and `suggestion` if they are known. `text` has all of that in one text.
+- `title` and `text`: what Minnow would show, in English.
+
+A click closes the message, also one on a button in it.
+
+**A broken config cannot say how its own mistakes look.** What counts then is the last config that worked, because it is still running. If none has worked yet, or if `content` itself has a mistake, Minnow shows its own message. All mistakes are also in the log and in `minnowctl status`.
+
+```lua
+ui.defaults {
+  mistakes = {
+    position = "bottom", timeout = 20, background = "#1e1e2e", border_color = "#f38ba8",
+    content = function(message)
+      local first = message.mistakes[1]
+      return ui.column {
+        gap = 4,
+        ui.text { #message.mistakes .. " x oops", size = 16 },
+        ui.text { first and first.text or message.text, wrap = true },
+      }
+    end,
+  },
+}
+```
+
+- `visible`: true or false. Whether to show it at all. Default: `true`.
+- `position`: one of `"center"`, `"top"`, `"bottom"`, `"left"`, `"right"`, `"top_left"`, `"top_right"`, `"bottom_left"`, `"bottom_right"`. Where on the monitor it is. Default: `"top_right"`.
+- `monitor`: `"all"`, `"focused"`, a name such as `"DP-1"`, or a list of names. Where to show it. If none of these is connected, it is where you work. Default: `"focused"`.
+- `margin`: number, `{ 4, 8 }` or `{ x = 8 }`. Space between it and the edges it is at. Default: `12`.
+- `layer`: one of `"background"`, `"bottom"`, `"top"`, `"overlay"`. What it is in front of. Default: `"overlay"`.
+- `timeout`: number, 0 to 86400, seconds. How long it stays. With 0, until the mistake is corrected or you click it. Default: `0`.
+- `check_time`: number, 0 to 60, seconds. How long checking a changed config may take until a message says so. With 0, there is none. Default: `2`.
+- `title_weight`: number, 1 to 1000. How bold the title is, if there is no `content`. Default: `700`.
+
 ### Options of all windows
 
 Windows also take the options from "Looks" and "Text", `padding`, `gap`, `enter`, `leave`, `style` and `on_key`. They count for the whole window, and everything except `id`, `content` and handlers can be a function.
 
+The element that `content` returns fills the window. The `margin` of a window is written like that of elements.
+
 - `id`: string. A name of its own, which appears in messages. Without it, `bar`, `bar-2` and so on.
-- `content`: `function(monitor)`. Returns the element to show. It runs once for each monitor the window is on, and the monitor has a `name`.
+- `content`: `function(monitor)`. Returns the element to show. It runs each time the window opens, once for each monitor the window is on, and gets that monitor: a table with `name`, such as `"DP-1"`, `description`, `width` and `height` of the whole monitor in logical pixels, and `scale`. Functions for other options of the window do not get it.
 - `open`: true, false or a function. Whether it is on screen. A bar is by default. If this is a function, it decides alone, and the functions `open` and `close` cannot be used.
 - `blur`: true, false or a function. Blurs what is behind the window, if the compositor can. Use it with a background that is not quite opaque.
 - `on_open`: `function()`. It appeared.
@@ -171,6 +258,8 @@ ui.column { gap = 4, padding = 12, ui.text { "Title", weight = 700 }, ui.text { 
 
 Places elements on top of each other. The last one is in front.
 
+Here `align` moves the elements left and right, and `justify` up and down. To put one of them in a corner, give it `position = "absolute"`.
+
 Options that not all elements have: `gap`, `row_gap`, `column_gap`, `align`, `justify`, `overflow`.
 
 ```lua
@@ -184,7 +273,9 @@ ui.box {
 
 Reacts to clicks, and to Enter and Space while it has the focus. It can have a text, or other elements in a row.
 
-Options that not all elements have: `gap`, `row_gap`, `column_gap`, `align`, `justify`, `overflow`, `text`, `max_lines`, `shorten`.
+A button can be inside of another one: only the one that was clicked runs `on_click`. A click does not take the focus away from an entry.
+
+Options that not all elements have: `gap`, `row_gap`, `column_gap`, `align`, `justify`, `overflow`, `text`, `max_lines`, `shorten`, `shorten_text`, `on_link`.
 
 ```lua
 ui.button {
@@ -199,7 +290,9 @@ ui.button {
 
 Shows a part of something larger. It scrolls with the wheel, the touchpad or a finger.
 
-Options that not all elements have: `gap`, `row_gap`, `column_gap`, `align`, `justify`, `overflow`, `horizontal`, `scrollbar`, `scrollbar_color`.
+With `max_height` it is as high as its content, up to that height. With `height` or `grow = 1` it does not depend on the content.
+
+Options that not all elements have: `gap`, `row_gap`, `column_gap`, `align`, `justify`, `overflow`, `horizontal`, `scrollbar`, `scrollbar_color`, `scrollbar_width`, `scrollbar_min_length`, `scrollbar_margin`, `scrollbar_radius`, `scrollbar_grab`, `scroll_speed`, `scroll_transition`, `flick_distance`, `flick_transition`, `flick_min_speed`, `flick_pause`, `flick_smoothing`, `page_step`.
 
 ```lua
 ui.scroll { height = 300, ui.column { ui.text { "A long text", wrap = true } } }
@@ -211,9 +304,11 @@ A long list that only creates the rows that can be seen. Use it for hundreds of 
 
 `items` returns the list, and the function gets one item and its position. All rows have the height `row_height`, unless `row_height_varies` is true. Give the list a `height`, or `grow = 1`.
 
+Rows are made again when the list changes or when they come back into sight. So what the user did in a row, such as opening it, belongs in your own state.
+
 - `items`: `function()`. Returns the list of items. It runs again when something it read has changed.
 
-Options that not all elements have: `gap`, `row_gap`, `column_gap`, `align`, `justify`, `overflow`, `scrollbar`, `scrollbar_color`, `row_height`, `row_height_varies`.
+Options that not all elements have: `gap`, `row_gap`, `column_gap`, `align`, `justify`, `overflow`, `scrollbar`, `scrollbar_color`, `scrollbar_width`, `scrollbar_min_length`, `scrollbar_margin`, `scrollbar_radius`, `scrollbar_grab`, `scroll_speed`, `scroll_transition`, `flick_distance`, `flick_transition`, `flick_min_speed`, `flick_pause`, `flick_smoothing`, `page_step`, `row_height`, `row_height_varies`.
 
 ```lua
 local names = {}
@@ -231,15 +326,53 @@ return ui.list {
 
 Shows a text.
 
-Options that not all elements have: `text`, `max_lines`, `shorten`.
+Parts of it can have a style of their own. Write each of these parts as a table in the text, with its options:
+
+- `weight`, `italic`, `underline`, `strikethrough`, `color`, `background`, `font`, `size`, `letter_spacing`: the look of the part. Without them, it looks like the text around it. Bold is `weight = 700`.
+- `link`: an address, or any other word. A click on the part calls `on_link` of the whole text with it, and `link_style` of the text is the look of all its links. Minnow opens nothing by itself.
+- `on_click`: a function for a click on this part alone. It gets the same event as that of a button.
+- `cursor`: the pointer over this part, such as `"pointer"` or `"text"`.
+
+A part can also be a function that returns a text, a part or a list of parts, and so can the whole text. Inside of a part there can be others, which take over its options. `nil` and `false` are skipped, and nothing is put between the parts, so write the spaces yourself. A plain table such as `{ text = "Hello", weight = 700 }` is a part too, so `n.body_parts` of a notification can be used as it is.
+
+Options for the whole text, such as `wrap`, `max_lines` and `text_align`, stay outside of the parts. In a `ui.button`, parts go into `text = { ... }`, because its other entries are elements. A `ui.entry` and tooltips have none.
+
+Two things a part cannot do. It has no `hover` or other states: `hover = { link_style = { ... } }` on the whole text changes all of its links when the pointer is anywhere on the text. And the keyboard does not reach it, only a pointer or a finger: for the keyboard, make a `ui.button`.
+
+If a text comes from another program, its links can lead anywhere, whatever they say. Show the address, for example in a `tooltip`, and open only what you expect, such as `if link:find("^https?://") then ... end`. The links in `n.body_parts` are already only web pages and mail addresses. Give a link to a program as an entry of `command`, as below, and never put it into `shell`.
+
+Options that not all elements have: `text`, `max_lines`, `shorten`, `shorten_text`, `on_link`.
 
 ```lua
-ui.text { "Hello", size = 16, weight = 700, color = "#ffd080" }
+local process = require("minnow.process")
+
+ui.column {
+  ui.text { "Hello", size = 16, weight = 700, color = "#ffd080" },
+  ui.text {
+    "Read the ", { "manual", link = "https://example.org" }, " or ",
+    { "stop", weight = 700, color = "#f38ba8", on_click = function() print("stopped") end }, ".",
+    wrap = true, link_style = { color = "#89b4fa", underline = true },
+    on_link = function(link) process.launch { command = { "xdg-open", link } } end,
+  },
+}
 ```
 
 ### ui.icon
 
 Shows an icon from the icon theme. Icons with a name that ends in `-symbolic` have the color of the text.
+
+If the theme has no such icon, its place stays empty, and a message names it. Give a list to have others to fall back to: `name = { "airplane-mode-symbolic", "network-wireless-offline-symbolic" }`. These are in nearly every theme: `audio-volume-high-symbolic`, `audio-volume-muted-symbolic`, `network-wireless-symbolic`, `battery-good-symbolic`, `media-playback-start-symbolic`, `system-shutdown-symbolic`, `edit-find-symbolic`, `window-close-symbolic`, `go-next-symbolic`. A letter or symbol in `ui.text` always works.
+
+More that Adwaita and Breeze both have, each with `-symbolic` at the end:
+
+- Battery: `battery-empty`, `battery-caution`, `battery-low`, `battery-good`, `battery-full`, and each with `-charging`, such as `battery-good-charging-symbolic`.
+- Wi-Fi: `network-wireless-signal-none`, `-weak`, `-ok`, `-good`, `-excellent`. A cable is `network-wired`, and a VPN `network-vpn`.
+- Session: `system-lock-screen`, `system-log-out`, `system-reboot`, `weather-clear-night` for suspend.
+- Others: `changes-prevent` is a lock, `notifications-disabled` a bell that is off, and `user-trash`, `open-menu`.
+
+`airplane-mode-symbolic` and `bluetooth-active-symbolic` are only in Adwaita. A bell is `preferences-system-notifications-symbolic` there, and `notifications-symbolic` in Breeze. `minnow shot` warns about icons that your theme does not have, and `minnow check` does not.
+
+For a picture of your own, write its path, such as `~/.config/minnow/icons/bell-symbolic.svg`. It has the color of the text too if its name ends in `-symbolic`.
 
 Options that not all elements have: `name`.
 
@@ -250,6 +383,8 @@ ui.icon { name = "audio-volume-high-symbolic", size = 20 }
 ### ui.image
 
 Shows a picture from a file.
+
+`source` is a path or a `file://` address, not a web address: load such a picture with `process.run` and `curl` into a file first. A path without `/` or `~` at the beginning starts in the folder of the config.
 
 Options that not all elements have: `source`, `fit`.
 
@@ -279,7 +414,7 @@ ui.column { ui.text { "above" }, ui.separator { color = "#ffffff30" }, ui.text {
 
 A bar that is filled from `min` to `value`.
 
-Options that not all elements have: `value`, `min`, `max`, `vertical`, `thickness`, `track_color`, `fill_color`.
+Options that not all elements have: `value`, `min`, `max`, `vertical`, `thickness`, `track_color`, `fill_color`, `natural_width`, `natural_height`.
 
 ```lua
 ui.progress { value = 40, max = 100, width = 120, thickness = 6, fill_color = "#5080d0" }
@@ -289,7 +424,7 @@ ui.progress { value = 40, max = 100, width = 120, thickness = 6, fill_color = "#
 
 A ring that is filled from `min` to `value`. Put it in a `ui.box` to have something in its middle.
 
-Options that not all elements have: `value`, `min`, `max`, `thickness`, `track_color`, `fill_color`, `start_angle`, `sweep_angle`, `round_ends`.
+Options that not all elements have: `value`, `min`, `max`, `thickness`, `track_color`, `fill_color`, `start_angle`, `sweep_angle`, `round_ends`, `natural_width`, `natural_height`.
 
 ```lua
 ui.box {
@@ -303,7 +438,7 @@ ui.box {
 
 A line through a list of numbers, oldest first.
 
-Options that not all elements have: `min`, `max`, `points`, `thickness`, `fill_color`.
+Options that not all elements have: `min`, `max`, `points`, `thickness`, `fill_color`, `natural_width`, `natural_height`.
 
 ```lua
 ui.graph { points = { 1, 5, 3, 8, 6 }, min = 0, max = 10, width = 120, height = 40, fill_color = "#5080d060" }
@@ -313,7 +448,7 @@ ui.graph { points = { 1, 5, 3, 8, 6 }, min = 0, max = 10, width = 120, height = 
 
 Lets the user choose a number with the pointer, the wheel or the arrow keys.
 
-Options that not all elements have: `value`, `min`, `max`, `step`, `vertical`, `thickness`, `track_color`, `fill_color`, `knob_color`, `knob_size`, `on_change`.
+Options that not all elements have: `value`, `min`, `max`, `step`, `key_step`, `vertical`, `thickness`, `track_color`, `fill_color`, `knob_color`, `knob_size`, `knob_radius`, `natural_width`, `natural_height`, `page_step`, `on_change`.
 
 ```lua
 local sound = minnow.state { percent = 40 }
@@ -329,7 +464,7 @@ return ui.slider {
 
 Turns something on and off.
 
-Options that not all elements have: `checked`, `track_color`, `fill_color`, `knob_color`, `on_change`.
+Options that not all elements have: `checked`, `track_color`, `fill_color`, `knob_color`, `knob_margin`, `knob_radius`, `natural_width`, `natural_height`, `on_change`.
 
 ```lua
 local wifi = minnow.state { on = true }
@@ -344,9 +479,11 @@ return ui.switch {
 
 A line of text that the user can edit.
 
-The window needs the keyboard: set `keyboard` of a `ui.panel` to `"always"` or `"on_click"`.
+The window needs the keyboard: set `keyboard` of a `ui.panel` or `ui.bar` to `"always"` or `"on_click"`. A `ui.popup` that a click opened has it already.
 
-Options that not all elements have: `text`, `placeholder`, `placeholder_color`, `selection_color`, `caret_color`, `password`, `read_only`, `max_length`, `on_change`, `on_submit`.
+It is empty again each time the window opens. After Enter it keeps its text, also a password: `ui.find(id):clear()` empties it. That does not call `on_change`, so empty your own copy too.
+
+Options that not all elements have: `text`, `natural_width`, `placeholder`, `placeholder_color`, `selection_color`, `caret_color`, `caret_width`, `password_character`, `password`, `read_only`, `max_length`, `on_change`, `on_submit`.
 
 ```lua
 local search = minnow.state { text = "" }
@@ -364,7 +501,7 @@ Every option can be a function that returns the value, except handlers, states a
 
 ### Size and place
 
-Sizes are logical pixels. A size can also be a part of what is around the element, such as `"50%"`, or `"auto"` for the size of its content.
+Sizes are logical pixels, and include `padding` and the border. A size can also be a part of the room inside the element around it, such as `"50%"`, or `"auto"` for the size of its content.
 
 - `width`: number, `"50%"`, `"auto"`. Its width.
 - `height`: number, `"50%"`, `"auto"`. Its height.
@@ -373,9 +510,9 @@ Sizes are logical pixels. A size can also be a part of what is around the elemen
 - `max_width`: number, `"50%"`. It never gets wider than this.
 - `max_height`: number, `"50%"`. It never gets higher than this.
 - `aspect_ratio`: number. Width divided by height, such as `16 / 9`, if only one of them is set.
-- `grow`: number. How much of the room that is left it takes, compared to its neighbours. 0 takes none.
-- `shrink`: number. How much it gives up when there is not enough room. 0 gives up nothing.
-- `basis`: number, `"50%"`, `"auto"`. Its size in the direction of the row or column before growing and shrinking.
+- `grow`: number, default `1` for `spacer`. How much of the room that is left it takes, compared to its neighbours. 0 takes none.
+- `shrink`: number, default `1`, `0` for `icon`, `image`, `separator`, `ring`, `switch`. How much it gives up when there is not enough room. 0 gives up nothing: then it is also with `basis = 0` at least as large as its content.
+- `basis`: number, `"50%"`, `"auto"`. Its size in the direction of the row or column before growing and shrinking. With `basis = 0` and `grow = 1`, neighbours get equal shares.
 - `margin`: number, `"50%"`, `"auto"`, `{ 4, 8 }`, `{ x = 8 }`. Empty space around it. `8`, `{ 4, 8 }` for top and bottom, then left and right, or `{ 1, 2, 3, 4 }` clockwise from the top. Or by name: `{ x = 8, y = 4 }`, `{ left = 8 }`.
 - `margin_top`: number, `"50%"`, `"auto"`. Only at the top.
 - `margin_right`: number, `"50%"`, `"auto"`. Only on the right.
@@ -386,7 +523,7 @@ Sizes are logical pixels. A size can also be a part of what is around the elemen
 - `padding_right`: number, `"50%"`. Only on the right.
 - `padding_bottom`: number, `"50%"`. Only at the bottom.
 - `padding_left`: number, `"50%"`. Only on the left.
-- `align_self`: `"stretch"`, `"start"`, `"center"`, `"end"`, `"baseline"`. Like `align` of the row or column around it, only for this element.
+- `align_self`: `"stretch"`, `"start"`, `"center"`, `"end"`, `"baseline"`, default `"stretch"` for `separator`. Like `align` of the row or column around it, only for this element.
 - `position`: `"relative"`, `"absolute"`, default `"relative"`. `"absolute"` takes it out of the row or column. It is then placed with `top`, `right`, `bottom` and `left`.
 - `top`: number, `"50%"`. Distance from the top. With `"relative"`, it moves by this much.
 - `right`: number, `"50%"`. Distance from the right.
@@ -403,70 +540,83 @@ How the elements inside are placed. For `row`, `column`, `box`, `button`, `scrol
 - `gap`: number. Space between the elements inside.
 - `row_gap`: number. Only between elements below each other.
 - `column_gap`: number. Only between elements side by side.
-- `align`: `"stretch"`, `"start"`, `"center"`, `"end"`, `"baseline"`. Where elements are across the direction: up and down in a row, left and right in a column. Without it, `"center"` in a row or button, and `"stretch"` in a column.
-- `justify`: `"start"`, `"center"`, `"end"`, `"space_between"`, `"space_around"`, `"space_evenly"`. Where elements are along the direction, if there is room left. Without it, `"start"`, and `"center"` in a button.
+- `align`: `"stretch"`, `"start"`, `"center"`, `"end"`, `"baseline"`, default `"stretch"`, `"center"` for `row`, `button`. Where elements are across the direction: up and down in a row, left and right in a column.
+- `justify`: `"start"`, `"center"`, `"end"`, `"space_between"`, `"space_around"`, `"space_evenly"`, default `"start"`, `"center"` for `button`. Where elements are along the direction, if there is room left.
 - `overflow`: `"visible"`, `"hidden"`, default `"visible"`. `"hidden"` cuts off what is too large, also at round corners.
 
 ### Looks
 
 Colors are `"#rrggbb"` or `"#rrggbbaa"`, where `aa` is how opaque it is, from `00` to `ff`.
 
-A gradient is a list of colors: `{ "#ff0000", "#0000ff", angle = 90 }`. An angle of 0 points up, and 90 to the right. Each color can be `{ "#ff0000", 25 }`, with its place in percent. `kind` can be `"linear"`, `"radial"` or `"conic"`.
+A gradient is a list of colors: `{ "#ff0000", "#0000ff", angle = 90 }`. An angle of 0 points up, and 90 to the right. Each color can be `{ "#ff0000", 25 }`, with its place in percent. `kind` can be `"linear"`, `"radial"` or `"conic"`. A conic one goes around the middle and begins at its `angle`, which is 0 if you do not say.
 
 - `background`: color, gradient. A color or a gradient.
-- `radius`: number, list of 4. How round the corners are. `8`, or `{ 8, 8, 0, 0 }` clockwise from the top left.
+- `radius`: number, list of 4, `"auto"`, default `"auto"` for `progress`, `slider`, `switch`. How round the corners are. `8`, or `{ 8, 8, 0, 0 }` clockwise from the top left. `"auto"` makes the ends of a slider, progress bar or switch round.
 - `border_width`: number, `{ 4, 8 }`, `{ x = 8 }`, 0 to 1000. `1`, or different sides like `margin`.
 - `border_color`: color. The color of the border.
 - `shadow`: table. `{ y = 2, blur = 8, color = "#00000080" }`. It also takes `x`, `spread` and `inside = true`. A list of them draws several.
 - `opacity`: number, 0 to 1, default `1`. From 0, which cannot be seen, to 1.
 - `transition`: number, table, 0 to 60. How long changes take. `0.2` seconds for everything, or `{ background = 0.2, width = { duration = 0.3, easing = "ease_out", delay = 0.1 } }`. Easings are `linear`, `ease`, `ease_in`, `ease_out`, `ease_in_out`, or the four numbers of a CSS `cubic-bezier`.
+- `enter_transition`: number, table, 0 to 60, default `0.2`. How long `enter` takes if `transition` says nothing about it. Written like `transition`.
+- `leave_transition`: number, table, 0 to 60, default `0.2`. The same for `leave`.
+- `focus_color`: color, default `"#60a0ff"`. The color of the ring around the element that has the keyboard.
+- `focus_width`: number, 0 to 1000, default `2`, `0` for `entry`. How thick this ring is. 0 draws none. Without this option, there is also none if the element has `focused`.
+- `focus_offset`: number, -1000 to 1000, default `-2`. Space between the element and the ring. Negative is inside.
 
 ### Text
 
-Except for `text`, `max_lines` and `shorten`, elements inside use these too, unless they have their own. So a color can be set once for a whole bar.
+Except for `text`, `max_lines`, `shorten` and `shorten_text`, elements inside use these too, unless they have their own. So a color can be set once for a whole bar.
 
-- `text`: string. What it shows. The same as an entry without a name: `ui.text { "Hello" }`. For `button`, `text`, `entry`.
-- `color`: color. The color of texts and symbolic icons.
-- `font`: string. The name of a font. A list such as `"Inter, sans-serif"` is tried in order.
-- `size`: number, 1 to 1000. The size of the letters, or of an icon. Without it, 13 for text and 16 for icons.
+- `text`: string, list of parts. What it shows. The same as an entry without a name: `ui.text { "Hello" }`. A list gives parts of the text a style of their own, see `ui.text`. For `button`, `text`, `entry`.
+- `color`: color, default `"#ffffff"`. The color of texts and symbolic icons.
+- `font`: string, default `"sans-serif"`. The name of a font. A list such as `"Inter, sans-serif"` is tried in order.
+- `size`: number, 1 to 1000, default `13`, `16` for `icon`. The size of the letters, or of an icon.
 - `weight`: number, 100 to 900, default `400`. From 100 for thin to 900. 400 is normal and 700 is bold.
 - `italic`: true or false. Slanted letters.
 - `underline`: true or false. A line below the text.
 - `strikethrough`: true or false. A line through the text.
 - `letter_spacing`: number, -100 to 1000. More or less space between letters.
 - `line_height`: number, 0 to 100. The height of a line as a multiple of the size, such as `1.5`. 0 leaves it to the font.
+- `link_style`: table of options. How the parts of a text with a `link` look, such as `{ color = "#80b0ff", underline = true }`. It takes the options for the look of a part, see `ui.text`.
+- `tab_width`: number, 0 to 100, default `8`. How far apart the places are where a text goes on after a tab, in spaces.
 - `text_align`: `"start"`, `"center"`, `"end"`, `"left"`, `"right"`, default `"start"`. Where lines are if there is room left. `"start"` is the right side for Arabic and Hebrew.
-- `wrap`: true or false, `"none"`, `"word"`, `"anywhere"`. `true` or `"word"` starts a new line when the text is too wide, `"anywhere"` also inside of words.
-- `max_lines`: number. The most lines, and 0 for any number. For `button`, `text`.
-- `shorten`: `"none"`, `"end"`, `"middle"`, `"start"`, default `"end"`. Where the `…` goes if the text does not fit. For `button`, `text`.
+- `wrap`: true or false, `"none"`, `"word"`, `"anywhere"`. `true` or `"word"` starts a new line between words when the text is too wide, and breaks a word only if it does not fit on a line. `"anywhere"` fills each line and breaks any word, for long addresses and codes. Without it, the end is cut off.
+- `max_lines`: number. The most lines, and 0 for any number. Without `wrap`, a text has more than one only if it contains `\n`. For `button`, `text`.
+- `shorten`: `"none"`, `"end"`, `"middle"`, `"start"`, default `"end"`. Where `shorten_text` goes if the text does not fit. For `button`, `text`.
+- `shorten_text`: string, default `"…"`. What stands for the part that is not shown, up to 16 letters. `""` only cuts it off. For `button`, `text`.
 
 ### Icons and pictures
 
-Icons are 16 high and wide, unless `size` is set on them or around them.
+Icons are as high and wide as their `size`.
 
-- `name`: string. The name of an icon, such as `"firefox"`, or the path of a picture. For `icon`.
+- `name`: string, list of strings. The name of an icon, such as `"firefox"`, or the path of a picture, which starts with `/` or `~`. Of a list, it shows the first that exists: `{ app.icon, "application-x-executable" }`. `nil`, `false` and empty names in it are skipped. For `icon`.
 - `source`: string. The path of a picture, or a picture from another program, such as `item.icon` of a tray icon. `~` is your home folder. For `image`.
 - `fit`: `"contain"`, `"cover"`, `"fill"`, `"none"`, default `"contain"`. `"contain"` shows all of it, `"cover"` fills the space and cuts off the rest, `"fill"` stretches it. For `image`.
 
-### Values
+### Sliders and other values
 
 For sliders, progress bars, rings, graphs and switches.
 
 - `value`: number. The number that is shown. For `progress`, `ring`, `slider`.
-- `min`: number. The value at the start. For `progress`, `ring`, `graph`, `slider`.
+- `min`: number. The value at the start. Without it, 0. For `progress`, `ring`, `graph`, `slider`.
 - `max`: number, default `100`. The value at the end. For `progress`, `ring`, `graph`, `slider`.
-- `step`: number, default `1`. How much one notch of the wheel or an arrow key changes. Values are multiples of it. For `slider`.
+- `step`: number, default `1`. How much an arrow key changes. Values are multiples of it, and 0 allows all values. For `slider`.
+- `key_step`: number, `"50%"`, default `"1%"`. How much an arrow key changes if `step` is 0. In percent, it is a part of the range. For `slider`.
 - `vertical`: true or false. From the bottom to the top. For `progress`, `slider`.
 - `points`: list of numbers. The numbers of a graph. For `graph`.
 - `checked`: true or false. Whether a switch is on. For `switch`.
-- `thickness`: number, 0 to 1000. How thick the line, bar or ring is. For `separator`, `progress`, `ring`, `graph`, `slider`.
-- `track_color`: color, gradient. The part that is not filled. For `progress`, `ring`, `slider`, `switch`.
-- `fill_color`: color, gradient. The part that is filled. Without it, the color of the text. For `progress`, `ring`, `graph`, `slider`, `switch`.
-- `knob_color`: color. The part that moves. For `slider`, `switch`.
-- `knob_size`: number, 0 to 1000. How large the part that moves is. 0 hides it. For `slider`.
+- `thickness`: number, 0 to 1000, default `4`, `1` for `separator`, `graph`. How thick the line, bar or ring is. For `separator`, `progress`, `ring`, `graph`, `slider`.
+- `track_color`: color, gradient, default `"#ffffff30"`. The part that is not filled. For `progress`, `ring`, `slider`, `switch`.
+- `fill_color`: color, gradient, default `"#4884f0"` for `switch`. The part that is filled. Without it, the color of the text. For `progress`, `ring`, `graph`, `slider`, `switch`.
+- `knob_color`: color, default `"#ffffff"`. The part that moves. For `slider`, `switch`.
+- `knob_size`: number, 0 to 1000, default `14`. How large the part that moves is. 0 hides it. For `slider`.
+- `knob_margin`: number, 0 to 1000, default `2` for `switch`. Space between the knob of a switch and its edge. For `switch`.
+- `knob_radius`: number, `"auto"`, 0 to 1000. How round the knob is. `"auto"` is a circle. For `slider`, `switch`.
 - `start_angle`: number, -360 to 360. Where a ring begins, in degrees. 0 is the top. For `ring`.
 - `sweep_angle`: number, -360 to 360, default `360`. How far a full ring goes, in degrees. Negative goes the other way. For `ring`.
 - `round_ends`: true or false, default `true`. Whether the ends of a ring are round. For `ring`.
+- `natural_width`: number, default `100` for `progress`, `graph`, `slider`, `32` for `ring`, `36` for `switch`, `150` for `entry`. Its width if nothing else decides: no `width`, no `grow` and nothing that stretches it. For `progress`, `ring`, `graph`, `slider`, `switch`, `entry`.
+- `natural_height`: number, default `100` for `progress`, `slider`, `32` for `ring`, `graph`, `20` for `switch`. The same for its height. A `vertical` slider or progress bar is this long. For `progress`, `ring`, `graph`, `slider`, `switch`.
 
 ### Text entry
 
@@ -474,8 +624,10 @@ A line that the user can edit. For `entry`.
 
 - `placeholder`: string. Shown while it is empty.
 - `placeholder_color`: color. Without it, the color of the text, but fainter.
-- `selection_color`: color. Behind selected text.
+- `selection_color`: color, default `"#5080d0a0"`. Behind selected text.
 - `caret_color`: color. The line where you type.
+- `caret_width`: number, 0 to 1000, default `1`. How thick this line is.
+- `password_character`: string, default `"•"`. What a password entry shows for each letter. `""` shows nothing, so nobody can see how long it is.
 - `password`: true or false. Shows dots, and keeps the text in protected memory. `on_change` gets an empty text.
 - `read_only`: true or false. The text can be selected but not changed.
 - `max_length`: number, default `4096`. The most letters.
@@ -486,8 +638,21 @@ Areas that are larger inside than outside.
 
 - `horizontal`: true or false. Scrolls to the side. For `scroll`.
 - `scrollbar`: true or false, default `true`. Whether to show where you are. For `scroll`, `list`.
-- `scrollbar_color`: color. Its color. For `scroll`, `list`.
-- `row_height`: number, default `32`. The height of each row of a list. For `list`.
+- `scrollbar_color`: color, default `"#ffffff60"`. Its color. For `scroll`, `list`.
+- `scrollbar_width`: number, 0 to 1000, default `4`. How thick it is. For `scroll`, `list`.
+- `scrollbar_min_length`: number, default `24`. It never gets shorter than this, however much there is to scroll. For `scroll`, `list`.
+- `scrollbar_margin`: number, 0 to 1000, default `2`. Space between it and the edges. For `scroll`, `list`.
+- `scrollbar_radius`: number, `"auto"`, 0 to 1000. How round it is. `"auto"` makes its ends round. For `scroll`, `list`.
+- `scrollbar_grab`: number, 0 to 1000, default `4`. How far around it a press still takes it. For `scroll`, `list`.
+- `scroll_speed`: number, 0 to 100, default `1`. 2 scrolls twice as far with the same movement. For `scroll`, `list`.
+- `scroll_transition`: number, table, 0 to 60, default `{ duration = 0.12, easing = "ease_out" }`. How it moves after a notch of the wheel or a key. Written like `transition`, and 0 jumps. For `scroll`, `list`.
+- `flick_distance`: number, 0 to 60, default `0.25`. How far it goes on after a finger let go: for as many seconds as this at the speed of the finger. 0 stops at once. For `scroll`, `list`.
+- `flick_transition`: number, table, 0 to 60, default `{ duration = 0.6, easing = "ease_out" }`. How long that takes. Written like `transition`. For `scroll`, `list`.
+- `flick_min_speed`: number, 0 to 1e+06, default `50`. A finger that is slower than this does not make it go on. In pixels for each second. For `scroll`, `list`.
+- `flick_pause`: number, 0 to 60, default `0.08`. Nor one that rested for longer than this before it let go. For `scroll`, `list`.
+- `flick_smoothing`: number, 0 to 60, default `0.04`. Over how much time the speed of the finger is measured. More gives calmer flicks, less follows the last moment. For `scroll`, `list`.
+- `page_step`: number, `"50%"`, default `"90%"`, `"10%"` for `slider`. How far the Page Up and Page Down keys go. In percent, it is a part of what can be seen, or of the range of a slider. For `scroll`, `list`, `slider`.
+- `row_height`: number, default `32`. The height of each row of a list. An element with a background fills its row if it has `grow = 1`. For `list`.
 - `row_height_varies`: true or false. Rows are as high as their content, and `row_height` is only a guess for rows that were never seen. For `list`.
 
 ### Behaviour
@@ -497,16 +662,25 @@ Pointer, keyboard and accessibility.
 - `id`: string. A name for `ui.find` and for `attach_to` of a popup.
 - `style`: a table, or a list of tables. A table with options that several elements share, or a list of such tables. Options of the element itself win.
 - `enabled`: true or false, default `true`. `false` makes it and everything inside ignore the user.
-- `focusable`: true or false. Whether the Tab key reaches it.
-- `autofocus`: true or false. It gets the keyboard when the window opens.
+- `focusable`: true or false, default `true` for `button`, `slider`, `switch`, `entry`. Whether the Tab key reaches it. It can be clicked either way.
+- `autofocus`: true or false. It gets the keyboard when it appears, with its window or later, if nothing else in the window has it.
 - `cursor`: `"default"`, `"none"`, `"pointer"`, `"text"`, `"vertical_text"`, `"crosshair"`, `"move"`, `"grab"`, `"grabbing"`, `"not_allowed"`, `"no_drop"`, `"copy"`, `"alias"`, `"wait"`, `"progress"`, `"help"`, `"context_menu"`, `"cell"`, `"all_scroll"`, `"zoom_in"`, `"zoom_out"`, `"ew_resize"`, `"ns_resize"`, `"nesw_resize"`, `"nwse_resize"`, `"col_resize"`, `"row_resize"`. What the pointer looks like here. Without it, elements with `on_click` show a hand.
-- `tooltip`: string. A text that appears when the pointer stays here.
-- `role`: `"none"`, `"alert"`, `"button"`, `"checkbox"`, `"dialog"`, `"group"`, `"heading"`, `"image"`, `"link"`, `"list"`, `"list_item"`, `"menu"`, `"menu_item"`, `"progress"`, `"radio"`, `"search"`, `"separator"`, `"slider"`, `"status"`, `"switch"`, `"tab"`, `"tab_list"`, `"text"`, `"text_entry"`, `"toolbar"`. What it is, for programs that read the screen to the user.
+- `tooltip`: string, function that returns an element. A text that appears when the pointer stays here. If it is a function, it runs when the tooltip appears, and can return a text, any element, or `nil` for no tooltip. It also appears if `enabled` is false.
+- `tooltip_side`: `"auto"`, `"top"`, `"bottom"`, `"left"`, `"right"`, default `"bottom"`. Where the tooltip appears. `"auto"` is away from the edge the bar is at, and below in other windows.
+- `tooltip_distance`: number, -1000 to 1000, default `4`. Space between the tooltip and the element.
+- `tooltip_delay`: number, 0 to 60, default `0.5`. How long the pointer has to stay, in seconds.
+- `long_press_time`: number, 0 to 60, default `0.5`. After how many seconds `on_long_press` runs.
+- `double_click_time`: number, 0 to 60, default `0.4`. The most seconds between the two clicks of a double click.
+- `drag_distance`: number, 0 to 1000, default `4`. How far the pointer has to move with the button down until it is a drag and no click.
+- `touch_drag_distance`: number, 0 to 1000, default `8`. The same for a finger, which is less exact.
+- `role`: `"none"`, `"alert"`, `"button"`, `"checkbox"`, `"dialog"`, `"group"`, `"heading"`, `"image"`, `"link"`, `"list"`, `"list_item"`, `"menu"`, `"menu_item"`, `"progress"`, `"radio"`, `"search"`, `"separator"`, `"slider"`, `"status"`, `"switch"`, `"tab"`, `"tab_list"`, `"text"`, `"text_entry"`, `"toolbar"`, default `"button"` for `button`, `"list"` for `list`, `"text"` for `text`, `"image"` for `icon`, `image`, `graph`, `"separator"` for `separator`, `"progress"` for `progress`, `ring`, `"slider"` for `slider`, `"switch"` for `switch`, `"text_entry"` for `entry`. What it is, for programs that read the screen to the user.
 - `label`: string. What such programs read out, for example for a button that only has an icon.
 
 ### States
 
-Tables with other values for options while something is true: `hover = { background = "#ffffff20" }`. Together with `transition`, they change smoothly.
+Tables with other values for options while something is true: `hover = { background = "#ffffff20" }`. Together with `transition`, they change smoothly. A value in such a table can be a function too.
+
+`enter` and `leave` also work on the element that `content` returns: `enter` when the window opens, and the window waits for `leave` before it closes.
 
 - `hover`: table of options. While the pointer is over it.
 - `focused`: table of options. While it has the keyboard.
@@ -514,27 +688,33 @@ Tables with other values for options while something is true: `hover = { backgro
 - `disabled`: table of options. While `enabled` is false.
 - `enter`: table of options. Where it starts when it appears, such as `{ opacity = 0 }`.
 - `leave`: table of options. Where it goes before it disappears.
+- `tooltip_style`: table of options. How its tooltip looks, such as `{ background = "#303040", padding = 8 }`.
 
 ### Handlers
 
-Functions that run when the user does something. They may change state.
+Functions that run when the user does something. They may change state. Every element can have them, not only buttons.
+
+**Clicks** go to the element in front. If it has no handler for them, the next one around it gets them. Only one element gets a click. An element with a `background` keeps clicks from what is behind it.
+
+**Keys** go to `on_key` of the element with the focus first, then to the elements around it, and last to the window. Only then does an entry type or a button react. If one of them returns `true`, nothing else happens: no letter, no Tab, and Escape does not close the window. So a window can use the arrow keys while the user types into an entry.
 
 - `on_click`: `function(event: pointer_event)`. A click, a tap, or Enter or Space while it has the focus.
 - `on_double_click`: `function(event: pointer_event)`. The second click of a double click.
 - `on_right_click`: `function(event: pointer_event)`. The right mouse button.
 - `on_middle_click`: `function(event: pointer_event)`. The middle mouse button.
 - `on_long_press`: `function(event: pointer_event)`. The button or finger stayed down for a while.
+- `on_link`: `function(link: string)`. A click on a part of a text that has a `link`, which it gets. Minnow opens nothing by itself. For `button`, `text`.
 - `on_press`: `function(event: pointer_event)`. A mouse button went down.
 - `on_release`: `function(event: pointer_event)`. It went up again.
 - `on_drag`: `function(event: pointer_event)`. The pointer moves while the button is down.
-- `on_scroll`: `function(event: pointer_event)`. The wheel or two fingers, see `delta_y` and `steps_y`. Return `true` so that nothing else scrolls.
-- `on_enter`: `function()`. The pointer came.
-- `on_leave`: `function()`. The pointer went away.
-- `on_key`: `function(event: key_event)`. A key went down while this or something inside has the focus. Return `true` if you used it.
+- `on_scroll`: `function(event: pointer_event)`. The wheel or two fingers, see `delta_y` and `steps_y`. If the pointer is on an element inside, this one gets it as well. Return `true` so that nothing around it scrolls.
+- `on_enter`: `function()`. The pointer came, to it or to something inside.
+- `on_leave`: `function()`. The pointer went away. Moving to a button inside does not count.
+- `on_key`: `function(event: key_event)`. A key went down while this or something inside has the focus. Return `true` if you used it. Letters for a password never come here.
 - `on_key_release`: `function(event: key_event)`. A key went up.
 - `on_focus`: `function()`. It got the keyboard.
 - `on_blur`: `function()`. It lost the keyboard.
-- `on_change`: `function(value: value)`. The user changed it. The value is a number for `ui.slider`, `true` or `false` for `ui.switch`, and a text for `ui.entry`. For `slider`, `switch`, `entry`.
+- `on_change`: `function(value: value)`. The user changed it. The value is a number for `ui.slider`, which calls it again and again while it is dragged, `true` or `false` for `ui.switch`, and a text for `ui.entry`. For `slider`, `switch`, `entry`.
 - `on_submit`: `function(text: string)`. Enter in an entry. For `entry`.
 
 ## Functions
@@ -549,7 +729,7 @@ Makes one element for each entry of a list, and keeps them up to date.
 
 Put it inside a row, column or other element. When the list changes, elements of entries that are still there are kept and moved. The others are created or removed.
 
-Entries are recognised by themselves. If your `items` function creates new tables each time, set `key` to a field that is different for each entry and stays the same, such as `"id"`.
+Entries are recognised by themselves. If your `items` function creates new tables each time, set `key` to a field that is different for each entry and stays the same, such as `"id"`. If an entry with the same key comes with other values, its element is made again.
 
 ```lua
 local minnow = require("minnow")
@@ -608,6 +788,43 @@ ui.bar {
 }
 ```
 
+## `ui.defaults(defaults)`
+
+Changes what elements and windows are like if they do not say it themselves.
+
+- `defaults`: any value. One table with options for each kind of element or window.
+
+Everything Minnow does by itself is a default that you can change here: colors, sizes, places, times and distances. [What Minnow does if you say nothing](../styling.md#what-minnow-does-if-you-say-nothing) lists all of them.
+
+There is one table for each kind of element or window, with the options it has: `text`, `button`, `bar` and so on. States such as `hover` work as in `style`. The other tables are:
+
+- `all`: every element.
+- `tooltip`: the box of tooltips. It also has `delay`, `side` and `distance`.
+- `mistakes`: the message that appears when a config has a mistake.
+- `shadow`, `gradient` and `change`: the entries of a `shadow`, of a gradient and of a `transition` that are left out.
+
+The nearest one counts: what an element says itself or gets from what is around it, then the default for its kind, then `all`, then what Minnow does. An option can be a function, as everywhere, except in `shadow`, `gradient` and `change`. If you call `ui.defaults` again, the new values are added to the ones before.
+
+```lua
+local ui = require("minnow.ui")
+
+ui.defaults {
+  all = { focus_color = "#f5c2e7" },
+  text = { size = 14, color = "#cdd6f4" },
+  row = { align = "center", gap = 6 },
+  button = { radius = 6, padding = { 4, 8 }, hover = { background = "#ffffff20" } },
+  scroll = { scrollbar_width = 6 },
+  bar = { position = "bottom", background = "#1e1e2e" },
+  tooltip = { delay = 0.2, side = "auto", background = "#313244" },
+}
+
+ui.bar {
+  content = function()
+    return ui.row { ui.button { "Files", tooltip = "Open the file manager" } }
+  end,
+}
+```
+
 ## `ui.find(id)`
 
 Finds an element that is on screen by its `id`.
@@ -637,13 +854,13 @@ end)
 
 ## element
 
-An element on screen, from `ui.find`.
+An element on screen, from `ui.find`. `exists` is false once it is gone.
 
-- `text`: string. What it shows, or what the user typed into an entry.
+- `text`: string. What it shows, or what the user typed into an entry. Always empty for a password, which only `on_submit` gets.
 
 ### `element:focus()`
 
-Gives it the keyboard, if the window has it.
+Gives it the keyboard, if the window has it. What a change of your state creates exists a moment later, so find it in `minnow.after(0, function() ... end)`.
 
 Fails if: The element is no longer on screen.
 
@@ -699,10 +916,10 @@ ui.find("history"):scroll_to_row(20)
 
 ## window_handle
 
-What `ui.bar`, `ui.panel`, `ui.popup` and `ui.window` return.
+What `ui.bar`, `ui.panel`, `ui.popup` and `ui.window` return. `exists` is false once it is gone.
 
 - `id`: string. Its `id`.
-- `is_open`: true or false. Whether it is on screen.
+- `is_open`: true or false. Whether it is on screen. What reads it updates when that changes.
 
 `window_handle.is_open`:
 
@@ -740,6 +957,8 @@ What handlers for the pointer get.
 
 - `x`: number. Where, in logical pixels from the left of the element.
 - `y`: number. Where, from the top of the element.
+- `width`: number. How wide the element is. `event.x / event.width` is where in it the pointer is, from 0 to 1.
+- `height`: number. How high the element is.
 - `button`: string. `"left"`, `"right"`, `"middle"`, `"back"`, `"forward"` or `"other"`.
 - `clicks`: whole number. 2 for the second click of a double click.
 - `shift`: true or false. Whether Shift is held down.
@@ -756,7 +975,7 @@ What handlers for the pointer get.
 
 What handlers for keys get.
 
-- `key`: string. The name of the key: a letter such as `"a"`, or `"enter"`, `"escape"`, `"tab"`, `"space"`, `"backspace"`, `"delete"`, `"left"`, `"right"`, `"up"`, `"down"`, `"home"`, `"end"`, `"page_up"`, `"page_down"`, `"f1"`.
+- `key`: string. The name of the key: a letter such as `"a"`, or `"enter"`, `"escape"`, `"tab"`, `"space"`, `"backspace"`, `"delete"`, `"left"`, `"right"`, `"up"`, `"down"`, `"home"`, `"end"`, `"page_up"`, `"page_down"`, `"f1"`. The Enter key of the number pad is `"enter"` too.
 - `text`: string. What the key types. Empty for keys such as Escape.
 - `shift`: true or false. Whether Shift is held down.
 - `control`: true or false. Whether Ctrl is held down.
@@ -806,10 +1025,19 @@ What a window is in front of.
 - `"top"`: In front of windows, behind fullscreen ones.
 - `"overlay"`: In front of everything, if the compositor allows it.
 
+## popup_keyboard
+
+When a popup gets the keyboard.
+
+- `"auto"`: When a click or key opened it. On Sway, only if it also has an entry.
+- `"none"`: Never.
+- `"on_click"`: When a click or key opened it.
+- `"always"`: Always when it opens.
+
 ## keyboard_mode
 
 When a window gets the keyboard.
 
 - `"none"`: Never.
-- `"on_click"`: After the user clicked it.
+- `"on_click"`: After the user clicked it, until they click another window.
 - `"always"`: As long as it is open.

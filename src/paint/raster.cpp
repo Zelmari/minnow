@@ -235,15 +235,7 @@ void Raster::push_opacity(const Rect &bounds, float opacity) {
         return;
     }
     // Only as large as what will be seen of it.
-    int left = state_.bounds.x + state_.bounds.width, top = state_.bounds.y + state_.bounds.height;
-    int right = 0, bottom = 0;
-    each_part(state_.bounds, [&](const Area &part) {
-        left = std::min(left, part.x);
-        top = std::min(top, part.y);
-        right = std::max(right, part.x + part.width);
-        bottom = std::max(bottom, part.y + part.height);
-    });
-    state_.bounds = {left, top, std::max(0, right - left), std::max(0, bottom - top)};
+    state_.bounds = visible();
     if (level == 0 || is_empty(state_.bounds)) {
         state_.bounds = {};
         return;
@@ -276,6 +268,18 @@ void Raster::push_opacity(const Rect &bounds, float opacity) {
     });
 }
 
+Area Raster::visible() const {
+    int left = state_.bounds.x + state_.bounds.width, top = state_.bounds.y + state_.bounds.height;
+    int right = 0, bottom = 0;
+    each_part(state_.bounds, [&](const Area &part) {
+        left = std::min(left, part.x);
+        top = std::min(top, part.y);
+        right = std::max(right, part.x + part.width);
+        bottom = std::max(bottom, part.y + part.height);
+    });
+    return {left, top, std::max(0, right - left), std::max(0, bottom - top)};
+}
+
 void Raster::pop() {
     if (states_.empty()) {
         return;
@@ -298,7 +302,7 @@ std::uint32_t *Raster::at(int x, int y) const {
            (x - state_.x);
 }
 
-template <class Use> void Raster::each_part(const Area &area, const Use &use) {
+template <class Use> void Raster::each_part(const Area &area, const Use &use) const {
     const Area visible = intersection(area, state_.bounds);
     if (is_empty(visible)) {
         return;

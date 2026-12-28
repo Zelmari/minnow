@@ -13,6 +13,7 @@
 - [minnow.files](files.md): Read, write and watch files.
 - [minnow.media](media.md): What music and video players are playing, and buttons to control them.
 - [minnow.network](network.md): The connection in use, Wi-Fi networks, VPNs and airplane mode.
+- [minnow.notifications](notifications.md): Receives notifications from programs, for you to show.
 - [minnow.power](power.md): Suspend, restart, turn off, and how the computer trades speed for power.
 - [minnow.process](process.md): Run programs, read what they print, and start others that stay.
 - [minnow.settings](settings.md): Values that your config remembers after a restart.

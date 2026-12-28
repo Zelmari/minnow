@@ -1,5 +1,6 @@
 #include "test_canvas.hpp"
 
+#include "base/loop.hpp"
 #include "text/finder.hpp"
 #include "text/font.hpp"
 #include "text/glyphs.hpp"
@@ -12,6 +13,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <csignal>
@@ -32,6 +34,9 @@
 
 #include <fcntl.h>
 #include <hb-ot.h>
+#include <linux/fuse.h>
+#include <sched.h>
+#include <sys/mount.h>
 #include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -336,9 +341,15 @@ Options any_options(Random &random) {
                                             : static_cast<int>(random.below(5));
     options.wrap = static_cast<Wrap>(random.below(3));
     options.shorten = static_cast<Shorten>(random.below(4));
+    static constexpr std::array<std::string_view, 5> ellipses{"", "...", " [\u05d0]", "\xe2\x80",
+                                                              "a\nb\tc"};
+    if (random.one_in(3))
+        options.ellipsis = ellipses[random.below(ellipses.size())];
     options.align = static_cast<Align>(random.below(5));
     if (random.one_in(4))
         options.line_height = any_number(random, 0.5F, 3);
+    if (random.one_in(4))
+        options.tab_width = any_number(random, 0, 12);
     return options;
 }
 
@@ -461,8 +472,10 @@ void check_size(const FinishedLayout &layout, const Options &options, const Styl
             if (blank || (!piece.run && first == '\t'))
                 continue;
             width += piece.width;
-            clusters.insert(piece.begin);
-            if (piece.run && !piece.ellipsis)
+            // A color can change in the middle of a ligature, where no glyph starts.
+            if (!piece.run || piece.ellipsis)
+                clusters.insert(piece.begin);
+            else
                 for (auto j = piece.first_glyph; j < piece.last_glyph; ++j)
                     clusters.insert(piece.run_begin + piece.run->glyphs[j].cluster);
         }
@@ -470,15 +483,14 @@ void check_size(const FinishedLayout &layout, const Options &options, const Styl
             continue;
         // Spaces at the end of the last line keep their width for the caret.
         const auto stops = expected_stops(layout, line);
-        // A line can only be cut where both a letter and a cluster of glyphs start.
-        if (std::ranges::none_of(stops, [&](std::size_t stop) {
-                return stop > line.begin && stop < line.end && clusters.contains(stop);
-            }))
-            continue;
         auto last = stops.size() - 1;
         while (last > 0 && is_hanging_space(decode(layout.text_ + ' ', stops[last - 1]).character))
             --last;
-        if (last <= 1)
+        // A line can only be cut where both a letter and a cluster of glyphs start.
+        // Before the spaces at its end, that does not make it narrower.
+        if (std::ranges::none_of(stops, [&](std::size_t stop) {
+                return stop > line.begin && stop < stops[last] && clusters.contains(stop);
+            }))
             continue;
         const float visible = std::abs(layout.caret(stops[last]).x - layout.caret(line.begin).x);
         ASSERT_LE(visible, options.max_width + slack)
@@ -849,7 +861,7 @@ void use_font(const std::shared_ptr<FontFile> &file, Random &random) {
         cache.find(font,
                    static_cast<std::uint32_t>(random.below(random.one_in(4) ? 1 << 24 : 4000)),
                    static_cast<unsigned>(random.below(4)), {200, 200, 200, 255});
-    cache.finish_drawing();
+    cache.finish_drawing(0);
     if (random.one_in(4)) {
         font->rest();
         file->rest();
@@ -1032,6 +1044,37 @@ TEST(Found, GlyphsOfBrokenFontsStaySmall) {
     EXPECT_EQ(width(128, 500), 0) << "too many pixels in all";
 }
 
+// Drawing leaves out letters whose place is far away, so ink has to stay near it.
+TEST(Found, GlyphsOfBrokenFontsStayNear) {
+    std::ifstream file(FONTS "/colr-gradient-alpha.ttf", std::ios::binary);
+    std::string data(std::istreambuf_iterator<char>(file), {});
+    const auto table = [&](const char *name) {
+        const auto entry = data.find(name, 12);
+        std::size_t place = 0;
+        for (std::size_t i = 8; i < 12; ++i)
+            place = place << 8 | static_cast<unsigned char>(data.at(entry + i));
+        return place;
+    };
+    const Folder folder;
+    const auto width = [&](int units, int bearing) {
+        data.at(table("head") + 18) = static_cast<char>(units >> 8);
+        data.at(table("head") + 19) = static_cast<char>(units & 0xff);
+        // The space to the left of glyph 5, the only one with an outline.
+        data.at(table("hmtx") + 12) = static_cast<char>(bearing >> 8);
+        data.at(table("hmtx") + 13) = static_cast<char>(bearing & 0xff);
+        FontSource source;
+        source.path = folder.path / std::format("{}-{}.ttf", units, bearing);
+        std::ofstream(source.path, std::ios::binary) << data;
+        const auto font = std::make_shared<const Font>(FontFile::open(source), 13);
+        GlyphCache cache;
+        return cache.find(font, 5, 0, {})->image.width;
+    };
+    EXPECT_GT(width(256, 0), 0);
+    EXPECT_GT(width(256, 300), 0);
+    EXPECT_EQ(width(256, 0x7d00), 0) << "far to the right";
+    EXPECT_EQ(width(256, 0x8300), 0) << "far to the left";
+}
+
 std::vector<pid_t> children() {
     std::ifstream file("/proc/self/task/" + std::to_string(gettid()) + "/children");
     std::vector<pid_t> result;
@@ -1107,7 +1150,292 @@ TEST_F(Finder, GivesUpOnAChildThatHangs) {
     const auto start = std::chrono::steady_clock::now();
     EXPECT_TRUE(finder.match({.family = "sans-serif", .language = {}}).empty());
     EXPECT_GE(std::chrono::steady_clock::now() - start, 199ms);
+    EXPECT_TRUE(finder.busy());
+}
+
+// A network drive whose server is gone: it is there, but no question about its files
+// gets an answer. Only a process without other threads can create one, and it is not
+// possible everywhere.
+class DeadDrive {
+  public:
+    explicit DeadDrive(fs::path folder) : folder_(std::move(folder)) {
+        const auto user = getuid(), group = getgid();
+        if (unshare(CLONE_NEWUSER | CLONE_NEWNS) != 0)
+            return;
+        std::ofstream("/proc/self/setgroups") << "deny";
+        std::ofstream("/proc/self/uid_map") << std::format("0 {} 1", user);
+        std::ofstream("/proc/self/gid_map") << std::format("0 {} 1", group);
+        socket_ = open("/dev/fuse", O_RDWR | O_CLOEXEC);
+        const auto options = std::format("fd={},rootmode=40000,user_id=0,group_id=0", socket_);
+        if (socket_ < 0 ||
+            mount("dead", folder_.c_str(), "fuse", MS_NOSUID | MS_NODEV, options.c_str()) != 0)
+            return;
+        mounted_ = true;
+        server_ = std::thread([this] { serve(); });
+    }
+    ~DeadDrive() {
+        give_up();
+        if (server_.joinable())
+            server_.join();
+        if (socket_ >= 0)
+            ::close(socket_);
+    }
+    DeadDrive(const DeadDrive &) = delete;
+    DeadDrive &operator=(const DeadDrive &) = delete;
+
+    explicit operator bool() const { return mounted_; }
+    // The kernel holds whoever asked, and not even SIGKILL ends that process.
+    void wait_until_asked() const { asked_.wait(false); }
+    // Everybody who waits gets an error.
+    void give_up() {
+        if (std::exchange(mounted_, false))
+            umount2(folder_.c_str(), MNT_FORCE | MNT_DETACH);
+    }
+
+  private:
+    void serve() {
+        std::vector<char> data(FUSE_MIN_READ_BUFFER + (1U << 20));
+        while (true) {
+            const auto size = read(socket_, data.data(), data.size());
+            if (size < 0 && (errno == EINTR || errno == ENOENT))
+                continue;
+            if (size < static_cast<ssize_t>(sizeof(fuse_in_header)))
+                return;
+            fuse_in_header request{};
+            std::memcpy(&request, data.data(), sizeof request);
+            if (request.opcode != FUSE_INIT) {
+                asked_ = true;
+                asked_.notify_all();
+                continue;
+            }
+            struct {
+                fuse_out_header header{};
+                fuse_init_out body{};
+            } answer;
+            answer.header.len = sizeof answer;
+            answer.header.unique = request.unique;
+            answer.body.major = FUSE_KERNEL_VERSION;
+            answer.body.minor = 31;
+            answer.body.max_write = 4096;
+            [[maybe_unused]] const auto written = write(socket_, &answer, sizeof answer);
+        }
+    }
+
+    fs::path folder_;
+    int socket_ = -1;
+    bool mounted_ = false;
+    std::atomic<bool> asked_ = false;
+    std::thread server_;
+};
+
+// Runs a test in a process of its own, which may do what would disturb the others.
+// False if it was not possible.
+bool in_own_process(const std::function<bool()> &test) {
+    const auto child = fork();
+    if (child == 0) {
+        const bool possible = test();
+        std::fflush(stdout);
+        _exit(testing::Test::HasFailure() ? 1 : possible ? 0 : 77);
+    }
+    int status = 0;
+    waitpid(child, &status, 0);
+    EXPECT_TRUE(WIFEXITED(status)) << "signal " << WTERMSIG(status);
+    if (WIFEXITED(status) && WEXITSTATUS(status) == 77)
+        return false;
+    EXPECT_EQ(WEXITSTATUS(status), 0);
+    return true;
+}
+
+TEST_F(Finder, DoesNotWaitForAChildThatCannotBeKilled) {
+    const Folder folder;
+    use_only(folder);
+    const bool possible = in_own_process([&] {
+        DeadDrive drive(folder.path / "fonts");
+        if (!drive)
+            return false;
+        std::atomic<bool> done = false, helped = false;
+        std::thread helper([&] {
+            for (int i = 0; i < 200 && !done; ++i)
+                std::this_thread::sleep_for(100ms);
+            if (!done) {
+                helped = true;
+                drive.give_up();
+            }
+        });
+        FontFinder finder(20);
+        EXPECT_TRUE(finder.match({.family = "sans-serif", .language = {}}).empty());
+        EXPECT_TRUE(finder.busy());
+        drive.wait_until_asked();
+        const auto child = children();
+        EXPECT_EQ(child.size(), 1U);
+        finder.close();
+        EXPECT_FALSE(helped) << "it waited until the drive was gone";
+        // Another child would only get stuck as well.
+        finder.set_timeout(1'000'000'000);
+        for (int i = 0; i < 100 && !helped; ++i) {
+            EXPECT_TRUE(finder.match({.family = "serif", .language = {}}).empty());
+            EXPECT_TRUE(finder.busy());
+            finder.rest();
+            EXPECT_EQ(children(), child);
+        }
+        done = true;
+        helper.join();
+        drive.give_up();
+        while (finder.busy())
+            finder.match({.family = "serif", .language = {}});
+        EXPECT_NE(children(), child);
+        finder.close();
+        EXPECT_TRUE(children().empty());
+        return true;
+    });
+    unsetenv("FONTCONFIG_FILE");
+    if (!possible)
+        GTEST_SKIP() << "no FUSE, or no user namespaces";
+}
+
+TEST_F(Finder, AnswersAsSoonAsItsChildGoesOn) {
+    FontFinder finder;
+    const auto expected = finder.match({.family = "sans-serif", .language = {}});
+    const auto other = finder.match({.family = "monospace", .language = {}});
+    ASSERT_NE(expected, other);
+    const auto child = children().front();
+    // The late answer may be for this question or for another one.
+    for (const auto &[first, answer] : {std::pair("sans-serif", expected), {"monospace", other}}) {
+        kill(child, SIGSTOP);
+        finder.set_timeout(20);
+        EXPECT_TRUE(finder.match({.family = first, .language = {}}).empty());
+        EXPECT_TRUE(finder.busy());
+        finder.set_timeout(1'000'000'000);
+        for (int i = 0; i < 100; ++i) {
+            EXPECT_TRUE(finder.cover({.family = "serif", .language = {}}, U'a').ranges.empty());
+            EXPECT_TRUE(finder.busy()) << "it must not wait again";
+        }
+        finder.rest();
+        EXPECT_EQ(children(), std::vector{child}) << "its work would be lost";
+        kill(child, SIGCONT);
+        std::vector<FontSource> found;
+        while (found.empty())
+            found = finder.match({.family = "monospace", .language = {}});
+        EXPECT_EQ(found, other);
+        EXPECT_FALSE(finder.busy());
+        EXPECT_EQ(finder.match({.family = "sans-serif", .language = {}}), expected);
+    }
+    finder.rest();
     EXPECT_TRUE(children().empty());
+}
+
+TEST_F(Finder, ItsChildStaysWhileQuestionsKeepComing) {
+    FontFinder finder;
+    const auto ask = [&] { return finder.match({.family = "serif", .language = {}}); };
+    ask();
+    finder.pause();
+    EXPECT_TRUE(children().empty()) << "most need it only once";
+    // Unless this test was held up for two seconds, the second question comes soon.
+    std::vector<pid_t> child;
+    while (child.empty()) {
+        ask();
+        finder.pause();
+        child = children();
+    }
+    while (!children().empty()) {
+        EXPECT_EQ(children(), child);
+        std::this_thread::sleep_for(50ms);
+        finder.pause();
+    }
+    ask();
+    ask();
+    finder.rest();
+    EXPECT_TRUE(children().empty()) << "quiet times end it at once";
+}
+
+// As with a font folder on a network drive that is gone.
+TEST_F(Finder, TextsDoNotWaitForAChildThatHangs) {
+    auto created = Engine::create();
+    ASSERT_TRUE(created);
+    auto &engine = **created;
+    const std::string text = "ab \u0e01 \u0915 \u4e2d \U0001F600";
+    const Style bold{.family = "monospace", .weight = 700};
+    std::vector<float> expected;
+    {
+        auto other = std::move(*Engine::create());
+        for (const auto &style : {Style{}, bold})
+            expected.push_back(other->layout(text, style, {})->width());
+    }
+    const auto child = children().front();
+    kill(child, SIGSTOP);
+    TestCanvas canvas(200, 40);
+    const auto start = std::chrono::steady_clock::now();
+    for (int i = 0; i < 20; ++i)
+        for (const auto &style : {Style{}, bold}) {
+            const auto layout = engine.layout(text, style, {});
+            EXPECT_GT(layout->width(), 0);
+            layout->draw(canvas, {0, 0}, {255, 255, 255, 255});
+        }
+    EXPECT_LT(std::chrono::steady_clock::now() - start, 30s) << "it takes 2 s at the first text";
+    EXPECT_EQ(children(), std::vector{child});
+    kill(child, SIGCONT);
+    // The right fonts come with the next texts.
+    for (std::size_t i = 0; i < expected.size(); ++i)
+        while (engine.layout(text, i == 0 ? Style{} : bold, {})->width() != expected[i])
+            std::this_thread::sleep_for(1ms);
+    engine.shrink();
+    EXPECT_TRUE(children().empty());
+}
+
+TEST_F(Finder, TellsWhenALateAnswerIsThere) {
+    const auto loop = std::move(*Loop::create());
+    auto engine = std::move(*Engine::create());
+    const std::string text = "ab \u0e01 \u0915 \u4e2d";
+    const Style bold{.family = "monospace", .weight = 700};
+    const float expected = (*Engine::create())->layout(text, bold, {})->width();
+    int called = 0;
+    engine->on_outdated(*loop, [&] { ++called; });
+    // The answer is noticed by the loop, or by a text with another question.
+    for (const bool by_loop : {true, false}) {
+        called = 0;
+        engine->fonts_changed();
+        engine->layout("ab", {}, {});
+        const auto child = children().at(0);
+        kill(child, SIGSTOP);
+        ASSERT_NE(engine->layout(text, bold, {})->width(), expected);
+        engine->layout(text, {}, {});
+        loop->turn(20ms);
+        EXPECT_EQ(called, 0) << "nothing has changed yet";
+        kill(child, SIGCONT);
+        while (called == 0) {
+            if (!by_loop)
+                engine->layout(text, {}, {});
+            loop->turn(by_loop ? 100ms : 0s);
+        }
+        EXPECT_EQ(engine->layout(text, bold, {})->width(), expected);
+        engine->layout(text, {}, {});
+        loop->turn(0s);
+        loop->turn(0s);
+        EXPECT_EQ(called, 1) << "once is enough";
+        EXPECT_EQ(children(), std::vector{child}) << "its work was not lost";
+    }
+
+    // A question without an answer must not keep the loop busy.
+    engine->fonts_changed();
+    engine->layout("ab", {}, {});
+    const auto child = children().at(0);
+    kill(child, SIGSTOP);
+    engine->layout(text, bold, {});
+    called = 0;
+    kill(child, SIGKILL);
+    while (!children().empty())
+        loop->turn(20s);
+    loop->turn(0s);
+    EXPECT_EQ(called, 0);
+
+    engine->layout(text, bold, {});
+    kill(children().at(0), SIGSTOP);
+    engine->layout("\u0645", bold, {});
+    const auto layout = engine->layout("x", {}, {});
+    engine.reset();
+    kill(children().at(0), SIGKILL);
+    loop->turn(0s);
+    EXPECT_EQ(called, 0) << "the engine is gone";
 }
 
 TEST_F(Finder, ForgetsStylesThatAreNotUsed) {
@@ -1202,6 +1530,134 @@ TEST_F(Finder, SurvivesFontsThatVanish) {
         EXPECT_GT((*engine)->layout(text, {}, {}, {})->width(), 0);
     }
     unsetenv("FONTCONFIG_FILE");
+}
+
+// Like cp onto a font that exists. A package manager renames a new file instead.
+TEST_F(Finder, FontsCanBeOverwritten) {
+    std::array<fs::path, 2> originals;
+    {
+        FontFinder finder;
+        originals = {finder.match({.family = "sans-serif", .language = {}}).at(0).path,
+                     finder.match({.family = "monospace", .language = {}}).at(0).path};
+    }
+    ASSERT_NE(originals[0], originals[1]);
+    const Folder folder;
+    use_only(folder);
+    const auto font = folder.path / "fonts" / "font.ttf";
+    fs::copy_file(originals[0], font);
+    fs::permissions(font, fs::perms::owner_all);
+    const std::string text = "Clock 10:31";
+    const auto copy = [&](const fs::path &from, std::uintmax_t size) {
+        std::ifstream input(from, std::ios::binary);
+        std::string bytes((std::istreambuf_iterator<char>(input)), {});
+        bytes.resize(std::min<std::uintmax_t>(bytes.size(), size));
+        std::ofstream(font, std::ios::binary) << bytes; // cuts the file off first
+        // Files are looked at once for each step of this clock.
+        for (const auto now = coarse_time(); coarse_time() == now;)
+            std::this_thread::sleep_for(1ms);
+    };
+    const auto draw = [](Layout &layout) {
+        TestCanvas canvas(200, 40);
+        layout.draw(canvas, {0, 0}, {255, 255, 255, 255});
+        return canvas.pixels;
+    };
+    for (const bool rested : {false, true}) {
+        auto created = Engine::create();
+        ASSERT_TRUE(created) << created.error().message;
+        auto &engine = **created;
+        const auto before = engine.layout(text, {}, {});
+        const auto width = before->width();
+        ASSERT_GT(width, 0);
+        const auto picture = draw(*before);
+        for (const std::uintmax_t size : {std::uintmax_t{0}, std::uintmax_t{5000}}) {
+            if (rested)
+                for (int i = 0; i < 3; ++i)
+                    engine.shrink();
+            copy(originals[0], size);
+            draw(*engine.layout("Then something else: xyz", {}, {}));
+            draw(*engine.layout(text, {.size = 40}, {}));
+            draw(*before);
+            copy(originals[0], ~std::uintmax_t{0});
+            const auto after = engine.layout(text, {}, {});
+            EXPECT_EQ(after->width(), width);
+            EXPECT_EQ(draw(*after), picture);
+        }
+        copy(originals[1], ~std::uintmax_t{0});
+        const auto other = engine.layout(text, {}, {});
+        EXPECT_GT(other->width(), 0);
+        EXPECT_NE(draw(*other), picture) << "it still shows the old font";
+        draw(*before);
+        copy(originals[0], ~std::uintmax_t{0});
+        EXPECT_EQ(engine.layout(text, {}, {})->width(), width);
+    }
+    unsetenv("FONTCONFIG_FILE");
+}
+
+// Installing fonts makes Fontconfig slow, and writes to them at the same time.
+TEST_F(Finder, FontsCanChangeDuringAQuestion) {
+    std::array<fs::path, 2> originals;
+    {
+        FontFinder finder;
+        originals = {finder.match({.family = "sans-serif", .language = {}}).at(0).path,
+                     finder.match({.family = "monospace", .language = {}}).at(0).path};
+    }
+    const Folder folder;
+    use_only(folder);
+    const auto font = folder.path / "fonts" / "font.ttf";
+    const auto write = [&](std::size_t place, std::uintmax_t size) {
+        std::ifstream input(originals.at(place), std::ios::binary);
+        std::string bytes((std::istreambuf_iterator<char>(input)), {});
+        bytes.resize(std::min<std::uintmax_t>(bytes.size(), size));
+        std::ofstream(font, std::ios::binary) << bytes;
+    };
+    const std::string text = "Clock \u0e01 10:31";
+    write(1, ~std::uintmax_t{0});
+    const float expected = (*Engine::create())->layout(text, {}, {})->width();
+    for (const std::uintmax_t size : {~std::uintmax_t{0}, std::uintmax_t{0}}) {
+        write(0, ~std::uintmax_t{0});
+        auto created = Engine::create();
+        ASSERT_TRUE(created) << created.error().message;
+        EXPECT_NE((*created)->layout("Clock", {}, {})->width(), 0);
+        const auto child = children().at(0);
+        kill(child, SIGSTOP);
+        std::thread writer([&] {
+            // Long enough that the text below waits for its answer.
+            std::this_thread::sleep_for(100ms);
+            write(1, size);
+            kill(child, SIGCONT);
+        });
+        const auto layout = (*created)->layout(text, {}, {});
+        writer.join();
+        EXPECT_TRUE(size == 0 || layout->width() == expected) << "part of it has the old font";
+        TestCanvas canvas(200, 40);
+        layout->draw(canvas, {0, 0}, {255, 255, 255, 255});
+    }
+    unsetenv("FONTCONFIG_FILE");
+}
+
+TEST_F(Finder, FontsComeBackWhenFilesCanBeOpenedAgain) {
+    rlimit before{};
+    ASSERT_EQ(getrlimit(RLIMIT_NOFILE, &before), 0);
+    const std::string text = "one أيضا 漢字";
+    const Style serif{.family = "serif", .weight = 700};
+    auto engine = std::move(*Engine::create());
+    const float expected = engine->layout(text, serif, {})->width();
+    engine->fonts_changed();
+    engine->layout("one", {}, {});
+    engine->shrink();
+    const auto files = open_files();
+    // With some to spare it finds the fonts, but cannot open them.
+    for (rlim_t spare = 0; spare < 6; ++spare) {
+        rlimit few = before;
+        few.rlim_cur = files + spare;
+        ASSERT_EQ(setrlimit(RLIMIT_NOFILE, &few), 0);
+        engine->layout(text, serif, {});
+        setrlimit(RLIMIT_NOFILE, &before);
+        EXPECT_EQ(engine->layout(text, serif, {})->width(), expected) << spare;
+        engine->fonts_changed();
+        engine->layout("one", {}, {});
+        engine->shrink();
+    }
 }
 
 TEST_F(Finder, SurvivesRunningOutOfFiles) {

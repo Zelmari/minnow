@@ -26,7 +26,7 @@ class DesktopTest : public testing::TestWithParam<const char *> {
   protected:
     void SetUp() override {
         // The programs here are quick. A test that hangs should say so.
-        desktop = test::Desktop::start(GetParam(), 2, with_card);
+        desktop = test::Desktop::start(GetParam(), 2, nullptr, false, with_card);
         if (desktop == nullptr) {
             GTEST_SKIP() << GetParam() << " is not installed";
         }

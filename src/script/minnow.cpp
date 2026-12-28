@@ -126,8 +126,15 @@ class Watch final : public Effect {
         // For a list from minnow.state, any change in it counts.
         const bool list = state::is_state(state, -1);
         if (list) {
-            state::push_contents(state, -1);
-            lua_pop(state, 1);
+            lua_pushcfunction(state, [](lua_State *from) {
+                state::push_contents(from, 1);
+                return 0;
+            });
+            lua_pushvalue(state, -2);
+            if (!engine_.call(1, 0, origin())) {
+                lua_pop(state, 1);
+                return;
+            }
         }
         value_.push(state);
         const bool same = !list && lua_rawequal(state, -1, -2) != 0;
@@ -193,10 +200,16 @@ class LuaTimer final : public Owned, public api::Timer {
 
   private:
     void start() {
+        auto length = length_;
+        chain_ = length < shortest_repeat ? chain + 1 : 0;
+        if (chain_ > longest_chain) {
+            length = shortest_repeat;
+        }
         // Being a little late lets timers share a wakeup.
-        timer_.start(length_, std::min<Loop::Duration>(length_ / 20, std::chrono::seconds(1)));
+        timer_.start(length, std::min<Loop::Duration>(length / 20, std::chrono::seconds(1)));
     }
     void ring() {
+        chain = std::max(chain, chain_);
         if (repeat_) {
             start();
         } else {
@@ -214,6 +227,13 @@ class LuaTimer final : public Owned, public api::Timer {
                       .line = line_,
                       .repeats = repeat_});
         ringing_ = holding;
+        // Later, because what watches the values that the function changed runs
+        // before that and belongs to the chain.
+        engine_.loop().defer([number = ++rings] {
+            if (number == rings) {
+                chain = 0;
+            }
+        });
         if (!held()) {
             let_go();
         }
@@ -239,12 +259,19 @@ class LuaTimer final : public Owned, public api::Timer {
         timer_.stop();
     }
 
+    // Short timers that start each other would keep the processor busy.
+    static constexpr auto shortest_repeat = std::chrono::milliseconds(100);
+    static constexpr int longest_chain = 10;
+    static inline int chain = 0; // that the running code belongs to
+    static inline unsigned rings = 0;
+
     Engine &engine_;
     Scope &scope_;
     Loop::Timer timer_;
     Loop::Duration length_{};
     Reference function_;
     std::uint32_t line_ = 0;
+    int chain_ = 0;
     std::uint16_t file_ = 0;
     bool repeat_, paused_ = false, ringing_ = false, retired_ = false;
 };
@@ -300,8 +327,7 @@ int minnow_computed(lua_State *state) {
         wrong_type(state, 1, {.name = "work_out"}, "a function");
     }
     auto &engine = Engine::from(state);
-    auto *memory = lua_newuserdatauv(state, sizeof(LuaComputed), 0);
-    new (memory) LuaComputed(engine, state);
+    // First what can fail, because only the metatable destroys it.
     if (lua_rawgetp(state, LUA_REGISTRYINDEX, &computed_key) == LUA_TNIL) {
         lua_pop(state, 1);
         lua_createtable(state, 0, 1);
@@ -313,6 +339,9 @@ int minnow_computed(lua_State *state) {
         lua_pushvalue(state, -1);
         lua_rawsetp(state, LUA_REGISTRYINDEX, &computed_key);
     }
+    auto *memory = lua_newuserdatauv(state, sizeof(LuaComputed), 0);
+    lua_insert(state, -2);
+    new (memory) LuaComputed(engine, state);
     lua_setmetatable(state, -2);
     lua_pushcclosure(
         state,
@@ -432,6 +461,7 @@ int require(lua_State *state) {
             raise(state, {.message = "there is no module '" + name + "'." + suggestion.question(),
                           .suggestion = std::string(suggestion.best())});
         }
+        modules->required(*type);
         push_module(state, *type);
         return 1;
     }

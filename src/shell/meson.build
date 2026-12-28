@@ -12,6 +12,7 @@ shell = declare_dependency(
     'convert.cpp',
     'ending.cpp',
     'notice.cpp',
+    'overlap.cpp',
     'pictures.cpp',
     'placement.cpp',
     'reload.cpp',

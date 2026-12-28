@@ -24,7 +24,8 @@ struct RawImage {
     Format format = Format::argb;
 };
 
-// Checks the sizes against the data, converts and shrinks to the target.
+// Checks the sizes against the data, converts and shrinks to the target. The time
+// this takes depends on the target and hardly on the size of the source.
 Result<Pixels> from_raw(const RawImage &raw, const Target &target);
 // The same for pixels that a service has converted already.
 Result<Pixels> from_memory(const minnow::Pixels &source, const Target &target);

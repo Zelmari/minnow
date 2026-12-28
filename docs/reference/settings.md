@@ -6,6 +6,10 @@ Values that your config remembers after a restart.
 
 They are saved in `~/.local/state/minnow/settings.json`, which you can edit while Minnow is running. If the file has a mistake, Minnow keeps a copy of it and starts without saved values.
 
+`get` returns a new table each time. Changing it saves nothing: give it to `set` afterwards.
+
+Your config need not care whether the drive with the file is slow. Until the file can be read, `get` returns the fallback. If your config has asked for something that turns out to be in the file, Minnow loads the config again once it can. Before that, `set` and `remove` fail, because they might replace saved values with fallbacks. If this keeps your config from loading, Minnow also tries again as soon as the file can be read.
+
 ```lua
 local ui = require("minnow.ui")
 local settings = require("minnow.settings")
@@ -60,7 +64,7 @@ Saves a value: text, a number, true or false, or a table of these.
 - `name`: string. A name of your choice.
 - `value`: any value. The value.
 
-Fails if: All values together are larger than 1 MiB.
+Fails if: All values together are larger than 1 MiB, or the file could not be read yet. Then nothing is changed. Try again later.
 
 ```lua
 local settings = require("minnow.settings")
@@ -73,6 +77,8 @@ settings.set("favorites", { "firefox", "kitty" })
 Forgets a value.
 
 - `name`: string. Its name.
+
+Fails if: The file could not be read yet. Then nothing is changed. Try again later.
 
 ```lua
 local settings = require("minnow.settings")

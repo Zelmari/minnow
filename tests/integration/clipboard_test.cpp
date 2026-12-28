@@ -102,7 +102,8 @@ TEST_P(RealClipboardTest, CopiesAndPastes) {
     shell("head -c 3000000 /dev/zero | tr '\\0' x | wl-copy > /dev/null 2>&1");
     until([&] { return current().size() == 3000000; });
     history->clear();
-    EXPECT_EQ(pasted(), "");
+    // The other program can be faster than the message to the compositor.
+    until([&] { return pasted().empty(); });
 }
 
 INSTANTIATE_TEST_SUITE_P(, RealClipboardTest, testing::Values("sway", "labwc", "niri"),

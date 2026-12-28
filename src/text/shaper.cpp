@@ -400,6 +400,8 @@ void Shaper::fill(const Paragraph &paragraph, const Request &request, hb_languag
         result.glyphs.push_back({infos[i].codepoint, infos[i].cluster, advance,
                                  offset(positions[i].x_offset), offset(positions[i].y_offset)});
         result.width += advance;
+        result.reach = std::max({result.reach, std::abs(static_cast<float>(positions[i].x_offset)),
+                                 std::abs(static_cast<float>(positions[i].y_offset))});
         hb_glyph_extents_t extents{};
         if (measure_ink && hb_font_get_glyph_extents(font, infos[i].codepoint, &extents) != 0) {
             const auto top = positions[i].y_offset + extents.y_bearing;
@@ -407,6 +409,7 @@ void Shaper::fill(const Paragraph &paragraph, const Request &request, hb_languag
             descent = std::max(descent, -static_cast<float>(top + extents.height) * Font::unit);
         }
     }
+    result.reach *= Font::unit;
     const auto &metrics = request.font->metrics();
     result.ascent = std::min(std::ceil(ascent), metrics.ascent);
     result.descent = std::min(std::ceil(descent), metrics.descent);

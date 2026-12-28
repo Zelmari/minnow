@@ -1,15 +1,16 @@
 #pragma once
 
+#include "base/errand.hpp"
 #include "base/files.hpp"
 #include "base/process.hpp"
 #include "base/reactive.hpp"
+#include "service/app_scope.hpp"
 #include "service/desktop_entry.hpp"
 
 #include <functional>
 #include <map>
 #include <memory>
 #include <optional>
-#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -45,6 +46,9 @@ struct LaunchOptions {
 // Installed apps: a list to search in, which exists only while someone reads
 // it, and a way to start them. Apps that are started often and lately come
 // first, which is remembered in a file.
+//
+// Folders on a drive that does not answer hold up nothing. Their apps join the
+// list as soon as the drive does. The same goes for apps that need a program there.
 class Apps final : public Service {
   public:
     struct Options {
@@ -71,7 +75,8 @@ class Apps final : public Service {
     std::vector<const App *> search(std::string_view typed, std::size_t most = 100);
 
     // Any app, also if it is not meant for menus. The id is one of an app or a
-    // window. This reads a file and nothing notices when it changes.
+    // window. This reads a file and nothing notices when it changes. Folders
+    // whose drive does not answer are skipped.
     std::optional<App> find(std::string_view id) const;
 
     // The app keeps running when Minnow ends.
@@ -81,7 +86,7 @@ class Apps final : public Service {
     std::function<void(const Error &)> on_problem;
 
   private:
-    struct Found {
+    struct Installed {
         std::string id;
         std::string path;
         DesktopEntry entry;
@@ -101,30 +106,54 @@ class Apps final : public Service {
     void start() override;
     void stop() noexcept override;
     void scan();
-    void scan_folder(const std::string &folder, const std::string &prefix, int depth,
-                     std::vector<std::string> &seen);
-    void add(const std::string &id, const DesktopEntry &entry);
+    // Makes the list out of all listings. Returns whether there are folders
+    // inside that nobody watched before.
+    bool merge();
+    bool watch(const std::string &folder);
+    void find_programs();
+    void forget_listings();
     void sort();
-    std::optional<Found> find_entry(std::string_view id) const;
-    std::optional<Found> read_entry(std::string id, std::string path) const;
-    std::string find_file(const std::string &folder, std::string_view id, int depth) const;
-    std::optional<Found> find_window(std::string_view app_id) const;
+    Result<Installed> find_entry(std::string_view id) const;
+    std::optional<Installed> find_window(std::string_view app_id) const;
+    // Nothing if the app is marked as deleted.
+    std::optional<Installed> unpack_entry(const std::string &found) const;
     Result<std::vector<std::string>> terminal() const;
-    void load_history();
+    // One of the "applications" folders, while there is a list.
+    struct Folder {
+        std::unique_ptr<Inquiry> inquiry;
+        std::string listing;
+    };
+
+    // Fails if the drive with the history does not answer.
+    Result<void> load_history();
+    Result<void> take_history(const Result<std::string> &text);
     void remember(const std::string &id);
     void drop_history();
 
     Loop &loop_;
     Commands &commands_;
     Options options_;
+    AppScopes scopes_;
     FileWatcher watcher_;
     FileWriter writer_;
-    std::vector<FileWatcher::Watch> watches_;
+    std::map<std::string, FileWatcher::Watch, std::less<>> watches_;
+    std::vector<Folder> folders_;
+    // Programs that apps need, if the kernel alone does not know whether they are
+    // there. Until that is found out, it is false.
+    std::map<std::string, bool, std::less<>> programs_;
+    Errand look_for_programs_;
+    std::size_t looked_for_ = 0;
+    // Those on drives that do not answer. The errand waits for them after all others.
+    std::vector<std::string> late_programs_;
+    bool waiting_for_programs_ = false;
     std::vector<App> apps_;
     std::vector<Item> items_;
     std::optional<std::map<std::string, Uses, std::less<>>> history_;
+    std::unique_ptr<Inquiry> history_inquiry_;
     int writing_ = 0;
     bool running_ = false;
+    bool scanning_ = false;
+    bool near_ = false; // no listing has needed another process
 };
 
 } // namespace minnow

@@ -1,5 +1,6 @@
 #include "stage.hpp"
 
+#include <ctime>
 #include <gtest/gtest.h>
 
 namespace minnow::script {
@@ -201,6 +202,7 @@ TEST_F(Ui, EachWarnsAboutEqualKeysAndTooManyEntries) {
 }
 
 TEST_F(Ui, EachShowsAtMostTenThousandEntries) {
+    restart_with_windows({.time_limit = std::chrono::minutes(1)});
     show_content("shared = {} for i = 1, 10001 do shared[i] = 1 end", R"(ui.row { id = "long",
         ui.each { items = function() return shared end,
                   function() return ui.text { "" } end } })");
@@ -209,6 +211,108 @@ TEST_F(Ui, EachShowsAtMostTenThousandEntries) {
         problem_lines(),
         R"(4:0 this list has 10001 entries, and only the first 10000 are shown. For long lists, use ui.list
 )");
+}
+
+// Each of these would crash or never end without a limit.
+TEST_F(Ui, StopsWhatContainsItself) {
+    const std::vector<std::pair<std::string, std::string>> endless{
+        {"function made() return ui.when { condition = function() return true end, made } end",
+         "2:0 ui.when is inside of itself 101 times"},
+        {"function made() return ui.each { items = { 1 }, made } end\n"
+         "local each = made made = function() return ui.row { each() } end",
+         "3:0 ui.row is inside of itself 51 times"},
+        {"function made() return ui.column {\n"
+         "    ui.each { items = { 'a', 'b', 'c' }, made } } end",
+         "2:0 ui.column is inside of itself 51 times"},
+        {"function made() return ui.row { visible = function() return true end,\n"
+         "    ui.each { items = { 1, 2 }, made } } end",
+         "2:0 ui.row is inside of itself 51 times"},
+        {"local row = ui.row {} for _ = 1, 26 do row = ui.row { row, row } end\n"
+         "function made() return row end",
+         "2:0 ui.row is inside of itself 22 times"},
+        {"local list = {} for _ = 1, 40 do list = { list, list } end\n"
+         "function made() return ui.row { list } end",
+         "3:0 a table is inside of itself 38 times"},
+        {"local list = {} list[1] = list list[2] = list\n"
+         "function made() return ui.row { list } end",
+         "3:0 entry 1 of ui.row is a plain table"},
+        {"local all = {} for i = 1, 1000 do all[i] = ui.text { 'x' } end\n"
+         "local rows = {} for i = 1, 60 do rows[i] = ui.row(all) end\n"
+         "function made() return ui.column(rows) end",
+         "2:0 this makes more than 50000 elements at once. For long lists, use ui.list"},
+    };
+    for (const auto &[text, expected] : endless) {
+        restart_with_windows({.time_limit = std::chrono::minutes(1)});
+        show(text + "\nui.panel { open = true, content = made }");
+        update();
+        EXPECT_TRUE(problem_lines().starts_with(expected)) << text << "\n" << problem_lines();
+        EXPECT_EQ(problems.size(), 1U) << problem_lines();
+        // It shows a few levels, but nothing of what is too much.
+        EXPECT_LT(context.node_count(), 100U) << text;
+    }
+}
+
+// Laying out what a slow computer has made until then would take much longer.
+TEST_F(Ui, ShowsNothingOfWhatContainsItselfWhenTimeRunsOut) {
+    restart_with_windows({.time_limit = std::chrono::milliseconds(50)});
+    show(R"(
+local row = ui.row {} for _ = 1, 26 do row = ui.row { row, row } end
+ui.panel { open = true, content = function() return row end })");
+    update();
+    ASSERT_EQ(problems.size(), 1U) << problem_lines();
+    EXPECT_TRUE(problems[0].message.contains("ui.row is inside of itself")) << problem_lines();
+    EXPECT_LT(context.node_count(), 100U);
+}
+
+TEST_F(Ui, FunctionsMayShowThemselvesAFewTimes) {
+    show(R"(
+local function tree(depth)
+    return ui.column { ui.text { depth }, ui.each {
+        items = function() return depth < 5 and { depth + 1, depth + 2 } or {} end, tree } }
+end
+ui.panel { open = true, content = function() return tree(1) end })");
+    update();
+    EXPECT_EQ(problem_lines(), "");
+    EXPECT_EQ(context.node_count(), 31U);
+}
+
+// Each element is quick, but there is always another one.
+TEST_F(Ui, StopsWorkThatIsRepeatedForEachElement) {
+    restart_with_windows({.time_limit = std::chrono::milliseconds(50)});
+    show(R"(
+local function slow() for i = 1, 20000 do end return "x" end
+shared = minnow.state { list = {} }
+ui.panel { open = true, content = function()
+    return ui.column { ui.each { items = function() return shared.list end,
+                                 function() return ui.text { slow } end } }
+end })");
+    update();
+    then("local list = {} for i = 1, 10000 do list[i] = i end shared.list = list");
+    const auto begin = std::clock();
+    update();
+    EXPECT_LT(std::clock() - begin, 5 * CLOCKS_PER_SEC);
+    ASSERT_EQ(problems.size(), 1U) << problem_lines();
+    EXPECT_TRUE(problems[0].message.contains("repeated for each element")) << problem_lines();
+    // It works again with less.
+    problems.clear();
+    then("shared.list = { 1, 2 }");
+    update();
+    EXPECT_EQ(problem_lines(), "");
+    EXPECT_EQ(content(), "column[text'x' text'x']");
+}
+
+TEST_F(Ui, FillsVeryLongLists) {
+    show_content("", R"(ui.list { id = "list", items = { 1, 2, 3 }, height = 20, row_height = 20,
+        function() end })");
+    update();
+    auto &list = node("list");
+    const auto number = list.get(ui::Prop::on_row).index();
+    std::vector<ui::NodePtr> rows;
+    for (std::size_t i = 0; i < 90000; ++i) {
+        rows.push_back(context.create(ui::Type::column));
+        engine->elements()->fill_row(list, number, i % 3, *rows.back());
+    }
+    EXPECT_EQ(problem_lines(), "");
 }
 
 TEST_F(Ui, WhenCreatesAndRemoves) {
@@ -305,7 +409,7 @@ TEST_F(Ui, HandlersRunAndMayRemoveTheirElement) {
     show_content("shared = minnow.state { { id = 'x' }, { id = 'y' } }", R"(ui.column {
         ui.each { items = function() return shared end, function(item)
             return ui.button { item.id, id = item.id, width = 50, height = 20, on_click = function(event)
-                print(item.id, event.button, event.clicks)
+                print(item.id, event.button, event.clicks, event.width, event.height)
                 for i, other in ipairs(shared) do
                     if other == item then table.remove(shared, i) break end
                 end
@@ -313,7 +417,7 @@ TEST_F(Ui, HandlersRunAndMayRemoveTheirElement) {
         end },
     })");
     click("x");
-    EXPECT_EQ(printed, "x\tleft\t1\n");
+    EXPECT_EQ(printed, "x\tleft\t1\t50\t20\n");
     EXPECT_EQ(content(), "column[button#y'y']");
     click("y");
     EXPECT_EQ(content(), "column");
@@ -332,9 +436,28 @@ TEST_F(Ui, ABrokenHandlerStopsNothing) {
     click("bad");
     click("bad");
     EXPECT_EQ(content(), "row[button#bad'bad' text'2']");
-    ASSERT_EQ(problems.size(), 2U);
+    // The same problem is not reported again so soon.
+    ASSERT_EQ(problems.size(), 1U);
     EXPECT_NE(problems[0].text().find("in on_click of ui.button"), std::string::npos)
         << problems[0].text();
+}
+
+TEST_F(Ui, EntriesCannotTakeTheFocusFromEachOtherForever) {
+    show_content("local count = 0", R"(ui.column {
+        ui.button { "go", id = "go", width = 50, height = 20,
+            on_click = function() ui.find("a"):focus() end },
+        ui.entry { id = "a", on_blur = function() count = count + 1 print(count) ui.find("a"):focus() end },
+        ui.entry { id = "b", on_blur = function() count = count + 1 print(count) ui.find("b"):focus() end },
+    })");
+    click("go");
+    EXPECT_EQ(all_problems(), "");
+    node("b").focus();
+    ASSERT_EQ(problems.size(), 1U) << all_problems();
+    EXPECT_NE(problems[0].message.find("take the focus from each other"), std::string::npos)
+        << all_problems();
+    EXPECT_GT(problems[0].line, 0);
+    EXPECT_NE(printed, "");
+    EXPECT_EQ(printed.find("20"), std::string::npos) << printed;
 }
 
 TEST_F(Ui, ReportsWrongOptionsAndGoesOn) {
@@ -508,6 +631,48 @@ TEST_F(Ui, OpenCanBeAFunction) {
     EXPECT_FALSE(run(globals + std::string("helper:open()"), "later.lua"));
     ASSERT_EQ(problems.size(), 1U);
     EXPECT_NE(problems[0].message.find("it alone decides"), std::string::npos);
+}
+
+TEST_F(Ui, WhatIsGoingAwayIsNotMadeAgain) {
+    show(R"(
+shared = minnow.state { song = { name = "one", width = 10 } }
+local function there() return shared.song ~= nil end
+local function parts()
+    return ui.row { ui.text { shared.song.name }, ui.text { function() return shared.song.name end } }
+end
+ui.panel { id = "song", open = there, width = function() return shared.song.width end,
+           opacity = function() return shared.song.width / 20 end, content = parts }
+ui.panel { id = "bar", open = true, content = function()
+    return ui.column {
+        ui.row { visible = there, ui.text { function() return shared.song.name end },
+                 ui.each { items = function() return { shared.song.name } end,
+                           function(name) return ui.text { name } end } },
+        ui.when { condition = there, parts },
+        ui.each { items = function() return there() and { shared.song } or {} end, parts },
+    }
+end })");
+    EXPECT_EQ(content("song"), "row[text'one' text'one']");
+    EXPECT_EQ(content("bar"), "column[row[text'one' text'one'] row[text'one' text'one'] "
+                              "row[text'one' text'one']]");
+    // It fades out with what it had, and may come back before it is gone.
+    fading_out = true;
+    then("shared.song = nil");
+    EXPECT_EQ(content("song"), "row[text'one' text'one']");
+    EXPECT_EQ(content("bar"), "column[-row[text'one' text'one']]");
+    EXPECT_FALSE(find("song")->window.is_open());
+    then("shared.song = { name = 'two', width = 12 }");
+    EXPECT_EQ(content("song"), "row[text'two' text'two']");
+    EXPECT_TRUE(content("bar").starts_with("column[row[text'two' text'two'] row"));
+    const auto &options = std::get<api::PanelOptions>(find("song")->window.options());
+    EXPECT_EQ(options.width, (api::Length{.pixels = 12}));
+    fading_out = false;
+    then("shared.song = nil");
+    EXPECT_EQ(content("song"), "closed");
+    // While it is closed, nothing follows the song.
+    then("shared.song = { name = 'three', width = 14 }");
+    EXPECT_EQ(content("song"), "row[text'three' text'three']");
+    EXPECT_EQ(options.width, (api::Length{.pixels = 14}));
+    EXPECT_EQ(all_problems(), "");
 }
 
 TEST_F(Ui, PopupsAppearAtTheElementThatOpenedThem) {

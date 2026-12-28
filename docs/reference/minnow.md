@@ -97,6 +97,8 @@ Runs a function once, later.
 
 Returns [timer](#timer). The timer, to stop it before that.
 
+With 0 seconds it runs right after everything that happens now. Timers under 0.1 seconds that start each other again and again wait for 0.1 seconds after the tenth, so that they do not keep the processor busy. To do something regularly, use `minnow.every`.
+
 ```lua
 local minnow = require("minnow")
 local message = minnow.state { visible = true }
@@ -161,6 +163,8 @@ minnow.log("There is no wallpaper", "warning")
 Loads the config again. If the new one has a mistake, the old one keeps running.
 
 You rarely need this: Minnow reloads by itself when a file of the config changes.
+
+In a command or in a handler of an element, such as `on_click`, it always works at once. Anywhere else, such as in a timer or `minnow.watch`, it waits for a second or longer after a mistake in the config, so that Minnow does not reload without an end. It then says nothing about mistakes that it has shown before.
 
 ```lua
 local minnow = require("minnow")

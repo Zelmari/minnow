@@ -4,7 +4,7 @@
 
 Run programs, read what they print, and start others that stay.
 
-A program that you `run` belongs to the part of the config that started it: it is stopped, together with everything it started, when that part goes away or the config is loaded again. Use `launch` for programs that should stay.
+A program that you `run` belongs to the part of the config that started it: it is stopped, together with everything it started, when that part goes away or the config is loaded again. That includes what a shell left in the background, as in `shell = "wayvnc &"`. Use `launch` for programs that should stay.
 
 A service of Minnow, such as `minnow.audio`, is always lighter than a program that you run again and again.
 
@@ -35,14 +35,15 @@ ui.bar {
 
 Starts a program and tells you what it prints and how it ends.
 
-- `command`: list of string. The program and its arguments, such as `{ "ls", "-l" }`. They reach the program exactly as you write them.
+- `command`: list of string. The program and its arguments, such as `{ "ls", "-l" }`. They reach the program exactly as you write them. A program without arguments can be a plain string: `"wl-paste"`.
 - `shell`: string. A line for the shell instead, such as `"ls | wc -l"`. Do not put text from others into it.
 - `on_exit`: `function(result)`. Runs when the program has ended.
 - `on_line`: `function(line)`. Runs for every line it prints, as soon as it is there. Then `on_exit` gets no `output` and `errors`.
 - `on_error_line`: `function(line)`. The same for error messages. Without it, they go where the messages of Minnow go.
+- `keep_output`: true or false. Whether `on_exit` gets what it prints. Use `false` for programs that run for a long time: then it is thrown away and needs no memory. Default: `true`.
 - `input`: string. Text that the program reads.
 - `keep_input`: true or false. Whether you want to `write` more later. Without it, the program knows that nothing more comes, which many wait for. Default: `false`.
-- `folder`: string. The folder it runs in, instead of the home folder.
+- `folder`: string. The folder it runs in, instead of the home folder. It may start with `~/`.
 - `environment`: any value. Changes to its environment, such as `{ LANG = "C" }`. `false` removes a variable.
 - `time_limit`: number, 0.01 to 86400, seconds. Stops the program after this time.
 
@@ -62,7 +63,7 @@ process.run {
   time_limit = 10,
   on_exit = function(result)
     if result.ok then
-      print(result.output)
+      print(result.output, result.too_much_output and "and more" or "")
     else
       print("failed", result.code, result.signal, result.timed_out, result.errors)
     end
@@ -71,6 +72,11 @@ process.run {
 
 process.run { shell = "ls ~ | wc -l", on_line = print, on_error_line = print }
 process.run { command = "wl-copy", input = "Hello" }
+process.run {
+  command = "wayvnc",
+  keep_output = false,
+  on_exit = function() print("wayvnc has ended") end,
+}
 
 -- One that stays and answers.
 local minnow = require("minnow")
@@ -89,14 +95,14 @@ end)
 
 Starts a program that keeps running when Minnow ends, such as an app.
 
-- `command`: list of string. The program and its arguments.
+- `command`: list of string. The program and its arguments, as in `run`.
 - `shell`: string. A line for the shell instead.
-- `folder`: string. The folder it runs in, instead of the home folder.
+- `folder`: string. The folder it runs in, instead of the home folder. It may start with `~/`.
 - `environment`: any value. Changes to its environment.
 
 Fails if: The program does not exist or cannot be started.
 
-What it prints is thrown away. For installed apps, `minnow.apps` has a better `launch`.
+What it prints is thrown away. A program that starts with a click or a key may bring its window to the front, but only the first one if a function launches several. For installed apps, `minnow.apps` has a better `launch`.
 
 ```lua
 local process = require("minnow.process")
@@ -105,7 +111,7 @@ process.launch { command = { "kitty", "--hold", "htop" } }
 
 ## program
 
-A program that was started with `run`.
+A program that was started with `run`. `exists` is false once it is gone.
 
 - `id`: whole number. The number that Linux gave it.
 - `running`: true or false. Whether it has not ended yet.
@@ -134,5 +140,6 @@ How a program ended.
 - `code`: whole number. Its exit code. 0 means that it worked.
 - `signal`: whole number. The number of the signal that ended it.
 - `timed_out`: true or false. Whether it took longer than `time_limit`.
-- `output`: string. Everything it printed, up to 4 MiB.
-- `errors`: string. Its error messages.
+- `too_much_output`: true or false. Whether it printed more than 4 MiB. The rest is missing here, but the program went on.
+- `output`: string. What it printed, up to 4 MiB.
+- `errors`: string. Its error messages, up to 4 MiB.

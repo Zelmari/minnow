@@ -3,6 +3,7 @@
 #include "base/limits.hpp"
 #include "base/picture.hpp"
 #include "image/helper.hpp"
+#include "image/known.hpp"
 #include "image/pixels.hpp"
 #include "image/raw.hpp"
 
@@ -13,7 +14,6 @@
 #include <cstring>
 #include <fcntl.h>
 #include <sys/mman.h>
-#include <sys/stat.h>
 #include <unistd.h>
 #include <utility>
 #include <vector>
@@ -30,13 +30,9 @@ constexpr std::size_t unused_limit = 512;
 // size may be.
 constexpr int usual_icon = 48;
 
-// Tells one version of a file from the next.
-struct Stamp {
-    std::int64_t seconds = 0;
-    std::uint32_t nanoseconds = 0;
-    std::uint64_t size = 0, inode = 0;
-    bool operator==(const Stamp &) const = default;
-};
+// If only the helper can tell whether a file has changed, how long its last
+// answer counts. A failure counts longer, because it may have taken many seconds.
+constexpr auto recently = std::chrono::seconds(1);
 
 struct User {
     std::uint32_t id;
@@ -101,7 +97,8 @@ struct Entry {
     wire::Request wire;
     // The source, then the folder.
     std::string texts;
-    Stamp stamp;
+    // Of the file. Empty as long as it is not known, and for everything else.
+    wire::Stamp stamp;
     std::size_t hash = 0;
 
     State state = State::loading;
@@ -111,6 +108,9 @@ struct Entry {
     bool memory = false;
     // It has the name of an icon to try first, and that is what is loading.
     bool themed = false, trying_icon = false;
+    // An answer is due, but only on whether the file has changed. Until then,
+    // everything stays as it is.
+    bool checking = false;
     bool symbolic = false;
     // The pixels are the same for any color.
     bool any_color = false;
@@ -122,6 +122,8 @@ struct Entry {
     // When the last user left, or since when it is missing or failed.
     Clock::time_point unused_since;
     Clock::time_point decided;
+    // When the helper last looked whether the file has changed.
+    Clock::time_point checked;
 
     // Whether it depends on the icon theme.
     bool by_name() const noexcept { return memory ? themed : !unshared && !texts.starts_with('/'); }
@@ -154,7 +156,7 @@ class Store {
     Handle use(Entry &entry, std::function<void()> changed);
     void load(Entry &entry);
     void send(Entry &entry, wire::Request request, std::string_view source, std::string_view folder,
-              Fd file = {});
+              Fd file = {}, bool check = false);
     void load_icon(Entry &entry, const Picture &picture);
     void load_content(Entry &entry, const Picture &picture);
     void fail(Entry &entry, std::string message);
@@ -220,23 +222,20 @@ Handle Store::request(const Request &request, std::function<void()> changed) {
     if (request.generic && by_name) {
         wire.flags |= wire::Request::generic_names;
     }
-    if (!by_name && !wanted->memory) {
-        struct statx info;
-        // What is known about a file on a network drive has to do, instead of
-        // waiting for the network.
-        if (statx(AT_FDCWD, wanted->texts.c_str(), AT_STATX_DONT_SYNC,
-                  STATX_MTIME | STATX_SIZE | STATX_INO, &info) == 0) {
-            wanted->stamp = {.seconds = info.stx_mtime.tv_sec,
-                             .nanoseconds = info.stx_mtime.tv_nsec,
-                             .size = info.stx_size,
-                             .inode = info.stx_ino};
-        } else {
-            wanted->state = State::missing;
-            wanted->decided = Clock::now();
-        }
+    const bool by_path = !by_name && !wanted->memory;
+    Known::State known = Known::State::file;
+    if (by_path) {
+        const auto file = look_up(wanted->texts);
+        known = file.state;
+        wanted->stamp = file.stamp;
+    }
+    if (known == Known::State::nothing) {
+        wanted->state = State::missing;
+        wanted->decided = Clock::now();
     }
     wanted->hash = std::hash<std::string_view>{}(wanted->texts);
 
+    Entry *found = nullptr;
     for (const auto &entry : entries_) {
         const auto &other = entry->wire;
         constexpr auto other_flags = static_cast<std::uint8_t>(~wire::Request::with_color);
@@ -246,15 +245,39 @@ Handle Store::request(const Request &request, std::function<void()> changed) {
             other.height != wire.height || other.scale != wire.scale || other.fit != wire.fit ||
             other.source_size != wire.source_size ||
             ((other.flags ^ wire.flags) & other_flags) != 0 || !(same_color || entry->any_color) ||
-            entry->stamp != wanted->stamp || entry->texts != wanted->texts) {
+            entry->texts != wanted->texts) {
             continue;
         }
-        const bool gone = entry->state == State::missing || entry->state == State::failed;
-        if (gone && wanted->state != State::missing &&
-            Clock::now() - entry->decided >= options_.missing) {
-            load(*entry);
+        if (known == Known::State::unsure) {
+            // The latest one, which may still be on its way.
+            if (found == nullptr || entry->state == State::loading ||
+                (found->state != State::loading && entry->decided > found->decided)) {
+                found = entry.get();
+            }
+        } else if (known == Known::State::file ? entry->stamp == wanted->stamp
+                                               : entry->state == State::missing) {
+            found = entry.get();
+            break;
         }
-        return use(*entry, std::move(changed));
+    }
+    if (found != nullptr) {
+        const auto age = Clock::now() - found->decided;
+        const bool failed = found->state == State::failed;
+        const bool gone = failed || found->state == State::missing;
+        const bool busy = found->state == State::loading || found->checking;
+        if (known == Known::State::unsure && !busy) {
+            // It is known which version was shown or failed.
+            const bool can_check =
+                found->stamp != wire::Stamp{} && !(gone && age >= options_.missing);
+            if (can_check && std::min(age, Clock::now() - found->checked) >= recently) {
+                send(*found, found->wire, found->source(), {}, {}, true);
+            } else if (!can_check && age >= (failed ? options_.missing : recently)) {
+                load(*found);
+            }
+        } else if (known == Known::State::file && gone && age >= options_.missing) {
+            load(*found);
+        }
+        return use(*found, std::move(changed));
     }
     entries_.push_back(std::move(wanted));
     auto &entry = *entries_.back();
@@ -293,16 +316,22 @@ void Store::load(Entry &entry) {
 }
 
 void Store::send(Entry &entry, wire::Request request, std::string_view source,
-                 std::string_view folder, Fd file) {
+                 std::string_view folder, Fd file, bool check) {
     if (entry.wire.id != 0) {
         helper_.cancel(entry.wire.id);
     }
-    entry.state = State::loading;
+    entry.checking = check;
+    if (!check) {
+        entry.state = State::loading;
+    }
     last_id_ = std::max(last_id_ + 1, 1U);
     entry.wire.id = last_id_;
     request.id = last_id_;
     const auto theme =
         file || source.starts_with('/') ? std::string_view() : std::string_view(theme_);
+    if (check) {
+        request.flags |= wire::Request::known;
+    }
     request.source_size = static_cast<std::uint16_t>(source.size());
     request.theme_size = static_cast<std::uint16_t>(theme.size());
     request.folder_size = static_cast<std::uint16_t>(folder.size());
@@ -310,6 +339,9 @@ void Store::send(Entry &entry, wire::Request request, std::string_view source,
     message += source;
     message += theme;
     message += folder;
+    if (check) {
+        message.append(reinterpret_cast<const char *>(&entry.stamp), sizeof(entry.stamp));
+    }
     helper_.send(request.id, std::move(message), std::move(file));
 }
 
@@ -437,11 +469,25 @@ void Store::arrived(std::uint32_t id, Helper::Answer answer) {
     }
     auto &entry = **found;
     entry.wire.id = 0;
+    const bool unreachable =
+        answer.reply.status == wire::Status::failed && answer.reply.stamp == wire::Stamp{};
+    if (std::exchange(entry.checking, false) &&
+        (answer.reply.status == wire::Status::unchanged || unreachable)) {
+        // A failure does not become younger by this. It may be the drive's fault,
+        // so the file gets another chance even if it stays the same.
+        entry.checked = Clock::now();
+        return;
+    }
     entry.decided = Clock::now();
     entry.error.clear();
     entry.natural_width = entry.natural_height = 0;
     entry.symbolic = entry.any_color = false;
-    if (entry.trying_icon && answer.reply.status != wire::Status::ready) {
+    const auto &reply = answer.reply;
+    if (entry.texts.starts_with('/') &&
+        (reply.status == wire::Status::missing || reply.stamp != wire::Stamp{})) {
+        entry.stamp = reply.stamp;
+    }
+    if (entry.trying_icon && reply.status != wire::Status::ready) {
         const auto picture = Picture::find(entry.texts);
         if (picture && (picture->content().pixels || !picture->content().file.empty())) {
             load_content(entry, *picture);
@@ -494,8 +540,12 @@ void Store::drop(Entry &entry, std::uint32_t user) noexcept {
     if (!entry.users.empty()) {
         return;
     }
+    const bool cancelled = entry.wire.id != 0 && helper_.cancel(entry.wire.id);
+    if (cancelled) {
+        entry.wire.id = 0;
+    }
     // Names of pictures in memory are never used twice.
-    if (entry.unshared || (entry.wire.id != 0 && helper_.cancel(entry.wire.id)) ||
+    if (entry.unshared || (cancelled && !std::exchange(entry.checking, false)) ||
         (entry.memory && !Picture::find(entry.texts))) {
         erase(entry);
         return;

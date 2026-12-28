@@ -26,6 +26,24 @@ const api::MonitorChoice *monitor_choice(const script::Window &window) {
 
 } // namespace
 
+std::vector<std::string> chosen_monitors(const wayland::Connection &connection,
+                                         const api::MonitorChoice &choice) {
+    if (choice.kind == api::MonitorChoice::focused) {
+        // Without any monitor there is no place for it now.
+        return connection.monitors().empty() ? std::vector<std::string>{}
+                                             : std::vector<std::string>{""};
+    }
+    std::vector<std::string> names;
+    for (const auto &monitor : connection.monitors()) {
+        if (choice.kind == api::MonitorChoice::all ||
+            std::ranges::contains(choice.names, monitor->name) ||
+            std::ranges::contains(choice.names, monitor->description)) {
+            names.push_back(monitor->name);
+        }
+    }
+    return names;
+}
+
 Windows::Windows(Screen &screen, std::function<void(const std::string &)> problem)
     : screen_(screen), problem_(std::move(problem)),
       retry_(screen.toolkit().loop, [this] { retry(); }),
@@ -115,20 +133,8 @@ std::vector<std::string> Windows::monitors(script::Window &window) const {
         return {};
     }
     const auto *choice = monitor_choice(window);
-    if (!choice || choice->kind == api::MonitorChoice::focused) {
-        // Without any monitor there is no place for it now.
-        return screen_.connection().monitors().empty() ? std::vector<std::string>{}
-                                                       : std::vector<std::string>{""};
-    }
-    std::vector<std::string> names;
-    for (const auto &monitor : screen_.connection().monitors()) {
-        if (choice->kind == api::MonitorChoice::all ||
-            std::ranges::contains(choice->names, monitor->name) ||
-            std::ranges::contains(choice->names, monitor->description)) {
-            names.push_back(monitor->name);
-        }
-    }
-    return names;
+    return chosen_monitors(screen_.connection(),
+                           choice ? *choice : api::MonitorChoice{api::MonitorChoice::focused});
 }
 
 std::unique_ptr<ConfigScene> Windows::make_scene(const Entry &entry, const std::string &monitor) {
@@ -288,7 +294,11 @@ void Windows::open(Entry &entry, Place &place) {
         problem_("The window '" + entry.window->id() +
                  "' cannot be shown: " + shown.error().message);
         screen_.retire(std::move(place.view));
-        entry.retries = most_retries + 1;
+        if (entry.window->kind() == script::WindowKind::popup) {
+            entry.window->dismiss(); // usually the window it belongs to has just closed
+        } else {
+            entry.retries = most_retries + 1;
+        }
     }
 }
 

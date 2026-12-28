@@ -16,9 +16,11 @@ namespace {
 
 class RandomTest : public WaylandTest {
   protected:
+    enum class Kind : std::uint8_t { popup, toplevel, layer };
     struct Item {
         Owner owner;
         std::unique_ptr<Window> window;
+        Kind kind = Kind::toplevel;
     };
 
     int roll(int below) { return std::uniform_int_distribution(0, below - 1)(random); }
@@ -39,16 +41,19 @@ class RandomTest : public WaylandTest {
         switch (roll(4)) {
         case 0:
             if (!parents.empty()) {
+                item.kind = Kind::popup;
                 item.window = std::make_unique<Popup>(
                     *any(parents), item.owner,
                     Popup::Options{.size = {roll(200) + 1, roll(100) + 1},
                                    .anchor = {0, 0, 10, 10},
                                    .grab = roll(2) == 0 ? std::nullopt
-                                                        : std::optional(UserAction{1, 1})});
+                                                        : std::optional(UserAction{1, 1}),
+                                   .keyboard = roll(2) == 0});
                 break;
             }
             [[fallthrough]];
         case 1:
+            item.kind = Kind::toplevel;
             item.window = std::make_unique<Toplevel>(*connection, item.owner,
                                                      Toplevel::Options{.size = {200, 100}});
             break;
@@ -61,6 +66,7 @@ class RandomTest : public WaylandTest {
                     monitors[static_cast<std::size_t>(roll(static_cast<int>(monitors.size())))]
                         ->name;
             }
+            item.kind = Kind::layer;
             item.window = std::make_unique<LayerWindow>(*connection, item.owner, options);
         }
         }
@@ -112,11 +118,27 @@ class RandomTest : public WaylandTest {
                 item.window->set_buffers(nullptr);
                 break;
             default:
-                if (auto *panel = dynamic_cast<LayerWindow *>(item.window.get())) {
+                if (item.kind == Kind::layer) {
+                    auto *panel = static_cast<LayerWindow *>(item.window.get());
                     auto options = panel->options();
                     options.keyboard = static_cast<KeyboardMode>(roll(3));
-                    options.size.height = roll(50) + 1;
-                    EXPECT_TRUE(panel->change(options));
+                    if (roll(2) == 0) {
+                        options.around = {roll(9), roll(9), roll(9), roll(9)};
+                    } else {
+                        options.size.height = roll(50) + 1;
+                    }
+                    // The answer may come much later, or the change never.
+                    if (!panel->move_popups_first(options) || roll(2) == 0) {
+                        EXPECT_TRUE(panel->change(options));
+                    }
+                } else if (item.kind == Kind::popup) {
+                    auto *popup = static_cast<Popup *>(item.window.get());
+                    auto options = popup->options();
+                    options.around = {roll(9), roll(9), roll(9), roll(9)};
+                    options.keyboard = roll(2) == 0;
+                    options.anchor.x = roll(2);
+                    options.size.width = roll(3) == 0 ? roll(200) + 1 : options.size.width;
+                    EXPECT_TRUE(popup->change(options) || !popup->visible());
                 }
             }
         }

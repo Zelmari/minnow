@@ -68,6 +68,7 @@ Result<std::unique_ptr<Config>> Config::load(Screen &screen, script::Modules &mo
         .modules = &modules,
         .elements = &screen.toolkit().elements,
         .windows = &self.windows_,
+        .reading = self.events_.reading,
         .problem =
             [&self](const script::Problem &problem) {
                 if (self.shown_) {
@@ -111,6 +112,7 @@ void Config::show(Config *previous) {
     windows_.show(previous ? &previous->windows_ : nullptr);
     if (previous) {
         previous->windows_.end();
+        engine_->reset_settings_of(*previous->engine_);
     }
     engine_->collect_garbage();
 }

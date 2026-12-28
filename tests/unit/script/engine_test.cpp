@@ -5,6 +5,13 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <future>
+#include <sys/wait.h>
+#include <thread>
+
+#include "base/errand.hpp"
+#include "support/drives.hpp"
+#include "support/slow_folder.hpp"
 
 namespace minnow::script {
 namespace {
@@ -100,6 +107,28 @@ TEST_F(EngineTest, LoadsNoCompiledCode) {
               std::string::npos);
 }
 
+TEST_F(EngineTest, KeepsFinalizersOutOfReach) {
+    EXPECT_TRUE(run("print(getmetatable(io.open('/etc/passwd')))\n"
+                    "print(getmetatable(require('minnow.time')))\n"
+                    "print(getmetatable('').__index == string, getmetatable({}))\n"
+                    "local own = {} print(getmetatable(setmetatable({}, own)) == own)"));
+    EXPECT_EQ(printed, "false\nfalse\ntrue\tnil\ntrue\n");
+    EXPECT_EQ(message("getmetatable()"), "bad argument #1 to 'getmetatable' (value expected)");
+}
+
+TEST_F(EngineTest, CallsHandlersOfXpcall) {
+    EXPECT_TRUE(run("print(xpcall(function(...) return 1, ... end, print, 2, nil))\n"
+                    "print(xpcall(error, function(m) return 'got ' .. m end, 'x'))\n"
+                    "local c = coroutine.wrap(function()\n"
+                    "    return xpcall(function() coroutine.yield(1) error('y') end,\n"
+                    "                  function() return 'handled' end)\n"
+                    "end)\n"
+                    "print(c()) print(c())"));
+    EXPECT_EQ(printed, "true\t1\t2\tnil\nfalse\tgot x\n1\nfalse\thandled\n");
+    EXPECT_EQ(message("xpcall(print)"),
+              "bad argument #2 to 'xpcall' (function expected, got no value)");
+}
+
 TEST_F(EngineTest, StopsEndlessLoops) {
     const auto begin = std::clock();
     const auto found = problem("local x = 0\nwhile true do x = x + 1 end");
@@ -115,6 +144,8 @@ TEST_F(EngineTest, StopsEndlessLoops) {
 }
 
 TEST_F(EngineTest, StopsLoopsThatHide) {
+    const std::string hang =
+        "local hang = setmetatable({}, { __close = function() while true do end end })\n";
     const std::vector<std::string> hiding{
         "while true do pcall(function() while true do end end) end",
         "coroutine.wrap(function() while true do end end)()",
@@ -126,6 +157,19 @@ TEST_F(EngineTest, StopsLoopsThatHide) {
         "table.sort({ 3, 2, 1, 5, 4 }, function() while true do end end)",
         "local t = setmetatable({}, { __index = function() while true do end end })\n"
         "return t.x",
+        // Lua calls these without hooks.
+        "xpcall(function() while true do end end, function() while true do end end)",
+        "xpcall(table.move, function() while true do end end, {}, 1, math.maxinteger - 1, 2)",
+        // Functions of coroutines that run when these are closed.
+        hang +
+            "local c = coroutine.create(function() local x <close> = hang coroutine.yield() end)\n"
+            "coroutine.resume(c) coroutine.close(c)",
+        hang + "coroutine.wrap(function() local x <close> = hang error('stop') end)()",
+        hang + "coroutine.wrap(function() local x <close> = hang while true do end end)()",
+        hang +
+            "local c = coroutine.create(function() local x <close> = hang while true do end end)\n"
+            "coroutine.resume(c) coroutine.close(c)",
+        hang + "coroutine.wrap(function() local x <close> = hang coroutine.close() end)()",
     };
     for (const auto &text : hiding) {
         restart({.time_limit = std::chrono::milliseconds(50)});
@@ -134,6 +178,47 @@ TEST_F(EngineTest, StopsLoopsThatHide) {
                     found.find("took too long") != std::string::npos)
             << text << "\n"
             << found;
+    }
+}
+
+// Loops of the standard library that run as often as their arguments say.
+TEST_F(EngineTest, StopsEndlessLibraryCalls) {
+    const std::string endless =
+        "local endless = setmetatable({}, { __len = function() return math.maxinteger - 1 end })\n";
+    const std::string words = "local words = setmetatable({}, { __index = type,\n"
+                              "    __len = function() return 2147483000 end })\n";
+    const std::string long_text = "local long = string.rep('a', 10000000)\n";
+    const std::vector<std::string> calls{
+        "table.move({}, 1, math.maxinteger - 1, 2)",
+        "table.move({}, 1, math.maxinteger - 1, 1, {})",
+        endless + "table.insert(endless, 1, 'x')",
+        endless + "table.remove(endless, 1)",
+        words + "table.sort(words)",
+        words + "table.sort(words, rawequal)",
+        "table.concat(setmetatable({}, { __index = function() return '' end }), '', 1, 1 << 60)",
+        long_text + "long:find(long:sub(1, 5000000) .. 'b', 1, true)",
+        long_text + "long:find('[' .. string.rep('b', 10000000) .. 'a]*')",
+        long_text + "long:gsub('.-b', '')",
+        long_text + "local list = table.move({ long }, 1, 1, 1)\n"
+                    "for i = 1, 100000 do list[i] = long end\n"
+                    "string.format(string.rep('%.1s', 100000), table.unpack(list))",
+        "load(math.random)",
+        "load(function() return ' ' end)",
+        "local parts = {}\n"
+        "for i = 1, 30000 do parts[i] = '::a' .. i .. '::x=1 ' end\n"
+        "local labels = 'do ' .. table.concat(parts) .. ' end '\n"
+        "load(labels:rep(40))",
+        "os.date(string.rep('%c', 2000000), 0)",
+    };
+    for (const auto &text : calls) {
+        restart({.time_limit = std::chrono::milliseconds(50)});
+        const auto begin = std::clock();
+        const auto found = message(text);
+        EXPECT_TRUE(found.find("so Minnow stopped it") != std::string::npos ||
+                    found.find("took too long") != std::string::npos)
+            << text << "\n"
+            << found;
+        EXPECT_LT(std::clock() - begin, 2 * CLOCKS_PER_SEC) << text;
     }
 }
 
@@ -224,6 +309,20 @@ TEST_F(FolderTest, ExplainsWhatIsMissing) {
     }
 }
 
+TEST_F(FolderTest, OnlyReadsPlainFiles) {
+    // Reading a pipe would wait for someone to write into it.
+    ASSERT_EQ(mkfifo((folder + "/pipe.lua").c_str(), 0600), 0);
+    EXPECT_FALSE(engine->run_file("pipe.lua"));
+    std::filesystem::create_directory(folder + "/folder.lua");
+    EXPECT_FALSE(engine->run_file("folder.lua"));
+    write("large.lua", std::string((std::size_t{4} << 20) + 1, ' '));
+    EXPECT_FALSE(engine->run_file("large.lua"));
+    ASSERT_EQ(problems.size(), 3U) << all_problems();
+    EXPECT_EQ(problems[0].message, "Could not read pipe.lua: it is not a file");
+    EXPECT_EQ(problems[1].message, "Could not read folder.lua: it is not a file");
+    EXPECT_EQ(problems[2].message, "Could not read large.lua: it is larger than 4 MiB");
+}
+
 TEST_F(FolderTest, ReportsMistakesInOtherFiles) {
     write("bar.lua", "local x = 1\nreturn undefined_name");
     EXPECT_FALSE(run("require('bar')"));
@@ -255,7 +354,132 @@ TEST_F(FolderTest, OpensOnlyRegularFiles) {
                     "print(io.open('/dev/zero'))\n" +
                     "local f = io.open('/proc/self/stat') print(f ~= nil) f:close()"))
         << all_problems();
-    EXPECT_EQ(printed, "one\ntwo\nnil\t/dev/zero: it is not a regular file\ntrue\n");
+    EXPECT_EQ(printed, "one\ntwo\nnil\t/dev/zero: it is not a regular file\t22\ntrue\n");
+}
+
+TEST_F(FolderTest, RemovesAndRenamesFiles) {
+    write("a", "text");
+    EXPECT_TRUE(run("local folder = '" + folder +
+                    "/'\n"
+                    "print(os.rename(folder .. 'a', folder .. 'b'))\n"
+                    "print(os.rename(folder .. 'a', folder .. 'b'))\n"
+                    "print(os.remove(folder .. 'b'))\n"
+                    "print(select(3, os.remove(folder .. 'b')))\n"))
+        << all_problems();
+    EXPECT_EQ(printed, "true\nnil\tNo such file or directory\t2\ntrue\n2\n");
+}
+
+TEST_F(FolderTest, FilesOnDrivesThatDoNotAnswer) {
+    minnow::testing::with_drives(folder, [&](minnow::testing::Drives &drives) {
+        const auto names = "local live, dead = '" + drives.live + "', '" + drives.dead + "'\n";
+        drive_patience = std::chrono::seconds(20);
+        write("live/data.txt", "one\n");
+        EXPECT_TRUE(run(names + "for line in io.lines(live .. '/data.txt') do print(line) end\n"
+                                "print(io.open(live))\n"
+                                "print(os.rename(live .. '/data.txt', live .. '/new'))\n"
+                                "local f = io.open(live .. '/new') print(f:read()) f:close()\n"
+                                "f = io.open(live .. '/other', 'w') f:write('x') f:close()\n"
+                                "print(os.remove(live .. '/new'))\n"
+                                "print(select(3, os.remove(live .. '/new')))\n"))
+            << all_problems();
+        EXPECT_EQ(printed, "one\nnil\t" + drives.live +
+                               ": it is not a regular file\t22\ntrue\none\ntrue\n2\n");
+        EXPECT_TRUE(std::filesystem::exists(drives.live + "/other"));
+
+        printed.clear();
+        drive_patience = std::chrono::milliseconds(100);
+        std::filesystem::create_symlink(drives.dead + "/a", folder + "/link");
+        EXPECT_TRUE(run(names +
+                        "print(io.open(dead .. '/a'))\n"
+                        "print(io.open(dead .. '/a', 'w'))\n"
+                        "print(pcall(io.lines, dead .. '/a'))\n"
+                        "print(os.remove(dead .. '/a'))\n"
+                        "print(select('#', os.rename(live .. '/other', dead .. '/a')))\n"
+                        "print(os.remove('" +
+                        folder + "/link'))\n"))
+            << all_problems();
+        const auto silent = drives.dead + "/a: its drive does not answer";
+        EXPECT_EQ(printed, "nil\t" + silent + "\t110\nnil\t" + silent + "\t110\nfalse\t" + silent +
+                               "\nnil\t" + silent + "\t110\n3\ntrue\n");
+    });
+}
+
+TEST_F(FolderTest, ChangesNoFileAfterItHasGivenUp) {
+    minnow::testing::with_drives(folder, [&](minnow::testing::Drives &drives) {
+        write("a", "old");
+        std::filesystem::create_directory(folder + "/real");
+        write("real/a", "old");
+        write("real/b", "old");
+        {
+            minnow::testing::SlowFolder drive(drives.connection.get(), folder + "/real");
+            drive.hang();
+            drive_patience = std::chrono::milliseconds(50);
+            EXPECT_TRUE(run("local slow, live = '" + drives.dead + "/', '" + drives.live +
+                            "/'\n"
+                            "print(os.remove(slow .. 'a'))\n"
+                            "print(os.rename(slow .. 'b', live .. 'b'))\n"))
+                << all_problems();
+            const auto silent = ": its drive does not answer\t110\n";
+            EXPECT_EQ(printed, "nil\t" + drives.dead + "/a" + silent + "nil\t" + drives.dead +
+                                   "/b" + silent);
+            drive_patience = std::chrono::milliseconds(100);
+            drive.go_on();
+            // All processes end once the drive has answered them.
+            while (minnow::Errand::ask(drives.live, [] { return ""; }) &&
+                   waitpid(-1, nullptr, WNOHANG) == 0) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+        }
+        drives.connection.reset();
+        EXPECT_TRUE(std::filesystem::exists(folder + "/real/a"));
+        EXPECT_TRUE(std::filesystem::exists(folder + "/real/b"));
+    });
+}
+
+// The kernel may still know that there is no such file when its drive is gone.
+TEST_F(FolderTest, MakesNoFileOnADriveThatDoesNotAnswer) {
+    minnow::testing::with_drives(folder, [&](minnow::testing::Drives &drives) {
+        std::filesystem::create_directory(folder + "/real");
+        write("a", "old");
+        std::filesystem::create_symlink(drives.dead + "/new", folder + "/link");
+        {
+            minnow::testing::SlowFolder drive(drives.connection.get(), folder + "/real");
+            drive.remember_missing = true;
+            for (const char *name : {"/new", "/other"}) {
+                EXPECT_FALSE(std::filesystem::exists(drives.dead + name));
+                ASSERT_EQ(reach(drives.dead + name), Reach::nothing);
+            }
+            drive.hang();
+            drive_patience = std::chrono::milliseconds(50);
+            // Otherwise this test would wait forever.
+            std::promise<void> done;
+            std::thread rescue([&, over = done.get_future()] {
+                over.wait_for(std::chrono::seconds(10));
+                drive.go_on();
+            });
+            const auto start = std::chrono::steady_clock::now();
+            EXPECT_TRUE(run("local slow = '" + drives.dead + "/'\n" +
+                            "print(io.open(slow .. 'new'))\n"
+                            "print(io.open(slow .. 'new', 'w'))\n"
+                            "print(os.rename('" +
+                            folder +
+                            "/a', slow .. 'other'))\n"
+                            "print(select(3, io.open('" +
+                            folder + "/link', 'w')))\n"))
+                << all_problems();
+            EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(9));
+            const auto silent = ": its drive does not answer\t110\n";
+            EXPECT_EQ(printed, "nil\t" + drives.dead + "/new: No such file or directory\t2\nnil\t" +
+                                   drives.dead + "/new" + silent + "nil\t" + drives.dead +
+                                   "/other" + silent + "110\n");
+            drive_patience = std::chrono::milliseconds(100);
+            done.set_value();
+            rescue.join();
+        }
+        drives.connection.reset();
+        EXPECT_TRUE(std::filesystem::exists(folder + "/a"));
+        EXPECT_TRUE(std::filesystem::is_empty(folder + "/real"));
+    });
 }
 
 TEST_F(FolderTest, HostileFiles) {

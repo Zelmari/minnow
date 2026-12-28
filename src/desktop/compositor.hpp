@@ -11,6 +11,10 @@
 #include <string_view>
 #include <vector>
 
+namespace minnow::wayland {
+class Connection;
+}
+
 namespace minnow::desktop {
 
 // The connection to a compositor's own socket, which tells what the standard
@@ -61,6 +65,9 @@ class Compositor {
     using GetVariable = std::function<const char *(const char *name)>;
     // The compositors the variables lead to, the most likely one first.
     static std::vector<Address> addresses(const GetVariable &variable);
+
+    // The compositor of this connection, or none if no address is its own.
+    static Address of(const wayland::Connection &connection, const std::vector<Address> &addresses);
 
     // The first address where that process listens. 0 stands for any process.
     // Connects for a moment to find out.

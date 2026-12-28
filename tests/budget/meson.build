@@ -5,6 +5,8 @@ icons = executable('icons', 'icons.cpp',
   cpp_args: '-DMINNOW_IMAGE="@0@"'.format(minnow_image.full_path()),
 )
 script_cost = executable('script-cost', 'script.cpp', dependencies: [script, text])
+notifications_cost = executable('notifications-cost', 'notifications.cpp',
+  dependencies: [service, systemd, gtest])
 
 # To try it: with-desktop sway bar, or just bar in a Wayland session.
 bar = executable('bar', 'bar.cpp',
@@ -28,6 +30,9 @@ if get_option('buildtype') == 'release'
   test('budget-text', text_memory,
     env: ['MALLOC_PERTURB_=0'], suite: 'budget')
   test('budget-script', python, args: budget + ['script', '--', script_cost, 'idle'],
+    suite: 'budget', is_parallel: false,
+  )
+  test('budget-notifications', python, args: budget + ['notifications', '--', notifications_cost, 'idle'],
     suite: 'budget', is_parallel: false,
   )
   test('budget-icons', python, args: budget + ['icons', '--', icons], suite: 'budget',

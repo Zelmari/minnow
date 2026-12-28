@@ -1,5 +1,6 @@
 #include "script/engine.hpp"
 
+#include "base/files.hpp"
 #include "script/binding.hpp"
 #include "script/element.hpp"
 #include "script/sandbox.hpp"
@@ -22,25 +23,14 @@ namespace minnow::script {
 
 namespace {
 
-constexpr off_t max_file_size = off_t{4} << 20;
+constexpr std::size_t max_file_size = std::size_t{4} << 20;
 
+// An error has the name that a config uses, without the folder.
 Result<std::string> read_file(const std::string &path, const std::string &name) {
-    const std::unique_ptr<std::FILE, int (*)(std::FILE *)> file(std::fopen(path.c_str(), "rbe"),
-                                                                std::fclose);
-    struct stat info{};
-    if (!file || fstat(fileno(file.get()), &info) != 0) {
-        return system_failure("Could not read " + name, errno);
-    }
-    if (!S_ISREG(info.st_mode)) {
-        return failure("Could not read " + name + ": it is not a file");
-    }
-    if (info.st_size > max_file_size) {
-        return failure("Could not read " + name + ": it is larger than 4 MiB");
-    }
-    std::string text(static_cast<std::size_t>(info.st_size), '\0');
-    text.resize(std::fread(text.data(), 1, text.size(), file.get()));
-    if (std::ferror(file.get()) != 0) {
-        return system_failure("Could not read " + name, errno);
+    auto text = minnow::read_file(path, max_file_size);
+    if (!text) {
+        auto &message = text.error().message;
+        message.replace(message.find(path), path.size(), name);
     }
     return text;
 }
@@ -198,6 +188,17 @@ std::pair<std::uint16_t, std::uint32_t> Engine::place(lua_State *state) {
     return {0, 0};
 }
 
+std::pair<std::uint16_t, std::uint32_t> Engine::place_of_function(lua_State *state) {
+    lua_Debug info;
+    lua_pushvalue(state, -1);
+    lua_getinfo(state, ">S", &info);
+    if (info.linedefined <= 0) {
+        return {0, 0}; // one of Lua itself
+    }
+    return {file_number(info.source + (*info.source == '@' ? 1 : 0)),
+            static_cast<std::uint32_t>(info.linedefined)};
+}
+
 int Engine::load(lua_State *state, std::string_view text, const std::string &name) {
     file_number(name);
     if (text.starts_with("\xEF\xBB\xBF")) {
@@ -245,10 +246,19 @@ bool Engine::has_file(const std::string &name) const {
     return stat((options_.folder + "/" + name).c_str(), &info) == 0 && S_ISREG(info.st_mode);
 }
 
-void Engine::push_file(lua_State *state, const std::string &name) {
+Result<std::string> Engine::read(const std::string &name) const {
     const auto given = std::ranges::find(texts_, name, &std::pair<std::string, std::string>::first);
-    const auto text = given != texts_.end() ? Result<std::string>(given->second)
-                                            : read_file(options_.folder + "/" + name, name);
+    if (given != texts_.end()) {
+        return given->second;
+    }
+    if (options_.reading) {
+        options_.reading(name);
+    }
+    return read_file(options_.folder + "/" + name, name);
+}
+
+void Engine::push_file(lua_State *state, const std::string &name) {
+    const auto text = read(name);
     if (!text) {
         raise(state, {.message = text.error().message});
     }
@@ -256,14 +266,13 @@ void Engine::push_file(lua_State *state, const std::string &name) {
         if (lua_rawlen(state, -1) == 0) {
             raise(state, {.message = name + " has mistakes", .silent = true});
         }
+        syntax_message_ = lua_tostring(state, -1);
         lua_error(state);
     }
 }
 
 bool Engine::run_file(const std::string &name) {
-    const auto given = std::ranges::find(texts_, name, &std::pair<std::string, std::string>::first);
-    const auto text = given != texts_.end() ? Result<std::string>(given->second)
-                                            : read_file(options_.folder + "/" + name, name);
+    const auto text = read(name);
     if (!text) {
         report({.file = {}, .message = text.error().message, .suggestion = {}, .trace = {}});
         return false;
@@ -434,6 +443,7 @@ void Engine::finish(int status, const Origin &origin, std::string message) {
         problem.trace.push_back(std::move(place));
     }
     problem.message = std::move(message);
+    problem.raised = status == LUA_ERRRUN && !known && last_message_ != syntax_message_;
     const auto text = source(problem.file);
     if (!left_out_.empty() && !known && problem.message.contains("nil")) {
         problem.message = left_out_ + " can be nil, and then this fails: " + problem.message;
@@ -444,9 +454,25 @@ void Engine::finish(int status, const Origin &origin, std::string message) {
     } else {
         explain(problem, text);
     }
-    if (!origin.repeats || is_new(problem)) {
+    if ((!origin.repeats || is_new(problem)) && (!origin.event || !was_recent(problem))) {
         report(std::move(problem));
     }
+}
+
+bool Engine::was_recent(const Problem &problem) {
+    constexpr std::size_t most = 32;
+    const auto now = std::chrono::steady_clock::now();
+    std::erase_if(recent_,
+                  [&](const Recent &entry) { return now - entry.time >= options_.same_problem; });
+    const auto hash = std::hash<std::string>{}(problem.text());
+    if (std::ranges::contains(recent_, hash, &Recent::hash)) {
+        return true;
+    }
+    if (recent_.size() == most) {
+        recent_.erase(recent_.begin());
+    }
+    recent_.push_back({hash, now});
+    return false;
 }
 
 bool Engine::is_new(const Problem &problem) {
@@ -500,6 +526,34 @@ bool Engine::add_command(const std::string &name, lua_State *state) {
     return true;
 }
 
+Engine::Setting *Engine::find_setting(const Type &type, unsigned member,
+                                      const Source &source) const noexcept {
+    const auto found = std::ranges::find_if(settings_, [&](const auto &setting) {
+        return setting->type == &type && setting->member == member && setting->source() == &source;
+    });
+    return found == settings_.end() ? nullptr : found->get();
+}
+
+void Engine::remember_setting(const Type &type, unsigned member, Source &source) {
+    if (find_setting(type, member, source)) {
+        return;
+    }
+    std::erase_if(settings_, [](const auto &setting) { return !setting->source(); });
+    settings_.push_back(std::unique_ptr<Setting>(
+        type.module
+            ? new Setting{&type, member, &source, Object::Handle()}
+            : new Setting{&type, member, nullptr, Object::Handle(&static_cast<Object &>(source))}));
+}
+
+void Engine::reset_settings_of(const Engine &previous) const {
+    for (const auto &setting : previous.settings_) {
+        auto *source = setting->source();
+        if (source && !find_setting(*setting->type, setting->member, *source)) {
+            setting->type->reset(*source, setting->member);
+        }
+    }
+}
+
 std::vector<std::string> Engine::command_names() const {
     std::vector<std::string> names;
     for (const auto &command : commands_) {
@@ -544,7 +598,8 @@ std::string Engine::source(const std::string &file) const {
         }
     }
     return file.empty() ? std::string{}
-                        : read_file(options_.folder + "/" + file, file).value_or(std::string{});
+                        : read_file_in_time(options_.folder + "/" + file, max_file_size)
+                              .value_or(std::string{});
 }
 
 namespace {

@@ -20,10 +20,10 @@
 ---@field title string The title of the song or video, or empty.
 ---@field artist string Who made it, or empty.
 ---@field album string The album, or empty.
----@field art? string The address of a picture, such as an album cover.
+---@field art? string The address of a picture, such as an album cover, for `ui.image`. Some browsers and players give a web address, which `ui.image` cannot show: `art:match("^https?:")` finds those.
 ---@field track integer Goes up with every new song or video, even if it has the same title.
 ---@field length? number How long the song or video is.
----@field position? number How much has been played. While something shows the position of the active player, it updates every second.
+---@field position? number How much has been played. While something shows the position of the active player, it updates every second. For other players, it is only right when you read it.
 ---@field volume? number The volume in the player. Set it to change it.
 ---@field shuffle? boolean Whether songs play in random order. Set it to change that.
 ---@field repeat_mode? minnow.media_repeat What happens at the end. Set it to change that.

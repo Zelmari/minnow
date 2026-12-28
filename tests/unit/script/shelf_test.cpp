@@ -22,6 +22,12 @@ class PaperBook final : public api::Book {
         return options_.authors.empty() ? std::nullopt : std::optional(options_.authors.front());
     }
     api::BookKind kind() override { return options_.kind; }
+    bool marked() override { return marked_; }
+    Result<void> set_marked(bool value) override {
+        marked_ = value;
+        changed(marked_field);
+        return {};
+    }
     Result<void> open(std::int64_t page) override {
         if (page > options_.pages) {
             return failure("There are only " + std::to_string(options_.pages) + " pages");
@@ -35,6 +41,7 @@ class PaperBook final : public api::Book {
   private:
     std::int64_t id_;
     api::ShelfAddOptions options_;
+    bool marked_ = marked_default;
 };
 
 class WoodShelf final : public api::Shelf {
@@ -52,6 +59,12 @@ class WoodShelf final : public api::Shelf {
     Result<void> set_note(const Data &value) override {
         note_ = value;
         changed(note_field);
+        return {};
+    }
+    double width() override { return width_; }
+    Result<void> set_width(double value) override {
+        width_ = value;
+        changed(width_field);
         return {};
     }
     Result<api::Book *> add(const api::ShelfAddOptions &options) override {
@@ -88,6 +101,7 @@ class WoodShelf final : public api::Shelf {
   private:
     std::int64_t last_id_ = 0;
     Data note_;
+    double width_ = width_default;
 };
 
 class ShelfTest : public ScriptTest {
@@ -212,6 +226,53 @@ TEST_F(ShelfTest, CallbacksGetRecordsAndLists) {
     EXPECT_EQ(printed, "");
 }
 
+TEST_F(ShelfTest, SurvivesWithoutMemory) {
+    const auto rounds = refuse_each_allocation(
+        [this] {
+            restart();
+            if (wood) {
+                wood->all.clear();
+            }
+        },
+        [this] {
+            run(begin + "local a = shelf.add { title = 'A', authors = { 'Ann', 'Bo' } }\n"
+                        "local b = shelf.add { title = 'B', after = a }\n"
+                        "shelf.on_fall(function(book, places) print(book, #places) end)\n"
+                        "a:lend { to = 'Bo', on_return = function(late) print(late) end }\n"
+                        "shelf.weigh({ a, b }, function(w) print(w.grams, w.heaviest) end)\n"
+                        "shelf.note = { 1, 2.5, 'x', { deep = true } }\n"
+                        "print(shelf.labels[1], shelf.note[4].deep, #shelf.books)");
+        });
+    EXPECT_GT(rounds, 50);
+    EXPECT_TRUE(printed.contains("A to F\ttrue\t2\n")) << printed;
+}
+
+// A reload loads the new config while the old one is still there.
+TEST_F(ShelfTest, SettingsGoBackToTheirDefault) {
+    ASSERT_TRUE(run(begin + "local a = shelf.add { title = 'A' }\n"
+                            "local b = shelf.add { title = 'B' }\n"
+                            "local c = shelf.add { title = 'C' }\n"
+                            "print(shelf.width, a.marked)\n"
+                            "shelf.width = 120\nshelf.note = 'kept'\n"
+                            "a.marked = true\nb.marked = true\nb.marked = true\nc.marked = true"))
+        << all_problems();
+    EXPECT_EQ(printed, "80\tfalse\n");
+    wood->burn(2);
+    const auto reload = [&](const std::string &code) {
+        const auto previous = std::move(engine);
+        restart();
+        EXPECT_TRUE(run(begin + code)) << all_problems();
+        engine->reset_settings_of(*previous);
+        Reactor::run_effects();
+    };
+    reload("shelf.width = 100 shelf.books[2].marked = true");
+    run(begin + "print(shelf.width, shelf.note, shelf.books[1].marked, shelf.books[2].marked)");
+    EXPECT_EQ(printed, "100\tkept\tfalse\ttrue\n") << "only what the new one does not set";
+    reload("");
+    run(begin + "print(shelf.width, shelf.note, shelf.books[2].marked)");
+    EXPECT_EQ(printed, "80\tkept\tfalse\n");
+}
+
 TEST_F(ShelfTest, PlainDataGoesBothWays) {
     ASSERT_TRUE(run(begin + "shelf.note = { 1, 2.5, 'x', { deep = true } }\n"
                             "local note = shelf.note\n"
@@ -228,8 +289,24 @@ TEST_F(ShelfTest, PlainDataGoesBothWays) {
         std::string::npos);
 }
 
+// The first two need little memory in Lua, but would need gigabytes here.
+TEST_F(ShelfTest, RefusesTooMuchData) {
+    for (const std::string text : {
+             "local t = {} for _ = 1, 30 do t = { t, t } end shelf.note = t",
+             "local t, x = {}, ('x'):rep(1000000) for i = 1, 1000 do t[i] = x end shelf.note = t",
+             "shelf.note = setmetatable({}, { __len = function() return math.maxinteger end })",
+         }) {
+        EXPECT_TRUE(message(begin + text).contains("must be at most 16 MiB of data")) << text;
+    }
+    EXPECT_TRUE(message(begin + "local all = { __len = function() return math.maxinteger end }\n"
+                                "shelf.add { title = 'x', authors = setmetatable({}, all) }")
+                    .contains("must be a list with at most 100000 entries"));
+    EXPECT_TRUE(run(begin + "local t = {} for i = 1, 100000 do t[i] = i end shelf.note = t"))
+        << all_problems();
+}
+
 TEST_F(ShelfTest, Simulates) {
-    restart({.simulate = true});
+    restart({.simulate = true, .rehearse = true});
     ASSERT_TRUE(run(begin +
                     "for _, book in ipairs(shelf.books) do\n"
                     "  print(book.id, book.title, book.kind, book.exists)\n"

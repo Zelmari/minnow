@@ -30,6 +30,8 @@ std::string missing_message(const ConfigFile &file);
 class Config {
   public:
     struct Events {
+        // It is about to read this file, which should be watched from now on.
+        std::function<void(const std::string &name)> reading;
         // Something is wrong with the config. While it is loading, its problems
         // are collected instead.
         std::function<void(const script::Problem &)> problem;

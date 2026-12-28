@@ -1,5 +1,6 @@
 #pragma once
 
+#include "base/error.hpp"
 #include "base/limits.hpp"
 #include "base/loop.hpp"
 
@@ -28,22 +29,34 @@ struct Command {
     std::vector<Variable> environment{};
 
     static Command shell(std::string line);
+
+    // Gives the program a token with which its window may take the focus, unless
+    // the environment already has one. An empty token changes nothing.
+    void add_activation_token(const std::string &token);
 };
+
+// Where a program is that a command names. Without a slash in it, that is the
+// first in PATH, except in folders whose drive does not answer. If it is only a
+// disk of this computer that is asleep, this fails with EAGAIN, because the one it
+// has may be the right one. Relative paths start in the folder that the program
+// will run in.
+Result<std::string> find_program(const std::string &name, const std::string &folder = {});
 
 // How a program ended.
 struct Exit {
     int code = -1;  // -1 if a signal ended it
     int signal = 0; // 0 if it ended by itself
     bool timed_out = false;
-    bool too_much_output = false;
-    std::string output; // both only with Process::Options::collect
+    bool too_much_output = false; // only the start of it is here
+    std::string output;           // both only with Process::Options::collect
     std::string errors;
 
     bool ok() const noexcept { return code == 0; }
 };
 
 // A program that belongs to Minnow. Destroying this stops the program and
-// everything it started.
+// everything it started, also what it left in the background when it ended.
+// Before Linux 6.9, that part stays.
 class Process {
   public:
     using Line = std::function<void(std::string_view line)>;
@@ -56,8 +69,8 @@ class Process {
         Line on_error_line{};
         // Called once, after the last line.
         std::function<void(Exit exit)> on_exit{};
-        // Returns output and errors in Exit. A program that writes more than
-        // the limit is stopped.
+        // Returns output and errors in Exit. What a program writes after the
+        // limit is thrown away.
         bool collect = false;
         std::size_t output_limit = limits::command_output;
         // Allows write(). Without it the program reads an empty file.
@@ -73,6 +86,8 @@ class Process {
 
     explicit operator bool() const noexcept { return child_ != nullptr; }
     bool running() const noexcept;
+    // Whether it has ended, but something it started has not.
+    bool left_others() const noexcept;
     pid_t pid() const noexcept;
 
     // Queues text for the program. Fails if it ended, or reads too slowly.
@@ -105,15 +120,18 @@ class Commands {
     Commands &operator=(const Commands &) = delete;
 
     Result<Process> start(const Command &command, Process::Options options);
-    // Starts a program that keeps running when Minnow ends. Its output is thrown away.
-    Result<void> launch(const Command &command);
+    // Starts a program that keeps running when Minnow ends, and returns its ID, which
+    // is also that of its session. Its output is thrown away.
+    Result<pid_t> launch(const Command &command);
 
   private:
     friend Process::Child;
-    struct Launched;
     Loop &loop_;
     std::vector<std::shared_ptr<Process::Child>> children_;
-    std::vector<std::unique_ptr<Launched>> launched_;
 };
+
+// A launched program and what it has started, as far as they run and are still in
+// the same control group as Minnow.
+std::vector<pid_t> launched_processes(pid_t program);
 
 } // namespace minnow

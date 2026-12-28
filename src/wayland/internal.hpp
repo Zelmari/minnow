@@ -1,5 +1,6 @@
 #pragma once
 
+#include "wayland/clipboard.hpp"
 #include "wayland/connection.hpp"
 #include "wayland/protocols.hpp"
 #include "wayland/window.hpp"
@@ -45,6 +46,8 @@ struct Connection::Internal {
     void tell_closed(Window &window);
     // Looks which windows want keys, before the loop sleeps.
     void keyboards_changed();
+    // Whether the compositor sends keys to it or to one of its popups.
+    bool has_keyboard(const Window &window) const noexcept;
 
     // The rest is for connection.cpp.
     struct Events;
@@ -78,6 +81,8 @@ struct Connection::Internal {
     std::array<Manager, protocol_count> managers;
     std::vector<std::unique_ptr<Output>> outputs;
     std::vector<std::unique_ptr<Seat>> seats;
+    std::vector<std::unique_ptr<Clipboard::Device>> clipboards;
+    std::vector<std::unique_ptr<Clipboard::Paste>> pastes;
     std::deque<std::unique_ptr<Sync>> syncs; // answered in this order
     std::vector<Window *> windows;           // visible ones
     // Nobody is told anything from inside a call to this part, because the owner

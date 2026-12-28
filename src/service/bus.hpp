@@ -32,6 +32,10 @@ struct BusError : Error {
     // The other side does not have this method, object or interface.
     bool unsupported() const noexcept;
     bool timed_out() const noexcept;
+    // The user may not do this, or has given no password.
+    bool denied() const noexcept;
+    // There is no such service, or no connection to the bus.
+    bool unavailable() const noexcept;
 };
 
 // Shortens text without splitting a character.
@@ -276,6 +280,10 @@ class Bus {
     [[nodiscard]] Handle serve(const char *path, const char *interface, Object object);
     static Message answer(const Message &call);
     void refuse(const Message &call, const char *name, const char *text);
+
+    // Handles what arrives without the loop, for the last words of a program that
+    // ends. Returns false after the deadline or without a connection.
+    bool wait(Loop::Clock::time_point deadline);
 
     // Hears about connecting (true) and losing the connection or failing to
     // connect (false). The first call says how things are now.

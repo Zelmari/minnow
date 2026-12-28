@@ -10,6 +10,7 @@ local ui = require("minnow.ui")
 local media = require("minnow.media")
 
 local function clock(seconds)
+  seconds = math.floor(seconds) -- %d takes only whole numbers
   return string.format("%d:%02d", seconds // 60, seconds % 60)
 end
 
@@ -39,8 +40,8 @@ local function player(item)
   }
 end
 
-ui.popup {
-  id = "media",
+local menu = ui.popup {
+  id = "media", background = "#202028", radius = 8, padding = 8,
   content = function()
     return ui.column {
       ui.each { items = function() return media.players end, key = "id", player },
@@ -51,7 +52,10 @@ ui.popup {
 ui.bar {
   id = "playing",
   content = function()
-    return ui.text { function() return media.active and media.active.name or "Nothing plays" end }
+    return ui.button {
+      function() return media.active and media.active.name or "Nothing plays" end,
+      on_click = function() menu:toggle() end,
+    }
   end,
 }
 
@@ -73,7 +77,7 @@ end)
 
 ## media_player
 
-A program that plays something, such as a music player or a browser.
+A program that plays something, such as a music player or a browser. `exists` is false once it is gone.
 
 - `id`: string. Stays the same while the program runs.
 - `name`: string. The name of the program.
@@ -82,10 +86,10 @@ A program that plays something, such as a music player or a browser.
 - `title`: string. The title of the song or video, or empty.
 - `artist`: string. Who made it, or empty.
 - `album`: string. The album, or empty.
-- `art`: string or `nil`. The address of a picture, such as an album cover. `nil`: It has no picture.
+- `art`: string or `nil`. The address of a picture, such as an album cover, for `ui.image`. Some browsers and players give a web address, which `ui.image` cannot show: `art:match("^https?:")` finds those. `nil`: It has no picture.
 - `track`: whole number. Goes up with every new song or video, even if it has the same title.
 - `length`: number, seconds or `nil`. How long the song or video is. `nil`: It has no end, or the player does not say.
-- `position`: number, seconds or `nil`. How much has been played. While something shows the position of the active player, it updates every second. `nil`: Nothing is open.
+- `position`: number, seconds or `nil`. How much has been played. While something shows the position of the active player, it updates every second. For other players, it is only right when you read it. `nil`: Nothing is open.
 - `volume`: number, 0 to 100 or `nil`. The volume in the player. Set it to change it. `nil`: The player has no volume of its own. **Can be set.**
 - `shuffle`: true or false or `nil`. Whether songs play in random order. Set it to change that. `nil`: The player does not say. **Can be set.**
 - `repeat_mode`: one of `"none"`, `"track"`, `"all"` or `nil`. What happens at the end. Set it to change that. `nil`: The player does not say. **Can be set.**

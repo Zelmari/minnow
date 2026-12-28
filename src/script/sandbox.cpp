@@ -1,20 +1,30 @@
 #include "script/sandbox.hpp"
 
+#include "base/errand.hpp"
+#include "base/fd.hpp"
+#include "base/pack.hpp"
+#include "base/short_text.hpp"
 #include "script/engine.hpp"
 #include "script/suggest.hpp"
 #include "script/watchdog.hpp"
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
+#include <cstdio>
 #include <cstring>
+#include <fcntl.h>
+#include <optional>
 #include <sys/stat.h>
+#include <unistd.h>
 
 namespace minnow::script {
 
 namespace {
 
 struct Hint {
-    std::string_view name, text;
+    ShortText<14> name;
+    ShortText<80> text;
 };
 
 constexpr std::array hints{
@@ -93,6 +103,47 @@ int set_metatable(lua_State *state) {
     return 1;
 }
 
+// Userdata have functions for the garbage collector there, which it runs
+// without hooks.
+int get_metatable(lua_State *state) {
+    luaL_checkany(state, 1);
+    if (lua_isuserdata(state, 1)) {
+        if (luaL_getmetafield(state, 1, "__metatable") == LUA_TNIL) {
+            lua_pushboolean(state, 0);
+        }
+        return 1;
+    }
+    lua_pushvalue(state, lua_upvalueindex(1));
+    lua_insert(state, 1);
+    lua_call(state, lua_gettop(state) - 1, 1);
+    return 1;
+}
+
+// xpcall. Lua calls the function for errors while the hook that stops a script
+// is still running, and without hooks nothing could stop that function.
+int protected_call(lua_State *state) {
+    luaL_checktype(state, 2, LUA_TFUNCTION);
+    lua_pushvalue(state, 2);
+    lua_pushcclosure(
+        state,
+        [](lua_State *failed) {
+            if (watchdog::expired()) {
+                return 1; // the message as it is
+            }
+            lua_pushvalue(failed, lua_upvalueindex(1));
+            lua_insert(failed, 1);
+            lua_call(failed, lua_gettop(failed) - 1, 1);
+            return 1;
+        },
+        1);
+    lua_replace(state, 2);
+    lua_pushvalue(state, lua_upvalueindex(1));
+    lua_insert(state, 1);
+    const auto finish = [](lua_State *done, int, lua_KContext) { return lua_gettop(done); };
+    lua_callk(state, lua_gettop(state) - 1, LUA_MULTRET, 0, finish);
+    return lua_gettop(state);
+}
+
 // Returns the number of results, or -1 with an error on the stack.
 int resume(lua_State *state, lua_State *coroutine, int arguments) {
     if (!lua_checkstack(coroutine, arguments)) {
@@ -128,6 +179,19 @@ int coroutine_resume(lua_State *state) {
     return results >= 0 ? results + 1 : 2;
 }
 
+// Closing a coroutine runs the __close functions of its variables.
+int coroutine_close(lua_State *state) {
+    auto *coroutine = lua_tothread(state, 1);
+    std::optional<watchdog::Coroutine> guard;
+    if (coroutine && coroutine != state) {
+        guard.emplace(coroutine);
+    }
+    lua_pushvalue(state, lua_upvalueindex(1));
+    lua_insert(state, 1);
+    lua_call(state, lua_gettop(state) - 1, LUA_MULTRET);
+    return lua_gettop(state);
+}
+
 int coroutine_wrap(lua_State *state) {
     luaL_checktype(state, 1, LUA_TFUNCTION);
     auto *coroutine = lua_newthread(state);
@@ -139,7 +203,13 @@ int coroutine_wrap(lua_State *state) {
             auto *wrapped = lua_tothread(caller, lua_upvalueindex(1));
             const int results = resume(caller, wrapped, lua_gettop(caller));
             if (results < 0) {
-                lua_closethread(wrapped, caller);
+                const int status = lua_status(wrapped);
+                if (status != LUA_OK && status != LUA_YIELD) {
+                    const watchdog::Coroutine guard(wrapped);
+                    lua_closethread(wrapped, caller);
+                    lua_pop(caller, 1);
+                    lua_xmove(wrapped, caller, 1); // the error, or a later one
+                }
                 return lua_error(caller);
             }
             return results;
@@ -152,16 +222,92 @@ bool writes(const char *mode) {
     return std::strpbrk(mode, "wa+") != nullptr;
 }
 
-// io.open and io.lines, but not for pipes and devices, which could block.
+Error no_answer(const char *path, const Error &error) {
+    return {std::string(path) + (error.code == EAGAIN
+                                     ? ": its disk takes too long to answer. Try again in a moment"
+                                     : ": its drive does not answer"),
+            error.code};
+}
+
+std::string folder_of(std::string path) {
+    while (path.size() > 1 && path.ends_with('/')) {
+        path.pop_back();
+    }
+    const auto slash = path.rfind('/');
+    return slash == std::string::npos ? "." : path.substr(0, std::max<std::size_t>(slash, 1));
+}
+
+// Whether changing a file, or making it, needs a drive that may not answer. The
+// kernel can remember that there is no such file on a drive that is gone.
+bool needs_drive(const std::string &path) {
+    const auto where = reach(path, false);
+    return where == Reach::away ||
+           (where == Reach::nothing && reach(folder_of(path)) == Reach::away);
+}
+
+// Waits until the drive itself has said something about the file or its folder,
+// whatever the kernel remembers. Only for errands.
+void wait_for_drive(const std::string &path) {
+    struct statx info{};
+    if (statx(AT_FDCWD, path.c_str(), AT_SYMLINK_NOFOLLOW | AT_STATX_FORCE_SYNC, STATX_BASIC_STATS,
+              &info) != 0) {
+        static_cast<void>(statx(AT_FDCWD, folder_of(path).c_str(), AT_STATX_FORCE_SYNC,
+                                STATX_BASIC_STATS, &info));
+    }
+}
+
+// Why io.open and io.lines may not have a file: pipes and devices could block,
+// and so could a drive that does not answer. Once a file is open, nothing can
+// help any more if its drive goes away.
+std::optional<Error> reason_against(const char *path, bool writing = false) {
+    const auto regular = [&] {
+        struct stat info{};
+        return stat(path, &info) != 0 || S_ISREG(info.st_mode);
+    };
+    std::string found;
+    const auto where = reach(path);
+    // Where a new file would be, also if a link leads there.
+    const auto target = writing && where == Reach::nothing ? remembered_path(path) : "";
+    const bool makes_far = !target.empty() && needs_drive(target);
+    if (where != Reach::away && !makes_far) {
+        found = regular() ? "" : "no";
+    } else if (const auto answer = Errand::ask(makes_far ? target : path, [&] {
+                   if (makes_far) {
+                       wait_for_drive(target);
+                   }
+                   if (!regular()) {
+                       return "no";
+                   }
+                   // The drive may remember what the file is, but not what is in it.
+                   const Fd file(::open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK));
+                   char byte = 0;
+                   static_cast<void>(!read(file.get(), &byte, 1));
+                   return "";
+               })) {
+        found = *answer;
+    } else {
+        return no_answer(path, answer.error());
+    }
+    return found.empty()
+               ? std::nullopt
+               : std::optional<Error>({std::string(path) + ": it is not a regular file", EINVAL});
+}
+
+// What io and os functions return if something fails.
+int push_error(lua_State *state, const Error &error) {
+    luaL_pushfail(state);
+    lua_pushlstring(state, error.message.data(), error.message.size());
+    lua_pushinteger(state, error.code);
+    return 3;
+}
+
 int open_file(lua_State *state) {
     const char *path = luaL_checkstring(state, 1);
-    struct stat info{};
-    if (stat(path, &info) == 0 && !S_ISREG(info.st_mode)) {
-        luaL_pushfail(state);
-        lua_pushfstring(state, "%s: it is not a regular file", path);
-        return 2;
+    const bool writing = writes(luaL_optstring(state, 2, "r"));
+    if (const auto reason = reason_against(path, writing)) {
+        return push_error(state, *reason);
     }
-    if (Engine::from(state).simulated() && writes(luaL_optstring(state, 2, "r"))) {
+    if (Engine::from(state).simulated() && writing) {
         lua_pushliteral(state, "/dev/null");
         lua_replace(state, 1);
     }
@@ -173,9 +319,8 @@ int open_file(lua_State *state) {
 
 int read_lines(lua_State *state) {
     const char *path = luaL_checkstring(state, 1);
-    struct stat info{};
-    if (stat(path, &info) == 0 && !S_ISREG(info.st_mode)) {
-        raise(state, {.message = std::string(path) + ": it is not a regular file"});
+    if (const auto reason = reason_against(path)) {
+        raise(state, {.message = reason->message});
     }
     lua_pushvalue(state, lua_upvalueindex(1));
     lua_insert(state, 1);
@@ -183,16 +328,55 @@ int read_lines(lua_State *state) {
     return lua_gettop(state);
 }
 
-// os.remove and os.rename do nothing while a config is only checked.
-int change_files(lua_State *state) {
+// Renames a file, or removes it if there is no new name.
+int change_file(lua_State *state, const char *path, const char *new_path) {
+    // They do nothing while a config is only checked.
     if (Engine::from(state).simulated()) {
         lua_pushboolean(state, 1);
         return 1;
     }
-    lua_pushvalue(state, lua_upvalueindex(1));
-    lua_insert(state, 1);
-    lua_call(state, lua_gettop(state) - 1, LUA_MULTRET);
-    return lua_gettop(state);
+    const auto change = [&] {
+        const int result = new_path ? std::rename(path, new_path) : std::remove(path);
+        return result == 0 ? 0 : errno;
+    };
+    const char *away = nullptr;
+    for (const char *name : {path, new_path}) {
+        // A link itself is changed, and not what it leads to.
+        if (!name || !needs_drive(name)) {
+            continue;
+        }
+        away = name;
+        // If this fails, nothing has been changed, and nothing will be later, when
+        // there may be another file with that name.
+        const auto answer = Errand::ask(name, [&] {
+            wait_for_drive(name);
+            return "";
+        });
+        if (!answer) {
+            return push_error(state, no_answer(name, answer.error()));
+        }
+    }
+    int error = 0;
+    if (!away) {
+        error = change();
+    } else if (const auto done = Errand::ask(away, [&] { return Packer().add(change()).take(); })) {
+        error = Unpacker(*done).number<int>();
+    } else {
+        auto problem = no_answer(away, done.error());
+        problem.message += ". It has begun and may still happen";
+        return push_error(state, problem);
+    }
+    errno = error;
+    return luaL_fileresult(state, error == 0, new_path ? nullptr : path);
+}
+
+int remove_file(lua_State *state) {
+    return change_file(state, luaL_checkstring(state, 1), nullptr);
+}
+
+int rename_file(lua_State *state) {
+    const char *path = luaL_checkstring(state, 1);
+    return change_file(state, path, luaL_checkstring(state, 2));
 }
 
 // os.date and os.time without a given time. In a function that runs again when
@@ -274,13 +458,16 @@ std::string Sandbox::open(lua_State *state) {
     open_library(state, LUA_GNAME, luaopen_base,
                  {{"print", print},
                   {"load", load_text},
+                  {"getmetatable", get_metatable},
                   {"setmetatable", set_metatable},
+                  {"xpcall", protected_call},
                   {"dofile", nullptr},
                   {"loadfile", nullptr},
                   {"collectgarbage", nullptr},
                   {"warn", nullptr}});
-    open_library(state, LUA_COLIBNAME, luaopen_coroutine,
-                 {{"resume", coroutine_resume}, {"wrap", coroutine_wrap}});
+    open_library(
+        state, LUA_COLIBNAME, luaopen_coroutine,
+        {{"close", coroutine_close}, {"resume", coroutine_resume}, {"wrap", coroutine_wrap}});
     open_library(state, LUA_TABLIBNAME, luaopen_table, {});
     open_library(state, LUA_STRLIBNAME, luaopen_string, {{"dump", nullptr}});
     open_library(state, LUA_MATHLIBNAME, luaopen_math, {});
@@ -288,8 +475,8 @@ std::string Sandbox::open(lua_State *state) {
     open_library(state, LUA_OSLIBNAME, luaopen_os,
                  {{"date", read_date},
                   {"time", read_time},
-                  {"remove", change_files},
-                  {"rename", change_files},
+                  {"remove", remove_file},
+                  {"rename", rename_file},
                   {"execute", nullptr},
                   {"exit", nullptr},
                   {"setlocale", nullptr},
@@ -326,7 +513,8 @@ std::string_view Sandbox::globals() noexcept {
 }
 
 std::string_view Sandbox::hint(std::string_view name) noexcept {
-    const auto found = std::ranges::find(hints, name, &Hint::name);
+    const auto found =
+        std::ranges::find_if(hints, [&](const Hint &hint) { return hint.name == name; });
     return found == hints.end() ? std::string_view{} : found->text;
 }
 

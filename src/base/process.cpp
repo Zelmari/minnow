@@ -1,11 +1,16 @@
 #include "base/process.hpp"
 
+#include "base/errand.hpp"
+#include "base/fd.hpp"
+#include "base/files.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cerrno>
 #include <charconv>
 #include <csignal>
 #include <cstdio>
+#include <cstdlib>
 #include <dirent.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -13,6 +18,7 @@
 #include <sys/epoll.h>
 #include <sys/ioctl.h>
 #include <sys/pidfd.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -48,23 +54,38 @@ void wait_until(const Fd &pidfd, Clock::time_point deadline) noexcept {
     poll(&item, 1, static_cast<int>(std::max<std::int64_t>(left.count(), 0)));
 }
 
-pid_t parent_of(pid_t pid) noexcept {
+struct Relatives {
+    pid_t parent = -1;
+    pid_t session = -1;
+};
+
+Relatives relatives_of(pid_t pid) noexcept {
     std::array<char, 32> path;
     std::snprintf(path.data(), path.size(), "/proc/%d/stat", pid);
     const Fd file(open(path.data(), O_RDONLY | O_CLOEXEC));
     std::array<char, 512> text;
     const auto size = file ? read(file.get(), text.data(), text.size()) : -1;
     if (size <= 0) {
-        return -1;
+        return {};
     }
     // The name in the second field can hold anything, so look for its end.
     const std::string_view stat(text.data(), static_cast<std::size_t>(size));
     const auto name_end = stat.rfind(") ");
-    pid_t parent = -1;
-    if (name_end != std::string_view::npos && stat.size() > name_end + 4) {
-        std::from_chars(stat.data() + name_end + 4, stat.data() + stat.size(), parent);
+    Relatives result;
+    pid_t group = -1;
+    if (name_end == std::string_view::npos || stat.size() <= name_end + 4) {
+        return result;
     }
-    return parent;
+    const char *at = stat.data() + name_end + 4;
+    const char *const end = stat.data() + stat.size();
+    for (pid_t *value : {&result.parent, &group, &result.session}) {
+        const auto parsed = std::from_chars(at, end, *value);
+        if (parsed.ec != std::errc{} || parsed.ptr == end) {
+            return {};
+        }
+        at = parsed.ptr + 1;
+    }
+    return result;
 }
 
 // Adds the children of a process, and theirs, unless they are listed already.
@@ -104,9 +125,29 @@ void add_children(pid_t parent, std::vector<Member> &members) {
         }
         // Checking the parent after opening proves that the ID was not reused in between.
         Fd pidfd(pidfd_open(child, 0));
-        if (pidfd && parent_of(child) == parent) {
+        if (pidfd && relatives_of(child).parent == parent) {
             members.push_back({child, std::move(pidfd)});
             add_children(child, members);
+        }
+    }
+}
+
+// Adds what is left of a session, and everything it started.
+void add_session(pid_t session, std::vector<Member> &members) {
+    const std::unique_ptr<DIR, decltype([](DIR *dir) { closedir(dir); })> processes(
+        opendir("/proc"));
+    while (const auto *entry = processes ? readdir(processes.get()) : nullptr) {
+        const std::string_view name(entry->d_name);
+        pid_t pid = 0;
+        if (std::from_chars(name.data(), name.data() + name.size(), pid).ec != std::errc{} ||
+            relatives_of(pid).session != session || members.size() >= max_descendants ||
+            std::ranges::contains(members, pid, &Member::pid)) {
+            continue;
+        }
+        Fd pidfd(pidfd_open(pid, 0));
+        if (pidfd && relatives_of(pid).session == session) {
+            members.push_back({pid, std::move(pidfd)});
+            add_children(pid, members);
         }
     }
 }
@@ -142,6 +183,54 @@ void end_now(pid_t pid) noexcept {
     kill(-pid, SIGKILL);
     while (waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {
     }
+}
+
+bool is_program(const std::string &path) {
+    struct stat info{};
+    return stat(path.c_str(), &info) == 0 && S_ISREG(info.st_mode) &&
+           access(path.c_str(), X_OK) == 0;
+}
+
+// Fails if the drive does not answer.
+Result<bool> look_for_program(const std::string &path) {
+    if (reach(path) != Reach::away) {
+        return is_program(path);
+    }
+    return Errand::ask(path,
+                       [&] {
+                           // A drive may remember what a file is, but not what is in it.
+                           const Fd file(open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK));
+                           char byte = 0;
+                           static_cast<void>(!read(file.get(), &byte, 1));
+                           return std::string(is_program(path) ? "yes" : "");
+                       })
+        .transform([](const std::string &found) { return !found.empty(); });
+}
+
+// Starting a program holds up Minnow until the new process has found it. So this
+// looks first whether the drives of the folder and the program answer.
+Result<std::string> prepare(const Command &command) {
+    const auto &program = command.arguments.front();
+    if (const auto &folder = command.folder; !folder.empty()) {
+        const auto found = Errand::find_out(folder, [&]() -> Found {
+            static_cast<void>(access(folder.c_str(), X_OK));
+            return "";
+        });
+        if (!found) {
+            return failure("Could not start " + program + " in " + folder + ": " +
+                               found.error().message,
+                           found.error().code);
+        }
+    }
+    auto found = find_program(program, command.folder);
+    if (!found && found.error().code == ENOENT && program.contains('/')) {
+        return program; // the kernel knows best what is wrong with it
+    }
+    if (!found) {
+        return failure("Could not start " + program + ": " + found.error().message,
+                       found.error().code);
+    }
+    return found;
 }
 
 Result<Spawned> spawn(const Command &command, const Streams &streams) {
@@ -186,6 +275,11 @@ Result<Spawned> spawn(const Command &command, const Streams &streams) {
     }
     environment.push_back(nullptr);
 
+    const auto file = prepare(command);
+    if (!file) {
+        return std::unexpected(file.error());
+    }
+
     posix_spawnattr_t attributes;
     posix_spawn_file_actions_t actions;
     posix_spawnattr_init(&attributes);
@@ -217,8 +311,8 @@ Result<Spawned> spawn(const Command &command, const Streams &streams) {
     }
     pid_t pid = -1;
     if (error == 0) {
-        error = posix_spawnp(&pid, program.c_str(), &actions, &attributes, arguments.data(),
-                             environment.data());
+        error = posix_spawn(&pid, file->c_str(), &actions, &attributes, arguments.data(),
+                            environment.data());
     }
     posix_spawn_file_actions_destroy(&actions);
     posix_spawnattr_destroy(&attributes);
@@ -243,8 +337,49 @@ Result<Spawned> spawn(const Command &command, const Streams &streams) {
 
 } // namespace
 
+Result<std::string> find_program(const std::string &name, const std::string &folder) {
+    const auto look = [&](const std::string &path) {
+        return look_for_program(path.starts_with('/') || folder.empty() ? path
+                                                                        : folder + '/' + path);
+    };
+    Error problem{.message = "there is no such program", .code = ENOENT};
+    const char *const variable = std::getenv("PATH");
+    std::string_view folders = name.contains('/') ? "" : variable ? variable : "/bin:/usr/bin";
+    while (true) {
+        const auto end = std::min(folders.find(':'), folders.size());
+        // An empty name stands for the folder that the program runs in.
+        const auto path = name.contains('/') || end == 0
+                              ? name
+                              : std::string(folders.substr(0, end)) + '/' + name;
+        const auto found = look(path);
+        if (found && *found) {
+            return path.contains('/') ? path : "./" + path;
+        }
+        if (!found) {
+            problem = found.error();
+            if (problem.code != ETIMEDOUT) {
+                // This disk is only asleep. Another folder may have the wrong program.
+                return std::unexpected(std::move(problem));
+            }
+        }
+        if (end == folders.size()) {
+            return std::unexpected(std::move(problem));
+        }
+        folders.remove_prefix(end + 1);
+    }
+}
+
 Command Command::shell(std::string line) {
     return {.arguments = {"/bin/sh", "-c", std::move(line)}};
+}
+
+void Command::add_activation_token(const std::string &token) {
+    // The second one is for programs that use X11.
+    for (const auto *name : {"XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"}) {
+        if (!token.empty() && !std::ranges::contains(environment, name, &Variable::name)) {
+            environment.push_back({name, token});
+        }
+    }
 }
 
 struct Process::Child : std::enable_shared_from_this<Child> {
@@ -303,10 +438,7 @@ struct Process::Child : std::enable_shared_from_this<Child> {
             auto &text = exit.*stream.collected;
             const auto room = output_limit - text.size();
             text += data.substr(0, room);
-            if (data.size() > room && !exit.too_much_output) {
-                exit.too_much_output = true;
-                stop(default_patience);
-            }
+            exit.too_much_output |= data.size() > room;
         }
         while (stream.on_line && !released) {
             const auto end = data.find('\n');
@@ -407,8 +539,17 @@ struct Process::Child : std::enable_shared_from_this<Child> {
         pending.clear();
     }
 
+    // Fails if nobody is left in the group that the program led.
+    bool signal_group(int signal) const noexcept {
+        if (!reaped) {
+            return kill(-pid, signal) == 0;
+        }
+        // The number may belong to somebody else by now, but not the descriptor.
+        return pidfd_send_signal(pidfd.get(), signal, nullptr, PIDFD_SIGNAL_PROCESS_GROUP) == 0;
+    }
+
     void signal_tree(int signal) noexcept {
-        kill(-pid, signal);
+        signal_group(signal);
         for (const auto &member : tree) {
             if (getpgid(member.pid) != pid) {
                 pidfd_send_signal(member.pidfd.get(), signal, nullptr, 0);
@@ -416,12 +557,23 @@ struct Process::Child : std::enable_shared_from_this<Child> {
         }
     }
 
+    // Whoever calls this keeps it alive.
     void stop(Loop::Duration patience) {
-        if (ended || stopping) {
+        if (stopping || (ended && !left_others)) {
             return;
         }
         stopping = true;
-        add_children(pid, tree);
+        if (!ended) {
+            add_children(pid, tree);
+        } else {
+            add_session(pid, tree);
+            // Somebody in the group means that the number was not used again.
+            if (!signal_group(0)) {
+                tree.clear();
+                finish();
+                return;
+            }
+        }
         signal_tree(SIGTERM);
         signal_tree(SIGCONT);
         timer.start(patience);
@@ -492,10 +644,17 @@ struct Process::Child : std::enable_shared_from_this<Child> {
 
     void finish() {
         if (stopping) {
-            kill(-pid, SIGKILL);
+            signal_group(SIGKILL);
         }
-        siginfo_t info{};
-        waitid(P_PIDFD, static_cast<id_t>(pidfd.get()), &info, WEXITED | WNOHANG);
+        if (!reaped) {
+            siginfo_t info{};
+            waitid(P_PIDFD, static_cast<id_t>(pidfd.get()), &info, WEXITED | WNOHANG);
+            reaped = true;
+        }
+        left_others = !stopping && signal_group(0);
+        if (left_others) {
+            return; // they stay until the handle is gone
+        }
         pidfd.reset();
         tree.clear();
         if (commands != nullptr) {
@@ -524,6 +683,8 @@ struct Process::Child : std::enable_shared_from_this<Child> {
     bool stopping = false;
     bool forced = false;
     bool ended = false;
+    bool reaped = false;
+    bool left_others = false; // it has ended, but not what it started
     bool released = false;
 };
 
@@ -542,6 +703,10 @@ Process::~Process() {
 
 bool Process::running() const noexcept {
     return child_ && !child_->ended;
+}
+
+bool Process::left_others() const noexcept {
+    return child_ && child_->left_others && child_->signal_group(0);
 }
 
 pid_t Process::pid() const noexcept {
@@ -579,11 +744,6 @@ void Process::stop(Loop::Duration patience) noexcept {
     }
 }
 
-struct Commands::Launched {
-    Fd pidfd;
-    Loop::Watch watch;
-};
-
 Commands::Commands(Loop &loop) : loop_(loop) {
     std::signal(SIGPIPE, SIG_IGN);
     // Ignoring this, which can be inherited, would throw away exit codes.
@@ -599,7 +759,7 @@ Commands::Commands(Loop &loop) : loop_(loop) {
 }
 
 Commands::~Commands() {
-    const auto children = std::exchange(children_, {});
+    auto children = std::exchange(children_, {});
     for (const auto &child : children) {
         child->release();
         child->commands = nullptr;
@@ -608,6 +768,7 @@ Commands::~Commands() {
         child->errors.watch = {};
         child->close_input();
     }
+    std::erase_if(children, [](const auto &child) { return !child->pidfd; });
     const auto deadline = Clock::now() + patience_at_exit;
     for (const auto &child : children) {
         wait_until(child->pidfd, deadline);
@@ -682,26 +843,60 @@ Result<Process> Commands::start(const Command &command, Process::Options options
     return Process(std::move(child));
 }
 
-Result<void> Commands::launch(const Command &command) {
+Result<pid_t> Commands::launch(const Command &command) {
     auto spawned = spawn(command, {});
     if (!spawned) {
         return std::unexpected(std::move(spawned.error()));
     }
-    // It stays our child, so somebody has to notice its end. If Minnow ends
-    // first, the init process does.
-    auto launched = std::make_unique<Launched>(std::move(spawned->pidfd));
-    auto watch = loop_.watch(launched->pidfd.get(), EPOLLIN, [this, item = launched.get()](auto) {
-        siginfo_t info{};
-        waitid(P_PIDFD, static_cast<id_t>(item->pidfd.get()), &info, WEXITED | WNOHANG);
-        std::erase_if(launched_, [&](const auto &other) { return other.get() == item; });
-    });
-    if (!watch) {
-        end_now(spawned->pid);
-        return std::unexpected(std::move(watch.error()));
+    // It stays our child, so somebody has to notice its end, also after a restart
+    // of the shell. If Minnow ends first, the init process does.
+    const pid_t pid = spawned->pid;
+    auto watched = loop_.once(std::move(spawned->pidfd), [pid] { waitpid(pid, nullptr, 0); });
+    if (!watched) {
+        end_now(pid);
+        return std::unexpected(std::move(watched.error()));
     }
-    launched->watch = std::move(*watch);
-    launched_.push_back(std::move(launched));
-    return {};
+    return pid;
+}
+
+std::vector<pid_t> launched_processes(pid_t program) {
+    const auto groups = read_file("/proc/self/cgroup").value_or("");
+    constexpr std::string_view mark = "0::";
+    const auto start = groups.starts_with(mark) ? 0 : groups.find("\n0::") + 1;
+    if (!std::string_view(groups).substr(start).starts_with(mark)) {
+        return {};
+    }
+    const auto group =
+        groups.substr(start + mark.size(), groups.find('\n', start) - start - mark.size());
+    const auto list = read_file("/sys/fs/cgroup" + group + "/cgroup.procs").value_or("");
+    struct Entry {
+        pid_t pid;
+        Relatives relatives;
+    };
+    std::vector<Entry> others;
+    for (const char *at = list.data(), *const end = at + list.size(); at < end; ++at) {
+        pid_t pid = 0;
+        at = std::from_chars(at, end, pid).ptr;
+        others.push_back({pid, relatives_of(pid)});
+    }
+    std::vector<pid_t> found{program};
+    // The new ones may have children further up in the list.
+    for (std::size_t before = 0; before != found.size();) {
+        before = found.size();
+        std::erase_if(others, [&](const Entry &entry) {
+            const bool ours =
+                entry.pid != program && (entry.relatives.session == program ||
+                                         std::ranges::contains(found, entry.relatives.parent));
+            if (ours) {
+                found.push_back(entry.pid);
+            }
+            return ours;
+        });
+    }
+    if (!std::ranges::contains(others, program, &Entry::pid)) {
+        found.erase(found.begin());
+    }
+    return found;
 }
 
 } // namespace minnow

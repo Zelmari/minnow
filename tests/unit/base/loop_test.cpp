@@ -1,11 +1,13 @@
 #include "base/loop.hpp"
 
 #include <csignal>
+#include <deque>
 #include <gtest/gtest.h>
 #include <memory>
 #include <optional>
 #include <string>
 #include <sys/epoll.h>
+#include <sys/eventfd.h>
 #include <unistd.h>
 
 namespace minnow {
@@ -91,6 +93,23 @@ TEST_F(LoopTest, ATimerCanDestroyItselfOrStartAgain) {
     until([&] { return runs == 3; });
 }
 
+TEST_F(LoopTest, VeryManyTimersRunInOrder) {
+    // Looking at all of them for each one would take minutes.
+    constexpr int count = 200'000;
+    std::deque<Loop::Timer> timers;
+    int next = 0;
+    bool in_order = true;
+    for (int i = 0; i < count; ++i) {
+        timers.emplace_back(*loop, [&, i] { in_order = in_order && next++ == i; });
+        timers.back().start(1h);
+    }
+    for (auto &timer : timers) {
+        timer.start(0ms);
+    }
+    until([&] { return next == count; });
+    EXPECT_TRUE(in_order);
+}
+
 TEST_F(LoopTest, WatchesStopWhenDestroyedEvenDuringACall) {
     int ends[2][2];
     ASSERT_EQ(pipe(ends[0]), 0);
@@ -134,6 +153,19 @@ TEST_F(LoopTest, DeferredWorkRunsBeforeSleeping) {
     EXPECT_EQ(order, "first prepare ");
     loop->turn(0ms);
     EXPECT_EQ(order, "first prepare second prepare ");
+}
+
+TEST_F(LoopTest, DeferredWorkRunsBeforeTimersOfTheSameEvent) {
+    std::string order;
+    Loop::Timer timer(*loop, [&] { order += "timer "; });
+    const Fd event(eventfd(1, EFD_CLOEXEC | EFD_NONBLOCK));
+    auto watch = loop->watch(event.get(), EPOLLIN, [&](std::uint32_t) {
+        loop->defer([&] { order += "deferred "; });
+        timer.start(0ms);
+    });
+    ASSERT_TRUE(watch);
+    loop->turn();
+    EXPECT_EQ(order, "deferred timer ");
 }
 
 TEST_F(LoopTest, TheNewestHookRunsFirst) {

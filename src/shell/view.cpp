@@ -1,10 +1,12 @@
 #include "shell/view.hpp"
 
+#include "desktop/compositor.hpp"
 #include "shell/convert.hpp"
 #include "shell/tooltip.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <malloc.h>
 
 namespace minnow::shell {
@@ -46,7 +48,13 @@ std::vector<wayland::Area> rounded(wayland::Size size, const paint::Corners &cor
 
 Screen::Screen(Toolkit &toolkit, wayland::Connection &connection)
     : toolkit_(toolkit), connection_(connection), quiet_(toolkit.loop, [this] { empty(); }),
-      activation_(connection), hook_(toolkit.loop.on_prepare([this] { retired_.clear(); })) {}
+      activation_(connection), hook_(toolkit.loop.on_prepare([this] {
+          if (tooltip_ && tooltip_->empty()) {
+              hide_tooltip(); // its function returns nothing any more
+          }
+          follow_click();
+          retired_.clear();
+      })) {}
 
 Screen::~Screen() = default;
 
@@ -55,6 +63,21 @@ std::optional<wayland::UserAction> Screen::user_action() const {
         return std::nullopt;
     }
     return action_;
+}
+
+// Sway takes a click in a popup of a bar for one on the workspace behind it. If
+// the popup had the keyboard, no window has it after the popup has closed. And
+// whenever a bar or panel changes, for example its size, Sway takes the keyboard
+// from the one that has it, unless that always wants it. No protocol tells that,
+// so this is the only place that asks for a compositor.
+bool Screen::on_sway() {
+    if (!on_sway_) {
+        using desktop::Compositor;
+        const auto addresses =
+            Compositor::addresses([](const char *name) { return std::getenv(name); });
+        on_sway_ = Compositor::of(connection_, addresses).kind == Compositor::Kind::sway;
+    }
+    return *on_sway_;
 }
 
 std::string Screen::likely_monitor() const {
@@ -79,6 +102,86 @@ void Screen::acted(const View &view, const wayland::UserAction &action) {
     if (auto monitor = view.monitor(); !monitor.empty()) {
         action_monitor_ = std::move(monitor);
     }
+}
+
+void Screen::after_answers(std::function<void()> callback) {
+    // Some compositors answer when they have handled everything else.
+    connection_.after_sync([this, callback = std::move(callback)]() mutable {
+        connection_.after_sync(std::move(callback));
+    });
+}
+
+void Screen::pressed(View &view, const ui::Node *element) {
+    after_answers([this, click = ++clicks_] { settled_clicks_ = click; });
+    for (auto *other : std::vector(views_)) {
+        other->clicked_ = view.belongs_to(*other);
+        if (!other->clicked_) {
+            other->clicked_outside(view, element);
+        }
+    }
+}
+
+void Screen::released() {
+    after_answers([this, click = ++clicks_] { settled_clicks_ = click; });
+    released_ = true;
+    toolkit_.loop.defer([] {}); // the hook runs after the effects
+}
+
+void Screen::follow_click() {
+    if (std::exchange(released_, false)) {
+        for (auto *view : std::vector(views_)) {
+            view->click_ended();
+        }
+    }
+}
+
+// Usually the user has clicked in another program. But a click in our own
+// windows can take the keyboard away too, and the compositor may tell so before
+// or after the click itself.
+void Screen::keyboard_left(View &from) {
+    from.left_keyboard_ = true;
+    pointer_crossed_ = false;
+    if (std::exchange(keyboard_leaving_, true)) {
+        return;
+    }
+    after_answers([this, clicks = settled_clicks_] {
+        keyboard_leaving_ = false;
+        // Sway takes it from a window with keyboard = "always" for a click
+        // elsewhere, and gives it back at once. If the focus follows the mouse,
+        // it does so when the pointer enters a window too, and then tells about
+        // the pointer afterwards.
+        std::vector<const View *> returned;
+        for (auto *view : std::vector(views_)) {
+            if (!std::exchange(view->left_keyboard_, false)) {
+                continue;
+            }
+            if (view->has_keyboard_ && !pointer_crossed_) {
+                returned.push_back(view);
+            }
+            const auto has_keys = [&](const View *other) {
+                return other->belongs_to(*view) && other->has_keyboard_;
+            };
+            const auto has_pointer = [&](const View *other) {
+                return other->belongs_to(*view) && other->pointer_;
+            };
+            const bool entered = pointer_crossed_ && std::ranges::any_of(views_, has_pointer);
+            if (std::ranges::none_of(views_, has_keys) || (view->has_keyboard_ && !entered)) {
+                view->release_keyboard();
+            }
+        }
+        const bool clicked = clicks != clicks_;
+        const bool gone = std::ranges::none_of(views_, &View::has_keyboard_);
+        for (auto *view : std::vector(views_)) {
+            const auto belongs = [&](const View *other) { return other->belongs_to(*view); };
+            // A click in the window itself may have brought another program to the front.
+            const bool lost =
+                clicked ? gone && view->clicked_ : gone || std::ranges::any_of(returned, belongs);
+            if (view->had_keyboard_ && lost) {
+                view->had_keyboard_ = view->has_keyboard_;
+                view->keyboard_lost();
+            }
+        }
+    });
 }
 
 bool Screen::open_clipboard() {
@@ -127,25 +230,25 @@ void Screen::read_clipboard() {
     });
 }
 
-void Screen::show_tooltip(View &view, const ui::Node *node, std::string_view text) {
-    if (!node || text.empty()) {
-        if (tooltip_) {
-            // Destroyed later, because this can come while its parent draws.
-            tooltip_->hide();
-            retire(std::exchange(tooltip_, nullptr));
-        }
+void Screen::show_tooltip(View &view, const ui::Node *node) {
+    if (node && tooltip_ && &tooltip_->parent() == &view && tooltip_->window().visible() &&
+        tooltip_->update(*node)) {
         return;
     }
-    const auto place = node->box();
-    if (tooltip_ && &tooltip_->parent() == &view && tooltip_->window().visible()) {
-        tooltip_->update(place, text);
+    hide_tooltip();
+    if (!node) {
         return;
     }
+    tooltip_ = std::make_unique<Tooltip>(*this, view, *node);
+    if (tooltip_->empty() || !tooltip_->show()) {
+        hide_tooltip();
+    }
+}
+
+void Screen::hide_tooltip() {
     if (tooltip_) {
-        retire(std::exchange(tooltip_, nullptr));
-    }
-    tooltip_ = std::make_unique<Tooltip>(*this, view, place, text);
-    if (!tooltip_->show()) {
+        // Destroyed later, because this can come while its parent draws.
+        tooltip_->hide();
         retire(std::exchange(tooltip_, nullptr));
     }
 }
@@ -164,6 +267,14 @@ void Screen::empty() {
 }
 
 // --- View ---
+
+bool View::belongs_to(const View &other) const {
+    const auto *view = this;
+    while (view && view != &other) {
+        view = view->parent_view();
+    }
+    return view != nullptr;
+}
 
 View::~View() {
     if (self_) {
@@ -186,6 +297,8 @@ wayland::Size View::room() const {
 void View::set_scene(std::unique_ptr<Scene> scene) {
     const auto old = std::exchange(scene_, std::move(scene));
     if (old) {
+        // Its tooltip has to go now, because it cannot say so any more.
+        screen_.show_tooltip(*this, nullptr);
         old->view_ = nullptr;
     }
     scene_->view_ = this;
@@ -198,9 +311,47 @@ void View::set_scene(std::unique_ptr<Scene> scene) {
         if (screen_.pasting_ == this) {
             screen_.pasting_ = nullptr;
         }
-        const auto size = window_->pixel_size();
-        scene_->tree().resize(size.width, size.height, static_cast<float>(window_->scale()));
+        fit();
         begin();
+    }
+}
+
+// The tree fills the window, apart from the room for its shadow.
+void View::fit() {
+    const auto [width, height] = window_->pixel_size();
+    const auto [top, right, bottom, left] = window_->around();
+    const auto pixels = [&](int length) {
+        return static_cast<float>(std::lround(length * window_->scale()));
+    };
+    scene_->tree().resize(width, height, static_cast<float>(window_->scale()),
+                          {pixels(top), pixels(right), pixels(bottom), pixels(left)});
+}
+
+wayland::Margins View::shadow_room(const std::optional<api::Edges> &given,
+                                   const wayland::Margins &before) {
+    auto room = shell::shadow_room(given, scene()->tree());
+    if (!given && window().visible()) {
+        // A shadow that fades out needs its room until the end.
+        room = whole_pixels({.top = std::max(room.top, before.top),
+                             .right = std::max(room.right, before.right),
+                             .bottom = std::max(room.bottom, before.bottom),
+                             .left = std::max(room.left, before.left)},
+                            window().scale());
+    }
+    // Some compositors count from where the window was at the click until the
+    // button or finger goes up, so it has to stay there.
+    if (held_ > 0 && window().visible() && (room.top != before.top || room.left != before.left)) {
+        room.top = before.top;
+        room.left = before.left;
+        room_waits_ = true;
+    }
+    return room;
+}
+
+void View::hold_place(int buttons) {
+    held_ = std::max(held_ + buttons, 0);
+    if (held_ == 0 && std::exchange(room_waits_, false)) {
+        window_->request_frame();
     }
 }
 
@@ -271,7 +422,12 @@ void View::left() noexcept {
     pointer_.reset();
     text_field_ = {};
     shape_ = {};
-    has_keyboard_ = composing_ = resized_ = holding_ = false;
+    if (has_keyboard_) {
+        screen_.keyboard_left(*this);
+    }
+    has_keyboard_ = had_keyboard_ = left_keyboard_ = clicked_ = composing_ = resized_ = holding_ =
+        room_waits_ = false;
+    held_ = 0;
     screen_.tidy_later();
 }
 
@@ -281,6 +437,13 @@ void View::rearrange() {
     }
 }
 
+std::shared_ptr<View *> View::self() {
+    if (!self_) {
+        self_ = std::make_shared<View *>(this);
+    }
+    return self_;
+}
+
 // Drawing before the compositor has confirmed a new size would show the new
 // content cut off or with a gap, for one frame. It answers at once, unless it
 // does not allow another size. Then this goes on anyway.
@@ -288,24 +451,15 @@ void View::hold() {
     if (std::exchange(holding_, true)) {
         return;
     }
-    if (!self_) {
-        self_ = std::make_shared<View *>(this);
-    }
-    auto &connection = screen_.connection_;
-    connection.after_sync([&connection, self = self_] {
-        // Some compositors answer when they have handled everything else.
-        connection.after_sync([self] {
-            if (auto *view = *self; view && std::exchange(view->holding_, false)) {
-                view->window_->request_frame();
-            }
-        });
+    screen_.after_answers([self = self()] {
+        if (auto *view = *self; view && std::exchange(view->holding_, false)) {
+            view->window_->request_frame();
+        }
     });
 }
 
 void View::prepare(wayland::Changes &changes) {
-    auto &tree = scene_->tree();
-    const auto size = window_->pixel_size();
-    tree.resize(size.width, size.height, static_cast<float>(window_->scale()));
+    fit();
     const bool fresh = std::exchange(resized_, false);
     holding_ = holding_ && !fresh;
     if (holding_) {
@@ -315,6 +469,8 @@ void View::prepare(wayland::Changes &changes) {
         hold();
         return;
     }
+    fit();
+    auto &tree = scene_->tree();
     // Nothing appears anew after a reload, so nothing should fade in.
     auto &elements = screen_.toolkit_.elements;
     const bool jump = std::exchange(replaced_, false) && !elements.reduced_motion();
@@ -353,6 +509,7 @@ void View::describe_areas() {
     const auto &root = scene_->tree().root();
     const auto &background = root.get(ui::Prop::background);
     Shape shape{.size = window_->size(),
+                .around = window_->around(),
                 .corners = root.get(ui::Prop::radius).corners(),
                 .opaque = background.kind() == ui::Value::Kind::color &&
                           background.color().alpha == 255 &&
@@ -363,11 +520,19 @@ void View::describe_areas() {
     }
     shape_ = shape;
     const bool square = shape.corners == paint::Corners{};
-    const wayland::Area everything{0, 0, shape.size.width, shape.size.height};
-    window_->set_opaque_area(shape.opaque && square ? std::vector{everything}
-                                                    : std::vector<wayland::Area>{});
-    window_->set_blur_area(shape.blur && !shape.opaque ? rounded(shape.size, shape.corners)
-                                                       : std::vector<wayland::Area>{});
+    const auto &[top, right, bottom, left] = shape.around;
+    const wayland::Size size{std::max(shape.size.width - left - right, 0),
+                             std::max(shape.size.height - top - bottom, 0)};
+    window_->set_opaque_area(shape.opaque && square
+                                 ? std::vector{wayland::Area{left, top, size.width, size.height}}
+                                 : std::vector<wayland::Area>{});
+    auto blurred =
+        shape.blur && !shape.opaque ? rounded(size, shape.corners) : std::vector<wayland::Area>{};
+    for (auto &area : blurred) {
+        area.x += left;
+        area.y += top;
+    }
+    window_->set_blur_area(std::move(blurred));
 }
 
 void View::pointer(const wayland::PointerEvent &event) {
@@ -377,28 +542,31 @@ void View::pointer(const wayland::PointerEvent &event) {
     const auto position = to_point(event.x, event.y);
     switch (event.kind) {
     case Kind::enter:
+        screen_.pointer_crossed_ = true;
+        hold_place(-held_);
+        [[fallthrough]];
     case Kind::move:
         pointer_ = position;
         tree.pointer_move(position, now);
         break;
     case Kind::leave:
+        screen_.pointer_crossed_ = true;
+        hold_place(-held_);
         pointer_.reset();
         tree.pointer_leave();
         break;
     case Kind::press: {
+        hold_place(1);
         screen_.acted(*this, event.action);
-        const auto *element = tree.hit(position);
-        for (auto *view : std::vector(screen_.views_)) {
-            if (view != this) {
-                view->clicked_outside(*this, element);
-            }
-        }
+        screen_.pressed(*this, tree.hit(position));
         tree.pointer_button(to_button(event.button), true, modifiers_, now);
         break;
     }
     case Kind::release:
+        hold_place(-1);
         screen_.acted(*this, event.action);
         tree.pointer_button(to_button(event.button), false, modifiers_, now);
+        screen_.released();
         break;
     case Kind::scroll:
         tree.pointer_scroll(to_scroll(event), modifiers_, now);
@@ -413,13 +581,9 @@ void View::touch(const wayland::TouchEvent &event) {
     const auto position = to_point(event.x, event.y);
     switch (event.kind) {
     case Kind::down: {
+        hold_place(1);
         screen_.acted(*this, event.action);
-        const auto *element = tree.hit(position);
-        for (auto *view : std::vector(screen_.views_)) {
-            if (view != this) {
-                view->clicked_outside(*this, element);
-            }
-        }
+        screen_.pressed(*this, tree.hit(position));
         tree.touch_down(event.id, position, now);
         break;
     }
@@ -427,11 +591,15 @@ void View::touch(const wayland::TouchEvent &event) {
         tree.touch_move(event.id, position, now);
         break;
     case Kind::up:
+        hold_place(-1);
         screen_.acted(*this, event.action);
         tree.touch_up(event.id, now);
+        screen_.released();
         break;
     case Kind::cancel:
+        hold_place(-held_);
         tree.touch_cancel();
+        screen_.released();
         break;
     }
 }
@@ -440,11 +608,17 @@ void View::keyboard_focus(bool focused) {
     has_keyboard_ = focused;
     auto &tree = scene_->tree();
     if (focused) {
+        // Sway gives it to a window that opens, and may take it back at once.
+        screen_.after_answers([self = self()] {
+            if (auto *view = *self; view && view->has_keyboard_) {
+                view->had_keyboard_ = true;
+            }
+        });
         tree.keyboard_enter();
     } else {
         modifiers_ = {};
         tree.keyboard_leave();
-        keyboard_lost();
+        screen_.keyboard_left(*this);
     }
 }
 
@@ -483,10 +657,6 @@ void View::edit_text(const wayland::TextEdit &edit) {
 
 void View::show_cursor(ui::Cursor cursor) {
     window_->set_cursor(to_wayland(cursor));
-}
-
-void View::show_tooltip(const ui::Node *node, std::string_view text) {
-    screen_.show_tooltip(*this, node, text);
 }
 
 void View::show_text_input(const ui::TextInput &input) {

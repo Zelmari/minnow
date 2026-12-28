@@ -1,4 +1,8 @@
+#include "base/files.hpp"
 #include "fixture.hpp"
+#include "script/types.hpp"
+#include "service/apps_module.hpp"
+#include "support/drives.hpp"
 
 #include <cstdlib>
 #include <filesystem>
@@ -13,6 +17,7 @@ namespace minnow::script {
 namespace {
 
 namespace fs = std::filesystem;
+using namespace std::chrono_literals;
 
 class ComputerTest : public ScriptTest {
   protected:
@@ -51,9 +56,10 @@ class ComputerTest : public ScriptTest {
         printed.clear();
     }
     static bool alive(int pid) {
-        std::ifstream stream("/proc/" + std::to_string(pid) + "/stat");
-        const std::string stat{std::istreambuf_iterator<char>(stream), {}};
-        return !stat.empty() && !stat.contains(") Z ");
+        // It can also end while this reads, which is an error then.
+        const auto stat = read_file("/proc/" + std::to_string(pid) + "/stat");
+        // Z has ended, and X is about to vanish.
+        return stat && !stat->contains(") Z ") && !stat->contains(") X ");
     }
 
     std::string home;
@@ -83,6 +89,17 @@ TEST_F(ComputerTest, RunsPrograms) {
     expect("true\tnil\t15");
 }
 
+TEST_F(ComputerTest, LetsProgramsPrintALot) {
+    start("local process = require('minnow.process')\n"
+          "process.run { shell = 'head -c 5000000 /dev/zero; echo end >&2', on_exit = function(r)\n"
+          "  print(r.ok, #r.output, r.too_much_output, r.errors) end }\n");
+    expect("true\t4194304\ttrue\tend\n");
+    start("local process = require('minnow.process')\n"
+          "process.run { shell = 'head -c 5000000 /dev/zero', keep_output = false,\n"
+          "  on_exit = function(r) print(r.ok, r.output == '', r.too_much_output) end }\n");
+    expect("true\ttrue\tfalse");
+}
+
 TEST_F(ComputerTest, TalksToPrograms) {
     start("local process = require('minnow.process')\n"
           "local p p = process.run { command = 'cat', keep_input = true, on_line = print,\n"
@@ -99,14 +116,21 @@ TEST_F(ComputerTest, TalksToPrograms) {
 }
 
 TEST_F(ComputerTest, ForgivesProgramsThatIgnoreTheirInput) {
-    start(
-        "local process = require('minnow.process')\n"
-        "local left = 200\n"
-        "for i = 1, left do\n"
-        "  process.run { command = 'true', input = i % 2 == 0 and 'x' or string.rep('x', 200000),\n"
-        "    on_exit = function(exit) left = left - 1 if left == 0 then print('all', exit.ok) end "
-        "end }\n"
-        "end\n");
+    start("local process = require('minnow.process')\n"
+          "local started, ended = 0, 0\n"
+          "local function start_some()\n"
+          "  for _ = 1, 20 do\n"
+          "    started = started + 1\n"
+          "    process.run { command = 'true',\n"
+          "      input = started % 2 == 0 and 'x' or string.rep('x', 200000),\n"
+          "      on_exit = function(exit)\n"
+          "        ended = ended + 1\n"
+          "        if ended == 200 then print('all', exit.ok) elseif ended == started then "
+          "start_some() end\n"
+          "      end }\n"
+          "  end\n"
+          "end\n"
+          "start_some()\n");
     expect("all\ttrue");
 }
 
@@ -124,6 +148,19 @@ TEST_F(ComputerTest, StopsProgramsWithTheirConfig) {
     wait_for([&] { return !alive(first) && !alive(second); });
     EXPECT_TRUE(alive(stays));
     kill(stays, SIGKILL);
+}
+
+TEST_F(ComputerTest, StopsWhatAShellLeftBehind) {
+    start("local process = require('minnow.process')\n"
+          "process.run { shell = 'sleep 1000 > /dev/null & echo $!', on_line = print,\n"
+          "  on_exit = function() print('ended') end }\n");
+    wait_for([&] { return printed.contains("ended"); });
+    const int left = std::stoi(printed);
+    engine->collect_garbage();
+    loop->turn(std::chrono::milliseconds(1));
+    EXPECT_TRUE(alive(left)) << "it stays as long as the config";
+    restart();
+    wait_for([&] { return !alive(left); });
 }
 
 TEST_F(ComputerTest, ForgetsProgramsThatEnded) {
@@ -181,11 +218,14 @@ TEST_F(ComputerTest, FollowsFiles) {
     start("local files = require('minnow.files')\n"
           "files.write { path = '~/new/c.txt', text = 'three', on_done = function(p) "
           "print('saved', p) end }\n"
-          "files.write { path = '~/b.txt/c', text = '', on_done = function(p) print('failed', p ~= "
-          "nil) end }\n");
+          "files.write { path = '~/b.txt/c', text = '', on_done = function(p) "
+          "print('failed', p) end }\n"
+          "files.write { path = '/proc/none', text = '', on_done = function(p, message) "
+          "print('refused', p, #message > 5) end }\n");
     expect("saved\tnil");
     EXPECT_EQ(get("new/c.txt"), "three");
-    expect("failed\ttrue");
+    expect("failed\twrong_path");
+    expect("refused\twrong_path\ttrue");
     EXPECT_EQ(message("require('minnow.files').read('a.txt')"),
               "A path has to begin with / or ~/, not 'a.txt'");
 }
@@ -220,8 +260,46 @@ TEST_F(ComputerTest, ReadsFilesAsTheyAreInHandlers) {
           "  seen = text\n"
           "end)\n"
           "minnow.after(0.1, function() state.on = false end)\n"
-          "minnow.after(0.2, function() state.on = true end)\n");
-    expect("new\nnew\n");
+          "minnow.after(0.2, function() state.on = true end)\n"
+          "minnow.after(0.4, function() print('end') end)\n");
+    expect("new\nnew\nend\n");
+}
+
+TEST_F(ComputerTest, NoDriveHoldsUpReadingFiles) {
+    minnow::testing::with_drives(home, [&](minnow::testing::Drives &drives) {
+        std::ofstream(drives.live + "/a") << "far";
+        for (const auto patience : {20000ms, 0ms}) {
+            drive_patience = patience;
+            start("local files = require('minnow.files')\n"
+                  "minnow.watch(function() print('text', files.read('~/live/a')) end)\n"
+                  "minnow.watch(function() print('list', #files.list('~/live')) end)\n"
+                  "minnow.after(0.1, function() print('end') end)\n");
+            if (patience > 0ms) {
+                // At once, and only once.
+                EXPECT_EQ(printed, "text\tfar\nlist\t1\n");
+                wait_for([&] { return printed.contains("end"); });
+                EXPECT_EQ(printed, "text\tfar\nlist\t1\nend\n");
+                printed.clear();
+            } else {
+                expect("text\tfar\n");
+            }
+            std::ofstream(drives.live + "/a") << "changed";
+            expect("text\tchanged\n");
+            std::ofstream(drives.live + "/a") << "far";
+        }
+
+        drive_patience = 50ms;
+        start("local files = require('minnow.files')\n"
+              "minnow.watch(function() print('dead', files.read('~/dead/a')) end)\n"
+              "minnow.watch(function() print('names', #files.list('~/dead')) end)\n"
+              "print('read', pcall(files.read, '~/dead/b'))\n"
+              "print('list', pcall(files.list, '~/dead'))\n");
+        // An empty answer could make a config write over the file.
+        const std::string message = " does not answer\n";
+        expect("dead\tnil\nnames\t0\nread\tfalse\tThe drive with " + drives.dead + "/b" + message +
+               "list\tfalse\tThe drive with " + drives.dead + message);
+        drive_patience = 100ms;
+    });
 }
 
 TEST_F(ComputerTest, RemembersSettings) {
@@ -289,6 +367,28 @@ TEST_F(ComputerTest, FindsAndStartsApps) {
               "There is no app called dog");
 }
 
+TEST_F(ComputerTest, LetsAppsComeToTheFront) {
+    engine.reset();
+    modules->provide(Apps_type, [this] {
+        auto apps = api::Apps::create(*loop);
+        static_cast<AppsModule &>(*apps).activation_token = [count = 0]() mutable {
+            return ++count == 1 ? "token-1" : "";
+        };
+        return apps;
+    });
+    restart();
+    put("share/applications/fox.desktop",
+        "[Desktop Entry]\nType=Application\nName=Fox\nExec=sh -c \"echo "
+        "[\\$XDG_ACTIVATION_TOKEN] >> '" +
+            home + "/started'\"\n");
+    start("local apps = require('minnow.apps')\n"
+          "minnow.command('open', function() apps.launch { id = 'fox' } end)\n");
+    ASSERT_TRUE(engine->run_command("open", {})) << all_problems();
+    wait_for([&] { return get("started") == "[token-1]\n"; });
+    ASSERT_TRUE(engine->run_command("open", {})) << all_problems();
+    wait_for([&] { return get("started") == "[token-1]\n[]\n"; });
+}
+
 TEST_F(ComputerTest, MeasuresTheComputer) {
     start("local system = require('minnow.system')\n"
           "print(system.interval)\n"
@@ -304,7 +404,7 @@ TEST_F(ComputerTest, MeasuresTheComputer) {
           "for _, disk in ipairs(system.disks) do assert(disk.total >= disk.used) end\n"
           "for _, sensor in ipairs(system.sensors) do assert(sensor.temperature < 200) end\n"
           "local _ = system.cpu_temperature, system.gpu_percent\n");
-    EXPECT_TRUE(printed.starts_with("2\nwaiting\t0.5\n")) << printed;
+    EXPECT_TRUE(printed.starts_with("0\nwaiting\t0.5\n")) << printed;
     EXPECT_TRUE(printed.contains("true\ttrue\ttrue\ttrue\t3\ttrue\n")) << printed;
     expect("ready\t0.5");
 }

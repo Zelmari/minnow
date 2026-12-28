@@ -22,7 +22,8 @@ int main(int count, char **arguments) {
         return 2;
     }
     try {
-        const auto desktop = minnow::test::Desktop::start(arguments[1], 1, with_card);
+        const auto desktop =
+            minnow::test::Desktop::start(arguments[1], 1, nullptr, false, with_card);
         if (desktop == nullptr) {
             std::fprintf(stderr, "%s is not installed\n", arguments[1]);
             return 77; // Meson counts this as skipped.

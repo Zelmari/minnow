@@ -30,6 +30,12 @@ class FinishedLayout final : public Layout {
         float strikethrough_y = 0, strikethrough_size = 0;
         bool operator==(const Look &) const = default;
     };
+    // What only spans have. The first look is the one of the text around them.
+    struct SpanLook {
+        paint::Color background;
+        float ascent = 0, descent = 0; // of the font
+        int span = 0;
+    };
     // Characters next to each other on a line that are drawn in one go.
     struct Piece {
         std::shared_ptr<const ShapedRun> run; // null for tabs and hidden spaces
@@ -57,6 +63,7 @@ class FinishedLayout final : public Layout {
     int lines() const noexcept override { return static_cast<int>(lines_.size()); }
     bool shortened() const noexcept override { return shortened_; }
     void draw(paint::Canvas &canvas, paint::Point top_left, paint::Color color) override;
+    int span_at(paint::Point point) const noexcept override;
     std::size_t offset_at(paint::Point point) const override;
     paint::Rect caret(std::size_t offset) const override;
     std::vector<paint::Rect> selection(std::size_t begin, std::size_t end) const override;
@@ -69,7 +76,10 @@ class FinishedLayout final : public Layout {
     std::vector<Piece> pieces_;
     std::vector<Line> lines_;
     float width_ = 0, height_ = 0;
+    float reach_ = 0; // nothing is drawn farther than this from its place on the baseline
     bool shortened_ = false;
+    // For each look after the first. Null without spans, as in most texts.
+    std::unique_ptr<std::vector<SpanLook>> spans_;
 
   private:
     // A place for the caret. Every offset has one place, even where text of
@@ -82,6 +92,7 @@ class FinishedLayout final : public Layout {
     std::span<const Piece> pieces(const Line &line) const noexcept {
         return std::span(pieces_).subspan(line.first_piece, line.last_piece - line.first_piece);
     }
+    void draw_backgrounds(paint::Canvas &canvas, paint::Point top_left) const;
     std::vector<std::uint32_t> characters(const Line &line) const;
     std::vector<Stop> stops(const Line &line) const; // in the order of the text
     std::size_t line_of(std::size_t offset) const noexcept;

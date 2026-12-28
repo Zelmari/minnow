@@ -7,8 +7,9 @@
 ---@field code? integer Its exit code. 0 means that it worked.
 ---@field signal? integer The number of the signal that ended it.
 ---@field timed_out boolean Whether it took longer than `time_limit`.
----@field output string Everything it printed, up to 4 MiB.
----@field errors string Its error messages.
+---@field too_much_output boolean Whether it printed more than 4 MiB. The rest is missing here, but the program went on.
+---@field output string What it printed, up to 4 MiB.
+---@field errors string Its error messages, up to 4 MiB.
 
 ---A program that was started with `run`.
 ---@class minnow.program
@@ -28,21 +29,22 @@ function program:close_input() end
 function program:stop() end
 
 ---@class minnow.process.run_options
----@field command? string[] The program and its arguments, such as `{ "ls", "-l" }`. They reach the program exactly as you write them.
+---@field command? string[] The program and its arguments, such as `{ "ls", "-l" }`. They reach the program exactly as you write them. A program without arguments can be a plain string: `"wl-paste"`.
 ---@field shell? string A line for the shell instead, such as `"ls | wc -l"`. Do not put text from others into it.
 ---@field on_exit? fun(result: minnow.exit) Runs when the program has ended.
 ---@field on_line? fun(line: string) Runs for every line it prints, as soon as it is there. Then `on_exit` gets no `output` and `errors`.
 ---@field on_error_line? fun(line: string) The same for error messages. Without it, they go where the messages of Minnow go.
+---@field keep_output? boolean Whether `on_exit` gets what it prints. Use `false` for programs that run for a long time: then it is thrown away and needs no memory.
 ---@field input? string Text that the program reads.
 ---@field keep_input? boolean Whether you want to `write` more later. Without it, the program knows that nothing more comes, which many wait for.
----@field folder? string The folder it runs in, instead of the home folder.
+---@field folder? string The folder it runs in, instead of the home folder. It may start with `~/`.
 ---@field environment? any Changes to its environment, such as `{ LANG = "C" }`. `false` removes a variable.
 ---@field time_limit? number Stops the program after this time.
 
 ---@class minnow.process.launch_options
----@field command? string[] The program and its arguments.
+---@field command? string[] The program and its arguments, as in `run`.
 ---@field shell? string A line for the shell instead.
----@field folder? string The folder it runs in, instead of the home folder.
+---@field folder? string The folder it runs in, instead of the home folder. It may start with `~/`.
 ---@field environment? any Changes to its environment.
 
 ---Run programs, read what they print, and start others that stay.
@@ -58,7 +60,7 @@ function process.run(options) end
 
 ---Starts a program that keeps running when Minnow ends, such as an app.
 ---
----What it prints is thrown away. For installed apps, `minnow.apps` has a better `launch`.
+---What it prints is thrown away. A program that starts with a click or a key may bring its window to the front, but only the first one if a function launches several. For installed apps, `minnow.apps` has a better `launch`.
 ---@param options minnow.process.launch_options
 function process.launch(options) end
 

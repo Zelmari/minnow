@@ -24,7 +24,7 @@ constexpr float unlimited = std::numeric_limits<float>::infinity();
 constexpr float widest = 100'000;
 // Widths that were rounded on the way must still fit.
 constexpr float tolerance = 1.0F / 32;
-constexpr int spaces_per_tab = 8;
+constexpr int most_attempts = 3; // if fonts change all the time
 
 // In addition to the flags in unicode.hpp: a glyph starts at this character.
 constexpr std::uint8_t cluster_bound = 0x80;
@@ -45,6 +45,11 @@ bool hangs(char32_t c) {
 
 class TextEngine final : public Engine {
   public:
+    TextEngine() = default;
+    ~TextEngine() override { shared_->fonts.stop_watching(); } // layouts may outlive it
+    TextEngine(const TextEngine &) = delete;
+    TextEngine &operator=(const TextEngine &) = delete;
+
     bool ready() { return shared_->fonts.ready(); }
 
     std::unique_ptr<Layout> layout(std::string_view text, const Style &style,
@@ -63,6 +68,10 @@ class TextEngine final : public Engine {
         release_memory();
         shared_->glyphs.clear();
         shared_->fonts.forget();
+    }
+
+    void on_outdated(Loop &loop, std::function<void()> changed) override {
+        shared_->fonts.watch(loop, std::move(changed));
     }
 
   private:
@@ -86,9 +95,12 @@ class TextEngine final : public Engine {
         std::uint16_t style = 0;
     };
 
+    std::unique_ptr<FinishedLayout> lay_out(std::string_view text, const Style &style,
+                                            const Options &options, std::span<const Span> spans);
     void read_text(std::string_view text);
     void read_styles(const Style &style, std::span<const Span> spans);
-    std::uint16_t add_style(const Style &style, const Span *span);
+    // number: of the span
+    std::uint16_t add_style(const Style &style, const Span *span = nullptr, int number = 0);
     void read_paragraph(std::uint32_t begin, std::uint32_t end);
     void find_clusters(std::uint32_t begin, std::uint32_t end);
     void break_paragraph(std::uint32_t begin, std::uint32_t end, bool more);
@@ -119,7 +131,7 @@ class TextEngine final : public Engine {
         return font ? font->metrics().space : 0;
     }
     float tab_width(float x) const {
-        const float every = space_width() * spaces_per_tab;
+        const float every = space_width() * options_.tab_width;
         return every > 0 ? every - std::fmod(x, every) : 0;
     }
 
@@ -183,7 +195,7 @@ void TextEngine::read_text(std::string_view text) {
         levels_.resize(characters_.size());
 }
 
-std::uint16_t TextEngine::add_style(const Style &style, const Span *span) {
+std::uint16_t TextEngine::add_style(const Style &style, const Span *span, int number) {
     TextStyle added;
     added.size = std::round(finite(style.size, smallest_size, largest_size, 13) * 64) / 64;
     added.spacing = finite(style.letter_spacing, -added.size, 16 * added.size, 0);
@@ -205,6 +217,10 @@ std::uint16_t TextEngine::add_style(const Style &style, const Span *span) {
         look.strikethrough_y = metrics.strikethrough;
         look.strikethrough_size = metrics.strikethrough_size;
     }
+    if (span != nullptr) {
+        const auto metrics = added.font ? added.font->metrics() : FontMetrics{};
+        result_->spans_->push_back({span->background, metrics.ascent, metrics.descent, number});
+    }
     styles_.push_back(std::move(added));
     result_->looks_.push_back(look);
     return static_cast<std::uint16_t>(styles_.size() - 1);
@@ -214,7 +230,9 @@ void TextEngine::read_styles(const Style &style, std::span<const Span> spans) {
     styles_.clear();
     style_of_.clear();
     result_->looks_.reserve(1 + spans.size());
-    add_style(style, nullptr);
+    add_style(style);
+    if (!spans.empty())
+        result_->spans_ = std::make_unique<std::vector<FinishedLayout::SpanLook>>();
     for (const auto &span : spans) {
         const auto place = [&](std::size_t offset) {
             return std::ranges::lower_bound(offsets_, offset) - offsets_.begin();
@@ -226,12 +244,26 @@ void TextEngine::read_styles(const Style &style, std::span<const Span> spans) {
             continue;
         if (style_of_.empty())
             style_of_.resize(characters_.size());
-        std::fill(style_of_.begin() + begin, style_of_.begin() + end, add_style(span.style, &span));
+        std::fill(style_of_.begin() + begin, style_of_.begin() + end,
+                  add_style(span.style, &span, static_cast<int>(&span - spans.data())));
     }
 }
 
 std::unique_ptr<Layout> TextEngine::layout(std::string_view text, const Style &style,
                                            const Options &options, std::span<const Span> spans) {
+    auto &fonts = shared_->fonts;
+    fonts.check_files(coarse_time());
+    for (int attempt = 1;; ++attempt) {
+        const auto before = fonts.changes();
+        auto result = lay_out(text, style, options, spans);
+        if (fonts.changes() == before || attempt == most_attempts)
+            return result;
+    }
+}
+
+std::unique_ptr<FinishedLayout> TextEngine::lay_out(std::string_view text, const Style &style,
+                                                    const Options &options,
+                                                    std::span<const Span> spans) {
     auto result = std::make_unique<FinishedLayout>();
     result_ = result.get();
     result->shared_ = shared_;
@@ -245,6 +277,7 @@ std::unique_ptr<Layout> TextEngine::layout(std::string_view text, const Style &s
     result->text_ = text;
     options_ = options;
     options_.line_height = finite(options.line_height, 0, 16, 0);
+    options_.tab_width = finite(options.tab_width, 0, 100, 8);
     max_width_ = options.max_width == 0 || !(options.max_width < widest)
                      ? unlimited
                      : std::max(options.max_width, 0.0F);
@@ -275,6 +308,18 @@ std::unique_ptr<Layout> TextEngine::layout(std::string_view text, const Style &s
     result->pieces_.assign(std::make_move_iterator(pieces_.begin()),
                            std::make_move_iterator(pieces_.end()));
     result->lines_ = lines_;
+    // Tabs have lines but no glyphs.
+    for (const auto &look : result->looks_) {
+        if (look.underline)
+            result->reach_ = std::max(result->reach_, look.underline_y + look.underline_size);
+        if (look.strikethrough)
+            result->reach_ =
+                std::max(result->reach_, std::abs(look.strikethrough_y) + look.strikethrough_size);
+    }
+    for (const auto &piece : result->pieces_)
+        if (piece.run)
+            result->reach_ =
+                std::max(result->reach_, largest_glyph(*piece.run->font) + piece.run->reach);
     pieces_.clear();
     items_.clear();
     segments_.clear();
@@ -401,14 +446,28 @@ std::uint32_t TextEngine::line_end(std::uint32_t begin, std::uint32_t end) const
     return end;
 }
 
+// Null if it is empty.
 std::shared_ptr<const ShapedRun> TextEngine::shape_ellipsis(const TextStyle &style) {
-    static constexpr auto one = std::to_array<char32_t>({0x2026});
-    static constexpr auto one_offsets = std::to_array<std::uint32_t>({0, 3});
-    static constexpr auto dots = std::to_array<char32_t>({'.', '.', '.'});
-    static constexpr auto dots_offsets = std::to_array<std::uint32_t>({0, 1, 2, 3});
-    return style.font->covers(one.front())
-               ? shaper_.shape_simple("\u2026", one, one_offsets, style, false)
-               : shaper_.shape_simple("...", dots, dots_offsets, style, false);
+    constexpr std::size_t most = 16;
+    const auto shaped = [&](std::string_view text) -> std::shared_ptr<const ShapedRun> {
+        std::array<char32_t, most> characters;
+        std::array<std::uint32_t, most + 1> offsets{};
+        std::size_t count = 0, at = 0;
+        while (at < text.size() && count < most) {
+            const auto decoded = decode(text, at);
+            if (!style.font->covers(decoded.character))
+                return nullptr;
+            characters[count++] = decoded.character;
+            at += decoded.length;
+            offsets[count] = static_cast<std::uint32_t>(at);
+        }
+        return shaper_.shape_simple(text.substr(0, at), std::span(characters).first(count),
+                                    std::span(offsets).first(count + 1), style, false);
+    };
+    if (options_.ellipsis.empty())
+        return nullptr;
+    auto run = shaped(options_.ellipsis);
+    return run ? run : shaped("...");
 }
 
 // Makes one line of all the characters, with an ellipsis for those that do not fit.
@@ -426,7 +485,7 @@ void TextEngine::shorten(std::uint32_t begin, std::uint32_t end, bool always) {
         gap.begin = begin;
         gap.end = end;
         gap.ellipsis = shape_ellipsis(styles_[gap.style]);
-        const float room = max_width_ + tolerance - gap.ellipsis->width;
+        const float room = max_width_ + tolerance - (gap.ellipsis ? gap.ellipsis->width : 0);
         if (room < 0) {
             gap.ellipsis = nullptr;
             break;
@@ -513,6 +572,9 @@ FinishedLayout::Piece TextEngine::make_piece(Segment &segment) const {
     }
     for (auto i = piece.first_glyph; i < piece.last_glyph; ++i)
         piece.width += glyphs[i].advance;
+    // Less space between letters is taken from the last glyph of a character. That
+    // can be a mark that has no width and stands alone at the end of a line.
+    piece.width = std::max(piece.width, 0.0F);
     piece.run = std::move(segment.run);
     return piece;
 }

@@ -36,6 +36,8 @@ struct Type {
     void (*get)(lua_State *state, Source &source, unsigned member);
     // The new value is at index 3. It only checks the value without a source.
     void (*set)(lua_State *state, Source *source, unsigned member);
+    // Gives a setting its default. Null if there are none.
+    void (*reset)(Source &source, unsigned member);
     int (*call)(lua_State *state, Source *source, unsigned member, int first);
     // which: the number of an object from 1, or 0 for a module. With the bit
     // missing_sample, a field that can have no value has none.
@@ -48,18 +50,30 @@ struct Type {
 
 inline constexpr unsigned missing_sample = 0x10000;
 
-// How members are marked in Type::members.
-inline constexpr char field_mark = '=', writable_mark = '+', function_mark = ':';
+// How members are marked in Type::members. A setting is a field that can be
+// written and has a default.
+inline constexpr char field_mark = '=', writable_mark = '+', setting_mark = '*',
+                      function_mark = ':';
 
 // The modules that are there, such as the battery. They are shared by all
-// configs, so a reload does not restart anything.
+// configs, so a reload does not restart anything. What the old config has set
+// goes back to its default if the new one does not set it, see
+// Engine::reset_settings_of().
 class Modules {
   public:
     // more: modules besides those in api/, for tests.
     explicit Modules(Loop &loop, std::span<const Type *const> more = {});
     ~Modules();
-    // For a module that needs more than a loop to be created.
-    void provide(const Type &type, std::function<std::unique_ptr<Service>()> create);
+    // For a module that needs more than a loop to be created. on_require: what has
+    // to happen before its first use, which may be as late as in a click.
+    void provide(const Type &type, std::function<std::unique_ptr<Service>()> create,
+                 std::function<void()> on_require = {});
+    // A config has loaded it with require().
+    void required(const Type &type) const;
+    // For a simulated config: a service that works, but only in memory. It takes the
+    // place of the sample values.
+    void provide_simulated(const Type &type, std::function<std::unique_ptr<Service>()> create);
+    bool works_simulated(const Type &type) const noexcept;
     // Created when it is first used. Null: nobody provides it here.
     Service *get(const Type &type);
 
@@ -73,11 +87,35 @@ class Modules {
     struct Entry {
         const Type *type;
         std::function<std::unique_ptr<Service>()> create;
+        std::function<void()> on_require;
         std::unique_ptr<Service> service;
+        bool works_simulated;
     };
     Loop &loop_;
     std::vector<Entry> entries_;
 };
+
+// The kind and number of a sample object, or null for anything else.
+struct SampleObject {
+    const Type *type = nullptr;
+    unsigned which = 0;
+};
+SampleObject sample_object_at(lua_State *state, int index);
+// The same object with values of its own: takes a table with fields from the top
+// of the stack. In it and in the table of own_samples_key, a light userdata
+// stands for nil.
+void push_changed_sample(lua_State *state, const SampleObject &object);
+// Where the registry has the values that "minnow shot --samples" gives to modules:
+// { battery = { percent = 5 } }
+extern const char own_samples_key;
+
+// A field or function by its name, which is at an index. Raises an error that
+// suggests another one if there is none.
+struct Member {
+    unsigned number;
+    char kind;
+};
+Member need_member(lua_State *state, const Type &type, int index);
 
 // Adds the global function require().
 void open_require(lua_State *state);
@@ -87,6 +125,19 @@ void open_require(lua_State *state);
 void push_module(lua_State *state, const Type &type);
 void push_object(lua_State *state, const Type &type, Object *object);
 void push_sample_object(lua_State *state, const Type &type, unsigned which);
+// What a function gives while simulating. code: a Lua function that gets the
+// sample of the field "all" of the module, or nil, and then the arguments from
+// the index first on.
+int call_sample(lua_State *state, const Type &type, const char *code, int first);
+// Whether a simulated module acts as if it was not available.
+bool is_missing(lua_State *state, const Type &module);
+// For functions whose result changes: a check warns if it would not stay up to date.
+void note_read(lua_State *state);
+// For a picture of a config, where clicks are real but no program is there to answer:
+// keeps the function at an index for an event of a module, and calls all of them with
+// the object at index 1.
+void keep_listener(lua_State *state, const Type &module, const char *event, int index);
+int raise_sample_event(lua_State *state, const Type &module, const char *event);
 // The object at an index. Raises an error if it is something else or gone.
 // Null while simulating.
 Object *object_argument(lua_State *state, int index, const Type &type, std::string_view name);
@@ -98,6 +149,7 @@ struct Expected {
     double high = std::numeric_limits<double>::infinity();
     bool option = false; // written as name = value, so an error can point to it
     int entry = 0;       // the position in a list
+    bool event = false;  // a function that a module calls when something happens
 };
 // "time.format: 'format' must be a string, got nil"
 [[noreturn]] void wrong_type(lua_State *state, int index, const Expected &expected,
@@ -203,6 +255,17 @@ template <> struct Convert<std::string> {
     static void sample(lua_State *state) { push(state, "text"); }
 };
 
+// The name of a monitor, from the name itself or from what `content` gets.
+struct MonitorName {
+    std::string_view name;
+    operator std::string_view() const noexcept { return name; }
+};
+
+template <> struct Convert<MonitorName> {
+    // Valid as long as the value stays where it is.
+    static MonitorName get(lua_State *state, int index, const Expected &expected);
+};
+
 template <> struct Convert<Data> {
     static Data get(lua_State *state, int index, const Expected &expected) {
         return data_argument(state, index, expected);
@@ -253,6 +316,11 @@ template <typename T> struct Convert<std::vector<T>> {
             wrong_type(state, index, expected, "a list");
         }
         const auto count = luaL_len(state, index);
+        constexpr lua_Integer most = 100'000;
+        if (count > most) {
+            wrong_type(state, index, expected,
+                       "a list with at most " + std::to_string(most) + " entries");
+        }
         for (lua_Integer i = 1; i <= count; ++i) {
             lua_geti(state, index, i);
             auto inner = expected;
@@ -277,6 +345,20 @@ template <typename T> struct Convert<std::vector<T>> {
     }
 };
 
+// An event can come from a handler, such as on_menu from the click on a tray icon.
+// So while a check tries its function, a popup may open as in a handler.
+class MaybeInHandler {
+  public:
+    MaybeInHandler(Engine &engine, bool event) noexcept;
+    ~MaybeInHandler();
+    MaybeInHandler(const MaybeInHandler &) = delete;
+    MaybeInHandler &operator=(const MaybeInHandler &) = delete;
+
+  private:
+    Elements *elements_;
+    bool previous_ = false;
+};
+
 template <typename... Arguments> struct Convert<std::function<void(Arguments...)>> {
     static std::function<void(Arguments...)> get(lua_State *state, int index,
                                                  const Expected &expected) {
@@ -285,7 +367,8 @@ template <typename... Arguments> struct Convert<std::function<void(Arguments...)
         }
         auto callback = std::make_shared<Callback>(state, index, expected.name);
         if (auto &engine = Engine::from(state); engine.simulated()) {
-            engine.rehearse([callback] {
+            engine.rehearse([callback, &engine, event = expected.event] {
+                const MaybeInHandler maybe(engine, event);
                 callback->call([]([[maybe_unused]] lua_State *to) {
                     (Convert<std::remove_cvref_t<Arguments>>::sample(to), ...);
                     return static_cast<int>(sizeof...(Arguments));

@@ -4,7 +4,7 @@
 
 Installed apps: search them and start them.
 
-Apps that you start often and lately come first. New apps show up at once. The list exists only while something shows it.
+Apps that you start often and lately come first. New apps show up at once. The list exists only while something shows it. Apps on a network drive that is gone do not hold up the others, and join the list when the drive answers.
 
 ```lua
 local minnow = require("minnow")
@@ -13,26 +13,33 @@ local apps = require("minnow.apps")
 
 local state = minnow.state { typed = "" }
 
-ui.panel {
-  id = "launcher",
+local launcher
+launcher = ui.panel {
+  id = "launcher", width = 480, keyboard = "always", close_on_click_outside = true,
+  background = "#181820", color = "#ffffff", radius = 12, padding = 12,
+  on_open = function() state.typed = "" end,
   content = function()
     return ui.column {
-      ui.entry { on_change = function(text) state.typed = text end },
+      ui.entry { autofocus = true, placeholder = "Search", on_change = function(text) state.typed = text end },
       ui.each {
         items = function() return apps.search(state.typed, 8) end,
         key = "id",
         function(app)
           return ui.button {
-            ui.icon { name = app.icon },
+            justify = "start", gap = 8,
+            ui.icon { name = { app.icon, "application-x-executable" } },
             ui.text { app.name },
             tooltip = app.description,
-            on_click = function() apps.launch { id = app.id } end,
+            on_click = function() apps.launch { id = app.id }; launcher:close() end,
           }
         end,
       },
     }
   end,
 }
+
+-- For a key: minnowctl call launcher
+minnow.command("launcher", function() launcher:toggle() end)
 ```
 
 ## Values of minnow.apps
@@ -83,21 +90,34 @@ It ignores accents and capital letters, and understands parts of words, first le
 
 ```lua
 local apps = require("minnow.apps")
-for _, app in ipairs(apps.search("web")) do print(app.name) end
+local minnow = require("minnow")
+
+-- minnowctl call find-app web
+minnow.command("find-app", function(text)
+  local names = {}
+  for i, app in ipairs(apps.search(text or "", 5)) do names[i] = app.name end
+  return table.concat(names, "\n")
+end)
 ```
 
 ## `apps.find(id)`
 
 Looks up one app, for example to show the icon of a window.
 
-- `id`: string. The `id` of an app, or the `app_id` of a window.
+- `id`: string. The `id` of an app, with or without `.desktop`, or the `app_id` of a window. `"Firefox"` finds `firefox.desktop` too.
 
 Returns [app](#app) or `nil`. The app, or nil if none has this name.
 
 ```lua
 local apps = require("minnow.apps")
-local app = apps.find("firefox")
-if app then print(app.name, app.icon) end
+local ui = require("minnow.ui")
+
+ui.icon {
+  name = function()
+    local app = apps.find("firefox")
+    return { app and app.icon, "application-x-executable" }
+  end,
+}
 ```
 
 ## `apps.launch { ... }`
@@ -109,6 +129,8 @@ Starts an app. It keeps running when Minnow ends.
 - `open`: list of string. Files or URLs to open.
 
 Fails if: There is no such app, or it does not start.
+
+An app that starts with a click or a key may bring its window to the front. That works once for each click or key: if a function launches two apps, only the first one may.
 
 ```lua
 local minnow = require("minnow")
@@ -131,7 +153,7 @@ Something an app can do from a menu.
 
 An installed app.
 
-- `id`: string. The name of its file, such as `org.gimp.GIMP.desktop`.
+- `id`: string. The name of its file, such as `org.gimp.GIMP.desktop`. Where a function takes an `id`, it also works without `.desktop`.
 - `name`: string. The name to show, in the user's language.
 - `description`: string. What it is, such as `Web Browser`. It can be empty.
 - `icon`: string. The name of its icon, or the path of a picture.

@@ -4,12 +4,16 @@
 #include "image/raw.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdlib>
 #include <fcntl.h>
 #include <gtest/gtest.h>
 #include <limits>
+#include <span>
 #include <sys/mman.h>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 
 namespace minnow::image {
@@ -249,6 +253,137 @@ TEST(Raw, ShrinksToTheSizeShown) {
     ASSERT_TRUE(icon);
     EXPECT_EQ(icon->width(), 24);
     EXPECT_EQ(at(*icon, 12, 12), 0xffffffffU);
+}
+
+// The shell does this itself, so a huge picture must not take it long.
+TEST(Raw, LooksAtFewPixelsOfAHugePicture) {
+    constexpr int side = 4096;
+    constexpr Target small{.width = 16, .height = 16};
+    // Memory that nobody has touched costs nothing until it is read.
+    constexpr std::size_t bytes = std::size_t{side} * side * 4;
+    void *memory = mmap(nullptr, bytes, PROT_READ | PROT_WRITE,
+                        MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    ASSERT_NE(memory, MAP_FAILED);
+    madvise(memory, bytes, MADV_NOHUGEPAGE);
+    const std::span data(static_cast<const std::uint8_t *>(memory), bytes);
+    const auto result = from_raw(
+        {.data = data, .width = side, .height = side, .format = RawImage::Format::rgba}, small);
+    ASSERT_TRUE(result);
+    EXPECT_EQ(result->width(), 16);
+    const auto page = static_cast<std::size_t>(sysconf(_SC_PAGESIZE));
+    std::vector<unsigned char> pages(bytes / page);
+    ASSERT_EQ(mincore(memory, bytes, pages.data()), 0);
+    const auto read = std::ranges::count_if(pages, [](auto flags) { return (flags & 1) != 0; });
+    EXPECT_GT(read, 0);
+    EXPECT_LT(static_cast<std::size_t>(read), pages.size() / 4);
+    munmap(memory, bytes);
+}
+
+TEST(Raw, HugePicturesLookLikeSmallOnes) {
+    // A disc of half see-through orange, off the middle, on blue.
+    const auto draw = [](int side) {
+        std::vector<std::uint8_t> data;
+        for (int y = 0; y < side; ++y) {
+            for (int x = 0; x < side; ++x) {
+                const double across = (x + 0.5) / side - 0.4;
+                const double down = (y + 0.5) / side - 0.6;
+                const bool inside = across * across + down * down < 0.09;
+                const std::array<std::uint8_t, 4> color{
+                    static_cast<std::uint8_t>(inside ? 255 : 0),
+                    static_cast<std::uint8_t>(inside ? 128 : 0),
+                    static_cast<std::uint8_t>(inside ? 0 : 255),
+                    static_cast<std::uint8_t>(inside ? 128 : 255)};
+                data.insert(data.end(), color.begin(), color.end());
+            }
+        }
+        return data;
+    };
+    constexpr int shown = 64;
+    // Every pixel of a fine drawing counts for this one.
+    constexpr int fine = 24;
+    const auto drawing = draw(shown * fine);
+    std::vector<std::array<double, 4>> wanted(std::size_t{shown} * shown);
+    for (std::size_t i = 0; i < drawing.size() / 4; ++i) {
+        const auto x = i % (shown * fine) / fine;
+        const auto y = i / (shown * fine) / fine;
+        const double alpha = drawing[i * 4 + 3];
+        for (std::size_t channel = 0; channel < 4; ++channel) {
+            const double value = channel == 3 ? 255 : drawing[i * 4 + channel];
+            wanted[y * shown + x][channel] += value * alpha / 255 / (fine * fine);
+        }
+    }
+    for (const int side : {shown * 4, 777, 1999, 4096}) {
+        const auto data = draw(side);
+        const auto result = from_raw(
+            {.data = data, .width = side, .height = side, .format = RawImage::Format::rgba},
+            {.width = shown, .height = shown});
+        ASSERT_TRUE(result);
+        double difference = 0;
+        for (int i = 0; i < shown * shown; ++i) {
+            const auto &colors = wanted[static_cast<std::size_t>(i)];
+            const std::uint32_t pixel = result->data()[i];
+            for (const auto &[shift, value] :
+                 {std::pair(16U, colors[0]), std::pair(8U, colors[1]), std::pair(0U, colors[2]),
+                  std::pair(24U, colors[3])}) {
+                const double got = pixel >> shift & 0xff;
+                ASSERT_NEAR(got, value, 64) << side << " at " << i;
+                difference += std::abs(got - value);
+            }
+        }
+        EXPECT_LT(difference / (shown * shown * 4), 0.5) << side;
+    }
+}
+
+TEST(Raw, FinePatternsBecomeTheirAverage) {
+    struct Pattern {
+        const char *name;
+        bool (*dark)(int x, int y);
+        int average;
+        // Patterns that do not fit into the size shown a whole number of times
+        // leave a trace of themselves.
+        int tolerance;
+    };
+    for (const auto &[name, dark, average, tolerance] :
+         {Pattern{"checkerboard", [](int x, int y) { return (x + y) % 2 == 0; }, 128, 8},
+          Pattern{"stripes", [](int x, int) { return x % 2 == 0; }, 128, 8},
+          Pattern{"one row in eight", [](int, int y) { return y % 8 == 0; }, 223, 16},
+          Pattern{"two rows in sixteen", [](int, int y) { return y % 16 / 2 == 2; }, 223, 16},
+          Pattern{"one column in three", [](int x, int) { return x % 3 == 0; }, 170, 16}}) {
+        for (const int side : {1000, 1024, 2048, 3001, 4096}) {
+            SCOPED_TRACE(testing::Message() << name << " of " << side);
+            minnow::Pixels source{.width = side, .height = side, .data = {}};
+            for (int y = 0; y < side; ++y) {
+                for (int x = 0; x < side; ++x) {
+                    source.data.push_back(dark(x, y) ? 0xff000000U : 0xffffffffU);
+                }
+            }
+            const auto result = from_memory(source, {.width = 64, .height = 64});
+            ASSERT_TRUE(result);
+            const auto [least, most] =
+                std::ranges::minmax(std::span(result->data(), result->size()));
+            EXPECT_EQ(least >> 24, 0xffU);
+            EXPECT_NEAR(static_cast<int>(least & 0xff), average, tolerance);
+            EXPECT_NEAR(static_cast<int>(most & 0xff), average, tolerance);
+        }
+    }
+}
+
+TEST(Raw, CutsTheMiddleOutOfAHugePicture) {
+    // Red, green and blue, one after the other.
+    minnow::Pixels source{.width = 3000, .height = 1000, .data = {}};
+    for (int i = 0; i < source.width * source.height; ++i) {
+        source.data.push_back(0xff000000U | 0xff0000U >> (i % source.width / 1000 * 8));
+    }
+    const auto result = from_memory(source, {.width = 20, .height = 20, .fit = Fit::cover});
+    ASSERT_TRUE(result);
+    EXPECT_EQ(result->width(), 20);
+    EXPECT_EQ(at(*result, 1, 1), 0xff00ff00U);
+    EXPECT_EQ(at(*result, 18, 18), 0xff00ff00U);
+    const auto whole = from_memory(source, {.width = 30, .height = 30});
+    ASSERT_TRUE(whole);
+    EXPECT_EQ(whole->height(), 10);
+    EXPECT_EQ(at(*whole, 3, 5), 0xffff0000U);
+    EXPECT_EQ(at(*whole, 26, 5), 0xff0000ffU);
 }
 
 } // namespace

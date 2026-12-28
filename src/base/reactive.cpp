@@ -239,13 +239,29 @@ struct Graph {
             edges[id].seen = 0;
         }
         Run run{.effect = &effect};
-        auto *previous = std::exchange(current, &run);
-        ++depth;
-        effect.running_ = true;
-        effect.run();
-        effect.running_ = false;
-        --depth;
-        current = previous;
+        {
+            // Lua errors are exceptions that may come through here.
+            struct Running {
+                Running(Graph &its_graph, Effect &its_effect, Run &run)
+                    : graph(its_graph), effect(its_effect),
+                      previous(std::exchange(its_graph.current, &run)) {
+                    ++graph.depth;
+                    effect.running_ = true;
+                }
+                ~Running() {
+                    effect.running_ = false;
+                    --graph.depth;
+                    graph.current = previous;
+                }
+                Running(const Running &) = delete;
+                Running &operator=(const Running &) = delete;
+                Graph &graph;
+                Effect &effect;
+                Run *previous;
+            };
+            const Running running(*this, effect, run);
+            effect.run();
+        }
         if (effect.state_ >= Effect::State::paused) {
             drop_reads(effect);
         } else {
@@ -388,7 +404,7 @@ Source::Hold::~Hold() {
     }
 }
 
-Service::~Service() {
+void Service::end() noexcept {
     std::erase(graph.leaving, this);
 }
 
@@ -401,27 +417,41 @@ void Scope::adopt(std::unique_ptr<Owned> owned) noexcept {
         owned->pause();
     }
     owned->next_ = first_;
+    owned->place_ = &first_;
+    if (first_) {
+        first_->place_ = &owned->next_;
+    }
     first_ = owned.release();
 }
 
 void Scope::remove(Owned &owned) noexcept {
-    for (auto **place = &first_; *place; place = &(*place)->next_) {
-        if (*place == &owned) {
-            *place = owned.next_;
-            if (graph.depth == 0) {
-                delete &owned;
-            } else {
-                owned.retire();
-                owned.next_ = std::exchange(graph.retired, &owned);
-            }
-            return;
-        }
+    if (!owned.place_) {
+        return; // it is on its way out already
+    }
+    *owned.place_ = owned.next_;
+    if (owned.next_) {
+        owned.next_->place_ = owned.place_;
+    }
+    end(owned);
+}
+
+void Scope::end(Owned &owned) noexcept {
+    owned.place_ = nullptr;
+    if (graph.depth == 0) {
+        delete &owned;
+    } else {
+        owned.retire();
+        owned.next_ = std::exchange(graph.retired, &owned);
     }
 }
 
 void Scope::clear() noexcept {
-    while (first_) {
-        remove(*first_);
+    while (auto *owned = first_) {
+        first_ = owned->next_;
+        if (first_) {
+            first_->place_ = &first_;
+        }
+        end(*owned);
     }
 }
 

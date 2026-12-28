@@ -1,72 +1,82 @@
 #include "shell/notice.hpp"
 
+#include "shell/config_scene.hpp"
+#include "shell/placement.hpp"
+
+#include <utility>
+
 namespace minnow::shell {
 
-class Notice::Content final : public Scene {
-  public:
-    explicit Content(Notice &notice) : Scene(notice.screen().toolkit()), notice_(notice) {}
+using ui::Prop;
+using ui::Value;
 
-    bool handle(ui::Node & /*node*/, std::uint32_t /*callback*/,
-                const ui::Event & /*event*/) override {
-        notice_.close();
-        return true;
+class Notice::Content final : public ConfigScene {
+  public:
+    Content(Notice &notice, const script::Message &message, script::Engine *engine,
+            bool own_content)
+        : ConfigScene(notice.screen().toolkit(), engine), notice_(notice) {
+        auto &root = tree().root();
+        tree().use(engine ? engine->elements()->defaults() : nullptr, ui::Surface::mistakes);
+        root.set(Prop::on_click, Value::callback(1)); // see handle()
+        if (engine && own_content) {
+            content_ = engine->elements()->fill_message(
+                root, [message](lua_State *state) { return script::push_message(state, message); });
+        }
+        if (content_) {
+            return;
+        }
+        auto &elements = notice.screen().toolkit().elements;
+        auto *title = root.append(elements.create(ui::Type::text));
+        title->set(Prop::text, Value::text(message.title));
+        title->set(Prop::weight, Value::number(static_cast<float>(notice.options_.title_weight)));
+        if (!message.text.empty()) {
+            root.append(elements.create(ui::Type::text))
+                ->set(Prop::text, Value::text(message.text));
+        }
+    }
+
+    bool handle(ui::Node &node, std::uint32_t callback, const ui::Event &event) override {
+        const bool handled = &node == &tree().root() || ConfigScene::handle(node, callback, event);
+        if (event.handler == Prop::on_click) {
+            notice_.events_.clicked();
+        }
+        return handled;
     }
 
   private:
     Notice &notice_;
 };
 
-Notice::Notice(Screen &screen, std::function<void()> closed)
-    : View(screen), closed_(std::move(closed)) {
-    using ui::Prop;
-    using ui::Value;
-    auto content = std::make_unique<Content>(*this);
-    auto &elements = screen.toolkit().elements;
-    auto &root = content->tree().root();
-    root.set(Prop::background, Value::color({0x2a, 0x1c, 0x20, 0xff}));
-    root.set(Prop::border_color, Value::color({0xc0, 0x50, 0x58, 0xff}));
-    root.set(Prop::border_width, Value::number(1));
-    root.set(Prop::radius, Value::number(8));
-    auto *button = root.append(elements.create(ui::Type::button));
-    button->set(Prop::on_click, Value::callback(1));
-    button->set(Prop::padding, Value::edges({12, 16, 12, 16}));
-    auto *column = button->append(elements.create(ui::Type::column));
-    column->set(Prop::gap, Value::number(6));
-    column->set(Prop::color, Value::color({0xf4, 0xe8, 0xe8, 0xff}));
-    title_ = column->append(elements.create(ui::Type::text));
-    title_->set(Prop::weight, Value::number(700));
-    text_ = column->append(elements.create(ui::Type::text));
-    text_->set(Prop::wrap, Value::choice(ui::Wrap::word));
-    text_->set(Prop::max_lines, Value::number(12));
-    text_->set(Prop::max_width, Value::number(520));
-
-    auto layer = std::make_unique<wayland::LayerWindow>(
-        screen.connection(), *this,
-        wayland::LayerWindow::Options{.name = "minnow-message",
-                                      .layer = wayland::Layer::overlay,
-                                      .anchors = {.top = true, .right = true},
-                                      .margins = {.top = 12, .right = 12},
-                                      .size = {1, 1}});
+Notice::Notice(Screen &screen, std::string monitor, Events events)
+    : View(screen), monitor_(std::move(monitor)), events_(std::move(events)) {
+    auto layer = std::make_unique<wayland::LayerWindow>(screen.connection(), *this,
+                                                        wayland::LayerWindow::Options{});
     layer_ = layer.get();
     set_window(std::move(layer));
-    set_scene(std::move(content));
 }
 
-void Notice::set(std::string_view title, std::string_view text) {
-    title_->set(ui::Prop::text, ui::Value::text(title));
-    text_->set(ui::Prop::text, ui::Value::text(text));
-    text_->set(ui::Prop::visible, ui::Value::boolean(!text.empty()));
-    rearrange();
+void Notice::set(const script::Message &message, const api::MistakesOptions &options,
+                 script::Engine *engine, bool own_content) {
+    options_ = options;
+    set_scene(std::make_unique<Content>(*this, message, engine, own_content));
+}
+
+void Notice::forget_config() {
+    static_cast<Content *>(scene())->stop();
 }
 
 bool Notice::arrange() {
-    auto options = layer_->options();
-    options.size = content_size(*scene(), room());
-    if (options == layer_->options()) {
+    const auto before = layer_->options();
+    auto now = place(options_, room(),
+                     [this](wayland::Size room) { return content_size(*scene(), room); });
+    now.name = "minnow-message";
+    now.monitor = monitor_;
+    now.around = shadow_room({}, before.around);
+    if (now == before) {
         return false;
     }
-    static_cast<void>(layer_->change(options));
-    return true;
+    static_cast<void>(layer_->change(now));
+    return now.size != before.size || now.anchors != before.anchors;
 }
 
 } // namespace minnow::shell

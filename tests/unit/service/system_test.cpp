@@ -1,6 +1,8 @@
 #include "service/system.hpp"
 
 #include "../support/loop_fixture.hpp"
+#include "base/errand.hpp"
+#include "support/drives.hpp"
 
 #include <cmath>
 #include <format>
@@ -221,6 +223,19 @@ TEST_F(SystemTest, FindsTheProcessorSensor) {
     ASSERT_TRUE(until([&] { return value == 50; }));
 }
 
+TEST_F(SystemTest, FindsTheSensorsOfOlderProcessors) {
+    const auto temperature = [&] {
+        Reactor::stop_unused_services();
+        return system->temperature();
+    };
+    sensor("hwmon0", "acpitz", 27800);
+    put("sys/class/hwmon/hwmon1/name", "coretemp\n");
+    EXPECT_EQ(temperature(), 28) << "a chip without sensors does not count";
+    put("sys/class/hwmon/hwmon1/temp2_input", "45000\n");
+    put("sys/class/hwmon/hwmon1/temp3_input", "47000\n");
+    EXPECT_EQ(temperature(), 45);
+}
+
 TEST_F(SystemTest, ListsSensors) {
     sensor("hwmon0", "acpitz", 27800);
     sensor("hwmon1", "nvme", 40125, "Composite");
@@ -233,6 +248,21 @@ TEST_F(SystemTest, ListsSensors) {
                   {"acpitz", "", 27.8}, {"nvme", "Composite", 40.125}, {"amdgpu", "edge", -5}}));
 }
 
+TEST_F(SystemTest, LeavesSleepingSensorsAlone) {
+    sensor("hwmon0", "acpitz", 27800);
+    sensor("hwmon1", "amdgpu", 40000, "edge");
+    put("sys/class/hwmon/hwmon1/temp2_input", "41000\n");
+    put("sys/class/hwmon/hwmon1/device/power/runtime_status", "suspended\n");
+    sensor("hwmon2", "nvme", 35000);
+    put("sys/class/hwmon/hwmon2/device/power/runtime_status", "unsupported\n");
+    std::vector<Sensor> sensors;
+    readers.add<Watch>([&] { sensors = system->sensors(500ms); });
+    EXPECT_EQ(sensors, (std::vector<Sensor>{{"acpitz", "", 27.8}, {"nvme", "", 35}}));
+    put("sys/class/hwmon/hwmon1/device/power/runtime_status", "active\n");
+    ASSERT_TRUE(until([&] { return sensors.size() == 4; }));
+    EXPECT_EQ(sensors[2], (Sensor{"amdgpu", "", 41}));
+}
+
 TEST_F(SystemTest, LeavesSleepingCardsAlone) {
     EXPECT_FALSE(system->gpu());
     Reactor::stop_unused_services();
@@ -242,6 +272,19 @@ TEST_F(SystemTest, LeavesSleepingCardsAlone) {
     put("sys/class/drm/card1/device/power/runtime_status", "active\n");
     put("sys/class/drm/card1-DP-1/device/gpu_busy_percent", "100\n");
     EXPECT_EQ(system->gpu(), 42);
+}
+
+TEST_F(SystemTest, AsksACardAgainAfterItFailed) {
+    put("sys/class/drm/card0/device/gpu_busy_percent", "90\n");
+    std::optional<int> value;
+    readers.add<Watch>([&] { value = system->gpu(500ms); });
+    EXPECT_EQ(value, 90);
+    put("sys/class/drm/card0/device/gpu_busy_percent", "");
+    ASSERT_TRUE(until([&] { return value != 90; }));
+    EXPECT_FALSE(value);
+    put("sys/class/drm/card0/device/gpu_busy_percent", "50\n");
+    ASSERT_TRUE(until([&] { return value.has_value(); }));
+    EXPECT_EQ(value, 50);
 }
 
 TEST_F(SystemTest, ListsDisks) {
@@ -270,6 +313,31 @@ TEST_F(SystemTest, ListsDisks) {
     EXPECT_GE(disks[0].total, disks[0].used);
     EXPECT_GE(disks[0].percent, 0);
     EXPECT_LE(disks[0].percent, 100);
+}
+
+TEST_F(SystemTest, KeepsTheLastValuesOfADiskThatDoesNotAnswer) {
+    testing::with_drives(folder, [&](testing::Drives &drives) {
+        std::filesystem::create_directory_symlink(folder, path("disk"));
+        put("proc/self/mountinfo", "35 2 253:1 / /dead rw - fuseblk /dev/sdb1 rw\n"
+                                   "36 2 253:2 / /disk rw - fuseblk /dev/sdc1 rw\n"
+                                   "37 2 253:3 / /live rw - ext4 /dev/sdd1 rw\n");
+        drive_patience = 200ms;
+        std::vector<Disk> disks;
+        readers.add<Watch>([&] { disks = system->disks(100ms); });
+        ASSERT_EQ(disks.size(), 2U) << "nothing is known about the dead one";
+        EXPECT_EQ(disks[0].folder, "/disk");
+        EXPECT_EQ(disks[1].folder, "/live");
+        const auto total = disks[0].total;
+        EXPECT_GT(total, 0U);
+
+        std::filesystem::remove(path("disk"));
+        std::filesystem::create_directory_symlink(drives.dead, path("disk"));
+        // Shows that it has measured again.
+        put("proc/self/mountinfo", "36 2 253:2 / /disk rw - fuseblk /dev/sdc1 rw\n");
+        ASSERT_TRUE(until([&] { return disks.size() == 1; }));
+        EXPECT_EQ(disks[0].folder, "/disk");
+        EXPECT_EQ(disks[0].total, total);
+    });
 }
 
 TEST_F(SystemTest, SurvivesNonsense) {

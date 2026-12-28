@@ -44,7 +44,8 @@ def mappings(pid):
     for line in Path(f"/proc/{pid}/smaps").read_text().splitlines():
         name, value, *_ = line.split()
         if not name.endswith(":"):
-            found.append({"rights": value})  # "from-to rights offset device inode path"
+            # "from-to rights offset device inode path"
+            found.append({"rights": value, "path": " ".join(line.split()[5:])})
         elif line.endswith(" kB"):
             found[-1][name[:-1]] = int(value)
     return found
@@ -57,6 +58,16 @@ def gpu_libraries(pid):
     files = {line.split(maxsplit=5)[5] for line in Path(f"/proc/{pid}/maps").read_text().splitlines()
              if "/" in line}
     return sum(Path(file).name.startswith(names) for file in files)
+
+
+def written_by_loader(pid):
+    """KiB of its constant tables that the loader had to write addresses into.
+
+    Each process has its own copy, whether it uses them or not. See src/base/short_text.hpp.
+    """
+    program = os.readlink(f"/proc/{pid}/exe")
+    return sum(mapping["Anonymous"] + mapping["Swap"] for mapping in mappings(pid)
+               if mapping["path"] == program and mapping["rights"].startswith("r--"))
 
 
 def wakeups(pid):
@@ -82,6 +93,7 @@ def measure(pid, seconds):
     return {
         "private_kib": private,
         "file_kib": files,
+        "loader_kib": written_by_loader(pid),
         "threads": len(list(Path(f"/proc/{pid}/task").iterdir())),
         "open_files": len(list(Path(f"/proc/{pid}/fd").iterdir())),
         "gpu_libraries": gpu_libraries(pid),
@@ -92,7 +104,7 @@ def measure(pid, seconds):
 
 # How much worse a number may get before it counts. Memory varies a little
 # from run to run, because it is counted in whole pages.
-SLACK = {"private_kib": 24, "threads": 0, "open_files": 0, "gpu_libraries": 0,
+SLACK = {"private_kib": 24, "loader_kib": 4, "threads": 0, "open_files": 0, "gpu_libraries": 0,
          "wakeups_per_minute": 0, "cpu_ms_per_minute": 2}
 
 
