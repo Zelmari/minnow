@@ -264,9 +264,13 @@ void Clipboard::finish(Result<std::string> data) {
     const auto reading = std::move(reading_);
     const auto size = data ? data->size() : 0;
     reading->done(std::move(data));
+    // A short text is copied, not moved, and stays behind in data, which is still a
+    // valid string.
+    // NOLINTBEGIN(bugprone-use-after-move,clang-analyzer-cplusplus.Move)
     if (data) {
-        wipe(*data); // a short text is copied, not moved
+        wipe(*data);
     }
+    // NOLINTEND(bugprone-use-after-move,clang-analyzer-cplusplus.Move)
     return_memory(size);
 }
 
