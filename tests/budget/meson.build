@@ -23,6 +23,24 @@ if get_option('buildtype') == 'release'
       suite: 'budget', is_parallel: false,
     )
   endforeach
+  # The keeper and the lock screen itself. A good part is the picture that the
+  # compositor shows, 3600 KiB on this monitor, and twice that after a change.
+  # The clock changes at most once in 45 seconds. That is three wakeups: the
+  # time, the end of the frame, and letting go of the second picture.
+  # 'lock-clock' has no config on purpose, which shows the plain lock screen.
+  foreach name, seconds : {'lock': '10', 'lock-clock': '45'}
+    test('budget-' + name, with_desktop,
+      args: ['sway', python] + budget + [name, '--children', '--settle', '20', '--seconds', seconds,
+        '--', test_minnow_lock],
+      env: {
+        'MINNOW_TEST_AUTH': fake_auth.full_path(),
+        'XDG_CONFIG_HOME': meson.current_source_dir() / 'configs' / name,
+      },
+      depends: fake_auth,
+      suite: 'budget', is_parallel: false,
+      timeout: 120,
+    )
+  endforeach
   text_memory = executable('text-memory', 'text_memory.cpp', dependencies: text)
   test('budget-text-idle', python, args: budget + ['text', '--', text_memory, 'wait'],
     suite: 'budget', is_parallel: false,

@@ -35,9 +35,17 @@ Reach reach(const std::string &path, bool follow = true);
 // use everything, because nobody minds if it waits.
 bool reachable(const std::string &path);
 
-// Where a path leads, without links and dots as far as the kernel remembers it.
-// This never waits. Two names for one file usually give the same.
-std::string remembered_path(const std::string &path);
+// Where a path leads, without links and dots.
+struct Destination {
+    std::string path;
+    // The network drive that it is on or that comes next on the way, if any.
+    std::string drive;
+    // Whether this is all of the way. Otherwise the kernel does not remember the rest,
+    // and another name for the same file may give something else.
+    bool certain = false;
+};
+// What the kernel remembers of that. This never waits.
+Destination destination(const std::string &path);
 
 // The first path that was not reachable.
 struct Away {

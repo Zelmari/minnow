@@ -269,6 +269,8 @@ std::unique_ptr<ConfigView> ConfigView::create(Screen &screen, ConfigViewOwner &
         auto *parent = element ? screen.find(element->tree()) : nullptr;
         return parent ? std::make_unique<PopupView>(screen, owner, window, *parent) : nullptr;
     }
+    case WindowKind::lock_screen:
+        return nullptr; // only minnow-lock shows it, see Windows::added()
     case WindowKind::window:
     case WindowKind::mistakes: // see Notice
         break;

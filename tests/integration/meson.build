@@ -13,3 +13,4 @@ endforeach
 subdir('wayland')
 subdir('shell')
 subdir('gpu')
+subdir('lock')

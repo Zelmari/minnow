@@ -250,6 +250,35 @@ Result<void> update_file(const std::string &path, const FileChange &change, std:
 
 namespace {
 
+// Where a path leads, without links and dots. This may wait for a drive.
+std::string real_path(const std::string &path, int links = 0) {
+    const std::unique_ptr<char, decltype([](char *text) { free(text); })> real(
+        realpath(path.c_str(), nullptr));
+    if (real) {
+        return real.get();
+    }
+    const std::string folder(folder_of(path));
+    if (folder == path) {
+        return path;
+    }
+    // It does not exist yet, but maybe a link that leads there does.
+    if (const auto target = link_target(path); target && links < max_links) {
+        return real_path(target->starts_with('/') ? *target : folder + '/' + *target, links + 1);
+    }
+    auto result = real_path(folder, links);
+    if (const auto name = path.substr(path.rfind('/') + 1); !is_dots(name)) {
+        result += (result.ends_with('/') ? "" : "/") + name;
+    }
+    return result;
+}
+
+// Whether two paths can lead to the same file, although their names differ.
+bool may_be_same(const Destination &a, const Destination &b) {
+    const auto anywhere = [](const Destination &one) { return !one.certain && one.drive.empty(); };
+    return a.path == b.path || anywhere(a) || anywhere(b) ||
+           ((!a.certain || !b.certain) && a.drive == b.drive);
+}
+
 // Several processes can be about to write the same file, also one that an earlier
 // Minnow has left behind. They take turns in the order in which they were started,
 // so that the newest text wins. Each has a file here with a lock on it, and waits
@@ -257,11 +286,15 @@ namespace {
 // the file means nothing any more, and the next one that waits removes it.
 //
 // Another name for the same file has to wait too, so what counts is where the path
-// leads. That is not enough: a link can change, and the kernel may not remember it at
-// first. So whoever writes to the same path always waits as well.
+// leads. A link can change, so whoever writes to the same path always waits as well.
+//
+// The kernel may not remember where a path leads, and the shell cannot wait for the
+// answer. Then the file here says so, and everybody who comes later waits until the
+// process has found out. If a network drive does not answer that, only those who write
+// to the same drive go on waiting.
 class Turn {
   public:
-    Turn(const std::string &path, const std::string &file) {
+    Turn(const std::string &path, const Destination &where) : path_(path), known_(where.certain) {
         const char *const runtime = std::getenv("XDG_RUNTIME_DIR");
         if (!runtime || *runtime != '/') {
             return;
@@ -277,12 +310,11 @@ class Turn {
         std::snprintf(text.data(), text.size(), "%020llu-%d", static_cast<unsigned long long>(last),
                       getpid());
         ticket_ = text.data();
-        for (const auto &name : {path, file}) {
-            std::snprintf(text.data(), text.size(), "%016zx-", std::hash<std::string>{}(name));
-            if (!std::ranges::contains(groups_, text.data())) {
-                groups_.emplace_back(text.data());
-            }
+        groups_.push_back(group_of(path));
+        if (const auto group = group_of(where.path); group != groups_.front()) {
+            groups_.push_back(group);
         }
+        drive_ = where.drive;
     }
 
     // Only one with this has a place that others respect.
@@ -293,90 +325,205 @@ class Turn {
         // It gets its name once it is locked, or another Minnow could take it for
         // one that is left over.
         lock_.reset(open(folder_.c_str(), O_RDWR | O_TMPFILE | O_CLOEXEC, 0600));
-        if (lock_ && flock(lock_.get(), LOCK_EX | LOCK_NB) != 0) {
+        if (lock_ && (flock(lock_.get(), LOCK_EX | LOCK_NB) != 0 ||
+                      (!known_ && !lock_search(lock_, F_WRLCK, false)))) {
             lock_.reset();
         }
-        const auto open_file = "/proc/self/fd/" + std::to_string(lock_.get());
-        for (const auto &group : groups_) {
-            if (lock_ && linkat(AT_FDCWD, open_file.c_str(), AT_FDCWD, name_in(group).c_str(),
-                                AT_SYMLINK_FOLLOW) != 0) {
-                done();
-                lock_.reset();
-            }
+        if (lock_ && ((!known_ && !add_name(searching)) ||
+                      !std::ranges::all_of(
+                          groups_, [this](const std::string &group) { return add_name(group); }))) {
+            done();
+            lock_.reset();
         }
     }
     int lock() const noexcept { return lock_.get(); }
     // Another process has it now.
     void pass_on() noexcept { lock_.reset(); }
 
-    // Waits for all that came before.
-    void wait() const {
-        for (const auto &name : earlier()) {
-            const Fd other(open((folder_ + '/' + name).c_str(), O_RDWR | O_CLOEXEC));
-            while (other && flock(other.get(), LOCK_SH) != 0 && errno == EINTR) {
+    // Finds out where the path leads, and then waits for all that came before. For use
+    // in an errand.
+    void wait() {
+        if (groups_.empty()) {
+            return;
+        }
+        if (!known_) {
+            find_file();
+        }
+        // One that finds its file gets the new name before it loses the old one, up to
+        // two times. Whoever reads the folder meanwhile can miss both.
+        for (int empty = 0; empty < 3;) {
+            const auto names = earlier();
+            empty = names.empty() ? empty + 1 : 0;
+            for (const auto &name : names) {
+                if (!is_over(name, true)) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                }
             }
-            unlink((folder_ + '/' + name).c_str());
         }
     }
-    // Whether one that came before is still at work.
+    // Whether one that came before is still at work, or may be.
     bool must_wait() const {
-        return std::ranges::any_of(earlier(), [&](const std::string &name) {
-            const Fd other(open((folder_ + '/' + name).c_str(), O_RDWR | O_CLOEXEC));
-            return other && flock(other.get(), LOCK_SH | LOCK_NB) != 0;
-        });
+        for (int i = 0; i < 3; ++i) {
+            if (!std::ranges::all_of(
+                    earlier(), [this](const std::string &name) { return is_over(name, false); })) {
+                return true;
+            }
+        }
+        return false;
     }
     void done() const {
+        unlink(name_in(searching).c_str());
         for (const auto &group : groups_) {
             unlink(name_in(group).c_str());
         }
     }
 
   private:
-    std::string name_in(const std::string &group) const { return folder_ + '/' + group + ticket_; }
+    // Of one that does not know its file yet. As long as the others.
+    static constexpr std::string_view searching = "not-yet-known----";
+
+    static std::string group_of(const std::string &name) {
+        std::array<char, 32> text;
+        std::snprintf(text.data(), text.size(), "%016zx-", std::hash<std::string>{}(name));
+        return text.data();
+    }
+    std::string name_in(std::string_view group) const {
+        return folder_ + '/' + std::string(group) + ticket_;
+    }
+    bool add_name(std::string_view group) const {
+        const auto open_file = "/proc/self/fd/" + std::to_string(lock_.get());
+        return linkat(AT_FDCWD, open_file.c_str(), AT_FDCWD, name_in(group).c_str(),
+                      AT_SYMLINK_FOLLOW) == 0 ||
+               errno == EEXIST;
+    }
+    // A second lock on the same file, held only during the search.
+    static bool lock_search(const Fd &file, short type, bool patient) {
+        struct flock lock{};
+        lock.l_type = type;
+        lock.l_whence = SEEK_SET;
+        lock.l_len = 1;
+        int result = 0;
+        do {
+            result = fcntl(file.get(), patient ? F_OFD_SETLKW : F_OFD_SETLK, &lock);
+        } while (result != 0 && errno == EINTR);
+        return result == 0;
+    }
+
+    // Returns whether others can see it there.
+    bool join(const std::string &group) {
+        if (!std::ranges::contains(groups_, group)) {
+            groups_.push_back(group);
+        }
+        return !lock_ || add_name(group);
+    }
+    void end_search() const {
+        if (lock_) {
+            unlink(name_in(searching).c_str());
+            lock_search(lock_, F_UNLCK, false);
+        }
+    }
+    void find_file() {
+        // Everybody waits for this. It only changes the copy in this process.
+        errand_patience = std::chrono::milliseconds(500);
+        auto file = Errand::ask(path_, [this] { return real_path(path_); });
+        drive_ = destination(path_).drive;
+        bool ended = false;
+        if (!file) {
+            if (!drive_.empty() && join(group_of(drive_))) {
+                end_search();
+                ended = true;
+            }
+            file = real_path(path_);
+            drive_ = destination(path_).drive;
+        }
+        known_ = true;
+        if (join(group_of(*file)) && !ended) {
+            end_search();
+        }
+    }
+
+    // Whether another one is at its end, or has found its file if that is what its name
+    // is about. Then nobody needs the name any more.
+    bool is_over(const std::string &name, bool patient) const {
+        const auto path = folder_ + '/' + name;
+        const Fd other(open(path.c_str(), O_RDWR | O_CLOEXEC));
+        if (!other) {
+            return errno == ENOENT;
+        }
+        if (name.starts_with(searching)) {
+            if (!lock_search(other, F_RDLCK, patient)) {
+                return false;
+            }
+        } else {
+            while (flock(other.get(), LOCK_SH | (patient ? 0 : LOCK_NB)) != 0) {
+                if (errno != EINTR) {
+                    return false;
+                }
+            }
+        }
+        unlink(path.c_str());
+        return true;
+    }
     std::vector<std::string> earlier() const {
         std::vector<std::string> names;
+        const auto drive = drive_.empty() ? std::string() : group_of(drive_);
         const std::unique_ptr<DIR, decltype([](DIR *dir) { closedir(dir); })> entries(
             groups_.empty() ? nullptr : opendir(folder_.c_str()));
         while (const auto *entry = entries ? readdir(entries.get()) : nullptr) {
             const std::string_view name(entry->d_name);
-            if (std::ranges::any_of(groups_, [&](const std::string &group) {
-                    return name.starts_with(group) && name.substr(group.size()) < ticket_;
-                })) {
+            if (name.size() <= searching.size() || name.substr(searching.size()) >= ticket_) {
+                continue;
+            }
+            const auto group = name.substr(0, searching.size());
+            if (!known_ || group == searching || group == drive ||
+                std::ranges::contains(groups_, group)) {
                 names.emplace_back(name);
             }
         }
         return names;
     }
 
+    std::string path_;
     std::string folder_;
     // One for the path, and one for the file if that has another name.
     std::vector<std::string> groups_;
+    std::string drive_;
     std::string ticket_;
     Fd lock_;
+    // Whether it is certain which file it is.
+    bool known_;
 };
 
 } // namespace
 
 bool still_written(const std::string &path) {
-    return Turn(path, remembered_path(path)).must_wait();
+    return Turn(path, destination(path)).must_wait();
 }
 
 void wait_for_writers(const std::string &path) {
-    Turn(path, remembered_path(path)).wait();
+    Turn(path, destination(path)).wait();
 }
 
 struct FileWriter::Job {
-    Job(FileWriter &writer, std::string path)
-        : path(std::move(path)), file(remembered_path(this->path)),
+    Job(FileWriter &writer, std::string path, Destination where)
+        : path(std::move(path)), where(std::move(where)),
           slow(writer.loop_, [this, &writer] { writer.late(*this); }) {}
 
-    bool same_file(const std::string &other_path, const std::string &other_file) const {
-        return path == other_path || file == other_file;
+    bool same_file(const std::string &other_path, const Destination &other) const {
+        return path == other_path || where.path == other.path;
+    }
+    bool may_be_same_file(const Job &other) const {
+        return path == other.path || may_be_same(where, other.where);
+    }
+    // The kernel may have learned more in the meantime.
+    void look_again() {
+        if (!where.certain) {
+            where = destination(path);
+        }
     }
 
     std::string path;
-    // The same for all names of the file, if possible.
-    std::string file;
+    Destination where;
     std::function<Result<void>(const std::string &path)> work;
     std::vector<Done> done;
     Errand errand;
@@ -431,11 +578,15 @@ void FileWriter::update(std::string path, FileChange change, std::size_t limit, 
 
 void FileWriter::add(std::string path, std::function<Result<void>(const std::string &path)> work,
                      Done done) {
-    const auto file = remembered_path(path);
+    auto where = destination(path);
     auto job = std::ranges::find_if(
-        jobs_, [&](const Job &other) { return !other.started && other.same_file(path, file); });
+        jobs_, [&](const Job &other) { return !other.started && other.same_file(path, where); });
     if (job == jobs_.end()) {
-        job = jobs_.emplace(jobs_.end(), *this, std::move(path));
+        job = jobs_.emplace(jobs_.end(), *this, std::move(path), std::move(where));
+    } else {
+        // The newer text has its turn after those that came in between, because one of
+        // them may turn out to be for the same file.
+        jobs_.splice(jobs_.end(), jobs_, job);
     }
     if (!job->slow.running()) {
         // It is new, or has already told everybody that the drive does not answer.
@@ -449,12 +600,23 @@ void FileWriter::add(std::string path, std::function<Result<void>(const std::str
 }
 
 void FileWriter::start_next() {
-    for (auto &job : jobs_) {
-        const bool blocked = std::ranges::any_of(jobs_, [&](const Job &other) {
-            return other.started && (other.same_file(job.path, job.file) || !other.overtaken);
-        });
-        if (!job.started && (ending_ || !blocked)) {
-            start(job);
+    for (auto job = jobs_.begin(); job != jobs_.end(); ++job) {
+        if (job->started) {
+            continue;
+        }
+        job->look_again();
+        const bool blocked =
+            std::ranges::any_of(jobs_,
+                                [&](const Job &other) {
+                                    return other.started &&
+                                           (!other.overtaken ||
+                                            other.same_file(job->path, job->where));
+                                }) ||
+            std::any_of(jobs_.begin(), job, [&](const Job &earlier) {
+                return !earlier.started && earlier.may_be_same_file(*job);
+            });
+        if (ending_ || !blocked) {
+            start(*job);
         }
     }
 }
@@ -462,17 +624,19 @@ void FileWriter::start_next() {
 void FileWriter::start(Job &job) {
     job.started = true;
     job.slow.start(overtaken_after);
-    Turn turn(job.path, job.file);
+    Turn turn(job.path, job.where);
     turn.take();
     // Without a place for locks, those of this Minnow still take turns. When it ends,
     // one can start while the one before it is at work.
     Fd before;
     if (turn.lock() < 0) {
-        const auto other = std::ranges::find_if(jobs_, [&](const Job &one) {
-            return &one != &job && one.started && one.same_file(job.path, job.file);
-        });
-        if (other != jobs_.end()) {
-            before = other->errand.process();
+        for (auto &other : jobs_) {
+            if (&other != &job && other.started) {
+                other.look_again();
+                if (other.may_be_same_file(job) && other.errand.running()) {
+                    before = other.errand.process(); // the last one counts
+                }
+            }
         }
     }
     job.errand = Errand(
@@ -480,14 +644,22 @@ void FileWriter::start(Job &job) {
         {.path = job.path,
          .work =
              [&job, &turn, &before, shell = getpid()](const Errand::Send &send) {
-                 // If the shell has to do this itself, it must not wait.
+                 pollfd end{.fd = before.get(), .events = POLLIN, .revents = 0};
+                 bool my_turn = true;
                  if (getpid() != shell) {
                      turn.wait();
-                     pollfd end{.fd = before.get(), .events = POLLIN, .revents = 0};
                      while (before && poll(&end, 1, -1) < 0 && errno == EINTR) {
                      }
+                 } else {
+                     // The shell has to do this itself, and must not wait.
+                     my_turn = !turn.must_wait() && (!before || poll(&end, 1, 0) > 0);
                  }
-                 const auto result = job.work(job.path);
+                 const auto result =
+                     my_turn ? job.work(job.path)
+                             : failure("Could not write " + job.path +
+                                           ": an older text is still being written, and no "
+                                           "process could be started to wait for that",
+                                       EAGAIN);
                  turn.done();
                  send(pack(result.transform([] { return std::string(); })));
              },

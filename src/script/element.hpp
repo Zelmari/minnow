@@ -147,7 +147,7 @@ class Elements {
     std::vector<std::uint32_t> free_;
     std::vector<Content *> contents_;
     std::shared_ptr<ui::Defaults> defaults_;
-    std::array<Reference, 5> window_defaults_; // one for each WindowKind
+    std::array<Reference, 6> window_defaults_; // one for each WindowKind
     struct {
         Reference function;
         std::uint16_t file = 0;
@@ -182,6 +182,9 @@ class Content {
     Content(const Content &) = delete;
     Content &operator=(const Content &) = delete;
 
+    // While nobody can see it, but should find it as it was.
+    void pause() noexcept { scope_.pause(); }
+    void resume() { scope_.resume(); }
     // For ui::Host. Does nothing once the config is gone.
     void fill_row(ui::Node &list, std::uint32_t callback, std::size_t index, ui::Node &row) const {
         if (elements_) {

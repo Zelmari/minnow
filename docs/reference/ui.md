@@ -219,6 +219,19 @@ ui.defaults {
 - `check_time`: number, 0 to 60, seconds. How long checking a changed config may take until a message says so. With 0, there is none. Default: `2`.
 - `title_weight`: number, 1 to 1000. How bold the title is, if there is no `content`. Default: `700`.
 
+### ui.lock_screen
+
+Covers every monitor while the screen is locked. Only for `lock.lua`, see [minnow.lock_screen](lock_screen.md).
+
+There can be only one. It is always open, and handlers in it never run.
+
+```lua
+ui.lock_screen {
+  background = "#101218", align = "center", justify = "center",
+  content = function(monitor) return ui.entry { width = 320, placeholder = "Password" } end,
+}
+```
+
 ### Options of all windows
 
 Windows also take the options from "Looks" and "Text", `padding`, `gap`, `enter`, `leave`, `style` and `on_key`. They count for the whole window, and everything except `id`, `content` and handlers can be a function.
@@ -954,7 +967,7 @@ ui.find("history"):scroll_to_row(20)
 
 ## window_handle
 
-What `ui.bar`, `ui.panel`, `ui.popup` and `ui.window` return. `exists` is false once it is gone.
+What `ui.bar`, `ui.panel` and other functions for windows return. `exists` is false once it is gone.
 
 - `id`: string. Its `id`.
 - `is_open`: true or false. Whether it is on screen. What reads it updates when that changes.

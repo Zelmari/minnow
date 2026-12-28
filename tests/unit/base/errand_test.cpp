@@ -61,6 +61,19 @@ TEST_F(ErrandTest, KnowsWhatIsNear) {
     EXPECT_EQ(reach("/proc/self/root" + file), Reach::away);
 }
 
+// When a link was read is noted once per tick of the kernel's clock, and then the kernel
+// follows it only after waiting. That can happen at any point.
+TEST_F(ErrandTest, FindsTheFileBehindANewLink) {
+    const auto file = put("a", "");
+    for (int i = 0; i < 20000; ++i) {
+        std::filesystem::remove(path("link"));
+        std::filesystem::create_symlink("a", path("link"));
+        const auto found = destination(folder + "/./link");
+        ASSERT_EQ(found.path, file) << i;
+        ASSERT_TRUE(found.certain) << i;
+    }
+}
+
 TEST_F(ErrandTest, BringsAnswers) {
     const auto big = std::string(1000000, 'x');
     Errand errand(*loop, {.path = folder,

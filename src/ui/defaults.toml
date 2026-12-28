@@ -260,6 +260,9 @@ max_width = 554
 wrap = "word"
 max_lines = 12
 
+[lock_screen]
+blur = false
+
 # --------------------------------------------------------------------- Values
 
 [shadow]

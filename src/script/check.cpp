@@ -133,11 +133,15 @@ class Rehearsal final : public WindowHost {
   public:
     using Missing = Engine::Options::Missing;
 
+    // What the config is for. A lock screen is shown by another program, which has
+    // fewer modules and no other windows.
+    enum class Use : std::uint8_t { shell, lock_screen, unknown };
+
     // skip: windows that have been tried while they were open. If something that is
     // missing now keeps them closed, nobody sees their content.
     Rehearsal(Modules &modules, const std::string &folder, std::span<const SourceFile> files,
-              Missing missing, std::chrono::nanoseconds end, std::vector<std::string> skip)
-        : end_(end), skip_(std::move(skip)) {
+              Missing missing, std::chrono::nanoseconds end, std::vector<std::string> skip, Use use)
+        : end_(end), skip_(std::move(skip)), use_(use) {
         auto engine = Engine::create({
             .folder = folder,
             .modules = &modules,
@@ -170,6 +174,12 @@ class Rehearsal final : public WindowHost {
         if (!engine_ || !engine_->run_file(file)) {
             return;
         }
+        if (use_ == Use::lock_screen) {
+            Reactor::run_effects(); // adds the windows
+            if (!has_lock_screen) {
+                add({.file = file, .message = lock_screen_missing});
+            }
+        }
         run_handlers();
         // No handler has opened these.
         while (!closed_.empty() && !too_long()) {
@@ -190,6 +200,16 @@ class Rehearsal final : public WindowHost {
 
     void added(Window &window) override {
         const Untracked untracked;
+        const bool lock_screen = window.kind() == WindowKind::lock_screen;
+        const bool another = std::exchange(has_lock_screen, has_lock_screen || lock_screen);
+        if (use_ == Use::lock_screen && (another || !lock_screen)) {
+            window.complain(lock_screen ? lock_screen_twice : lock_screen_only, {});
+            return;
+        }
+        if (use_ == Use::shell && lock_screen) {
+            window.complain(lock_screen_elsewhere, {});
+            return;
+        }
         (window.is_open() ? waiting_ : closed_).push_back(&window);
     }
     void changed(Window &window) override {
@@ -207,6 +227,7 @@ class Rehearsal final : public WindowHost {
 
     Check result;
     std::vector<std::string> opened; // the ids of windows
+    bool has_lock_screen = false;
 
   private:
     struct Filled final : ui::Host {
@@ -313,25 +334,36 @@ class Rehearsal final : public WindowHost {
     std::vector<Window *> waiting_; // to be filled, because they are open
     std::vector<Window *> closed_;
     std::vector<std::string> skip_;
+    Use use_;
     Window *tried_ = nullptr; // although it is closed
     bool excused_ = false;    // something failed in one of these, perhaps for no reason
     std::vector<std::unique_ptr<Filled>> filled_;
 };
 
 Check check(Loop &loop, const std::string &folder, const std::string &file,
-            std::span<const SourceFile> files, std::span<const Type *const> extra) {
-    Modules modules(loop, extra);
+            std::span<const SourceFile> files, std::span<const Type *const> extra,
+            Rehearsal::Use use) {
+    using Use = Rehearsal::Use;
+    Modules for_shell(loop, extra), for_lock_screen(loop, {.types = lock_screen_modules});
     const auto end = watchdog::processor_time() + most_time;
     std::vector<std::string> opened;
+    bool found_lock_screen = false;
     const auto run = [&](Rehearsal::Missing missing) {
-        Rehearsal rehearsal(modules, folder, files, missing, end, opened);
+        Rehearsal rehearsal(use == Use::lock_screen ? for_lock_screen : for_shell, folder, files,
+                            missing, end, opened, use);
         rehearsal.run(file);
+        found_lock_screen = rehearsal.has_lock_screen;
         if (missing == Rehearsal::Missing::nothing) {
             opened = std::move(rehearsal.opened);
         }
         return std::move(rehearsal.result);
     };
     auto result = run(Rehearsal::Missing::nothing);
+    if (use == Use::unknown && found_lock_screen) {
+        use = Use::lock_screen; // whatever the file is called
+        opened.clear();
+        result = run(Rehearsal::Missing::nothing);
+    }
     const auto is_known = [&](const Problem &problem) {
         return std::ranges::any_of(result.problems, [&](const Problem &other) {
             return other.file == problem.file && other.line == problem.line &&
@@ -506,14 +538,18 @@ std::string Check::json() const {
 
 Check check_file(Loop &loop, const std::string &folder, const std::string &file,
                  std::span<const Type *const> extra) {
-    return check(loop, folder, file, {}, extra);
+    using Use = Rehearsal::Use;
+    const auto use = file == "init.lua"   ? Use::shell
+                     : file == "lock.lua" ? Use::lock_screen
+                                          : Use::unknown;
+    return check(loop, folder, file, {}, extra, use);
 }
 
 Check check_text(Loop &loop, const std::string &text, std::span<const SourceFile> files,
                  std::span<const Type *const> extra) {
     std::vector<SourceFile> all(files.begin(), files.end());
     all.push_back({"init.lua", text});
-    return check(loop, "/dev/null", "init.lua", all, extra);
+    return check(loop, "/dev/null", "init.lua", all, extra, Rehearsal::Use::unknown);
 }
 
 bool check_apart(const std::function<Check()> &check,
