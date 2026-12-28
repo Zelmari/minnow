@@ -741,6 +741,7 @@ options = [
   { name = "width", type = "number?", low = 1, high = 4096, summary = "The width of a bar on the left or right. Without it, as wide as its content." },
   { name = "margin", type = "edges", summary = "Space between the bar and the edges of the monitor." },
   { name = "reserve", type = "boolean", summary = "Whether other windows leave room.", synonyms = ["exclusive", "exclusive_zone"] },
+  { name = "shadow_room", type = "edges?", summary = "Room around it in which its `shadow` can be seen. Without this, as much as the shadow needs. The room costs memory, but it takes no clicks and no place from other windows.", synonyms = ["shadow_margin", "outset"] },
   { name = "layer", type = "layer", summary = "What it is in front of." },
   { name = "keyboard", type = "keyboard_mode", summary = "When it gets the keyboard.", synonyms = ["keyboard_focus", "keymode"] },
 ]
@@ -764,6 +765,7 @@ options = [
   { name = "height", type = "length?", summary = "Its height, or `\"fill\"`. Without it, as high as its content." },
   { name = "margin", type = "edges", summary = "Space between it and the edges it is at. A bar at that edge counts as the edge." },
   { name = "reserve", type = "boolean", summary = "Whether other windows leave room.", synonyms = ["exclusive", "exclusive_zone"] },
+  { name = "shadow_room", type = "edges?", summary = "Room around it in which its `shadow` can be seen. Without this, as much as the shadow needs. The room costs memory, but it takes no clicks and no place from other windows.", synonyms = ["shadow_margin", "outset"] },
   { name = "layer", type = "layer", summary = "What it is in front of. Use `\"overlay\"` only for what should cover fullscreen windows too, and `\"background\"` for a wallpaper." },
   { name = "keyboard", type = "keyboard_mode", summary = "When it gets the keyboard.", synonyms = ["keyboard_focus", "keymode"] },
   { name = "click_through", type = "boolean", summary = "Clicks go to what is behind it.", synonyms = ["pass_through"] },
@@ -799,6 +801,7 @@ options = [
   { name = "attach_to", type = "string", summary = "The `id` of the element it belongs to. If a bar is on several monitors, put `monitor.name` into the `id`, and remember in a state which one was clicked.", synonyms = ["parent", "relative_to", "anchor"] },
   { name = "side", type = "popup_side", summary = "On which side of the element it appears. `\"auto\"` is away from the edge the bar is at." },
   { name = "distance", type = "number", low = -1000, high = 1000, summary = "Space between it and the element.", synonyms = ["offset", "gap_to_parent"] },
+  { name = "shadow_room", type = "edges?", summary = "Room around it in which its `shadow` can be seen. Without this, as much as the shadow needs. The room costs memory, but it takes no clicks and no place from other windows.", synonyms = ["shadow_margin", "outset"] },
   { name = "width", type = "number?", low = 1, high = 16384, summary = "Its width. Without it, as wide as its content." },
   { name = "height", type = "number?", low = 1, high = 16384, summary = "Its height. Without it, as high as its content." },
 ]

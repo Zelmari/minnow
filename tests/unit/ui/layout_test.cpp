@@ -715,6 +715,40 @@ TEST(Layout, SurvivesNonsense) {
     EXPECT_FALSE(window.tree.dump().empty());
 }
 
+TEST(Layout, RoomAroundTheRoot) {
+    Window window(120, 80, 2);
+    Node &root = window.tree.root();
+    root.set(Prop::background, Value::color({255, 0, 0, 255}));
+    window.frame();
+    window.tree.resize(120, 80, 2, {4, 6, 8, 10});
+    window.frame();
+    EXPECT_EQ(root.box(), (paint::Rect{5, 2, 52, 34}));
+    window.check_picture();
+    // Less than nothing is left.
+    window.tree.resize(120, 80, 2, {60, 100, 60, 100});
+    window.frame();
+    EXPECT_EQ(root.box().width, 0);
+    EXPECT_EQ(root.box().height, 0);
+    window.check_picture();
+}
+
+TEST(Layout, ShadowsReachOutOfTheRoot) {
+    Window window;
+    Node &root = window.tree.root();
+    EXPECT_EQ(window.tree.shadow_reach(), paint::Edges{});
+    const auto reach = [&](std::vector<paint::Shadow> shadows) {
+        root.set(Prop::shadow, Value::shadows(shadows));
+        return window.tree.shadow_reach();
+    };
+    const paint::Color black{0, 0, 0, 255};
+    EXPECT_EQ(reach({{.x = 3, .y = 5, .color = black}}), (paint::Edges{0, 4, 6, 0}));
+    EXPECT_EQ(reach({{.spread = 4, .color = black}, {.x = -9, .color = black}}),
+              (paint::Edges{5, 5, 5, 10}));
+    EXPECT_EQ(reach({{.x = 1, .spread = -20, .color = black}}), paint::Edges{});
+    EXPECT_EQ(reach({{.blur = 20, .color = black}}), (paint::Edges{31, 31, 31, 31}));
+    EXPECT_EQ(reach({{.blur = 20, .color = black, .inside = true}}), paint::Edges{});
+}
+
 TEST(Layout, DeepTreesWork) {
     Window window;
     Node *node = &window.tree.root();

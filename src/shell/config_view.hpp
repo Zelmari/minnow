@@ -6,6 +6,7 @@
 #include "shell/view.hpp"
 
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace minnow::shell {

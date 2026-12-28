@@ -120,6 +120,9 @@ class View : public wayland::WindowOwner {
     // Tells the compositor about a new size or place. Returns whether it has to
     // answer before the next frame makes sense.
     virtual bool arrange() = 0;
+    // given: what the config says about it. before: the room it has so far.
+    wayland::Margins shadow_room(const std::optional<api::Edges> &given,
+                                 const wayland::Margins &before);
     // The user wants it to go away: with Escape, or with a click elsewhere.
     virtual void escaped() {}
     virtual void clicked_outside(View & /*where*/, const ui::Node * /*element*/) {}
@@ -146,7 +149,9 @@ class View : public wayland::WindowOwner {
     void show_text_input(const ui::TextInput &input);
     void faded_out();
     void left() noexcept;
+    void hold_place(int buttons);
     void begin();
+    void fit();
     void hold();
     void describe_areas();
 
@@ -159,11 +164,14 @@ class View : public wayland::WindowOwner {
     // What the opaque and blurred areas were worked out from.
     struct Shape {
         wayland::Size size{};
+        wayland::Margins around{};
         paint::Corners corners{};
         bool opaque = false, blur = false;
         bool operator==(const Shape &) const = default;
     } shape_;
     std::shared_ptr<View *> self_; // for answers that may come too late
+    int held_ = 0;                 // buttons and fingers that are down
+    bool room_waits_ = false;      // for them, to change
     bool has_keyboard_ = false;
     bool composing_ = false;
     bool resized_ = false;

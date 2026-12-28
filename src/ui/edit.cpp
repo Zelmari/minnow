@@ -165,8 +165,8 @@ void Tree::edit_press(Node &node, int clicks, bool extend) {
     text::Layout &layout = edit_layout(node);
     std::size_t at = 0;
     if (!edit.placeholder && edit.composition.empty()) {
-        at = edit.buffer.from_shown(
-            layout.offset_at({pointer_.x * scale_ - edit_left(node, layout), layout.height() / 2}));
+        at = edit.buffer.from_shown(layout.offset_at(
+            {to_pixels(pointer_).x - edit_left(node, layout), layout.height() / 2}));
     }
     if (extend) {
         edit.buffer.select(edit.buffer.anchor(), at);

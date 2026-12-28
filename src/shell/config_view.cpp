@@ -2,6 +2,7 @@
 
 #include "shell/placement.hpp"
 
+#include <algorithm>
 #include <optional>
 #include <utility>
 #include <variant>
@@ -33,6 +34,10 @@ class LayerView final : public ConfigView {
         const auto before = layer_->options();
         const auto now = std::visit([&](const auto &options) { return wanted(options); },
                                     described()->options());
+        if (layer_->move_popups_first(now)) {
+            window().request_frame();
+            return true;
+        }
         if (now == before) {
             return false;
         }
@@ -44,6 +49,11 @@ class LayerView final : public ConfigView {
             auto result = place(options, room(), measure());
             result.name = "minnow-" + described()->id();
             result.monitor = monitor();
+            std::optional<api::Edges> given;
+            if constexpr (requires { options.shadow_room; }) {
+                given = options.shadow_room;
+            }
+            result.around = shadow_room(given, layer_->options().around);
             if constexpr (requires { options.click_through; }) {
                 layer_->set_input_area(options.click_through
                                            ? std::optional(std::vector<wayland::Area>{})
@@ -113,8 +123,9 @@ class PopupView final : public ConfigView {
             element_ = element->box();
         }
         const auto before = popup_->options();
-        auto now = place(std::get<api::PopupOptions>(described()->options()), element_,
-                         parent_.inward(), room(), measure());
+        const auto &options = std::get<api::PopupOptions>(described()->options());
+        auto now = place(options, element_, parent_.inward(), room(), measure());
+        now.around = shadow_room(options.shadow_room, before.around);
         now.grab = before.grab;
         if (now == before) {
             return false;

@@ -546,6 +546,11 @@ TEST_P(Random, DamageIsAlwaysEnough) {
             const std::string dump = window.tree.dump();
             ASSERT_TRUE(Json(dump).valid()) << dump;
         }
+        if (next(20) == 0) {
+            // Room for the shadow of the root.
+            const auto side = [&] { return static_cast<float>(next(next(2) == 0 ? 10 : 90)); };
+            window.tree.resize(120, 80, window.tree.scale(), {side(), side(), side(), side()});
+        }
         if (step % 40 == 39) {
             window.hide();
             change(window);

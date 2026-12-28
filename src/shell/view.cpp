@@ -205,9 +205,47 @@ void View::set_scene(std::unique_ptr<Scene> scene) {
         if (screen_.pasting_ == this) {
             screen_.pasting_ = nullptr;
         }
-        const auto size = window_->pixel_size();
-        scene_->tree().resize(size.width, size.height, static_cast<float>(window_->scale()));
+        fit();
         begin();
+    }
+}
+
+// The tree fills the window, apart from the room for its shadow.
+void View::fit() {
+    const auto [width, height] = window_->pixel_size();
+    const auto [top, right, bottom, left] = window_->around();
+    const auto pixels = [&](int length) {
+        return static_cast<float>(std::lround(length * window_->scale()));
+    };
+    scene_->tree().resize(width, height, static_cast<float>(window_->scale()),
+                          {pixels(top), pixels(right), pixels(bottom), pixels(left)});
+}
+
+wayland::Margins View::shadow_room(const std::optional<api::Edges> &given,
+                                   const wayland::Margins &before) {
+    auto room = shell::shadow_room(given, scene()->tree());
+    if (!given && window().visible()) {
+        // A shadow that fades out needs its room until the end.
+        room = whole_pixels({.top = std::max(room.top, before.top),
+                             .right = std::max(room.right, before.right),
+                             .bottom = std::max(room.bottom, before.bottom),
+                             .left = std::max(room.left, before.left)},
+                            window().scale());
+    }
+    // Some compositors count from where the window was at the click until the
+    // button or finger goes up, so it has to stay there.
+    if (held_ > 0 && window().visible() && (room.top != before.top || room.left != before.left)) {
+        room.top = before.top;
+        room.left = before.left;
+        room_waits_ = true;
+    }
+    return room;
+}
+
+void View::hold_place(int buttons) {
+    held_ = std::max(held_ + buttons, 0);
+    if (held_ == 0 && std::exchange(room_waits_, false)) {
+        window_->request_frame();
     }
 }
 
@@ -278,7 +316,8 @@ void View::left() noexcept {
     pointer_.reset();
     text_field_ = {};
     shape_ = {};
-    has_keyboard_ = composing_ = resized_ = holding_ = false;
+    has_keyboard_ = composing_ = resized_ = holding_ = room_waits_ = false;
+    held_ = 0;
     screen_.tidy_later();
 }
 
@@ -310,9 +349,7 @@ void View::hold() {
 }
 
 void View::prepare(wayland::Changes &changes) {
-    auto &tree = scene_->tree();
-    const auto size = window_->pixel_size();
-    tree.resize(size.width, size.height, static_cast<float>(window_->scale()));
+    fit();
     const bool fresh = std::exchange(resized_, false);
     holding_ = holding_ && !fresh;
     if (holding_) {
@@ -322,6 +359,8 @@ void View::prepare(wayland::Changes &changes) {
         hold();
         return;
     }
+    fit();
+    auto &tree = scene_->tree();
     // Nothing appears anew after a reload, so nothing should fade in.
     auto &elements = screen_.toolkit_.elements;
     const bool jump = std::exchange(replaced_, false) && !elements.reduced_motion();
@@ -360,6 +399,7 @@ void View::describe_areas() {
     const auto &root = scene_->tree().root();
     const auto &background = root.get(ui::Prop::background);
     Shape shape{.size = window_->size(),
+                .around = window_->around(),
                 .corners = root.get(ui::Prop::radius).corners(),
                 .opaque = background.kind() == ui::Value::Kind::color &&
                           background.color().alpha == 255 &&
@@ -370,11 +410,19 @@ void View::describe_areas() {
     }
     shape_ = shape;
     const bool square = shape.corners == paint::Corners{};
-    const wayland::Area everything{0, 0, shape.size.width, shape.size.height};
-    window_->set_opaque_area(shape.opaque && square ? std::vector{everything}
-                                                    : std::vector<wayland::Area>{});
-    window_->set_blur_area(shape.blur && !shape.opaque ? rounded(shape.size, shape.corners)
-                                                       : std::vector<wayland::Area>{});
+    const auto &[top, right, bottom, left] = shape.around;
+    const wayland::Size size{std::max(shape.size.width - left - right, 0),
+                             std::max(shape.size.height - top - bottom, 0)};
+    window_->set_opaque_area(shape.opaque && square
+                                 ? std::vector{wayland::Area{left, top, size.width, size.height}}
+                                 : std::vector<wayland::Area>{});
+    auto blurred =
+        shape.blur && !shape.opaque ? rounded(size, shape.corners) : std::vector<wayland::Area>{};
+    for (auto &area : blurred) {
+        area.x += left;
+        area.y += top;
+    }
+    window_->set_blur_area(std::move(blurred));
 }
 
 void View::pointer(const wayland::PointerEvent &event) {
@@ -384,15 +432,19 @@ void View::pointer(const wayland::PointerEvent &event) {
     const auto position = to_point(event.x, event.y);
     switch (event.kind) {
     case Kind::enter:
+        hold_place(-held_);
+        [[fallthrough]];
     case Kind::move:
         pointer_ = position;
         tree.pointer_move(position, now);
         break;
     case Kind::leave:
+        hold_place(-held_);
         pointer_.reset();
         tree.pointer_leave();
         break;
     case Kind::press: {
+        hold_place(1);
         screen_.acted(*this, event.action);
         const auto *element = tree.hit(position);
         for (auto *view : std::vector(screen_.views_)) {
@@ -404,6 +456,7 @@ void View::pointer(const wayland::PointerEvent &event) {
         break;
     }
     case Kind::release:
+        hold_place(-1);
         screen_.acted(*this, event.action);
         tree.pointer_button(to_button(event.button), false, modifiers_, now);
         break;
@@ -420,6 +473,7 @@ void View::touch(const wayland::TouchEvent &event) {
     const auto position = to_point(event.x, event.y);
     switch (event.kind) {
     case Kind::down: {
+        hold_place(1);
         screen_.acted(*this, event.action);
         const auto *element = tree.hit(position);
         for (auto *view : std::vector(screen_.views_)) {
@@ -434,10 +488,12 @@ void View::touch(const wayland::TouchEvent &event) {
         tree.touch_move(event.id, position, now);
         break;
     case Kind::up:
+        hold_place(-1);
         screen_.acted(*this, event.action);
         tree.touch_up(event.id, now);
         break;
     case Kind::cancel:
+        hold_place(-held_);
         tree.touch_cancel();
         break;
     }

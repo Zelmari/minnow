@@ -242,7 +242,7 @@ Windows need the Wayland connection, for example. Set `provided_by_shell = true`
 modules_->provide(script::Windows_type, [this] { return desktop::make_windows(desktop()); });
 ```
 
-This runs when a config requires the module for the first time. Create what the module needs there as well, not when Minnow starts, so that nobody pays for modules they do not use. The module then stays for the next config, and as a `Service` it only works while something reads it.
+This runs when a config uses the module for the first time, which can be as late as in a click. Create what the module needs there as well, not when Minnow starts, so that nobody pays for modules they do not use. If something has to happen earlier, give `provide()` a third function: it runs whenever a config requires the module. The module then stays for the next config, and as a `Service` it only works while something reads it.
 
 If the work is already done by a class in `src/service` or `src/desktop`, write a small adapter that implements the generated class and passes calls on. The other class can be a `Source` or `Service` of its own: reading its fields inside your functions is noticed too, so the adapter has no `changed()` calls at all.
 

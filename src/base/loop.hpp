@@ -90,6 +90,9 @@ class Loop {
     Loop &operator=(const Loop &) = delete;
 
     Result<Watch> watch(int fd, std::uint32_t events, Ready ready);
+    // Runs once, as soon as there is something to read. The loop keeps the
+    // descriptor until then, so it outlives whoever asked.
+    Result<void> once(Fd fd, Callback callback);
     Hook on_prepare(Callback callback);
     // Runs once, before the loop sleeps again.
     void defer(Callback callback);
@@ -101,6 +104,11 @@ class Loop {
     void turn(Duration limit = Duration::max());
 
   private:
+    struct Once {
+        Fd fd;
+        Callback callback;
+        Watch watch{};
+    };
     explicit Loop(Fd epoll) noexcept;
     void run_deferred();
     void run_timers();
@@ -113,6 +121,7 @@ class Loop {
     std::multimap<Clock::time_point, Timer *> timers_; // by the time they are due
     std::optional<int> exit_code_;
     int depth_ = 0;
+    std::vector<std::unique_ptr<Once>> once_; // last, because they stop watches
 };
 
 // Runs at a time on the wall clock, also after suspend. When someone changes

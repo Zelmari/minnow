@@ -44,6 +44,21 @@ Result<Loop::Watch> Loop::watch(int fd, std::uint32_t events, Ready ready) {
     return Watch(*this, watches_.back().get());
 }
 
+Result<void> Loop::once(Fd fd, Callback callback) {
+    auto item = std::make_unique<Once>(std::move(fd), std::move(callback));
+    auto watch = this->watch(item->fd.get(), EPOLLIN, [this, item = item.get()](auto) {
+        const auto callback = std::move(item->callback);
+        std::erase_if(once_, [&](const auto &other) { return other.get() == item; });
+        callback();
+    });
+    if (!watch) {
+        return std::unexpected(std::move(watch.error()));
+    }
+    item->watch = std::move(*watch);
+    once_.push_back(std::move(item));
+    return {};
+}
+
 Loop::Watch::Watch(Watch &&other) noexcept
     : loop_(other.loop_), entry_(std::exchange(other.entry_, nullptr)) {}
 

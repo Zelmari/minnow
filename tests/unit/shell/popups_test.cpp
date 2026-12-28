@@ -125,6 +125,136 @@ TEST_F(PopupTest, MenusHaveMenus) {
     EXPECT_EQ(popups().size(), 0U);
 }
 
+TEST_F(PopupTest, ShadowsDoNotMoveThem) {
+    const std::string shadow = R"(shadow = { y = 4, blur = 8, color = "#000000" },)";
+    start(menu("top", shadow));
+    click(window("minnow-main"), 120, 10);
+    auto &popup = *popups().at(0);
+    // The same place as without a shadow.
+    EXPECT_EQ(popup.positioner.place(), (wayland::Area{20, 34, 200, 100}));
+    EXPECT_EQ(popup.geometry, (wayland::Area{13, 9, 200, 100}));
+    EXPECT_EQ(popup.pixels, (wayland::Size{200 + 2 * 13, 9 + 100 + 17}));
+    EXPECT_EQ(popup.input, (std::vector<wayland::Area>{{13, 9, 200, 100}}));
+    EXPECT_EQ(popup.pixel(13, 108), green);
+    EXPECT_NE(popup.pixel(12, 108), green);
+    // A popup of it is next to the content too.
+    click(popup, 13 + 50, 9 + 10);
+    ASSERT_EQ(popups().size(), 2U);
+    EXPECT_EQ(popups().at(1)->positioner.place().x, 204);
+    EXPECT_EQ(popups().at(1)->positioner.anchor_rect, (wayland::Area{0, 0, 200, 20}));
+    EXPECT_EQ(popups().at(1)->geometry, std::nullopt);
+}
+
+TEST_F(PopupTest, AShadowThatGrowsMovesNoPopup) {
+    start(R"(
+        local ui, minnow = require("minnow.ui"), require("minnow")
+        local state = minnow.state { active = false }
+        ui.bar { id = "main", height = 30, margin = 40, background = "#ff0000",
+                 shadow = function() return state.active
+                   and { blur = 20, color = "#000000" } or { y = 4, blur = 8, color = "#000000" } end,
+                 content = function() return ui.row {
+                   ui.box { id = "b", margin_left = 100, width = 50, height = 30 } } end }
+        ui.popup { id = "p", attach_to = "b", open = true, width = 60, height = 40,
+                   background = "#00ff00", content = function() return ui.box { id = "c" } end }
+        ui.popup { attach_to = "c", open = true, width = 30, height = 20,
+                   content = function() return ui.row {} end }
+        minnow.command("grow", function() state.active = true end)
+    )");
+    auto &bar = window("minnow-main");
+    ASSERT_EQ(popups().size(), 2U);
+    auto &popup = *popups().at(0);
+    const auto on_monitor = [&] {
+        const auto [x, y, width, height] = popup.place;
+        return wayland::Area{x + bar.layer.left, y + bar.layer.top, width, height};
+    };
+    const auto before = on_monitor();
+    EXPECT_EQ(before, (wayland::Area{40 + 100 - 5, 40 + 30 + 4, 60, 40}));
+    int frames = 0;
+    compositor->on_frame = [&] {
+        ++frames;
+        EXPECT_EQ(on_monitor(), before) << "in frame " << frames;
+    };
+    command("grow");
+    compositor->on_frame = {};
+    EXPECT_GT(frames, 0);
+    EXPECT_EQ(bar.input->at(0).y, 31);
+    EXPECT_EQ(popup.configures.size(), 0U) << "each place was taken";
+}
+
+// The pointer rests on the element while the window gets more room above it.
+TEST_F(PopupTest, AShadowThatGrowsMovesNoTooltip) {
+    bool resting = false;
+    const auto tell = loop->on_prepare([&] {
+        if (resting) {
+            const auto content = window("minnow-main").input->at(0);
+            seat().motion(content.x + 105, content.y + 1);
+        }
+    });
+    start(R"(
+        local ui, minnow = require("minnow.ui"), require("minnow")
+        local state = minnow.state { active = false, hovered = false, left = 0 }
+        ui.defaults { tooltip = { delay = 0.01, distance = 4, padding = 0, radius = 0,
+                                  background = "#00ff00" } }
+        ui.bar { id = "main", height = 30, margin = 40, background = "#ff0000",
+                 shadow = function() return (state.active or state.hovered)
+                   and { blur = state.active and 20 or 14, color = "#000000" }
+                   or { y = 4, blur = 8, color = "#000000" } end,
+                 content = function() return ui.row {
+                   ui.box { margin_left = 100, width = 50, height = 30,
+                            on_enter = function() state.hovered = true end,
+                            on_leave = function() state.left = state.left + 1 end,
+                            tooltip = function() return ui.box { width = 60, height = 20 } end },
+                 } end }
+        minnow.command("grow", function() state.active = true end)
+        minnow.command("left", function() return tostring(state.left) end)
+    )");
+    auto &bar = window("minnow-main");
+    const auto room = bar.input->at(0).y;
+    seat().enter(bar, bar.input->at(0).x + 105, room + 1);
+    resting = true;
+    until([&] { return !popups().empty(); });
+    settle();
+    ASSERT_EQ(popups().size(), 1U);
+    const auto hovered = bar.input->at(0).y;
+    EXPECT_GT(hovered, room);
+    auto *tooltip = popups().at(0);
+    const auto on_monitor = [&] {
+        const auto [x, y, width, height] = tooltip->place;
+        return wayland::Area{x + bar.layer.left, y + bar.layer.top, width, height};
+    };
+    const wayland::Area below{40 + 100 - 5, 40 + 30 + 4, 60, 20};
+    EXPECT_EQ(on_monitor(), below);
+
+    int frames = 0;
+    compositor->on_frame = [&] {
+        ++frames;
+        EXPECT_EQ(on_monitor(), below) << "in frame " << frames;
+    };
+    command("grow");
+    settle();
+    compositor->on_frame = {};
+    EXPECT_GT(frames, 0);
+    EXPECT_GT(bar.input->at(0).y, hovered);
+    ASSERT_EQ(popups().size(), 1U);
+    EXPECT_EQ(popups().at(0), tooltip) << "it was not opened again";
+    EXPECT_EQ(command("left"), "0");
+}
+
+TEST_F(PopupTest, ShadowsFollowTheScale) {
+    start(menu("top", R"(shadow = { y = 4, blur = 8, color = "#000000" }, blur = true, )"));
+    click(window("minnow-main"), 120, 10);
+    auto &popup = *popups().at(0);
+    popup.set_scale(180);
+    settle();
+    // The room is a whole number of pixels, which it was not with 13 and 9.
+    EXPECT_EQ(popup.pixels, (wayland::Size{342, 192}));
+    EXPECT_EQ(popup.geometry, (wayland::Area{14, 10, 200, 100}));
+    EXPECT_EQ(popup.opaque, (std::vector<wayland::Area>{{14, 10, 200, 100}}));
+    EXPECT_EQ(popup.pixel(21, 160), green);
+    EXPECT_NE(popup.pixel(20, 160), green);
+    EXPECT_NE(popup.pixel(21, 165), green);
+}
+
 TEST_F(PopupTest, HearsTheKeyboard) {
     start(menu());
     click(window("minnow-main"), 120, 10);
@@ -136,6 +266,20 @@ TEST_F(PopupTest, HearsTheKeyboard) {
     tap_key(KEY_ESC);
     EXPECT_EQ(popups().size(), 0U);
     EXPECT_EQ(command("closed"), "1");
+}
+
+TEST_F(PopupTest, AClickOnlyCountsForAMoment) {
+    start(menu());
+    // The other button, which does not open anything.
+    click(window("minnow-main"), 160, 10);
+    EXPECT_EQ(command("clicked"), "1");
+    for (const auto end = Loop::Clock::now() + 1100ms; Loop::Clock::now() < end;) {
+        loop->turn(50ms);
+    }
+    // Compositors close a menu at once if the click it names is too long ago.
+    command("toggle");
+    ASSERT_EQ(popups().size(), 1U);
+    EXPECT_FALSE(popups().front()->grab);
 }
 
 TEST_F(PopupTest, WorksWithoutAPointer) {
@@ -393,6 +537,28 @@ TEST_F(PopupTest, ShowsATooltipAsTheConfigWants) {
     until([&] { return drawn(green); });
     command("nothing");
     until([this] { return popups().empty(); });
+}
+
+TEST_F(PopupTest, TooltipsHaveShadows) {
+    start(R"(
+        local ui = require("minnow.ui")
+        ui.defaults { tooltip = { delay = 0.01, padding = 5, radius = 0, background = "#00ff00",
+                                  shadow = { y = 4, blur = 8, color = "#000000" } } }
+        ui.bar { id = "main", height = 30, content = function()
+          return ui.box { width = 100, height = 30, tooltip = function()
+            return ui.box { width = 40, height = 20 }
+          end }
+        end }
+    )");
+    seat().enter(window("minnow-main"), 50, 10);
+    until([this] { return popups().size() == 1; });
+    settle();
+    const auto &tooltip = *popups().front();
+    EXPECT_EQ(tooltip.pixels, (wayland::Size{50 + 2 * 13, 9 + 30 + 17}));
+    EXPECT_EQ(tooltip.geometry, (wayland::Area{13, 9, 50, 30}));
+    EXPECT_EQ(tooltip.positioner.place(), (wayland::Area{25, 34, 50, 30}));
+    EXPECT_EQ(tooltip.pixel(13, 9), green);
+    EXPECT_EQ(tooltip.input, std::vector<wayland::Area>{});
 }
 
 } // namespace

@@ -266,6 +266,7 @@ void Engine::push_file(lua_State *state, const std::string &name) {
         if (lua_rawlen(state, -1) == 0) {
             raise(state, {.message = name + " has mistakes", .silent = true});
         }
+        syntax_message_ = lua_tostring(state, -1);
         lua_error(state);
     }
 }
@@ -442,6 +443,7 @@ void Engine::finish(int status, const Origin &origin, std::string message) {
         problem.trace.push_back(std::move(place));
     }
     problem.message = std::move(message);
+    problem.raised = status == LUA_ERRRUN && !known && last_message_ != syntax_message_;
     const auto text = source(problem.file);
     if (!left_out_.empty() && !known && problem.message.contains("nil")) {
         problem.message = left_out_ + " can be nil, and then this fails: " + problem.message;

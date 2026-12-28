@@ -71,6 +71,7 @@ window.request_frame();                   // calls both once the monitor is read
 
 - **Nothing changed, nothing sent.** Without damage there is no commit and no frame callback.
 - **One buffer when idle.** A second one exists only while a window changes, and goes a few seconds later. Old parts of a buffer are copied from the one on the screen, so owners only paint what they reported. With `Buffers` the GPU can take the place of shared memory. It may ask for a larger area.
+- **Room for shadows.** `around` in the options is room for a shadow outside of the content. Sizes, margins, reserved space and popups all count from the content, only `size()` and the picture include the room. If just the room changes, the window sends everything together with the next picture, without waiting for the compositor. Positions of the pointer and of fingers count from the content as well, so nothing changes for them. For that, the window notes when the compositor begins to count from the new place. While a button or finger is down, the room above and to the left stays as it is, because some compositors go on counting from the old place. If a layer window has popups, they ask for their new places first (`LayerWindow::move_popups_first()`), and then everything moves in the same frame. At fractional scales the room is rounded up to whole real pixels.
 - **Changes in any order.** The owner may hide or destroy windows in every call, except that `prepare()` and `paint()` may only hide. `closed()` always comes from the loop, never from inside `hide()`.
 - **Nothing blocks.** `Connection::connect` returns at once, and `on_ready` follows. If the compositor is gone, `on_lost` says why.
 - **Protocols, not names.** `connection.supports(Protocol::layer_shell)` tells what works. Nothing asks which compositor is running.
@@ -118,7 +119,7 @@ Three things may look odd. The first two save memory:
 | `activation` | Tokens that let a program bring its window to the front after a click |
 | `shot`, `overlap` | `minnow shot`: draws a config into a file, with the sample values from `api/` or a file of the user, after clicking and typing. It warns if elements cover each other by accident |
 
-**Modules** that need more than the event loop, such as the open windows, are handed to the scripts in `Shell::start()`. They are made when a config requires them for the first time. See [adding a module](adding-a-module.md#a-module-that-needs-more-than-a-loop).
+**Modules** that need more than the event loop, such as the open windows, are handed to the scripts in `Shell::start()`. They are made when a config uses them for the first time. See [adding a module](adding-a-module.md#a-module-that-needs-more-than-a-loop).
 
 **A reload** happens when a file that the config has loaded changes, or with `minnowctl reload`:
 
@@ -130,7 +131,9 @@ If anything goes wrong before the third step, the old config stays as it is, and
 
 **Reloads do not leak, but the heap settles.** During the first 1000, Minnow grows by about 80 KiB, for example from 852 to 936 KiB, and after 2000 it is still at 936. For a moment the heap holds two configs, and the gaps that the old one leaves behind do not fit the next one exactly.
 
-**An activation token** proves to the compositor that a program may take the focus, because the user has just clicked. Minnow asks for one with each click and key press, so that it is already there when a handler starts a program or clicks a tray icon. The only exception is the first key press in a panel that has just opened: its token may come too late, and then the window of the program may open behind others.
+**A lost connection:** a compositor ends the connection of a program that sends one wrong request. Then `minnow` starts over by itself, but only once in a minute. If the compositor has quit, `minnow` ends as well. Crashes are left to systemd, which gives up after five of them in a minute.
+
+**An activation token** proves to the compositor that a program may take the focus, because the user has just clicked. If a config requires a module that starts or tells programs, Minnow asks for a token with each click and key press, so that it is already there when a handler starts a program or clicks a tray icon. The only exception is the first key press in a panel that has just opened: its token may come too late, and then the window of the program may open behind others.
 
 **`minnowctl`** writes a line of JSON to `$XDG_RUNTIME_DIR/minnow/$WAYLAND_DISPLAY.sock` and reads one back:
 
@@ -214,7 +217,8 @@ A service in `src/service/` knows nothing about Lua. `NAME_module.cpp` connects 
 - **Apps** are read when a launcher opens and forgotten when it closes. This is faster than it sounds: 300 apps take 4 ms. Each folder is listed by itself, so that one on a dead drive only hides its own apps.
 - **Settings** never let a default replace a saved value because their file came late. After `get` had nothing to tell, `set` fails until the file has been read. If something in it was missed, the shell loads the config again. It also does that if the config has not loaded because it could not save something.
 - **Brightness** writes to `/sys` if it may, and otherwise asks logind.
-- **Programs** that a config starts end with the scope they were started in, together with everything they started. An `Object` learns its scope through `belong_to()`. Apps from `apps.launch` are on their own.
+- **Programs** that a config starts end with the scope they were started in, together with everything they started. An `Object` learns its scope through `belong_to()`. They are also in the systemd service of Minnow, so nothing of them is left after a crash.
+- **Launched programs**, with `apps.launch` or `process.launch`, are on their own. `AppScopes` asks the systemd of the user to move each one into a scope of its own, `app-minnow-NAME-PID.scope`, once it runs. Nobody waits for that. Without such a systemd, the program stays where it is.
 
 ## Descriptions in `api/`
 
@@ -315,7 +319,7 @@ A C++ function that loops as often as a config says must have a limit too, becau
 - `Elements` turns the tables of the config into elements. Give it to `ui::Host`: `handle()` and `fill_row()` run the right function of the config.
 - `WindowHost` is implemented by the shell. It hears about every window that the config describes, and about changes once per loop turn. `Window::fill()` puts the content into a tree and keeps it up to date until the returned `Content` is destroyed.
 
-`script::check_file()` is `minnow check`. It runs the config with the sample values from `api/`, fills every window, and tries both sides of each condition and every handler. Nothing outside of Minnow changes. Then it does the same as if there was no battery, no network and so on, and warns about what fails then. All of this takes three seconds of processor time at most. The program runs it with `script::check_apart()`, in a process of its own: if a config still crashes that process or keeps it busy, the answer is an error with the line that was running. `script::use_samples()` replaces sample values for `minnow shot --samples`. `script::find_doc()` and `script::init_config()` are `minnow doc` and `minnow init`.
+`script::check_file()` is `minnow check`. It runs the config with the sample values from `api/`, fills every window, and tries both sides of each condition and every handler. A closed window is filled when a handler opens it, because the handler may first set what the content shows. If none does, it is filled at the end. What handlers set before they open it is missing then, and nobody knows which values that are. An error stops a reload, so one that such a value can cause is only a warning: Lua or an option got `nil` or a boolean, or the config itself called `error` or `assert`. Everything else stays an error, such as unknown names, wrong options and errors of syntax. Nothing outside of Minnow changes. Then it does the same as if there was no battery, no network and so on, and warns about what fails then. All of this takes three seconds of processor time at most. The program runs it with `script::check_apart()`, in a process of its own: if a config still crashes that process or keeps it busy, the answer is an error with the line that was running. `script::use_samples()` replaces sample values for `minnow shot --samples`. `script::find_doc()` and `script::init_config()` are `minnow doc` and `minnow init`.
 
 ### What a config cannot change
 

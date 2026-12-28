@@ -92,6 +92,32 @@ TEST_F(ShotTest, DrawsOneWindow) {
     EXPECT_TRUE(missing.error().message.contains("launcher")) << missing.error().message;
 }
 
+TEST_F(ShotTest, DrawsShadows) {
+    constexpr const char *config = R"(
+        local ui = require("minnow.ui")
+        local shadow = { y = 4, blur = 8, color = "#000000" }
+        ui.panel { id = "back", layer = "background", width = "fill", height = "fill", open = true,
+                   background = "#00ff00", content = function() return ui.row {} end }
+        ui.bar { id = "top", height = 30, margin = 20, background = "#ff0000", shadow = shadow,
+                 content = function() return ui.box { id = "place", width = 40, height = 30 } end }
+        ui.popup { id = "menu", attach_to = "place", open = true, distance = 40, width = 40, height = 20,
+                   background = "#0000ff", shadow = shadow, content = function() return ui.row {} end }
+    )";
+    const auto shot = take(config, {.monitor = {400, 200}});
+    EXPECT_EQ(at(shot, 20, 20), red);
+    EXPECT_EQ(at(shot, 379, 49), red);
+    EXPECT_NE(at(shot, 200, 51), green);
+    EXPECT_NE(at(shot, 200, 51), red);
+    EXPECT_EQ(at(shot, 200, 68), green);
+    EXPECT_EQ(at(shot, 20, 90), blue);
+    EXPECT_EQ(at(shot, 59, 109), blue);
+    EXPECT_NE(at(shot, 40, 111), green);
+    const auto one = take(config, {.window = "menu", .monitor = {400, 200}});
+    EXPECT_EQ(one.width, 40 + 2 * 13);
+    EXPECT_EQ(one.height, 9 + 20 + 17);
+    EXPECT_EQ(at(one, 13, 9), blue);
+}
+
 TEST_F(ShotTest, ShowsWhatClickingAndTypingDoes) {
     constexpr const char *config = R"(
         local ui = require("minnow.ui")

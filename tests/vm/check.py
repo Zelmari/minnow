@@ -21,6 +21,8 @@ SEASIDE_CONFIG = Path.home() / ".config/seaside/config.toml"
 FIRST, SECOND = "Virtual-1", "Virtual-2"
 SCALE = 1.5  # of the second monitor
 A, B, C, ENTER, ESCAPE = 30, 48, 46, 28, 1
+QUOKKA = 16, 22, 24, 37, 37, 30
+APP = Path.home() / ".local/share/applications/minnow-test.desktop"
 
 results = []
 children = []
@@ -300,6 +302,16 @@ def tray_menu_on_the_scaled_monitor():
     wait("the end of the menu after a click elsewhere", lambda: not is_open("menu"))
 
 
+def wrong_token_changes_nothing():
+    click_bar(FIRST, button(FIRST, "window", "one"))
+    wait("the focus on one", lambda: focused() == "one")
+    click_bar(FIRST, on_bar(FIRST, "tray")[0], "middle")
+    # It says so after Seaside has answered.
+    wait("the click", lambda: "used a wrong token" in tray_output.read_text())
+    assert focused() == "one", f"the focus is on {focused()}"
+    assert not windows()["Tray app"]["attention"], "the window wants attention"
+
+
 def tray_click_brings_the_window_forward():
     click_bar(FIRST, button(FIRST, "window", "one"))
     wait("the focus on one", lambda: focused() == "one")
@@ -330,6 +342,50 @@ def clipboard_panel_slides_in_and_copies():
     run("minnowctl", "call", "history")
     wait("the end of the panel", lambda: not is_open("history"))
     return f"left edge while it opened: {places}"
+
+
+def volume_follows_and_changes():
+    run("pw-cli", "create-node", "adapter", "{ factory.name = support.null-audio-sink "
+        "node.name = minnow-test node.description = Test media.class = Audio/Sink "
+        "object.linger = true priority.session = 5000 audio.position = [ FL FR ] }")
+    volume = lambda: run("wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@", check=False).strip()
+    shown = lambda: {texts(on_bar(monitor, "volume")[0])[0] for monitor in (FIRST, SECOND)}
+    wait("the sound output",
+         lambda: "node.name = \"minnow-test\"" in run("wpctl", "inspect", "@DEFAULT_AUDIO_SINK@",
+                                                      check=False))
+    run("wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "0.4")
+    wait("the volume in both bars", lambda: shown() == {"40%"})
+    node = on_bar(SECOND, "volume")[0]
+    click_bar(SECOND, node)
+    wait("silence", lambda: volume() == "Volume: 0.40 [MUTED]")
+    wait("silence in the bars", lambda: shown() == {"Muted"})
+    click_bar(SECOND, on_bar(SECOND, "volume")[0])
+    wait("sound", lambda: volume() == "Volume: 0.40")
+    uinput("wheel", 2)
+    wait("more volume", lambda: volume() == "Volume: 0.50")
+    wait("more volume in the bars", lambda: shown() == {"50%"})
+
+
+def launcher_starts_an_app():
+    script = HERE / "quokka"
+    script.write_text(f"#!/bin/sh\nprintf %s \"$XDG_ACTIVATION_TOKEN\" >{HERE}/token\n"
+                      "exec foot -T launched\n")
+    script.chmod(0o755)
+    APP.parent.mkdir(parents=True, exist_ok=True)
+    APP.write_text(f"[Desktop Entry]\nType=Application\nName=Quokka viewer\n"
+                   f"Icon=utilities-terminal\nExec={script}\n")
+    click_bar(FIRST, on_bar(FIRST, "launcher-button")[0])
+    wait("the launcher", lambda: is_open("launcher"))
+    time.sleep(0.4)
+    uinput("key", *QUOKKA)
+    wait("only this app", lambda: [texts(app) for app in elements(
+        tree("launcher")[0]["elements"], "app")] == [["Quokka viewer"]])
+    time.sleep(0.3)
+    save("5-launcher", FIRST)
+    uinput("key", ENTER)
+    wait("its window", lambda: focused() == "launched")
+    wait("the end of the launcher", lambda: not is_open("launcher"))
+    assert (HERE / "token").read_text(), "the program got no token"
 
 
 def popup_takes_the_keyboard():
@@ -437,11 +493,165 @@ def nothing_wakes_up_while_idle():
     return f"{numbers['minnow']['private_kib']} KiB"
 
 
+def programs(pattern):
+    return set(run("pgrep", "-xf", pattern, check=False).split())
+
+
+def only_launched_programs_outlive_minnow():
+    own, launched = "sleep 700[12]", "sleep 7003|foot -T kept sleep 7004|sleep 7004"
+    scopes = "app-minnow-sh-*.scope"
+
+    def begin():
+        run("minnowctl", "call", "programs")
+        wait("programs of the config", lambda: len(programs(own)) == 2)
+
+    wait("Minnow", lambda: is_open("bar"))
+    begin()
+    wait("launched programs", lambda: len(programs(launched)) == 3 and "kept" in windows())
+    kept = programs(launched)
+    unit = wait("their scope", lambda: run("systemctl", "--user", "list-units", "--plain",
+                                           "--no-legend", scopes)).split()[0]
+    group = run("systemctl", "--user", "show", "-P", "ControlGroup", unit).strip()
+    members = Path("/sys/fs/cgroup" + group, "cgroup.procs")
+    wait(f"all of {kept} in the scope", lambda: set(members.read_text().split()) == kept)
+
+    def ends(how, *command):
+        before = minnow_pid()
+        run(*command)
+        wait(f"the end of the programs after a {how}", lambda: not programs(own))
+        assert programs(launched) == kept, f"a {how} ended launched programs"
+        return before
+
+    crashed = ends("crash", "kill", "-SEGV", str(minnow_pid()))
+    wait("a new Minnow", lambda: minnow_pid() not in (0, crashed) and is_open("bar"))
+    begin()
+    wait("more launched programs", lambda: len(programs(launched)) == 6)
+    kept = programs(launched)
+    ends("restart", "systemctl", "--user", "restart", "minnow")
+    wait("Minnow again", lambda: minnow_pid() != 0 and is_open("bar"))
+    begin()
+    wait("even more launched programs", lambda: len(programs(launched)) == 9)
+    kept = programs(launched)
+    ends("stop", "systemctl", "--user", "stop", "minnow")
+    run("kill", *kept)
+    wait("the end of the scopes", lambda: not run(
+        "systemctl", "--user", "list-units", "--all", "--plain", "--no-legend", scopes))
+    run("systemctl", "--user", "start", "minnow")
+    wait("Minnow for the last check", lambda: minnow_pid() != 0 and is_open("bar"))
+    run("minnowctl", "call", "leave", check=False)
+    wait("the end of Minnow", lambda: minnow_pid() == 0)
+    time.sleep(0.5)
+    assert len(programs(launched)) == 1, "it ended with Minnow, which had just launched it"
+    run("kill", *programs(launched))
+    run("systemctl", "--user", "start", "minnow")
+    wait("Minnow for the next check", lambda: minnow_pid() != 0 and is_open("bar"))
+
+
+def scopes(pattern):
+    """The scopes of the user that are there, each with its processes."""
+    names = [line.split()[0] for line in run("systemctl", "--user", "list-units", "--plain",
+                                             "--no-legend", pattern).splitlines()]
+    return {name: processes_of(name) for name in names}
+
+
+def processes_of(unit):
+    group = run("systemctl", "--user", "show", "-P", "ControlGroup", unit).strip()
+    try:
+        return set(Path("/sys/fs/cgroup" + group, "cgroup.procs").read_text().split())
+    except FileNotFoundError:
+        return set()
+
+
+def seconds_to(verb):
+    began = time.monotonic()
+    run("systemctl", "--user", verb, "minnow")
+    return time.monotonic() - began
+
+
+def late_writes_outlive_minnow():
+    folder, place = HERE / "real", HERE / "drive"
+    folder.mkdir(exist_ok=True)
+    place.mkdir(exist_ok=True)
+    note = folder / "note"
+    quick = seconds_to("restart")
+    assert quick < 1, f"a restart took {quick:.1f} s without a reason"
+    drive = subprocess.Popen(["sudo", "-n", HERE / "dead-drive", folder, place], text=True,
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+
+    def tell(line):
+        drive.stdin.write(line + "\n")
+        drive.stdin.flush()
+
+    def writers():
+        return scopes("minnow-drive-*.scope")
+
+    def launched_scopes():  # not those of apps that earlier checks have launched
+        return scopes("app-minnow-sleep-*.scope")
+
+    def restart():
+        took = seconds_to("restart")
+        # Systemd would wait for 12 s before it kills what is left.
+        assert took < 5, f"the restart took {took:.1f} s"
+        return took
+
+    def crash():
+        before = minnow_pid()
+        run("systemctl", "--user", "reset-failed", "minnow")  # it counts all starts
+        run("kill", "-SEGV", before)
+        wait("a new Minnow", lambda: minnow_pid() not in (0, before))
+
+    def ends_while_writing(text, end, left_before):
+        """Saves a text, ends Minnow before the drive answers, and looks for the text."""
+        tell("hang")
+        wait("Minnow", lambda: is_open("bar"))
+        run("minnowctl", "call", "save", text)
+        # After a second, the writer leaves the service. If Minnow ends sooner, it does then.
+        early = wait("the scope of the writer", writers) if left_before else None
+        took = end()
+        late = writers()
+        assert len(late) == 1 and all(len(all_of) == 1 for all_of in late.values()), \
+            f"writers: {late}"
+        assert early in (None, late), f"writers: {early}, then {late}"
+        launched = programs("sleep 7005")
+        assert len(launched) == 1, f"launched programs: {launched}"
+        assert list(launched_scopes().values()) == [launched]
+        wait("only Minnow in the service",
+             lambda: processes_of("minnow.service") == {str(minnow_pid())})
+        assert not note.exists() or note.read_text() != text, "the drive did not hang"
+        tell("answer")
+        wait("the text", lambda: note.exists() and note.read_text() == text)
+        wait("the end of the writer", lambda: not writers())
+        run("kill", *launched)
+        wait("the end of the program", lambda: not launched_scopes())
+        return took
+
+    try:
+        assert drive.stdout.readline() == "ready\n"
+        first = ends_while_writing("first", restart, left_before=False)
+        second = ends_while_writing("second", restart, left_before=True)
+        ends_while_writing("third", crash, left_before=True)
+    finally:
+        drive.stdin.close()
+        drive.wait(timeout=10)
+        run("pkill", "-xf", "sleep 7005", check=False)
+    wait("Minnow", lambda: is_open("bar"))
+    stop = seconds_to("stop")
+    assert stop < 1, f"the end took {stop:.1f} s"
+    left = writers() | launched_scopes()
+    assert not left, f"scopes that were left: {left}"
+    run("systemctl", "--user", "start", "minnow")
+    wait("Minnow for the next check", lambda: minnow_pid() != 0 and is_open("bar"))
+    return f"restart {first:.2f} s and {second:.2f} s, without a drive {quick:.2f} s, " \
+           f"stop {stop:.2f} s"
+
+
 def minnow_ends_cleanly():
+    before = set(windows())
     run("systemctl", "--user", "stop", "minnow")
     result = run("systemctl", "--user", "show", "minnow", "-p", "Result", "-p", "NRestarts")
     assert result.split() == ["Result=success", "NRestarts=0"] or \
         sorted(result.split()) == ["NRestarts=0", "Result=success"], result
+    assert set(windows()) == before, f"windows closed too: {before - set(windows())}"
 
 
 def minnow_pid():
@@ -457,10 +667,12 @@ def host(*words):
 # In this order. The first one opens the windows for the others.
 CHECKS = (
     bars_fit_both_monitors, workspace_buttons_switch, taskbar_follows_titles_and_focuses,
-    tray_menu_on_the_scaled_monitor, tray_click_brings_the_window_forward,
-    clipboard_panel_slides_in_and_copies, popup_takes_the_keyboard, tooltip_appears,
+    tray_menu_on_the_scaled_monitor, wrong_token_changes_nothing,
+    tray_click_brings_the_window_forward, clipboard_panel_slides_in_and_copies,
+    volume_follows_and_changes, launcher_starts_an_app, popup_takes_the_keyboard, tooltip_appears,
     fullscreen_windows_cover_everything, blur_follows_the_setting, bars_follow_monitors,
-    nothing_wakes_up_while_idle, minnow_ends_cleanly,
+    nothing_wakes_up_while_idle, only_launched_programs_outlive_minnow,
+    late_writes_outlive_minnow, minnow_ends_cleanly,
 )
 
 
@@ -482,6 +694,9 @@ def main():
         pointer.stdin.close()
         for child in children:
             child.terminate()
+        run("pkill", "-xf", "foot -T (launched|kept sleep 7004)", check=False)
+        run("pw-cli", "destroy", "minnow-test", check=False)
+        APP.unlink(missing_ok=True)
         print(run("journalctl", "--user", "-u", "minnow", "-b", "-o", "cat", "--since",
                   time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(began)), check=False),
               flush=True)

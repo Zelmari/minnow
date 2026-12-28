@@ -56,8 +56,7 @@ Result<std::unique_ptr<Ending>> Ending::create(Loop &loop) {
     if (event < 0) {
         return system_failure("Could not receive signals", errno);
     }
-    auto watch =
-        loop.watch(event, EPOLLIN, [self = ending.get()](std::uint32_t) { self->asked(); });
+    auto watch = loop.watch(event, EPOLLIN, [self = ending.get()](std::uint32_t) { self->end(); });
     if (!watch) {
         return std::unexpected(std::move(watch.error()));
     }
@@ -70,7 +69,11 @@ Result<std::unique_ptr<Ending>> Ending::create(Loop &loop) {
     return ending;
 }
 
-void Ending::asked() {
+bool Ending::asked() noexcept {
+    return received != 0;
+}
+
+void Ending::end() {
     std::uint64_t count = 0;
     (void)!read(event, &count, sizeof(count));
     alarm(patience_to_close);

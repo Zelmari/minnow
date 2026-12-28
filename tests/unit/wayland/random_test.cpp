@@ -115,8 +115,20 @@ class RandomTest : public WaylandTest {
                 if (auto *panel = dynamic_cast<LayerWindow *>(item.window.get())) {
                     auto options = panel->options();
                     options.keyboard = static_cast<KeyboardMode>(roll(3));
-                    options.size.height = roll(50) + 1;
-                    EXPECT_TRUE(panel->change(options));
+                    if (roll(2) == 0) {
+                        options.around = {roll(9), roll(9), roll(9), roll(9)};
+                    } else {
+                        options.size.height = roll(50) + 1;
+                    }
+                    // The answer may come much later, or the change never.
+                    if (!panel->move_popups_first(options) || roll(2) == 0) {
+                        EXPECT_TRUE(panel->change(options));
+                    }
+                } else if (auto *popup = dynamic_cast<Popup *>(item.window.get())) {
+                    auto options = popup->options();
+                    options.around = {roll(9), roll(9), roll(9), roll(9)};
+                    options.size.width = roll(3) == 0 ? roll(200) + 1 : options.size.width;
+                    EXPECT_TRUE(popup->change(options) || !popup->visible());
                 }
             }
         }

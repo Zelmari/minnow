@@ -646,8 +646,11 @@ void Tree::sync(Node &node) {
 
 void Tree::calculate() {
     const YGNodeRef yoga = root_->yoga_;
-    YGNodeStyleSetWidth(yoga, static_cast<float>(width_));
-    YGNodeStyleSetHeight(yoga, static_cast<float>(height_));
+    const auto inside = [](int length, float a, float b) {
+        return std::fmax(static_cast<float>(length) - a - b, 0.F);
+    };
+    YGNodeStyleSetWidth(yoga, inside(width_, around_.left, around_.right));
+    YGNodeStyleSetHeight(yoga, inside(height_, around_.top, around_.bottom));
     YGNodeStyleSetMinWidth(yoga, undefined);
     YGNodeStyleSetMinHeight(yoga, undefined);
     YGNodeStyleSetMaxWidth(yoga, undefined);
@@ -698,9 +701,11 @@ void Tree::arrange() {
     }
     measure_ends();
     calculate();
+    placed_around_ = around_;
     if (YGNodeGetHasNewLayout(root_->yoga_) || resized_ ||
         root_->has(flag::moved | flag::moved_inside)) {
-        place(*root_, 0, 0, {0, 0, width_, height_}, resized_, false);
+        place(*root_, static_cast<double>(around_.left), static_cast<double>(around_.top),
+              {0, 0, width_, height_}, resized_, false);
     }
     resized_ = false;
 }

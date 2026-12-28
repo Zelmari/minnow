@@ -29,6 +29,10 @@ struct Command {
     std::vector<Variable> environment{};
 
     static Command shell(std::string line);
+
+    // Gives the program a token with which its window may take the focus, unless
+    // the environment already has one. An empty token changes nothing.
+    void add_activation_token(const std::string &token);
 };
 
 // Where a program is that a command names. Without a slash in it, that is the
@@ -116,15 +120,18 @@ class Commands {
     Commands &operator=(const Commands &) = delete;
 
     Result<Process> start(const Command &command, Process::Options options);
-    // Starts a program that keeps running when Minnow ends. Its output is thrown away.
-    Result<void> launch(const Command &command);
+    // Starts a program that keeps running when Minnow ends, and returns its ID, which
+    // is also that of its session. Its output is thrown away.
+    Result<pid_t> launch(const Command &command);
 
   private:
     friend Process::Child;
-    struct Launched;
     Loop &loop_;
     std::vector<std::shared_ptr<Process::Child>> children_;
-    std::vector<std::unique_ptr<Launched>> launched_;
 };
+
+// A launched program and what it has started, as far as they run and are still in
+// the same control group as Minnow.
+std::vector<pid_t> launched_processes(pid_t program);
 
 } // namespace minnow

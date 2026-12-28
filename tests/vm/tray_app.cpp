@@ -11,7 +11,8 @@
 
 // A program with a window and a tray icon with a menu, for tests of the tray in a
 // real session. A click on the icon brings the window to the front, with the
-// token that came along. It writes a line for everything that it is told.
+// token that came along, and a middle click does so with a wrong one. It writes a
+// line for everything that it is told.
 namespace {
 
 using namespace minnow;
@@ -33,6 +34,7 @@ class Window final : public wayland::WindowOwner {
 };
 
 struct App {
+    wayland::Connection &connection;
     std::unique_ptr<Window> window;
     std::string token;
 };
@@ -53,6 +55,12 @@ int activate(sd_bus_message *call, void *data, sd_bus_error * /*error*/) {
     const auto &app = *static_cast<App *>(data);
     wayland::activate(app.window->window, app.token);
     say("activate");
+    return sd_bus_reply_method_return(call, "");
+}
+int activate_wrongly(sd_bus_message *call, void *data, sd_bus_error * /*error*/) {
+    const auto &app = *static_cast<App *>(data);
+    wayland::activate(app.window->window, "a-token-that-nobody-has-given");
+    app.connection.after_sync([] { say("used a wrong token"); });
     return sd_bus_reply_method_return(call, "");
 }
 int nothing(sd_bus_message *call, void * /*data*/, sd_bus_error * /*error*/) {
@@ -110,7 +118,7 @@ const sd_bus_vtable item_table[]{
     SD_BUS_PROPERTY("ItemIsMenu", "b", no, 0, 0),
     SD_BUS_METHOD("ProvideXdgActivationToken", "s", "", take_token, open),
     SD_BUS_METHOD("Activate", "ii", "", activate, open),
-    SD_BUS_METHOD("SecondaryActivate", "ii", "", nothing, open),
+    SD_BUS_METHOD("SecondaryActivate", "ii", "", activate_wrongly, open),
     SD_BUS_METHOD("Scroll", "is", "", nothing, open),
     SD_BUS_VTABLE_END,
 };
@@ -132,7 +140,7 @@ int main() {
         std::fputs("tray-app: no compositor or no session bus\n", stderr);
         return 1;
     }
-    App app;
+    App app{.connection = **connection, .window = {}, .token = {}};
     const auto start = [&] {
         app.window = std::make_unique<Window>(**connection);
         (void)app.window->window.show();

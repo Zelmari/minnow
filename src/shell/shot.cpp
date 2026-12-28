@@ -104,7 +104,25 @@ class Studio final : public script::WindowHost {
     struct Drawn {
         script::Window *window;
         std::unique_ptr<ConfigScene> scene;
-        Area place{}; // on the monitor, in logical pixels
+        Area place{}; // on the monitor, in logical pixels, without its shadow
+        // Room for the shadow.
+        wayland::Margins around() const {
+            return std::visit(
+                [&](const auto &options) {
+                    if constexpr (requires { options.shadow_room; }) {
+                        return shadow_room(options.shadow_room, scene->tree());
+                    } else {
+                        return wayland::Margins{};
+                    }
+                },
+                window->options());
+        }
+        // Everything that is drawn.
+        Area whole() const {
+            const auto [top, right, bottom, left] = around();
+            return {place.x - left, place.y - top, place.width + left + right,
+                    place.height + top + bottom};
+        }
     };
 
     Drawn &make(script::Window &window) {
@@ -153,8 +171,10 @@ class Studio final : public script::WindowHost {
         }
         draw_until_complete([&] {
             const auto size = lay_out(drawn);
-            start_picture(size);
-            drawn.place = {0, 0, size.width, size.height};
+            const auto room = drawn.around();
+            drawn.place = {room.left, room.top, size.width, size.height};
+            const auto whole = drawn.whole();
+            start_picture({whole.width, whole.height});
             draw(drawn);
         });
         return {};
@@ -388,7 +408,7 @@ class Studio final : public script::WindowHost {
         } else {
             x = options.extend == To::left ? at.x - width : at.x + at.width;
         }
-        const auto &origin = (*parent)->place;
+        const auto origin = (*parent)->whole();
         const auto fit = [](int start, int size, int room) {
             return std::max(std::min(start, room - size), 0);
         };
@@ -403,8 +423,13 @@ class Studio final : public script::WindowHost {
     }
     void update(Drawn &drawn) const {
         auto &tree = drawn.scene->tree();
-        tree.resize(pixels(drawn.place.width), pixels(drawn.place.height),
-                    static_cast<float>(options_.scale));
+        const auto room = drawn.around();
+        const auto whole = drawn.whole();
+        const auto edge = [this](int length) {
+            return static_cast<float>(std::lround(length * options_.scale));
+        };
+        tree.resize(pixels(whole.width), pixels(whole.height), static_cast<float>(options_.scale),
+                    {edge(room.top), edge(room.right), edge(room.bottom), edge(room.left)});
         tree.show();
         // Far enough in the future for every animation to end, and often enough
         // for rows of lists, which are made while drawing.
@@ -441,7 +466,8 @@ class Studio final : public script::WindowHost {
     void draw(Drawn &drawn) {
         update(drawn);
         auto &tree = drawn.scene->tree();
-        const int width = pixels(drawn.place.width), height = pixels(drawn.place.height);
+        const auto whole = drawn.whole();
+        const int width = pixels(whole.width), height = pixels(whole.height);
         std::vector<std::uint32_t> content(static_cast<std::size_t>(width) *
                                            static_cast<std::size_t>(height));
         const std::array<paint::Area, 1> all{{{0, 0, width, height}}};
@@ -449,8 +475,8 @@ class Studio final : public script::WindowHost {
                       all);
         tree.paint(raster_, all);
         raster_.end();
-        const int left = static_cast<int>(std::lround(drawn.place.x * options_.scale));
-        const int top = static_cast<int>(std::lround(drawn.place.y * options_.scale));
+        const int left = static_cast<int>(std::lround(whole.x * options_.scale));
+        const int top = static_cast<int>(std::lround(whole.y * options_.scale));
         for (int y = std::max(-top, 0); y < std::min(height, shot_.height - top); ++y) {
             for (int x = std::max(-left, 0); x < std::min(width, shot_.width - left); ++x) {
                 const auto over =

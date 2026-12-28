@@ -21,6 +21,13 @@ Result<void> check(const LayerWindow::Options &options) {
     if (height == 0 && !(top && bottom)) {
         return failure("A panel needs a height, unless it is anchored to the top and bottom");
     }
+    const auto fits_around = [](int side) { return side >= 0 && side <= side_limit / 4; };
+    const auto &around = options.around;
+    if (!fits_around(around.top) || !fits_around(around.right) || !fits_around(around.bottom) ||
+        !fits_around(around.left)) {
+        return failure("The room around a panel must be between 0 and " +
+                       std::to_string(side_limit / 4));
+    }
     const auto &margins = options.margins;
     if (!fits(margins.top) || !fits(margins.right) || !fits(margins.bottom) ||
         !fits(margins.left) || options.reserve < -1 || options.reserve > side_limit) {
@@ -39,9 +46,8 @@ struct LayerWindow::Events {
             return given == 0 ? wanted
                               : static_cast<int>(std::min(given, std::uint32_t{side_limit}));
         };
-        self.Window::configure(
-            {side(width, self.options_.size.width), side(height, self.options_.size.height)},
-            serial);
+        const auto wanted = self.sent_options().size;
+        self.Window::configure({side(width, wanted.width), side(height, wanted.height)}, serial);
     }
     static void closed(LayerWindow &self) { self.close(); }
 
@@ -96,10 +102,53 @@ bool LayerWindow::wants_keyboard() const noexcept {
     return options_.keyboard != KeyboardMode::none;
 }
 
+Margins LayerWindow::around() const noexcept {
+    return room_around(options_);
+}
+
+Margins LayerWindow::room_around(const Options &options) noexcept {
+    const auto &[top, bottom, left, right] = options.anchors;
+    const auto &margins = options.margins;
+    auto result = options.around;
+    const auto limit = [](int &near, int &far, bool at_near, bool at_far, int size, int near_margin,
+                          int far_margin) {
+        if (at_near == at_far && size != 0) {
+            near = far = std::max(near, far); // or it would not be in the middle
+            return;
+        }
+        // Beyond the edge is nothing, or another monitor.
+        near = at_near ? std::clamp(near_margin, 0, near) : near;
+        far = at_far ? std::clamp(far_margin, 0, far) : far;
+    };
+    limit(result.left, result.right, left, right, options.size.width, margins.left, margins.right);
+    limit(result.top, result.bottom, top, bottom, options.size.height, margins.top, margins.bottom);
+    return result;
+}
+
+LayerWindow::Options LayerWindow::sent_options() const noexcept {
+    const auto room = around();
+    auto result = options_;
+    auto &[width, height] = result.size;
+    width += width != 0 ? room.left + room.right : 0;
+    height += height != 0 ? room.top + room.bottom : 0;
+    result.margins = {.top = result.margins.top - room.top,
+                      .right = result.margins.right - room.right,
+                      .bottom = result.margins.bottom - room.bottom,
+                      .left = result.margins.left - room.left};
+    // The compositor adds the margin at the edge, which is smaller now.
+    const auto &[top, bottom, left, right] = result.anchors;
+    if (result.reserve > 0 && top != bottom && left == right) {
+        result.reserve += top ? room.top : room.bottom;
+    } else if (result.reserve > 0 && left != right && top == bottom) {
+        result.reserve += left ? room.left : room.right;
+    }
+    return result;
+}
+
 void LayerWindow::send_options(const Options *previous) {
     auto *role = role_.get();
     const auto version = zwlr_layer_surface_v1_get_version(role);
-    const auto &now = options_;
+    const auto now = sent_options();
     if (previous == nullptr || now.size != previous->size) {
         zwlr_layer_surface_v1_set_size(role, static_cast<std::uint32_t>(now.size.width),
                                        static_cast<std::uint32_t>(now.size.height));
@@ -134,16 +183,45 @@ void LayerWindow::send_options(const Options *previous) {
     }
 }
 
+bool LayerWindow::move_popups_first(const Options &options) {
+    const auto room = room_around(options), before = around();
+    const int x = room.left - before.left, y = room.top - before.top;
+    if (x == 0 && y == 0) {
+        if (std::exchange(popups_asked_, false)) {
+            for (auto *popup : popups()) {
+                popup->follow_parent(0, 0);
+            }
+        }
+        return false;
+    }
+    if (popups_asked_ || !visible() || !check(options)) {
+        return false;
+    }
+    for (auto *popup : popups()) {
+        popups_asked_ = popup->expect_parent(x, y) || popups_asked_;
+    }
+    return popups_asked_;
+}
+
 Result<void> LayerWindow::change(Options options) {
     if (auto valid = check(options); !valid) {
         return valid;
     }
+    popups_asked_ = false;
+    const auto room = around();
+    const auto sent = sent_options();
     const auto previous = std::exchange(options_, std::move(options));
     if (visible() && options_ != previous) {
+        if (around() != room) {
+            around_changed();
+            if (options_.size == previous.size && options_.anchors == previous.anchors) {
+                resize_around(room);
+            }
+        }
         if (options_.keyboard != previous.keyboard) {
             connection().internal().keyboards_changed();
         }
-        send_options(&previous);
+        send_options(&sent);
         changed();
     }
     return {};
