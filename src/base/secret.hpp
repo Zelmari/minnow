@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <span>
+#include <string>
 #include <string_view>
 
 namespace minnow {
@@ -31,5 +32,9 @@ class Secret {
     std::size_t size_ = 0;
     std::size_t mapped_ = 0;
 };
+
+// Empties a text that may be a password on its way into a Secret, and wipes the
+// memory that a password could have been in.
+void wipe(std::string &text) noexcept;
 
 } // namespace minnow

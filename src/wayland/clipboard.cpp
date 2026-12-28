@@ -2,6 +2,7 @@
 
 #include "base/limits.hpp"
 #include "base/memory.hpp"
+#include "base/secret.hpp"
 #include "wayland/internal.hpp"
 #include "wayland/seat.hpp"
 
@@ -9,6 +10,7 @@
 #include <array>
 #include <cerrno>
 #include <csignal>
+#include <cstring>
 #include <fcntl.h>
 #include <sys/epoll.h>
 #include <unistd.h>
@@ -58,6 +60,7 @@ struct Clipboard::Reading {
           }) {}
     ~Reading() {
         const auto size = data.capacity();
+        wipe(data);
         std::string().swap(data); // really frees it
         return_memory(size);
     }
@@ -243,6 +246,7 @@ void Clipboard::receive() {
     const auto count = ::read(reading_->fd.get(), part.data(), part.size());
     if (count > 0) {
         reading_->data.append(part.data(), static_cast<std::size_t>(count));
+        explicit_bzero(part.data(), std::min(static_cast<std::size_t>(count), Secret::limit));
         if (reading_->data.size() > reading_->limit) {
             finish(failure("There is too much data on the clipboard"));
         } else {
@@ -260,6 +264,9 @@ void Clipboard::finish(Result<std::string> data) {
     const auto reading = std::move(reading_);
     const auto size = data ? data->size() : 0;
     reading->done(std::move(data));
+    if (data) {
+        wipe(*data); // a short text is copied, not moved
+    }
     return_memory(size);
 }
 

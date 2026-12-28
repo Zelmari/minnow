@@ -149,6 +149,17 @@ TEST(Secret, WipesWhatIsRemoved) {
                                     [](char byte) { return byte == 0; }));
 }
 
+TEST(Secret, WipesOrdinaryTextToo) {
+    for (const std::size_t size : {5UZ, 200UZ, Secret::limit * 3}) {
+        std::string text(size, 'x');
+        wipe(text);
+        EXPECT_EQ(text, "");
+        const auto wiped = std::min(size, Secret::limit);
+        EXPECT_TRUE(
+            std::all_of(text.data(), text.data() + wiped, [](char byte) { return byte == 0; }));
+    }
+}
+
 TEST(Secret, StaysOutOfOtherProcesses) {
     Secret secret;
     ASSERT_TRUE(secret.insert(0, "made-up text"));

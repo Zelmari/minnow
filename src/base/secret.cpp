@@ -56,4 +56,9 @@ void Secret::erase(std::size_t begin, std::size_t end) noexcept {
     size_ -= removed;
 }
 
+void wipe(std::string &text) noexcept {
+    explicit_bzero(text.data(), std::min(text.capacity(), Secret::limit));
+    text.clear();
+}
+
 } // namespace minnow
