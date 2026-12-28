@@ -1122,16 +1122,36 @@ ui.bar {
 
 Programs that need more rights, for example to install updates, ask for your password here. The config never sees it: `on_submit` gets a value that it can only pass on. If another program such as polkit-gnome does this already, the window stays closed until that program ends.
 
+Look at the file and the action before you type: a program can call itself anything, but it cannot choose those. Closing the window before you press Enter never counts as a failed login. If you have a fingerprint reader, read about `ask_at_once` in [`minnow.admin`](reference/admin.md) first.
+
 ```lua
 local ui = require("minnow.ui")
 local admin = require("minnow.admin")
 
+-- How it goes, and below that everything the system says about it.
 local function text(prompt)
-  if prompt.checking then return "Checking…" end
-  if prompt.info ~= "" then return prompt.info end
-  if prompt.problem == "rejected" then return "That was not right. Try again." end
-  if prompt.problem == "failed" then return "The password could not be checked." end
-  return ""
+  local lines = {}
+  if prompt.checking then lines[1] = "Checking…" end
+  if prompt.problem == "rejected" then lines[1] = "That was not right. Try again." end
+  if prompt.problem == "failed" then lines[1] = "The password could not be checked." end
+  if prompt.info ~= "" then lines[#lines + 1] = prompt.info end
+  return table.concat(lines, "\n")
+end
+
+-- The file of the program. If another user runs it, only the name it has given itself is known.
+local function who(prompt)
+  if prompt.path ~= "" then return prompt.path end
+  if prompt.program ~= "" then return prompt.program .. " (run by another user)" end
+  return "A program that hides what it is"
+end
+
+-- A long text loses its middle, because the end of a command matters as much as its start.
+local function detail(name, value, lines)
+  return ui.row {
+    gap = 8, visible = value ~= "",
+    ui.text { name, width = 70, shrink = 0, opacity = 0.6 },
+    ui.text { value, grow = 1, basis = 0, wrap = "anywhere", max_lines = lines, shorten = "middle", tooltip = value },
+  }
 end
 
 local function button(name, action)
@@ -1144,8 +1164,10 @@ end
 local function ask(prompt)
   return ui.column {
     gap = 12,
-    ui.text { prompt.message, size = 15, weight = 700, wrap = true },
-    ui.text { prompt.command ~= "" and prompt.command or prompt.program, opacity = 0.6, wrap = true },
+    ui.text { prompt.message, size = 15, weight = 700, wrap = true, max_lines = 6 },
+    detail("Program", who(prompt), 3),
+    detail("Runs", prompt.command, 5),
+    detail("Action", prompt.action, 2),
     ui.row {
       gap = 6, visible = #prompt.users > 1,
       ui.each {
@@ -1162,10 +1184,11 @@ local function ask(prompt)
     ui.entry {
       autofocus = true, padding = { x = 10, y = 8 }, radius = 6, background = "#11111b",
       password = function() return prompt.hidden end,
-      placeholder = function() return prompt.question or "Password" end,
+      read_only = function() return prompt.checking end,
+      placeholder = function() return prompt.question or "Password of " .. prompt.user end,
       on_submit = function(password) prompt:answer(password) end,
     },
-    ui.text { function() return text(prompt) end, color = "#f9e2af", wrap = true },
+    ui.text { function() return text(prompt) end, color = "#f9e2af", wrap = true, max_lines = 8 },
     ui.row { gap = 8, justify = "end", button("Cancel", function() prompt:cancel() end) },
   }
 end

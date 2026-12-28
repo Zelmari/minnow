@@ -25,7 +25,8 @@ struct AdminPrompt {
     std::string message; // in the user's language, from polkit
     std::string action;  // org.freedesktop.systemd1.manage-units
     std::string icon;    // the name of one, or empty
-    // Who wants it, if that is known.
+    // Who wants it, if that is known. Without a path, another user runs it, and the
+    // program has picked its name itself. A program that hides its path has neither.
     std::string program;
     std::string path;
     std::string command; // what pkexec would run, or empty
@@ -38,7 +39,8 @@ struct AdminPrompt {
     bool checking = false;
     int rejected = 0; // how many answers
     std::optional<AdminProblem> problem;
-    std::string info; // the last thing the system said, such as "Place your finger"
+    // Every line the system said in this attempt, such as "Place your finger".
+    std::string info;
 };
 
 // Is asked by polkit when a program needs a password, as the "authentication
@@ -51,19 +53,22 @@ class Admin final : public Service {
     // Can be read without becoming the agent.
     class Status final : public Source {
       public:
-        enum : Field { ready_field, taken_field, waiting_field };
+        enum : Field { ready_field, taken_field, waiting_field, asks_at_once_field };
         // polkit will ask us.
         bool ready();
         // Another program is asked. We are next when it ends.
         bool taken();
         // How many requests come after the one that is shown.
         std::size_t waiting();
+        // See set_asks_at_once().
+        bool asks_at_once();
 
       private:
         friend Admin;
         bool ready_ = false;
         bool taken_ = false;
         std::size_t waiting_ = 0;
+        bool asks_at_once_ = false;
     };
 
     struct Options {
@@ -79,9 +84,15 @@ class Admin final : public Service {
     // The request to show, or none.
     const std::vector<AdminPrompt> &prompts();
 
+    // Whether PAM is asked as soon as a prompt opens, and again after a wrong answer.
+    // Then the user sees what it has to say, and a fingerprint is enough. But closing
+    // such a prompt often counts as a failed login. Otherwise PAM hears of a prompt
+    // only when there is an answer.
+    void set_asks_at_once(bool on);
+
     // These do nothing if the request is gone.
-    // It may come before the question, and starts another attempt if the last one
-    // failed. While an answer is being checked, others are ignored.
+    // Starts an attempt if none is running, and then waits for the first hidden
+    // question. While an answer is being checked, others are ignored.
     // known: the config knows it, so it cannot be a password.
     Result<void> answer(const std::string &id, std::span<const char> text, bool known);
     Result<void> pick_user(const std::string &id, const std::string &user);
@@ -107,7 +118,10 @@ class Admin final : public Service {
     void finish(const std::string &cookie, const char *error, const char *text);
     void show_next();
     void attempt();
-    void forget_answer() noexcept;
+    void end_attempt() noexcept;
+    void fail(const Error &error);
+    void send(std::span<const char> text);
+    void said(const std::string &text);
     void asked(std::string question, bool hidden);
     void ended(PolkitHelper::Outcome outcome);
     AdminPrompt *find(const std::string &id);
@@ -117,10 +131,11 @@ class Admin final : public Service {
     Options options_;
     Status status_;
     PolkitHelper helper_;
-    // An answer that came before the question.
+    // A password that came before a hidden question.
     Secret early_answer_;
     bool early_ = false;
     bool answered_ = false; // in this attempt
+    bool old_info_ = false; // the info is from the attempt before
     std::vector<Request> requests_;
     std::vector<AdminPrompt> shown_;
     std::uint64_t last_id_ = 0;

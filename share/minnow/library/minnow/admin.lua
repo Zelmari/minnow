@@ -8,28 +8,28 @@
 ---A program that needs a password.
 ---@class minnow.admin_prompt
 ---@field id string Different for each prompt.
----@field message string What it is about, in the user's language.
+---@field message string What it is about, in the user's language. Can be long.
 ---@field action string polkit's name for what the program wants to do.
 ---@field icon string The name of an icon that fits, or empty.
----@field program string The program that wants it, or empty if that is not known.
----@field path string The file of that program. Empty for programs of other users.
----@field command string What will run with more rights, if someone used `pkexec`. Otherwise empty.
+---@field program string The program that wants it. If `path` is empty, another user runs it, and this is the name it has given itself. Empty if a program hides what it is or has ended.
+---@field path string The file of that program, as the system knows it. Empty if another user runs it, or if it hides its file.
+---@field command string What will run with more rights, if someone used `pkexec`. Otherwise empty. Can be long.
 ---@field users string[] The names of the users whose password is good enough.
 ---@field user string The user whose password is needed: you, if that is good enough. Set it to one of `users` to pick another one.
----@field question? string What the system asks, such as `Password:`. An answer may come before it.
+---@field question? string What the system asks, such as `Password:`. Usually it asks only after the first answer, which then waits for the first question that is `hidden`. If something visible is asked first, such as a name, show it and let the user answer that.
 ---@field hidden boolean Whether the answer must not be shown. Use it for `password` of the entry.
 ---@field checking boolean Whether an answer is being checked. Others are ignored until then.
 ---@field rejected integer How many answers were wrong so far.
 ---@field problem? minnow.admin_problem What went wrong. The user can simply try again.
----@field info string The last thing the system said, such as `Place your finger on the reader`, or empty.
+---@field info string All lines the system said about this attempt, such as `Place your finger on the reader`, with line breaks between them. Empty if there are none.
 ---@field exists boolean Whether it is still there.
 local admin_prompt = {}
 
----Answers the question with what was typed. After a problem it tries again.
+---Answers the question with what was typed, or starts asking the system if there is no question yet. After a problem it tries again. While `checking`, it does nothing.
 ---@param password string|userdata What `on_submit` of an entry with `password = true` got.
 function admin_prompt:answer(password) end
 
----Tells the program that it does not get what it wants.
+---Tells the program that it does not get what it wants. If the system is waiting for an answer or checks one at that moment, it may count this as a failed login.
 function admin_prompt:cancel() end
 
 ---Asks for a password when a program needs one, for example to install updates.
@@ -38,6 +38,7 @@ function admin_prompt:cancel() end
 ---@field waiting integer How many more prompts come after this one.
 ---@field available boolean Whether prompts come to Minnow. Always `false` while nothing reads `prompt`.
 ---@field taken boolean Whether another program shows the prompts, so Minnow does not get any.
+---@field ask_at_once boolean Whether the system is asked as soon as a prompt opens, and again after a wrong answer. Set it to true if you use a fingerprint reader, or if the system wants a code or shows a text before the password. **Closing a prompt then counts as a failed login on many systems**, and so does picking another user, a reload that removes the prompt, or the end of Minnow. Three of them can lock your account for some minutes. With `false`, the system hears of a prompt only once the user has pressed Enter.
 local admin = {}
 
 return admin

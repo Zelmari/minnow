@@ -55,8 +55,8 @@ std::string user_name(uid_t uid) {
     return found->pw_name;
 }
 
-// The path is what the kernel says. A program picks its other name itself, but
-// that is all there is for the programs of other users.
+// The path is what the kernel says. A program picks its other name itself, so that
+// one only counts for programs of other users, whose path nobody may see.
 void describe_program(std::string_view pid, AdminPrompt &prompt) {
     if (pid.empty() || pid.find_first_not_of("0123456789") != std::string_view::npos) {
         return;
@@ -97,21 +97,25 @@ std::size_t Admin::Status::waiting() {
     read(waiting_field);
     return waiting_;
 }
+bool Admin::Status::asks_at_once() {
+    read(asks_at_once_field);
+    return asks_at_once_;
+}
 
 Admin::Admin(Bus &bus, Options options)
     : bus_(bus), options_(std::move(options)),
       helper_(bus.loop(), options_.helper,
               {.asked = [this](std::string question,
                                bool hidden) { asked(std::move(question), hidden); },
-               .said =
-                   [this](std::string text, bool) {
-                       requests_.front().prompt.info = std::move(text);
-                       update();
-                   },
+               .said = [this](const std::string &text, bool) { said(text); },
                .ended = [this](PolkitHelper::Outcome outcome) { ended(outcome); }}) {}
 
 Admin::~Admin() {
     stop();
+}
+
+void Admin::set_asks_at_once(bool on) {
+    set_field(status_, Status::asks_at_once_field, status_.asks_at_once_, on);
 }
 
 const std::vector<AdminPrompt> &Admin::prompts() {
@@ -286,30 +290,64 @@ void Admin::finish(const std::string &cookie, const char *error, const char *tex
 }
 
 void Admin::show_next() {
-    helper_.stop();
-    forget_answer();
-    if (!requests_.empty()) {
+    end_attempt();
+    if (!requests_.empty() && status_.asks_at_once_) {
         attempt();
     }
     update();
 }
 
+void Admin::end_attempt() noexcept {
+    helper_.stop();
+    early_answer_.clear();
+    early_ = answered_ = false;
+}
+
+// Starts a conversation with PAM. If it ends without an answer, many systems count
+// that as a failed login and lock the account after a few of them.
 void Admin::attempt() {
     auto &prompt = requests_.front().prompt;
     prompt.question.reset();
     prompt.hidden = true;
     answered_ = false;
+    old_info_ = true;
     if (const auto started = helper_.start(prompt.user, requests_.front().cookie); !started) {
-        forget_answer();
-        prompt.checking = false;
-        prompt.problem = AdminProblem::failed;
-        prompt.info = started.error().message;
+        fail(started.error());
     }
 }
 
-void Admin::forget_answer() noexcept {
-    early_answer_.clear();
-    early_ = false;
+void Admin::fail(const Error &error) {
+    end_attempt();
+    auto &prompt = requests_.front().prompt;
+    prompt.checking = false;
+    prompt.question.reset();
+    prompt.problem = AdminProblem::failed;
+    prompt.info = error.message;
+}
+
+void Admin::send(std::span<const char> text) {
+    auto &prompt = requests_.front().prompt;
+    prompt.question.reset();
+    prompt.checking = answered_ = true;
+    if (const auto sent = helper_.answer(text); !sent) {
+        fail(sent.error());
+    }
+}
+
+void Admin::said(const std::string &text) {
+    auto &info = requests_.front().prompt.info;
+    if (std::exchange(old_info_, false)) {
+        info.clear();
+    }
+    if (!info.empty()) {
+        info += '\n';
+    }
+    info += text;
+    // The last lines matter most.
+    while (info.size() > limits::text) {
+        info.erase(0, info.find('\n') + 1);
+    }
+    update();
 }
 
 void Admin::asked(std::string question, bool hidden) {
@@ -317,10 +355,11 @@ void Admin::asked(std::string question, bool hidden) {
     prompt.question = std::move(question);
     prompt.hidden = hidden;
     prompt.checking = false;
-    if (early_) {
-        prompt.question.reset();
-        prompt.checking = answered_ = helper_.answer(early_answer_.bytes()).has_value();
-        forget_answer();
+    // It was typed as a password, so it waits while something visible is asked.
+    if (early_ && hidden) {
+        early_ = false;
+        send(early_answer_.bytes());
+        early_answer_.clear();
     }
     update();
 }
@@ -335,10 +374,15 @@ void Admin::ended(PolkitHelper::Outcome outcome) {
         outcome == PolkitHelper::Outcome::refused ? AdminProblem::rejected : AdminProblem::failed;
     prompt.checking = false;
     prompt.question.reset();
-    // Without an answer the next attempt would go the same way, again and again.
-    if (answered_) {
+    prompt.hidden = true;
+    const bool answered = answered_;
+    end_attempt();
+    if (answered) {
         prompt.rejected += outcome == PolkitHelper::Outcome::refused ? 1 : 0;
-        attempt();
+        // Without an answer the next one would go the same way, again and again.
+        if (status_.asks_at_once_) {
+            attempt();
+        }
     }
     update();
 }
@@ -353,33 +397,25 @@ Result<void> Admin::answer(const std::string &id, std::span<const char> text, bo
     if (!prompt || prompt->checking) {
         return {};
     }
-    if (known && !(prompt->question && !prompt->hidden)) {
+    const bool visible = prompt->question && !prompt->hidden;
+    if (known && !visible) {
         return failure("A password must come from an entry with password = true, so that no "
                        "config ever knows it");
     }
     if (auto valid = PolkitHelper::check(text); !valid) {
         return valid;
     }
+    if (!prompt->question && !early_answer_.insert(0, {text.data(), text.size()})) {
+        return failure("There is no safe memory for the password");
+    }
     prompt->problem.reset();
-    prompt->info.clear();
-    prompt->checking = true;
+    if (old_info_ || !helper_.running()) {
+        prompt->info.clear();
+    }
     if (prompt->question) {
-        prompt->question.reset();
-        answered_ = true;
-        if (const auto sent = helper_.answer(text); !sent) {
-            prompt->checking = false;
-            prompt->problem = AdminProblem::failed;
-            prompt->info = sent.error().message;
-            helper_.stop();
-        }
+        send(text);
     } else {
-        forget_answer();
-        if (!early_answer_.insert(0, {text.data(), text.size()})) {
-            prompt->checking = false;
-            update();
-            return failure("There is no safe memory for the password");
-        }
-        early_ = true;
+        early_ = prompt->checking = true;
         if (!helper_.running()) {
             attempt();
         }
@@ -401,8 +437,12 @@ Result<void> Admin::pick_user(const std::string &id, const std::string &user) {
     prompt->problem.reset();
     prompt->info.clear();
     prompt->checking = false;
-    forget_answer();
-    attempt();
+    prompt->question.reset();
+    prompt->hidden = true;
+    end_attempt();
+    if (status_.asks_at_once_) {
+        attempt();
+    }
     update();
     return {};
 }

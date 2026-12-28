@@ -70,6 +70,11 @@ class AdminModule final : OnBus, public api::Admin {
     bool available() override { return admin_.status().ready(); }
     bool taken() override { return admin_.status().taken(); }
     std::int64_t waiting() override { return static_cast<std::int64_t>(admin_.status().waiting()); }
+    bool ask_at_once() override { return admin_.status().asks_at_once(); }
+    Result<void> set_ask_at_once(bool on) override {
+        admin_.set_asks_at_once(on);
+        return {};
+    }
     api::AdminPrompt *prompt() override {
         const auto all = prompts_.all<api::AdminPrompt>();
         return all.empty() ? nullptr : all.front();

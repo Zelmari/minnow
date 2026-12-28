@@ -5,7 +5,9 @@ Programs ask polkit, and polkit asks the one program in your session that shows 
 
 Your config never sees the password. Pass on what `on_submit` of an entry with `password = true` gives you.
 
-Always offer a way to cancel, because the other program waits until then.
+Always offer a way to cancel, because the other program waits until then. Many systems lock an account for some minutes after three failed logins. A prompt that is closed before the user has answered never counts as one, unless you change `ask_at_once`.
+
+Programs can choose what they are called. Show `path` and `action`, which they cannot choose, and use `max_lines` for texts that may be long. Even the path is no proof: a program can become another one after it has asked.
 """
 example = '''
 local minnow = require("minnow")
@@ -13,9 +15,16 @@ local ui = require("minnow.ui")
 local admin = require("minnow.admin")
 
 local function problem(prompt)
-  if prompt.problem == "rejected" then return "That did not work (" .. prompt.rejected .. ")" end
-  if prompt.problem == "failed" then return "The password could not be checked" end
+  if prompt.problem == "rejected" then return "That did not work (" .. prompt.rejected .. ")\n" end
+  if prompt.problem == "failed" then return "The password could not be checked\n" end
   return ""
+end
+
+-- What asks: a file, or the name that the program of another user has given itself.
+local function program(prompt)
+  if prompt.path ~= "" then return prompt.path end
+  if prompt.program ~= "" then return prompt.program .. ", run by another user" end
+  return "A program that hides what it is"
 end
 
 ui.panel {
@@ -29,8 +38,10 @@ ui.panel {
         function(prompt)
           return ui.column {
             ui.icon { name = prompt.icon ~= "" and prompt.icon or "dialog-password" },
-            ui.text { prompt.message },
-            ui.text { prompt.program .. " " .. prompt.path .. " " .. prompt.command, tooltip = prompt.action },
+            ui.text { prompt.message, max_lines = 6 },
+            ui.text { program(prompt), max_lines = 2, shorten = "middle" },
+            ui.text { prompt.command, max_lines = 4, shorten = "middle" },
+            ui.text { prompt.action, max_lines = 1 },
             ui.each {
               items = function() return prompt.users end,
               function(user)
@@ -41,10 +52,10 @@ ui.panel {
               autofocus = true,
               password = function() return prompt.hidden end,
               placeholder = function() return prompt.question or prompt.user end,
-              enabled = function() return not prompt.checking end,
+              read_only = function() return prompt.checking end,
               on_submit = function(password) prompt:answer(password) end,
             },
-            ui.text { function() return problem(prompt) .. prompt.info end },
+            ui.text { function() return problem(prompt) .. prompt.info end, max_lines = 8 },
             ui.button { "Cancel", on_click = function() prompt:cancel() end },
           }
         end,
@@ -101,6 +112,18 @@ summary = "Whether another program shows the prompts, so Minnow does not get any
 sample = false
 missing = false
 
+[[field]]
+name = "ask_at_once"
+type = "boolean"
+writable = true
+default = false
+summary = "Whether the system is asked as soon as a prompt opens, and again after a wrong answer. Set it to true if you use a fingerprint reader, or if the system wants a code or shows a text before the password. **Closing a prompt then counts as a failed login on many systems**, and so does picking another user, a reload that removes the prompt, or the end of Minnow. Three of them can lock your account for some minutes. With `false`, the system hears of a prompt only once the user has pressed Enter."
+synonyms = ["fingerprint", "start_at_once"]
+example = '''
+local admin = require("minnow.admin")
+admin.ask_at_once = true
+'''
+
 [[object]]
 name = "admin_prompt"
 summary = "A program that needs a password."
@@ -115,7 +138,7 @@ sample = "1"
 [[object.field]]
 name = "message"
 type = "string"
-summary = "What it is about, in the user's language."
+summary = "What it is about, in the user's language. Can be long."
 synonyms = ["text", "description"]
 sample = "Authentication is required to install software"
 
@@ -136,20 +159,20 @@ sample = "system-software-install"
 [[object.field]]
 name = "program"
 type = "string"
-summary = "The program that wants it, or empty if that is not known."
+summary = "The program that wants it. If `path` is empty, another user runs it, and this is the name it has given itself. Empty if a program hides what it is or has ended."
 synonyms = ["app", "process"]
 sample = "gnome-software"
 
 [[object.field]]
 name = "path"
 type = "string"
-summary = "The file of that program. Empty for programs of other users."
+summary = "The file of that program, as the system knows it. Empty if another user runs it, or if it hides its file."
 sample = "/usr/bin/gnome-software"
 
 [[object.field]]
 name = "command"
 type = "string"
-summary = "What will run with more rights, if someone used `pkexec`. Otherwise empty."
+summary = "What will run with more rights, if someone used `pkexec`. Otherwise empty. Can be long."
 synonyms = ["command_line"]
 sample = ""
 
@@ -172,7 +195,7 @@ sample = "anna"
 name = "question"
 type = "string?"
 absent = "Nothing needs to be typed right now."
-summary = "What the system asks, such as `Password:`. An answer may come before it."
+summary = "What the system asks, such as `Password:`. Usually it asks only after the first answer, which then waits for the first question that is `hidden`. If something visible is asked first, such as a name, show it and let the user answer that."
 sample = "Password:"
 
 [[object.field]]
@@ -206,18 +229,18 @@ sample = "rejected"
 [[object.field]]
 name = "info"
 type = "string"
-summary = "The last thing the system said, such as `Place your finger on the reader`, or empty."
+summary = "All lines the system said about this attempt, such as `Place your finger on the reader`, with line breaks between them. Empty if there are none."
 sample = ""
 
 [[object.function]]
 name = "answer"
-summary = "Answers the question with what was typed. After a problem it tries again."
+summary = "Answers the question with what was typed, or starts asking the system if there is no question yet. After a problem it tries again. While `checking`, it does nothing."
 errors = "It is too long, or it is an ordinary string although the question is `hidden`."
 parameters = [{ name = "password", type = "password", summary = "What `on_submit` of an entry with `password = true` got." }]
 
 [[object.function]]
 name = "cancel"
-summary = "Tells the program that it does not get what it wants."
+summary = "Tells the program that it does not get what it wants. If the system is waiting for an answer or checks one at that moment, it may count this as a failed login."
 
 [[enum]]
 name = "admin_problem"

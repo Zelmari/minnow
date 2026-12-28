@@ -80,7 +80,7 @@ ui.panel {
             },
             ui.entry {
               id = 'password', width = 200, password = function() return prompt.hidden end,
-              on_submit = function(it) prompt:answer(it) end,
+                            on_submit = function(it) prompt:answer(it) end,
             },
           }
         end,
@@ -95,20 +95,19 @@ TEST_F(AdminModuleTest, GivesThePasswordToTheHelper) {
     expect("available\ttrue\tfalse\t0");
     polkit->ask({.message = "Install it?", .command = "/bin/true"});
     expect("1\tInstall it?\torg.example.act\tan-icon\t/bin/true\t1");
-    until([&] { return helper->lines.size() == 2; });
-    helper->say("PAM_TEXT_INFO Hello\nPAM_PROMPT_ECHO_OFF Password: \n");
-    expect("state\tPassword: \ttrue\tfalse\t0\tnil\tHello");
     type({"b", "a", "d"});
+    until([&] { return helper->lines.size() == 2; });
+    helper->say("PAM_TEXT_INFO Hello\nPAM_TEXT_INFO you\nPAM_PROMPT_ECHO_OFF Password: \n");
     until([&] { return helper->lines.size() == 3; });
     EXPECT_EQ(helper->lines[2], "bad");
-    expect("state\tnil\ttrue\ttrue\t0\tnil\t");
+    expect("state\tnil\ttrue\ttrue\t0\tnil\tHello\nyou");
     helper->say("FAILURE\n");
-    expect("state\tnil\ttrue\tfalse\t1\trejected\t");
+    expect("state\tnil\ttrue\tfalse\t1\trejected\tHello\nyou");
+    EXPECT_EQ(helper->attempts, 1);
 
+    type({"o", "k"});
     until([&] { return helper->attempts == 2 && helper->lines.size() == 2; });
     helper->say("PAM_PROMPT_ECHO_OFF Password: \n");
-    expect("state\tPassword: \ttrue\tfalse\t1\trejected\t");
-    type({"o", "k"});
     until([&] { return helper->lines.size() == 3; });
     EXPECT_EQ(helper->lines[2], "ok");
     EXPECT_FALSE(printed.contains("ok") || printed.contains("bad"));
@@ -135,6 +134,40 @@ TEST_F(AdminModuleTest, CancelsAndExplainsMistakes) {
     until([&] { return !polkit->outcomes["cookie"].empty() && !find("admin"); });
     EXPECT_EQ(polkit->outcomes["cookie"], "org.freedesktop.PolicyKit1.Error.Cancelled");
     EXPECT_EQ(all_problems(), "");
+    EXPECT_EQ(helper->attempts, 0);
+}
+
+// PAM would count a conversation without an answer as a failed login.
+TEST_F(AdminModuleTest, AReloadAndTheEndTalkToNobody) {
+    ASSERT_TRUE(show(config)) << all_problems();
+    expect("available\ttrue\tfalse\t0");
+    polkit->ask({});
+    until([&] { return find("admin") != nullptr; });
+    node("password").focus();
+    press("admin", static_cast<ui::Key>('x'), "x");
+    restart_with_windows();
+    ASSERT_TRUE(show(config)) << all_problems();
+    until([&] { return find("admin") != nullptr; });
+    EXPECT_EQ(polkit->outcomes["cookie"], "") << "the new config shows it again";
+    EXPECT_EQ(node("password").secret().size(), 0U);
+    restart_with_windows();
+    until([&] { return !polkit->outcomes["cookie"].empty(); });
+    EXPECT_EQ(polkit->outcomes["cookie"], "org.freedesktop.PolicyKit1.Error.Cancelled");
+    EXPECT_EQ(helper->attempts, 0);
+}
+
+TEST_F(AdminModuleTest, AsksAtOnceIfTheConfigSaysSo) {
+    ASSERT_TRUE(show(std::string("require('minnow.admin').ask_at_once = true\n") + config))
+        << all_problems();
+    expect("available\ttrue\tfalse\t0");
+    polkit->ask({});
+    until([&] { return helper->lines.size() == 2; });
+    helper->say("PAM_TEXT_INFO Place your finger\nPAM_PROMPT_ECHO_OFF Password: \n");
+    expect("state\tPassword: \ttrue\tfalse\t0\tnil\tPlace your finger");
+    then("shared:cancel()");
+    until([&] { return !polkit->outcomes["cookie"].empty(); });
+    then("print(require('minnow.admin').ask_at_once)");
+    expect("true");
 }
 
 } // namespace

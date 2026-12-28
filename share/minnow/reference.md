@@ -1332,7 +1332,9 @@ Programs ask polkit, and polkit asks the one program in your session that shows 
 
 Your config never sees the password. Pass on what `on_submit` of an entry with `password = true` gives you.
 
-Always offer a way to cancel, because the other program waits until then.
+Always offer a way to cancel, because the other program waits until then. Many systems lock an account for some minutes after three failed logins. A prompt that is closed before the user has answered never counts as one, unless you change `ask_at_once`.
+
+Programs can choose what they are called. Show `path` and `action`, which they cannot choose, and use `max_lines` for texts that may be long. Even the path is no proof: a program can become another one after it has asked.
 
 ```lua
 local minnow = require("minnow")
@@ -1340,9 +1342,16 @@ local ui = require("minnow.ui")
 local admin = require("minnow.admin")
 
 local function problem(prompt)
-  if prompt.problem == "rejected" then return "That did not work (" .. prompt.rejected .. ")" end
-  if prompt.problem == "failed" then return "The password could not be checked" end
+  if prompt.problem == "rejected" then return "That did not work (" .. prompt.rejected .. ")\n" end
+  if prompt.problem == "failed" then return "The password could not be checked\n" end
   return ""
+end
+
+-- What asks: a file, or the name that the program of another user has given itself.
+local function program(prompt)
+  if prompt.path ~= "" then return prompt.path end
+  if prompt.program ~= "" then return prompt.program .. ", run by another user" end
+  return "A program that hides what it is"
 end
 
 ui.panel {
@@ -1356,8 +1365,10 @@ ui.panel {
         function(prompt)
           return ui.column {
             ui.icon { name = prompt.icon ~= "" and prompt.icon or "dialog-password" },
-            ui.text { prompt.message },
-            ui.text { prompt.program .. " " .. prompt.path .. " " .. prompt.command, tooltip = prompt.action },
+            ui.text { prompt.message, max_lines = 6 },
+            ui.text { program(prompt), max_lines = 2, shorten = "middle" },
+            ui.text { prompt.command, max_lines = 4, shorten = "middle" },
+            ui.text { prompt.action, max_lines = 1 },
             ui.each {
               items = function() return prompt.users end,
               function(user)
@@ -1368,10 +1379,10 @@ ui.panel {
               autofocus = true,
               password = function() return prompt.hidden end,
               placeholder = function() return prompt.question or prompt.user end,
-              enabled = function() return not prompt.checking end,
+              read_only = function() return prompt.checking end,
               on_submit = function(password) prompt:answer(password) end,
             },
-            ui.text { function() return problem(prompt) .. prompt.info end },
+            ui.text { function() return problem(prompt) .. prompt.info end, max_lines = 8 },
             ui.button { "Cancel", on_click = function() prompt:cancel() end },
           }
         end,
@@ -1407,30 +1418,31 @@ end)
 - `waiting`: whole number. How many more prompts come after this one.
 - `available`: true or false. Whether prompts come to Minnow. Always `false` while nothing reads `prompt`.
 - `taken`: true or false. Whether another program shows the prompts, so Minnow does not get any.
+- `ask_at_once`: true or false. Whether the system is asked as soon as a prompt opens, and again after a wrong answer. Set it to true if you use a fingerprint reader, or if the system wants a code or shows a text before the password. **Closing a prompt then counts as a failed login on many systems**, and so does picking another user, a reload that removes the prompt, or the end of Minnow. Three of them can lock your account for some minutes. With `false`, the system hears of a prompt only once the user has pressed Enter. **Can be set.** Default: `false`.
 
 ## admin_prompt
 
 A program that needs a password. `exists` is false once it is gone.
 
 - `id`: string. Different for each prompt.
-- `message`: string. What it is about, in the user's language.
+- `message`: string. What it is about, in the user's language. Can be long.
 - `action`: string. polkit's name for what the program wants to do.
 - `icon`: string. The name of an icon that fits, or empty.
-- `program`: string. The program that wants it, or empty if that is not known.
-- `path`: string. The file of that program. Empty for programs of other users.
-- `command`: string. What will run with more rights, if someone used `pkexec`. Otherwise empty.
+- `program`: string. The program that wants it. If `path` is empty, another user runs it, and this is the name it has given itself. Empty if a program hides what it is or has ended.
+- `path`: string. The file of that program, as the system knows it. Empty if another user runs it, or if it hides its file.
+- `command`: string. What will run with more rights, if someone used `pkexec`. Otherwise empty. Can be long.
 - `users`: list of string. The names of the users whose password is good enough.
 - `user`: string. The user whose password is needed: you, if that is good enough. Set it to one of `users` to pick another one. **Can be set.**
-- `question`: string or `nil`. What the system asks, such as `Password:`. An answer may come before it. `nil`: Nothing needs to be typed right now.
+- `question`: string or `nil`. What the system asks, such as `Password:`. Usually it asks only after the first answer, which then waits for the first question that is `hidden`. If something visible is asked first, such as a name, show it and let the user answer that. `nil`: Nothing needs to be typed right now.
 - `hidden`: true or false. Whether the answer must not be shown. Use it for `password` of the entry.
 - `checking`: true or false. Whether an answer is being checked. Others are ignored until then.
 - `rejected`: whole number. How many answers were wrong so far.
 - `problem`: one of `"rejected"`, `"failed"` or `nil`. What went wrong. The user can simply try again. `nil`: Nothing went wrong since the last answer.
-- `info`: string. The last thing the system said, such as `Place your finger on the reader`, or empty.
+- `info`: string. All lines the system said about this attempt, such as `Place your finger on the reader`, with line breaks between them. Empty if there are none.
 
 ### `admin_prompt:answer(password)`
 
-Answers the question with what was typed. After a problem it tries again.
+Answers the question with what was typed, or starts asking the system if there is no question yet. After a problem it tries again. While `checking`, it does nothing.
 
 - `password`: a password from `ui.entry`, or a string. What `on_submit` of an entry with `password = true` got.
 
@@ -1438,7 +1450,7 @@ Fails if: It is too long, or it is an ordinary string although the question is `
 
 ### `admin_prompt:cancel()`
 
-Tells the program that it does not get what it wants.
+Tells the program that it does not get what it wants. If the system is waiting for an answer or checks one at that moment, it may count this as a failed login.
 
 ## admin_problem
 
