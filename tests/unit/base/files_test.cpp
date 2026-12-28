@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <fcntl.h>
 #include <filesystem>
+#include <fstream>
 #include <linux/filter.h>
 #include <linux/seccomp.h>
 #include <optional>
@@ -724,6 +725,42 @@ TEST_F(ReadWriteTest, EveryCallbackHearsAboutADeadDrive) {
         EXPECT_TRUE(order.ends_with("3- ")) << order;
         FileWriter::give_up_after = usual;
         drives.connection.reset();
+    });
+}
+
+// The processes below this one that have not ended, each with the number of the system
+// call it is in.
+std::string processes_below(pid_t parent) {
+    std::string found;
+    std::ifstream list("/proc/" + std::to_string(parent) + "/task/" + std::to_string(parent) +
+                       "/children");
+    for (pid_t pid = 0; list >> pid;) {
+        std::string stat;
+        std::getline(std::ifstream("/proc/" + std::to_string(pid) + "/stat"), stat);
+        if (stat.empty() || stat.substr(stat.rfind(')') + 2, 1) == "Z") {
+            continue;
+        }
+        std::string call;
+        std::ifstream("/proc/" + std::to_string(pid) + "/syscall") >> call;
+        found += std::to_string(pid) + " in " + call + "; " + processes_below(pid);
+    }
+    return found;
+}
+
+// Not even SIGKILL ends a process that waits for a dead drive, so each one counts.
+TEST_F(ReadWriteTest, OneProcessWaitsForATextOnADeadDrive) {
+    testing::with_drives(folder, [&](testing::Drives &drives) {
+        setenv("XDG_RUNTIME_DIR", folder.c_str(), 1);
+        FileWriter writer(*loop);
+        writer.write(drives.dead + "/a", "1");
+        bool written = false;
+        writer.write(path("b"), "1", [&](const Result<void> &result) { written = bool(result); });
+        ASSERT_TRUE(until([&] { return written; }));
+        const auto one = [] { return std::ranges::count(processes_below(getpid()), ';') == 1; };
+        EXPECT_TRUE(until(one)) << processes_below(getpid());
+        drives.connection.reset();
+        // Also the names that the helper of the process gave it.
+        EXPECT_TRUE(until([&] { return fs::is_empty(path("minnow/writing")); }));
     });
 }
 
