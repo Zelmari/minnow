@@ -7,8 +7,10 @@
 
 #include <cstdlib>
 #include <dlfcn.h>
+#include <filesystem>
 #include <random>
 #include <string>
+#include <unistd.h>
 #include <utility>
 #include <vector>
 
@@ -426,6 +428,28 @@ TEST_F(GpuWindowTest, KeepsShadersWhileTheyAreUsed) {
     EXPECT_EQ(fake().shaders, 0);
     EXPECT_EQ(surface().pixel(3, 3), 0xffffffff);
     EXPECT_FALSE(owner.buffers->shader(fake_shader, "wave.glsl")) << "outside of a frame";
+}
+
+// The picture of the window still has the shader, and only a part of it changes.
+TEST_F(GpuWindowTest, LeavesNothingBehindIfTheDriverDoesNotComeBack) {
+    const auto module =
+        std::filesystem::temp_directory_path() / ("minnow-gpu-" + std::to_string(getpid()) + ".so");
+    std::filesystem::copy_file(FAKE_MODULE, module);
+    compositor->dmabufs.modifiers.clear();
+    begin({.module = module, .quiet = 1ms});
+    Owner owner;
+    owner.source = fake_shader;
+    const auto window = show(owner);
+    EXPECT_EQ(surface().pixel(3, 3), 0xffffff00);
+    until([&] { return !gpu->loaded(); });
+    std::filesystem::remove(module);
+    owner.draw({50, 5, 9, 9}, 0xff00ff00);
+    settle();
+    EXPECT_FALSE(owner.with_gpu);
+    expect_picture(surface(), owner);
+    ASSERT_EQ(problems.size(), 1U);
+    EXPECT_TRUE(problems[0].contains("Could not load the graphics driver")) << problems[0];
+    problems.clear();
 }
 
 TEST_F(GpuWindowTest, SurvivesTheEndOfItsPartsWhileTheCompositorAnswers) {

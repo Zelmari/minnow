@@ -293,6 +293,10 @@ Result<void> WindowBuffers::begin(Frame &frame) {
         }
         frame.repaint = everything(frame.size);
     }
+    if (mode_ == Mode::cpu && by_gpu_) {
+        // The picture still has what is left out from now on.
+        frame.repaint = everything(frame.size);
+    }
     if (auto begun = memory_->begin(frame); !begun || mode_ != Mode::copied) {
         return begun;
     }
