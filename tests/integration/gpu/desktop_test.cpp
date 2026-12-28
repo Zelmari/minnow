@@ -86,10 +86,10 @@ class GpuDesktopTest : public wayland::DesktopTest {
         settle();
         return window;
     }
-    void expect_bar(const Owner &owner) {
+    void expect_bar(const Owner &owner, int width = 1280) {
         constexpr std::uint32_t purple = 0xff800080;
         expect_color("HEADLESS-1", 0, 29, blue);
-        expect_color("HEADLESS-1", 1279, 0, blue);
+        expect_color("HEADLESS-1", width - 1, 0, blue);
         for (const int x : {Owner::shader.x, Owner::shader.x + Owner::shader.width - 1}) {
             expect_color("HEADLESS-1", x, 15, green);
         }
@@ -129,6 +129,21 @@ TEST_P(GpuDesktopTest, ShowsWhatTheGpuDraws) {
     window->hide();
     until([&] { return desktop->screenshot("HEADLESS-1").at(0, 0) != blue; });
     until([&] { return !gpu->loaded(); });
+}
+
+// Turned in every way, and seen in a mirror.
+TEST_P(GpuDesktopTest, WorksOnTurnedMonitors) {
+    Owner owner;
+    const auto window = show(owner);
+    for (const int transform : {1, 2, 3, 4, 5}) {
+        SCOPED_TRACE(transform);
+        desktop->set_monitor("HEADLESS-1", true, 1, transform);
+        const int width = transform % 2 == 0 ? 1280 : 720;
+        until([&] { return window->size().width == width; });
+        owner.move_box({500 + 20 * transform, 5, 10, 10});
+        settle();
+        expect_bar(owner, width);
+    }
 }
 
 TEST_P(GpuDesktopTest, StaysOnTheScreenWithoutTheDriver) {

@@ -299,7 +299,8 @@ void Desktop::signal(int number) const {
     kill(process_, number);
 }
 
-void Desktop::set_monitor(const std::string &name, bool enabled, double scale) {
+void Desktop::set_monitor(const std::string &name, bool enabled, double scale,
+                          std::int32_t transform) {
     // Another change at the same moment cancels ours, so it may take a few tries.
     for (int tries = 0; tries < 20; ++tries) {
         sync();
@@ -312,6 +313,7 @@ void Desktop::set_monitor(const std::string &name, bool enabled, double scale) {
             } else if (enabled) {
                 auto *settings = zwlr_output_configuration_v1_enable_head(change, head);
                 zwlr_output_configuration_head_v1_set_scale(settings, wl_fixed_from_double(scale));
+                zwlr_output_configuration_head_v1_set_transform(settings, transform);
                 zwlr_output_configuration_head_v1_destroy(settings);
             } else {
                 zwlr_output_configuration_v1_disable_head(change, head);
