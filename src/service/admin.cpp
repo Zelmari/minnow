@@ -150,7 +150,8 @@ void Admin::start() {
                          {.table = table,
                           .call = [this](const Message &call) { receive(call); },
                           .property = nullptr});
-    name_.emplace(bus_, polkit_name, false, [this](const std::string &owner) { follow(owner); });
+    // Without polkit nobody could ask, and the first prompt would come too late.
+    name_.emplace(bus_, polkit_name, true, [this](const std::string &owner) { follow(owner); });
 }
 
 void Admin::stop() noexcept {

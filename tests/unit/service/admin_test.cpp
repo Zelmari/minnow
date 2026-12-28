@@ -145,17 +145,26 @@ TEST_F(AdminTest, SurvivesARestartOfPolkit) {
     EXPECT_EQ(outcome(), cancelled);
 }
 
-TEST_F(AdminTest, NeverStartsPolkit) {
+TEST_F(AdminTest, StartsPolkitForPromptsOnly) {
     polkit.reset();
     if (test::Daemon::wants_broker()) {
         GTEST_SKIP() << "the broker cannot start programs here";
     }
     const auto proof = add_lazy_service("org.freedesktop.PolicyKit1");
-    show();
+    int looks = 0;
+    effects.add<Watch>(looks, [this] {
+        admin.status().ready();
+        admin.status().taken();
+        admin.status().waiting();
+        admin.status().asks_at_once();
+    });
     settle();
     EXPECT_FALSE(std::filesystem::exists(proof));
+    show();
+    until([&] { return std::filesystem::exists(proof); });
 }
 
+// PAM counts a conversation that ends without an answer as a failed login.
 TEST_F(AdminTest, TalksToPamOnlyForAnAnswer) {
     start();
     // The user closes it, after looking at another user.

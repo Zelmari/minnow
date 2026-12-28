@@ -218,7 +218,7 @@ Good to know before changing something:
 - **Elements can go away while they are in use.** Hiding, removing or disabling one ends its presses and drags at once, and the first two also take the focus away. The handlers for that run with the next frame, because they can change anything and must not do so in the middle of another change.
 - **What is drawn depends only on whole pixels.** An element that keeps its box does not have to be drawn again. `tests/unit/ui/tree_test.cpp` changes elements at random and compares every partial redraw with a full one.
 - **A list only has the rows that can be seen,** and a few more. It guesses the height of the others. That also counts for a list inside of scroll areas, which is as high as all of its rows. `limits::list_rows` is the most that exist at once.
-- **A password** exists once, in memory that is never swapped out, is not copied to other processes and is wiped after use. `text()` is empty and events do not contain it.
+- **A password** exists once, in memory that is never swapped out, is not copied to other processes and is wiped after use. `text()` is empty and events do not contain it. A config gets a number that means it while `on_submit` runs.
 - **A text with parts is still one element with one layout.** `Value::parts` holds the letters and a list of `StyledPart`, and a text without styles stays a plain string, which costs nothing more. A click runs what a part does only if a part that does the same is under the pointer when the button goes down and when it goes up: a link can consist of several parts. `script/text_parts` reads the tables from Lua.
 - **Elements can be nested 256 deep.**
 - **Yoga is not a browser:** with `aspect_ratio` and `min_width`, it computes the height before `min_width` applies.
@@ -250,6 +250,7 @@ A service in `src/service/` knows nothing about Lua. `NAME_module.cpp` connects 
 - **Sound**: `libpipewire` is loaded when a config first reads the volume, and unloaded afterwards. Programs that play are followed only while something reads the list of them.
 - **Apps** are read when a launcher opens and forgotten when it closes. This is faster than it sounds: 300 apps take 4 ms. Each folder is listed by itself, so that one on a dead drive only hides its own apps.
 - **Settings** never let a default replace a saved value because their file came late. After `get` had nothing to tell, `set` fails until the file has been read. If something in it was missed, the shell loads the config again. It also does that if the config has not loaded because it could not save something.
+- **Passwords for programs** come from polkit, which asks one agent in each session. `Admin` is that agent while something reads `prompt`. Then it also starts polkit, as the second exception to the rule that reading never starts a service, after UPower: the prompts are something Minnow offers to others, and without polkit the first one would fail. `PolkitHelper` passes the password on to polkit's own helper, which asks PAM. `Admin` starts it only for an answer, because PAM counts a conversation without one as a failed login. **Never try this with your own account:** tests use a helper of their own, and the real one is only for a virtual machine.
 - **Brightness** writes to `/sys` if it may, and otherwise asks logind.
 - **Programs** that a config starts end with the scope they were started in, together with everything they started. An `Object` learns its scope through `belong_to()`. They are also in the systemd service of Minnow, so nothing of them is left after a crash.
 - **Launched programs**, with `apps.launch` or `process.launch`, are on their own. `AppScopes` asks the systemd of the user to move each one into a scope of its own, `app-minnow-NAME-PID.scope`, once it runs. Nobody waits for that. Without such a systemd, the program stays where it is.
@@ -326,7 +327,7 @@ ui.bar {
 | `minnow` | `state`, `computed`, `watch`, `after`, `every`, `command`, `log`, `reload`, `quit` |
 | `minnow.ui` | Windows (`bar`, `panel`, `popup`, `window`) and elements |
 | `minnow.time`, `windows`, `workspaces` | The desktop |
-| `minnow.battery`, `brightness`, `audio`, `network`, `bluetooth`, `media`, `tray`, `system`, `power` | The computer |
+| `minnow.battery`, `brightness`, `audio`, `network`, `bluetooth`, `media`, `tray`, `system`, `power`, `admin` | The computer |
 | `minnow.process`, `files`, `settings`, `apps`, `clipboard`, `notifications` | Building blocks |
 
 `require` starts nothing. A service starts when one of its fields is first read inside something visible.

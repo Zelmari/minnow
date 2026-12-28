@@ -1336,6 +1336,8 @@ Always offer a way to cancel, because the other program waits until then. Many s
 
 Programs can choose what they are called. Show `path` and `action`, which they cannot choose, and use `max_lines` for texts that may be long. Even the path is no proof: a program can become another one after it has asked.
 
+Minnow starts polkit if it is not running yet, but only once something reads `prompt`.
+
 ```lua
 local minnow = require("minnow")
 local ui = require("minnow.ui")
