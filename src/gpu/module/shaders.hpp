@@ -279,11 +279,16 @@ void main() {
 
 // Come before and after a shader of the user. The names above are changed, so that
 // they are free for the user. The vertex shader is the same for all, so its names
-// must be unusual to begin with.
+// must be unusual to begin with. The empty line is for a source that ends with a
+// backslash. The precision is set again, because many shaders choose a lower one.
 inline constexpr const char *user_start = R"(uniform vec2 size;
 #line 1
 )";
 inline constexpr const char *user_names = R"(
+
+precision highp float;
+precision highp int;
+precision highp sampler2D;
 #define kind minnow_kind
 #define values minnow_values
 #define half_plane minnow_half_plane

@@ -129,6 +129,18 @@ TEST_P(ShaderTest, LeavesNamesToTheUser) {
                      {{"box", 0.5F}, {"values", 0.5F}, {"place", 0.502F}, {"kind", 1.0F}});
 }
 
+// Shaders from elsewhere often begin with one of these lines.
+TEST_P(ShaderTest, CanChooseItsPrecision) {
+    for (const std::string line : {"precision mediump float;\n", "precision highp float;\n",
+                                   "precision lowp float;\n", "precision mediump int;\n"}) {
+        expect_one_color(line + "vec4 color(vec2 p) { return vec4(1); }", 0xffffffff);
+    }
+}
+
+TEST_P(ShaderTest, CanEndWithABackslash) {
+    expect_one_color("vec4 color(vec2 p) { return vec4(1); } // the end \\", 0xffffffff);
+}
+
 TEST_P(ShaderTest, SaysWhereAMistakeIs) {
     const std::string wrong_word = mistake("uniform float a;\n"
                                            "vec4 color(vec2 position) {\n"
