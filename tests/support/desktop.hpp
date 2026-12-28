@@ -33,9 +33,11 @@ class Desktop {
   public:
     // Null if the compositor is not installed. Monitors are called HEADLESS-1 and
     // so on, are 1280x720, and stand next to each other. niri needs another
-    // desktop with one monitor, which it fills.
+    // desktop with one monitor, which it fills. The keyboard goes to the window
+    // that was clicked, or to the one under the pointer.
     static std::unique_ptr<Desktop> start(const std::string &compositor, int monitors,
-                                          const Desktop *outer = nullptr);
+                                          const Desktop *outer = nullptr,
+                                          bool focus_follows_mouse = false);
     ~Desktop();
     Desktop(const Desktop &) = delete;
     Desktop &operator=(const Desktop &) = delete;
