@@ -88,6 +88,10 @@ minnow.settings remembers values until the picture is done. Nothing else happens
 outside of the config: a click changes no volume and starts no program, and
 timers do not run. The monitor is called DP-1.
 
+Keys go only to windows that would get them on the screen, see "keyboard" of a
+window. Popups are as on most compositors: one that a click opens gets keys. On
+Sway, it also needs an entry for that.
+
 The FILE for --samples is Lua. It returns the modules and fields that differ:
 
   return {

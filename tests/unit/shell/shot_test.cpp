@@ -344,6 +344,39 @@ TEST_F(ShotTest, KeysNeedAWindowThatGetsThem) {
     }
 }
 
+TEST_F(ShotTest, PopupsGetKeysAfterAClick) {
+    const auto attempt = [&](const std::string &keyboard, const std::string &open,
+                             const std::vector<ShotOptions::Action> &actions,
+                             const std::string &window = {}) {
+        std::ofstream(folder / "init.lua") << R"(
+            local ui = require("minnow.ui")
+            local popup
+            ui.bar { height = 30, content = function()
+              return ui.row { ui.button { id = "menu", width = 20, height = 20,
+                                          on_click = function() popup:open() end,
+                                          on_enter = function() )" +
+                                                  open + R"( end } }
+            end }
+            popup = ui.popup { id = "popup", attach_to = "menu", content = function()
+              return ui.text { "Menu" }
+            end, )" + keyboard + " }";
+        return take_shot(
+            *loop, {.config = {.folder = folder.string()}, .window = window, .actions = actions});
+    };
+    using enum ShotOptions::Action::Kind;
+    const std::vector<ShotOptions::Action> click_first{{click, "menu"}, {key, "escape"}};
+    const std::vector<ShotOptions::Action> hover_first{{hover, "menu"}, {key, "escape"}};
+    for (const auto *keyboard : {"", "keyboard = 'on_click'", "keyboard = 'always'"}) {
+        const auto shot = attempt(keyboard, "", click_first);
+        ASSERT_TRUE(shot) << keyboard << shot.error().message;
+        EXPECT_EQ(shot->closed.size(), 1U) << keyboard;
+    }
+    EXPECT_FALSE(attempt("keyboard = 'none'", "", click_first));
+    EXPECT_FALSE(attempt("", "popup:open()", hover_first));
+    EXPECT_TRUE(attempt("keyboard = 'always'", "popup:open()", hover_first));
+    EXPECT_TRUE(attempt("", "", {{key, "down"}}, "popup"));
+}
+
 TEST_F(ShotTest, HoversAndPressesKeys) {
     constexpr const char *config = R"(
         local ui = require("minnow.ui")

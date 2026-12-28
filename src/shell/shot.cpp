@@ -222,6 +222,7 @@ class Studio final : public script::WindowHost {
     struct Drawn {
         script::Window *window;
         std::unique_ptr<ConfigScene> scene;
+        bool by_user; // opened by a click or a key
         Area place{}; // on the monitor, in logical pixels, without its shadow
         // Room for the shadow.
         wayland::Margins around() const {
@@ -255,7 +256,7 @@ class Studio final : public script::WindowHost {
         }
     }
     Drawn &make(script::Window &window) {
-        auto drawn = std::make_unique<Drawn>(&window);
+        auto drawn = std::make_unique<Drawn>(&window, nullptr, by_user_);
         drawn->scene = std::make_unique<ConfigScene>(toolkit_, *engine_, window, monitor_);
         Reactor::run_effects();
         drawn->scene->tree().resize(0, 0, static_cast<float>(options_.scale));
@@ -288,6 +289,7 @@ class Studio final : public script::WindowHost {
             return failure("There is no window '" + options_.window +
                            "'. The config has: " + (names.empty() ? "none" : names));
         }
+        by_user_ = true; // nobody has opened it, so this shows what it can do
         auto &drawn = make(**found);
         const auto lay_out_again = [&] {
             const auto size = lay_out(drawn);
@@ -370,6 +372,7 @@ class Studio final : public script::WindowHost {
                 return done;
             }
             Reactor::run_effects();
+            by_user_ = kind != ShotOptions::Action::Kind::hover;
             after();
         }
         return {};
@@ -412,26 +415,33 @@ class Studio final : public script::WindowHost {
         for (auto drawn = drawn_.rbegin(); drawn != drawn_.rend(); ++drawn) {
             auto &tree = (*drawn)->scene->tree();
             const auto *entry = tree.focused();
-            if (entry && entry->type() == ui::Type::entry && gets_keys(*(*drawn)->window)) {
+            if (entry && entry->type() == ui::Type::entry && gets_keys(**drawn)) {
                 tree.commit(text);
                 return {};
             }
         }
         return failure("There is no entry with the focus to type into. Click on one first, or "
-                       "give it autofocus = true. Its bar or panel needs " +
+                       "give it autofocus = true. " +
                        std::string(keyboard_option));
     }
-    static constexpr std::string_view keyboard_option = "keyboard = \"always\" or \"on_click\"";
-    static bool gets_keys(const script::Window &window) {
+    static constexpr std::string_view keyboard_option =
+        "A bar or panel needs keyboard = \"always\" or \"on_click\", and a popup that no click "
+        "or key has opened needs \"always\"";
+    // As on compositors other than Sway, where a popup without an entry gets none.
+    static bool gets_keys(const Drawn &drawn) {
         return std::visit(
-            [](const auto &options) {
-                if constexpr (requires { options.keyboard; }) {
+            [&]<typename T>(const T &options) {
+                if constexpr (std::same_as<T, api::PopupOptions>) {
+                    using enum api::PopupKeyboard;
+                    return options.keyboard == always ||
+                           (options.keyboard != none && drawn.by_user);
+                } else if constexpr (requires { options.keyboard; }) {
                     return options.keyboard != api::KeyboardMode::none;
                 } else {
                     return true;
                 }
             },
-            window.options());
+            drawn.window->options());
     }
     // The key goes to the element with the focus, or else to the window that opened last.
     Result<void> press(const std::string &name) {
@@ -443,17 +453,16 @@ class Studio final : public script::WindowHost {
         }
         const auto focused =
             std::ranges::find_if(drawn_.rbegin(), drawn_.rend(), [](const auto &drawn) {
-                return drawn->scene->tree().focused() && gets_keys(*drawn->window);
+                return drawn->scene->tree().focused() && gets_keys(*drawn);
             });
         const auto last =
             std::ranges::find_if(drawn_.rbegin(), drawn_.rend(), [](const auto &drawn) {
-                return drawn->window->kind() != script::WindowKind::bar &&
-                       gets_keys(*drawn->window);
+                return drawn->window->kind() != script::WindowKind::bar && gets_keys(*drawn);
             });
         const auto target = focused != drawn_.rend() ? focused : last;
         if (target == drawn_.rend()) {
-            return failure("There is no window that could get the key '" + name +
-                           "'. A bar or panel needs " + std::string(keyboard_option));
+            return failure("There is no window that could get the key '" + name + "'. " +
+                           std::string(keyboard_option));
         }
         auto &tree = (*target)->scene->tree();
         const auto now = Loop::Clock::now() + 1h; // see update()
@@ -701,6 +710,7 @@ class Studio final : public script::WindowHost {
     std::unique_ptr<script::Engine> engine_;
     std::vector<script::Window *> windows_;
     std::vector<std::unique_ptr<Drawn>> drawn_;
+    bool by_user_ = false; // what opens now does so because of a click or a key
 };
 
 // Stripes in the colors of a sunset, as the cover of an album or a copied picture.
