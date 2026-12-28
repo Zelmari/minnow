@@ -722,8 +722,8 @@ Sizes are logical pixels, and include `padding` and the border. A size can also 
 - `max_height`: number, `"50%"`. It never gets higher than this.
 - `aspect_ratio`: number. Width divided by height, such as `16 / 9`, if only one of them is set.
 - `grow`: number, default `1` for `spacer`. How much of the room that is left it takes, compared to its neighbours. 0 takes none.
-- `shrink`: number, default `1`, `0` for `icon`, `image`, `separator`, `ring`, `switch`. How much it gives up when there is not enough room. 0 gives up nothing.
-- `basis`: number, `"50%"`, `"auto"`. Its size in the direction of the row or column before growing and shrinking.
+- `shrink`: number, default `1`, `0` for `icon`, `image`, `separator`, `ring`, `switch`. How much it gives up when there is not enough room. 0 gives up nothing: then it is also with `basis = 0` at least as large as its content.
+- `basis`: number, `"50%"`, `"auto"`. Its size in the direction of the row or column before growing and shrinking. With `basis = 0` and `grow = 1`, neighbours get equal shares.
 - `margin`: number, `"50%"`, `"auto"`, `{ 4, 8 }`, `{ x = 8 }`. Empty space around it. `8`, `{ 4, 8 }` for top and bottom, then left and right, or `{ 1, 2, 3, 4 }` clockwise from the top. Or by name: `{ x = 8, y = 4 }`, `{ left = 8 }`.
 - `margin_top`: number, `"50%"`, `"auto"`. Only at the top.
 - `margin_right`: number, `"50%"`, `"auto"`. Only on the right.

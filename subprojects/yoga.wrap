@@ -8,5 +8,6 @@ source_hash = c3be76f38cdecb52f0462619f4df9e5c307da2faa4d22ed45c549d72eb9dcf0e
 # and deep trees do not take forever.
 patch_directory = yoga
 # A node without height keeps its width. Nodes that are as large as their content
-# have room for it, also if it wraps or has a flex basis.
+# have room for it, also if it wraps or has a flex basis. Nodes that do not shrink
+# keep their content.
 diff_files = yoga/smaller-nodes.patch, yoga/content-sizes.patch

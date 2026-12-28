@@ -273,6 +273,132 @@ TEST(Layout, TextIsShortenedWhenThereIsNoRoom) {
     EXPECT_EQ(title->box(), box(16, 2, 74, 13));
 }
 
+// A title in the middle of a bar, between sides of different widths.
+TEST(Layout, SidesThatDoNotShrinkKeepTheirContent) {
+    Window window(400, 40);
+    Node *row = window.add(Type::row);
+    std::array<Node *, 2> sides{};
+    const auto side = [&](std::size_t i, float width) {
+        sides[i] = window.add(Type::row, row);
+        sides[i]->set(Prop::grow, px(1));
+        sides[i]->set(Prop::basis, px(0));
+        sides[i]->set(Prop::shrink, px(0));
+        Node *inside = window.add(Type::box, sides[i]);
+        inside->set(Prop::width, px(width));
+        inside->set(Prop::height, px(10));
+    };
+    side(0, 40);
+    Node *title = window.add(Type::text, row);
+    title->set(Prop::size, px(10));
+    side(1, 120);
+    const auto expect = [&](std::size_t letters, float left, float middle, float right) {
+        title->set(Prop::text, Value::text(std::string(letters, 'a')));
+        window.frame();
+        EXPECT_EQ(sides[0]->box().width, left) << letters;
+        EXPECT_EQ(title->box().x, left) << letters;
+        EXPECT_EQ(title->box().width, middle) << letters;
+        EXPECT_EQ(sides[1]->box().x, left + middle) << letters;
+        EXPECT_EQ(sides[1]->box().width, right) << letters;
+    };
+    expect(0, 200, 0, 200);
+    expect(20, 150, 100, 150);
+    expect(32, 120, 160, 120); // the last one that fits in the middle
+    expect(40, 80, 200, 120);  // moves aside
+    expect(48, 40, 240, 120);
+    expect(90, 40, 240, 120); // gets shorter
+    expect(4, 190, 20, 190);
+    window.check_picture();
+
+    // The most and the least that they may have count as well.
+    sides[1]->set(Prop::max_width, px(100));
+    expect(40, 100, 200, 100);
+    expect(10, 250, 50, 100);
+    sides[1]->unset(Prop::max_width);
+    sides[0]->set(Prop::min_width, px(60));
+    expect(90, 60, 220, 120);
+    // With gaps, margins and padding.
+    sides[0]->unset(Prop::min_width);
+    row->set(Prop::gap, px(5));
+    row->set(Prop::padding, px(3));
+    title->set(Prop::margin, Value::edges({0, 2, 0, 2}));
+    title->set(Prop::text, Value::text(std::string(90, 'a')));
+    window.frame();
+    EXPECT_EQ(sides[0]->box().width, 40);
+    EXPECT_EQ(title->box().x, 50);
+    EXPECT_EQ(title->box().width, 220);
+    EXPECT_EQ(sides[1]->box().x, 277);
+    // If they are allowed to shrink, they only get their share.
+    sides[0]->set(Prop::shrink, px(1));
+    window.frame();
+    EXPECT_EQ(sides[0]->box().width, 0);
+    EXPECT_EQ(sides[1]->box().width, 120);
+}
+
+TEST(Layout, WhatScrollsOnlyTakesItsShare) {
+    Window window(100, 100);
+    Node *column = window.add(Type::column);
+    column->set(Prop::height, px(100));
+    std::vector<Node *> parts;
+    for (const Type type : {Type::scroll, Type::list}) {
+        parts.push_back(window.add(type, column));
+        parts.back()->set(Prop::grow, px(1));
+        parts.back()->set(Prop::basis, px(0));
+        parts.back()->set(Prop::shrink, px(0));
+    }
+    window.add(Type::box, parts[0])->set(Prop::height, px(500));
+    parts[1]->set(Prop::count, px(100));
+    parts[1]->set(Prop::row_height, px(20));
+    window.frame();
+    EXPECT_EQ(parts[0]->box().height, 50);
+    EXPECT_EQ(parts[1]->box().height, 50);
+}
+
+TEST(Layout, SidesThatDoNotShrinkWorkInAColumn) {
+    Window window(100, 100);
+    Node *column = window.add(Type::column);
+    column->set(Prop::height, px(100));
+    std::vector<Node *> parts;
+    for (const float height : {20.F, 70.F, 10.F}) {
+        parts.push_back(window.add(Type::column, column));
+        parts.back()->set(Prop::grow, px(1));
+        parts.back()->set(Prop::basis, px(0));
+        parts.back()->set(Prop::shrink, px(0));
+        Node *inside = window.add(Type::box, parts.back());
+        inside->set(Prop::height, px(height));
+        inside->set(Prop::shrink, px(0));
+    }
+    // 100 / 3 is enough for the last one, but not after the others are done.
+    window.frame();
+    EXPECT_EQ(parts[0]->box().height, 20);
+    EXPECT_EQ(parts[1]->box().height, 70);
+    EXPECT_EQ(parts[2]->box().height, 10);
+    column->set(Prop::height, px(104));
+    window.tree.resize(100, 200, 1);
+    window.frame();
+    EXPECT_EQ(parts[0]->box().height, 20);
+    EXPECT_EQ(parts[1]->box().height, 70);
+    EXPECT_EQ(parts[2]->box().height, 14);
+}
+
+// Pictures do not shrink by themselves, but nobody expects a photo to push
+// everything else away.
+TEST(Layout, PicturesTakeEqualShares) {
+    Window window(100, 40);
+    window.pictures.natural = {300, 20};
+    Node *row = window.add(Type::row);
+    std::vector<Node *> pictures;
+    for (int i = 0; i < 2; ++i) {
+        pictures.push_back(window.add(Type::image, row));
+        pictures.back()->set(Prop::source, Value::text("photo.png"));
+        pictures.back()->set(Prop::grow, px(1));
+        pictures.back()->set(Prop::basis, px(0));
+    }
+    window.frame();
+    window.frame();
+    EXPECT_EQ(pictures[0]->box().width, 50);
+    EXPECT_EQ(pictures[1]->box().width, 50);
+}
+
 TEST(Layout, ARowWithoutHeightDoesNotChangeWidths) {
     Window window(400, 40);
     Node *row = window.add(Type::row);
