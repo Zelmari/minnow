@@ -279,15 +279,26 @@ Result<Pixels> from_memory(const minnow::Pixels &source, const Target &target) {
         static_cast<std::size_t>(source.width) * static_cast<std::size_t>(source.height)) {
         return failure("The picture has less data than its size needs");
     }
+    return from_pixels(source.data.data(), source.width, source.height, false, target);
+}
+
+Result<Pixels> from_pixels(const std::uint32_t *pixels, int width, int height, bool opaque,
+                           const Target &target) {
+    if (!size_allowed(width, height)) {
+        return failure("The picture is empty or too large");
+    }
     // 0xaarrggbb, whose lowest byte comes first.
-    return convert(
-        {.data = reinterpret_cast<const std::uint8_t *>(source.data.data()),
-         .stride = static_cast<std::size_t>(source.width) * sizeof(std::uint32_t),
-         .width = source.width,
-         .height = source.height,
-         .layout =
-             {.bytes = 4, .red = 2, .green = 1, .blue = 0, .alpha = 3, .premultiplied = true}},
-        target);
+    return convert({.data = reinterpret_cast<const std::uint8_t *>(pixels),
+                    .stride = static_cast<std::size_t>(width) * sizeof(std::uint32_t),
+                    .width = width,
+                    .height = height,
+                    .layout = {.bytes = 4,
+                               .red = 2,
+                               .green = 1,
+                               .blue = 0,
+                               .alpha = opaque ? 4U : 3U,
+                               .premultiplied = true}},
+                   target);
 }
 
 } // namespace minnow::image

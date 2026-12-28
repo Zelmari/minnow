@@ -29,5 +29,9 @@ struct RawImage {
 Result<Pixels> from_raw(const RawImage &raw, const Target &target);
 // The same for pixels that a service has converted already.
 Result<Pixels> from_memory(const minnow::Pixels &source, const Target &target);
+// The same for premultiplied ARGB without gaps between the rows. opaque: the alpha
+// channel means nothing.
+Result<Pixels> from_pixels(const std::uint32_t *pixels, int width, int height, bool opaque,
+                           const Target &target);
 
 } // namespace minnow::image
