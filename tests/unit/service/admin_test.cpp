@@ -221,7 +221,8 @@ TEST_F(AdminTest, ANewAttemptWaitsForAnAnswer) {
     EXPECT_EQ(helper.lines, (std::vector<std::string>{"root", "cookie", "next"}));
     // Picking someone else while it is checked ends that attempt, and starts none.
     EXPECT_TRUE(admin.pick_user(prompt->id, own_name));
-    EXPECT_FALSE(prompt->checking);
+    // The copy in `prompt` changes only with the next effects.
+    EXPECT_FALSE(admin.prompts().front().checking);
     until([&] { return !helper.listening; });
     settle();
     EXPECT_EQ(helper.attempts, 2);
