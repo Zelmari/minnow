@@ -116,7 +116,7 @@ Three things may look odd. The first two save memory:
 | `control` | The socket for `minnowctl` |
 | `ending` | SIGTERM ends Minnow, by force if something hangs |
 | `activation` | Tokens that let a program bring its window to the front after a click |
-| `shot`, `overlap` | `minnow shot`: draws a config into a file, with the sample values from `api/`, and warns if elements cover each other by accident |
+| `shot`, `overlap` | `minnow shot`: draws a config into a file, with the sample values from `api/` or a file of the user, after clicking and typing. It warns if elements cover each other by accident |
 
 **Modules** that need more than the event loop, such as the open windows, are handed to the scripts in `Shell::start()`. They are made when a config requires them for the first time. See [adding a module](adding-a-module.md#a-module-that-needs-more-than-a-loop).
 
@@ -314,7 +314,7 @@ A C++ function that loops as often as a config says must have a limit too, becau
 - `Elements` turns the tables of the config into elements. Give it to `ui::Host`: `handle()` and `fill_row()` run the right function of the config.
 - `WindowHost` is implemented by the shell. It hears about every window that the config describes, and about changes once per loop turn. `Window::fill()` puts the content into a tree and keeps it up to date until the returned `Content` is destroyed.
 
-`script::check_file()` is `minnow check`. It runs the config with the sample values from `api/`, fills every window, and tries both sides of each condition and every handler. Nothing outside of Minnow changes. Then it does the same as if there was no battery, no network and so on, and warns about what fails then. All of this takes three seconds of processor time at most. The program runs it with `script::check_apart()`, in a process of its own: if a config still crashes that process or keeps it busy, the answer is an error with the line that was running. `script::find_doc()` and `script::init_config()` are `minnow doc` and `minnow init`.
+`script::check_file()` is `minnow check`. It runs the config with the sample values from `api/`, fills every window, and tries both sides of each condition and every handler. Nothing outside of Minnow changes. Then it does the same as if there was no battery, no network and so on, and warns about what fails then. All of this takes three seconds of processor time at most. The program runs it with `script::check_apart()`, in a process of its own: if a config still crashes that process or keeps it busy, the answer is an error with the line that was running. `script::use_samples()` replaces sample values for `minnow shot --samples`. `script::find_doc()` and `script::init_config()` are `minnow doc` and `minnow init`.
 
 ### What a config cannot change
 

@@ -96,7 +96,7 @@ for _, app in ipairs(apps.search("web")) do print(app.name) end
 
 Looks up one app, for example to show the icon of a window.
 
-- `id`: string. The `id` of an app, or the `app_id` of a window.
+- `id`: string. The `id` of an app, with or without `.desktop`, or the `app_id` of a window. `"Firefox"` finds `firefox.desktop` too.
 
 Returns [app](#app) or `nil`. The app, or nil if none has this name.
 

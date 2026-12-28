@@ -191,6 +191,10 @@ void Loop::turn(Duration limit) {
             entry->ready(events[static_cast<std::size_t>(i)].events);
         }
     }
+    if (!timers_.empty()) {
+        // A timer that one of these events started counts on what else it set off.
+        run_deferred();
+    }
     run_timers();
     if (--depth_ == 0) {
         watches_.remove_if([](const auto &item) { return item->stopped; });

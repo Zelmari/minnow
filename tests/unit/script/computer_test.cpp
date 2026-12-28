@@ -56,7 +56,8 @@ class ComputerTest : public ScriptTest {
     static bool alive(int pid) {
         // It can also end while this reads, which is an error then.
         const auto stat = read_file("/proc/" + std::to_string(pid) + "/stat");
-        return stat && !stat->contains(") Z ");
+        // Z has ended, and X is about to vanish.
+        return stat && !stat->contains(") Z ") && !stat->contains(") X ");
     }
 
     std::string home;

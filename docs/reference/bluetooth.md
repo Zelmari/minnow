@@ -71,7 +71,7 @@ A paired device.
 - `name`: string. Its name. If it has none, its address, which is the same as `id`.
 - `icon`: string. The name of an icon for this kind of device, or empty.
 - `state`: one of `"disconnected"`, `"connecting"`, `"connected"`, `"disconnecting"`. Whether it is connected.
-- `percent`: number, 0 to 100 or `nil`. How full its battery is. `nil`: The device does not say.
+- `percent`: number, 0 to 100 or `nil`. How full its battery is, if the device tells it over Bluetooth. `devices` of `minnow.battery` knows some more. `nil`: The device does not say.
 
 ### `bluetooth_device:connect([on_done])`
 

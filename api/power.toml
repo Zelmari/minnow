@@ -95,6 +95,7 @@ sample = "balanced"
 [[field]]
 name = "slowed"
 type = "string?"
+sample = false
 absent = "It is as fast as it can be."
 summary = 'Why the computer is slower than the profile allows, such as `"high-operating-temperature"`.'
 

@@ -582,6 +582,20 @@ TEST(Input, AutofocusWorksWhenItAppears) {
     EXPECT_EQ(window.tree.focused(), entry);
 }
 
+TEST(Input, AutofocusScrollsToWhatAppears) {
+    Window window(100, 50);
+    Node *area = window.add(Type::scroll);
+    area->set(Prop::height, px(50));
+    window.add(Type::box, area)->set(Prop::height, px(200));
+    window.frame();
+    Node *entry = window.add(Type::entry, area);
+    entry->set(Prop::height, px(20));
+    entry->set(Prop::autofocus, Value::boolean(true));
+    window.frame();
+    EXPECT_EQ(window.tree.focused(), entry);
+    EXPECT_EQ(entry->box().y, 30);
+}
+
 TEST(Input, TouchClicksScrollsAndLeavesNoHover) {
     Window window(100, 50);
     Node *area = window.add(Type::scroll);
