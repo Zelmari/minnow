@@ -532,6 +532,23 @@ TEST(Damage, MetersStayInsideWithHalfPixelsOfPadding) {
     }
 }
 
+TEST(Damage, ScrollbarStaysInside) {
+    FakeText text;
+    RealWindow window(text, 60, 60, 1);
+    Node *scroll = window.add(Type::scroll);
+    scroll->set(Prop::width, px(20));
+    scroll->set(Prop::height, px(21));
+    scroll->set(Prop::scrollbar_margin, px(0));
+    scroll->set(Prop::scrollbar_min_length, px(0));
+    window.add(Type::box, scroll)->set(Prop::height, px(42));
+    EXPECT_TRUE(window.frame());
+    // At the end, 10.5 pixels of scrollbar come after 10.5 pixels of nothing.
+    scroll->scroll_to(21);
+    EXPECT_TRUE(window.frame());
+    scroll->remove();
+    EXPECT_TRUE(window.frame());
+}
+
 TEST(Paint, RealTextLooksTheSameWhenItScrolls) {
     const auto text = text::Engine::create();
     ASSERT_TRUE(text) << text.error().message;
