@@ -620,6 +620,22 @@ TEST_F(InputTest, AMenuAsksAgainWhileTheKeyboardIsOnItsWayBack) {
     EXPECT_EQ(surface().layer.keyboard, 1U);
 }
 
+TEST_F(InputTest, AMenuMayChangeItsMindBeforeItAppears) {
+    Owner owner, menu_owner;
+    const auto window = show(owner, bar());
+    Popup menu(*window, menu_owner, {.size = {10, 10}, .anchor = {0, 0, 10, 10}, .keyboard = true});
+    menu_owner.window = &menu;
+    EXPECT_TRUE(menu.show());
+    until([&] { return surface().layer.keyboard == 1; });
+    ASSERT_EQ(compositor->window_count(), 1U);
+    auto without = menu.options();
+    without.keyboard = false;
+    EXPECT_TRUE(menu.change(without));
+    settle();
+    EXPECT_EQ(compositor->window_count(), 2U);
+    EXPECT_EQ(surface().layer.keyboard, 0U);
+}
+
 TEST_F(InputTest, AHeldKeyDoesNotRepeatInAnotherPopup) {
     seat().repeat_rate = 1000;
     seat().repeat_delay = 1;

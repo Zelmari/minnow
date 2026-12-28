@@ -199,14 +199,11 @@ Result<void> Popup::change(Options options) {
     }
     options.grab = visible() ? options_.grab : options.grab;
     auto previous = std::exchange(options_, options);
-    if (role_ == nullptr) {
-        return {};
-    }
-    if (std::exchange(previous.keyboard, options_.keyboard) != options_.keyboard) {
+    if (std::exchange(previous.keyboard, options_.keyboard) != options_.keyboard && attached_) {
         static_cast<void>(borrow_keyboard());
         connection().internal().keyboards_changed();
     }
-    if (previous == options_) {
+    if (role_ == nullptr || previous == options_) {
         return {};
     }
     if (xdg_popup_get_version(role_.get()) >= XDG_POPUP_REPOSITION_SINCE_VERSION) {
