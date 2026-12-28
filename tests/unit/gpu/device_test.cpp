@@ -5,7 +5,12 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <linux/dma-buf.h>
+#include <string>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <vector>
@@ -274,6 +279,57 @@ TEST_P(SharedPictureTest, CanBeMadeWhileAnotherIsDrawn) {
     const Picture seen = show(*first);
     EXPECT_EQ(seen.at(0, 0), 0xff0000ff);
     EXPECT_EQ(seen.at(5, 5), 0xff00ff00);
+}
+
+std::ptrdiff_t open_files() {
+    namespace fs = std::filesystem;
+    return std::distance(fs::directory_iterator("/proc/self/fd"), fs::directory_iterator());
+}
+
+int private_kib() {
+    std::ifstream file("/proc/self/smaps_rollup");
+    int sum = 0, kib = 0;
+    for (std::string word; file >> word;) {
+        if (word == "Private_Dirty:" && file >> kib) {
+            sum += kib;
+        }
+    }
+    return sum;
+}
+
+TEST_P(DeviceTest, ManyLoadsLeaveNothingBehind) {
+    use = {};
+    gpu.emplace(*loop, Gpu::Options{.module = MINNOW_BUILT_GPU_MODULE,
+                                    .quiet = std::chrono::seconds(0),
+                                    .device = {.software = GetParam()}});
+    std::ptrdiff_t files = 0;
+    int memory = 0;
+    for (int i = 0; i < 60; i++) {
+        use = gpu->use({Feature::shader, "test"});
+        const auto opened = use.device();
+        ASSERT_TRUE(opened) << i << ": " << opened.error().message;
+        device = *opened;
+        {
+            const auto shader = device->compile("vec4 color(vec2 at) { return vec4(1); }", "white");
+            ASSERT_TRUE(shader) << shader.error().message;
+            draw(100, 100, [&](Canvas &canvas) {
+                canvas.shader({0, 0, 90, 90}, {}, **shader, {}, 1);
+                canvas.blur({0, 0, 90, 90}, {}, 5);
+            });
+        }
+        use = {};
+        while (gpu->loaded()) {
+            loop->turn(std::chrono::seconds(1));
+        }
+        if (i == 19) { // From the 16th time on, the module stays.
+            files = open_files();
+            memory = private_kib();
+        }
+    }
+    EXPECT_EQ(open_files(), files);
+#ifndef __SANITIZE_ADDRESS__ // keeps what was freed
+    EXPECT_LT(private_kib(), memory + 2000);
+#endif
 }
 
 MINNOW_ON_EVERY_DEVICE(DeviceTest);

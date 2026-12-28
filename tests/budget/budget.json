@@ -38,6 +38,7 @@
     "private_kib": 660,
     "threads": 1,
     "open_files": 7,
+    "gpu_libraries": 0,
     "wakeups_per_minute": 0,
     "cpu_ms_per_minute": 0
   },
