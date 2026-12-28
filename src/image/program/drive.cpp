@@ -152,12 +152,13 @@ bool approach(const std::string &path, const std::function<bool(std::uint32_t dr
                   [&enter](const Mount *mount) { return enter(mount != nullptr ? mount->id : 0); });
 }
 
-bool on_local_disks(std::span<const std::string> paths) {
+std::vector<std::string> not_on_local_disks(std::vector<std::string> paths) {
     const auto mounts = read_mounts();
-    return std::ranges::all_of(paths, [&mounts](const std::string &path) {
+    std::erase_if(paths, [&mounts](const std::string &path) {
         return follow(path, mounts,
                       [](const Mount *mount) { return mount != nullptr && mount->local; });
     });
+    return paths;
 }
 
 } // namespace minnow::image

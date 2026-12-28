@@ -85,7 +85,6 @@ struct Request {
     // What the icon theme has for the source, unless the process of the picture
     // has to search for it. Another folder came with it, or a drive may be slow.
     std::string found;
-    bool slow_themes = false;
     // librsvg was loaded for it.
     bool again = false;
     Share share = Share::small;
@@ -316,9 +315,11 @@ Result<void> look_through(int fd) {
 }
 
 // Everything that happens in a process of its own, with the memory for the
-// pixels as 1. `enter` says whether it may use a drive, and `take_turn` returns
-// when it may decode. Returns how it ended, or an error for the user.
-Result<End> make_picture(const Request &request, IconThemes *themes, const DiskCache &cache,
+// pixels as 1. `slow_places` are the folders of the themes that are on other drives.
+// `enter` says whether it may use a drive, and `take_turn` returns when it may
+// decode. Returns how it ended, or an error for the user.
+Result<End> make_picture(const Request &request, IconThemes *themes,
+                         std::span<const std::string> slow_places, const DiskCache &cache,
                          bool svg_loaded, const std::function<bool(std::uint32_t)> &enter,
                          const std::function<void()> &take_turn, Outcome &outcome) {
     const auto &wire = request.wire;
@@ -328,8 +329,8 @@ Result<End> make_picture(const Request &request, IconThemes *themes, const DiskC
         if (!request.folder.empty() && !approach(request.folder + "/index.theme", enter)) {
             return End::held;
         }
-        for (const auto &place :
-             request.slow_themes ? themes->places() : std::vector<std::string>()) {
+        // Only these, because the search counts for the drive that comes last.
+        for (const auto &place : slow_places) {
             if (!approach(place, enter)) {
                 return End::held;
             }
@@ -453,7 +454,7 @@ Result<End> make_picture(const Request &request, IconThemes *themes, const DiskC
 // it would have to wait for a network drive.
 std::string cache_folder() {
     auto folder = DiskCache::default_folder();
-    return on_local_disks({&folder, 1}) ? folder : std::string();
+    return not_on_local_disks({folder}).empty() ? folder : std::string();
 }
 
 class Service {
@@ -720,12 +721,11 @@ class Service {
         if (request.by_name()) {
             if (!themes_) {
                 themes_ = std::make_unique<IconThemes>(IconThemes::from_environment());
-                slow_themes_ = !on_local_disks(themes_->places());
+                slow_places_ = not_on_local_disks(themes_->places());
             }
-            request.slow_themes = slow_themes_;
             // Knowing the theme makes the next search faster. The folder of an
             // app can be anywhere, so that search has a process of its own.
-            if (request.folder.empty() && !slow_themes_) {
+            if (request.folder.empty() && slow_places_.empty()) {
                 auto found =
                     themes_->find({.name = request.source,
                                    .theme = request.theme,
@@ -810,8 +810,8 @@ class Service {
                 job.progress.reset();
                 jobs_.clear();
             };
-            const auto end = make_picture(job.request, themes_.get(), cache_, svg_loaded_, enter,
-                                          take_turn, outcome);
+            const auto end = make_picture(job.request, themes_.get(), slow_places_, cache_,
+                                          svg_loaded_, enter, take_turn, outcome);
             if (!end) {
                 const auto &message = end.error().message;
                 std::memcpy(outcome.message.data(), message.data(),
@@ -945,8 +945,9 @@ class Service {
     // Counts the processes that have asked for a turn.
     Fd wake_;
     std::unique_ptr<IconThemes> themes_;
-    // Not all of them are on disks of this computer, so nothing here may touch them.
-    bool slow_themes_ = false;
+    // Their folders that are not on disks of this computer. If there are any, this
+    // process does not search the themes itself.
+    std::vector<std::string> slow_places_;
     bool svg_loaded_ = false;
     // Has asked the shell to let it run on.
     bool staying_ = false;

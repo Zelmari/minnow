@@ -557,6 +557,33 @@ TEST_F(CacheTest, IconThemesOnADeadDriveHoldUpNoFiles) {
     });
 }
 
+// The kernel knows the folder there, so only the search itself has to wait.
+TEST_F(CacheTest, SearchingADeadDriveDoesNotCountForAnother) {
+    const auto dead = files.path() + "/dead";
+    // Pictures from the drive of the last folder have to get through.
+    setenv("XDG_DATA_DIRS", (files.path() + "/far:/usr/share:" + files.path() + "/usr").c_str(), 1);
+    std::filesystem::create_directories(files.path() + "/far");
+    std::filesystem::create_symlink(dead, files.path() + "/far/icons");
+    with_dead_drive(dead, [&](Fd &connection) {
+        {
+            SlowDrive drive(connection.get(), {}, SlowDrive::Mode::dead);
+            std::vector<Handle> icons;
+            for (int i = 0; i < 20; ++i) {
+                icons.push_back(request("minnow-test", 16 + i));
+            }
+            const auto red = request(files.write("red.png", make_png(8, 8, 0xffff0000)));
+            until_loaded(red);
+            EXPECT_EQ(middle(red), 0xffff0000U) << red.error();
+            for (const auto &handle : icons) {
+                EXPECT_EQ(handle.state(), State::loading);
+            }
+            drive.answer_all();
+        }
+        connection.reset();
+        until_helper_gone();
+    });
+}
+
 // The folders in /proc of the helpers, those that have ended included.
 std::vector<std::filesystem::path> processes() {
     std::vector<std::filesystem::path> result;
