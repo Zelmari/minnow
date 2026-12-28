@@ -379,6 +379,17 @@ void Window::dismiss() {
     }
 }
 
+bool Window::moves() const noexcept {
+    return std::ranges::any_of(dynamic_, [this](const Dynamic &entry) {
+        auto names = std::string_view(info(kind()).options);
+        std::string_view option;
+        for (unsigned i = 0; i <= entry.member; ++i) {
+            option = next_word(names);
+        }
+        return option == "attach_to";
+    });
+}
+
 ui::Node *Window::anchor() const {
     const auto *popup = std::get_if<api::PopupOptions>(&options_);
     if (popup && !popup->attach_to.empty()) {
