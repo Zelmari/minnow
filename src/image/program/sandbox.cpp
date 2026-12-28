@@ -25,11 +25,13 @@
 namespace minnow::image {
 namespace {
 
+#ifndef __SANITIZE_ADDRESS__
 // Enough to decode the largest picture allowed, with room to resize it.
 constexpr rlim_t memory_limit = rlim_t{640} << 20;
+constexpr rlim_t small_memory_limit = rlim_t{128} << 20;
+#endif
 // The largest pictures take almost two seconds on a fast computer.
 constexpr rlim_t cpu_seconds = 6;
-constexpr rlim_t small_memory_limit = rlim_t{128} << 20;
 constexpr suseconds_t small_cpu_microseconds = 300'000;
 
 // Everything the decoders need. Threads are for librsvg's filters.

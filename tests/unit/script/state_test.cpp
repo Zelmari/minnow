@@ -60,6 +60,13 @@ TEST_F(StateTest, TablesInside) {
     EXPECT_EQ(change("{ a = { b = 1 } }", "s.a.b", "s.a = { b = 5 }"), "5\n");
     EXPECT_EQ(change("{ a = { b = 1 } }", "s.a.b", "local t = { b = 1 } s.a = t t.b = 6"), "6\n");
     EXPECT_EQ(change("{ a = { b = 1 } }", "s.a and s.a.b", "s.a = nil"), "nil\n");
+    // Tables after a deep one, and a table that is in two places.
+    const std::string lists = "{ { { 1 } }, { 2 }, { { 3 } } }";
+    EXPECT_EQ(change(lists, "s[2][1] + s[3][1][1]", "s[2][1] = 20"), "23\n");
+    EXPECT_EQ(change(lists, "s[2][1] + s[3][1][1]", "s[3][1][1] = 30"), "32\n");
+    EXPECT_EQ(change("(function() local t = { x = 1 } return { a = t, b = { t } } end)()",
+                     "s.a == s.b[1], s.a.x", "s.b[1].x = 7"),
+              "true\t7\n");
 }
 
 TEST_F(StateTest, Lists) {
