@@ -271,6 +271,9 @@ void Screen::lock() {
         return end(End::refused);
     }
     lock_ = std::move(*lock);
+    if (options_.asked) {
+        options_.asked();
+    }
     if (auto text = text::Engine::create()) {
         text_ = std::move(*text);
         toolkit_ = std::make_unique<shell::Toolkit>(

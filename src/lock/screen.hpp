@@ -32,6 +32,7 @@ class Screen {
         // Makes the look, once the session is about to be locked. Null, or a null
         // result, means the built-in one.
         std::function<std::unique_ptr<Look>(shell::Toolkit &toolkit)> look{};
+        std::function<void()> asked{};  // the compositor may lock the session now
         std::function<void()> locked{}; // the desktop can no longer be seen
         std::function<void(End end)> ended{};
         std::function<void(const Error &error)> problem{};

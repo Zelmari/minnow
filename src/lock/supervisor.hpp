@@ -1,5 +1,8 @@
 #pragma once
 
+#include "base/fd.hpp"
+#include "base/loop.hpp"
+
 #include <functional>
 
 namespace minnow::lock {
@@ -13,20 +16,42 @@ enum ExitCode : int {
     exit_lost = 4,    // only between the lock screen and its supervisor
 };
 
-// What the lock screen tells its supervisor.
-enum class Progress : char { locked = 'l', unlocked = 'u' };
-using Report = std::function<void(Progress)>;
+// What the lock screen tells its supervisor. After it has asked for the lock, the
+// session may be locked, even if it does not live to hear the answer.
+enum class Progress : char { asked = 'a', locked = 'l', unlocked = 'u' };
 
-// Runs the lock screen in a child process and starts it again when it crashes or
-// loses its connection, because the session then stays locked, and somebody has
-// to ask for the password. This process is small, does nothing but wait, and
-// never sees a key.
+// What one run of the lock screen gets from its supervisor.
+struct Run {
+    // It did not end well the last time, so it should leave out what is not needed.
+    bool again = false;
+    Fd connection; // to the compositor, still unused
+    std::function<void(Progress)> report;
+    // From busy(true) until busy(false), the supervisor counts the time, and ends
+    // the run if that takes too long. Each call starts anew. This wakes nobody.
+    std::function<void(bool)> busy;
+};
+
+struct Job {
+    // Opens a new connection for each run. Empty if there is no compositor.
+    std::function<Fd()> connect;
+    // The lock screen. Returns an ExitCode.
+    std::function<int(Run run)> run;
+    // Once, when the desktop can no longer be seen.
+    std::function<void()> locked;
+    // For how long a run may be busy.
+    Loop::Duration patience = std::chrono::seconds(5);
+};
+
+// Runs the lock screen in a child process and starts it again when it crashes,
+// hangs or loses its connection, because the session then stays locked, and
+// somebody has to ask for the password. This process is small, does nothing but
+// wait, and never sees a key.
 //
-// run:    the lock screen. Returns an ExitCode. again: it did not end well the
-//         last time, so it should leave out what is not needed.
-// locked: once, when the desktop can no longer be seen.
+// Not even SIGKILL ends a process that waits for a file system that is gone. The
+// supervisor keeps the connection to the compositor open too, so that it can end
+// at least that. Otherwise nobody else could show a lock screen.
+//
 // Returns the exit code for this process, in the child as well.
-int supervise(const std::function<int(bool again, const Report &report)> &run,
-              const std::function<void()> &locked);
+int supervise(const Job &job);
 
 } // namespace minnow::lock

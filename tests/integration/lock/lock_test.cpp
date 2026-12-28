@@ -1,6 +1,8 @@
 #include "base/loop.hpp"
 #include "support/desktop.hpp"
+#include "support/drives.hpp"
 #include "support/owner.hpp"
+#include "support/slow_folder.hpp"
 #include "wayland/connection.hpp"
 
 #include <algorithm>
@@ -147,7 +149,7 @@ class Program {
     std::filesystem::path log_;
 };
 
-class LockTest : public testing::TestWithParam<const char *> {
+class LockTest : public ::testing::TestWithParam<const char *> {
   protected:
     void SetUp() override {
         desktop = test::Desktop::start(GetParam(), 2);
@@ -242,11 +244,13 @@ class LockTest : public testing::TestWithParam<const char *> {
         };
         return {row(375), row(405)};
     }
+    bool hidden(const std::string &monitor) const {
+        return std::ranges::count(desktop->screenshot(monitor).pixels, green) == 0;
+    }
     // No pixel of the desktop may be left, on any monitor.
     void expect_hidden(const std::vector<std::string> &monitors = {"HEADLESS-1", "HEADLESS-2"}) {
         for (const auto &monitor : monitors) {
-            const auto picture = desktop->screenshot(monitor);
-            EXPECT_EQ(std::ranges::count(picture.pixels, green), 0) << monitor;
+            EXPECT_TRUE(hidden(monitor)) << monitor;
         }
     }
     // Which monitors show the lock screen itself, not only a color of the compositor.
@@ -605,7 +609,62 @@ TEST_P(LockTest, NeverWaitsForAReader) {
     expect_unlocked();
 }
 
-INSTANTIATE_TEST_SUITE_P(Compositors, LockTest, testing::Values("sway", "labwc"),
+// A network drive that is gone never answers, and whoever waits for it cannot be
+// ended, not even with SIGKILL.
+TEST_P(LockTest, WorksWithoutADriveThatDoesNotAnswer) {
+    const auto files = desktop->folder() / "drives";
+    configure("ui.lock_screen { content = function() return ui.row {} end }");
+    const auto config = desktop->folder() / "minnow/lock.lua";
+    testing::with_drives(files, [&](testing::Drives &drives) {
+        std::filesystem::create_directory(files / "real");
+        std::filesystem::rename(config, files / "real/lock.lua");
+        std::filesystem::create_symlink(drives.dead + "/lock.lua", config);
+        testing::SlowFolder folder(drives.connection.get(), files / "real");
+        folder.hang();
+        const auto start = Loop::Clock::now();
+        this->start();
+        until([&] { return hidden("HEADLESS-1") && hidden("HEADLESS-2"); });
+        EXPECT_LT(Loop::Clock::now() - start, 4s) << "it is hidden while the config loads";
+        until([&] { return program->locked(); });
+        until([&] {
+            expect_hidden();
+            return shows_lock("HEADLESS-1") && shows_lock("HEADLESS-2");
+        });
+        EXPECT_GE(folder.waiting(), 1U);
+        enter("secret");
+        until([&] { return program->ended().has_value(); });
+        EXPECT_EQ(program->ended(), 0) << program->log();
+        folder.go_on();
+
+        // This time it answers until somebody types.
+        std::filesystem::remove(config);
+        configure(R"(
+            local file = assert(io.open(")" +
+                  drives.dead + R"(/large"))
+            ui.lock_screen { background = "#0000ff", content = function()
+                return ui.text { function()
+                    if lock_screen.typed > 2 then file:seek("end", -10) return file:read(5) end
+                    return ""
+                end }
+            end })");
+        std::ofstream(files / "real/large") << std::string(std::size_t{8} << 20, 'x');
+        lock();
+        until([&] { return shows(0xff0000ff, "HEADLESS-1"); });
+        folder.hang();
+        desktop->type("abc");
+        until([&] {
+            expect_hidden();
+            return shows_lock("HEADLESS-1") && shows_lock("HEADLESS-2");
+        });
+        enter("secret");
+        until([&] { return program->ended().has_value(); });
+        EXPECT_EQ(program->ended(), 0) << program->log();
+        folder.go_on();
+        program.reset();
+    });
+}
+
+INSTANTIATE_TEST_SUITE_P(Compositors, LockTest, ::testing::Values("sway", "labwc"),
                          [](const auto &item) { return std::string(item.param); });
 
 } // namespace

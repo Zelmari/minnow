@@ -21,7 +21,6 @@
 #include <string_view>
 #include <sys/prctl.h>
 #include <sys/resource.h>
-#include <sys/time.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <vector>
@@ -129,30 +128,28 @@ void hide() {
     setrlimit(RLIMIT_CORE, &none);
 }
 
-// A look that takes too long keeps the password from being typed. This ends the
-// process when it has worked for so long without looking at the keyboard, and
-// then the supervisor starts a plain one.
-void stop_if_stuck() {
-    const itimerval time{.it_interval = {}, .it_value = {.tv_sec = 5, .tv_usec = 0}};
-    setitimer(ITIMER_PROF, &time, nullptr);
-}
-
-int run_screen(const Options &options, bool plain, const Report &report) {
+int run_screen(const Options &options, Run run) {
+    // A look that hangs keeps the password from being typed, and then the
+    // supervisor starts a plain one. The plain one has no such limit, because
+    // nothing could take its place.
+    const bool plain = run.again || options.config.empty();
+    if (!plain) {
+        run.busy(true);
+    }
     auto loop = Loop::create();
     if (!loop) {
         complain(loop.error().message);
         return exit_failed;
     }
-    auto connection = wayland::Connection::connect(**loop);
+    auto connection = wayland::Connection::connect(**loop, std::move(run.connection));
     if (!connection) {
         complain(connection.error().message);
         return exit_failed;
     }
     std::function<std::unique_ptr<Look>(shell::Toolkit &)> look;
-    Loop::Hook hook;
     Screen *shown = nullptr;
-    if (!plain && !options.config.empty()) {
-        hook = (*loop)->on_prepare(stop_if_stuck);
+    if (!plain) {
+        (*loop)->on_sleep([&](bool asleep) { run.busy(!asleep); });
         // Looks at the disk only after the lock was requested.
         look = [&](shell::Toolkit &toolkit) -> std::unique_ptr<Look> {
             std::error_code error;
@@ -172,11 +169,12 @@ int run_screen(const Options &options, bool plain, const Report &report) {
                   {.auth_program = auth_program(),
                    .images = {.helper = image_program()},
                    .look = std::move(look),
-                   .locked = [&] { report(Progress::locked); },
+                   .asked = [&] { run.report(Progress::asked); },
+                   .locked = [&] { run.report(Progress::locked); },
                    .ended =
                        [&](Screen::End end) {
                            if (end == Screen::End::unlocked) {
-                               report(Progress::unlocked);
+                               run.report(Progress::unlocked);
                                (*loop)->quit(exit_unlocked);
                            } else if (end == Screen::End::refused) {
                                complain("The compositor did not lock the screen. Another lock "
@@ -221,16 +219,29 @@ int run(const Options &options, Waiting &waiting) {
             discard(STDERR_FILENO);
         }
     };
-    const auto screen = [&](bool again, const Report &report) {
-        return run_screen(options, again, [&](Progress progress) {
-            report(progress);
-            detach();
-        });
-    };
-    return supervise(screen, [&] {
-        waiting.tell();
-        detach();
-    });
+    return supervise({.connect =
+                          [] {
+                              auto socket = wayland::Connection::open_socket();
+                              if (!socket) {
+                                  complain(socket.error().message);
+                              }
+                              return socket ? std::move(*socket) : Fd();
+                          },
+                      .run =
+                          [&](Run run) {
+                              run.report = [&, tell = std::move(run.report)](Progress progress) {
+                                  tell(progress);
+                                  if (progress != Progress::asked) {
+                                      detach();
+                                  }
+                              };
+                              return run_screen(options, std::move(run));
+                          },
+                      .locked =
+                          [&] {
+                              waiting.tell();
+                              detach();
+                          }});
 }
 
 // Leaves everything else to a child, and returns once the screen is locked.
