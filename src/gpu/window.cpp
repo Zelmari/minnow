@@ -447,7 +447,10 @@ bool WindowBuffers::has_spare() const noexcept {
 
 void WindowBuffers::trim() noexcept {
     memory_->trim();
-    if (mode_ == Mode::shared || mode_ == Mode::copied) {
+    // Nobody would ask again for a picture that the compositor has yet to agree to.
+    const bool waits =
+        std::ranges::any_of(buffers_, [](const auto &buffer) { return buffer->object == nullptr; });
+    if (!waits && (mode_ == Mode::shared || mode_ == Mode::copied)) {
         let_go();
     }
 }
