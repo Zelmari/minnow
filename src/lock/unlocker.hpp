@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -27,7 +28,9 @@ struct Status {
 
 // For how long minnow-auth may be silent.
 struct Patience {
-    Loop::Duration slow = std::chrono::seconds(8);     // then the user hears of it
+    // Then the user hears of it. Whoever gives up earlier cannot try again before
+    // that, unless it answers.
+    Loop::Duration slow = std::chrono::seconds(8);
     Loop::Duration too_slow = std::chrono::minutes(2); // then it is stopped
 };
 
@@ -52,6 +55,8 @@ class Unlocker {
     void remove_last();
     void clear();
     void cancel();
+    bool leave_check();
+    void check_next(bool wanted);
     void submit();
     void check();
     void answer(ui::Secret &secret);
@@ -75,6 +80,10 @@ class Unlocker {
     bool asking_ = false;   // a question waits for the user
     bool ordinary_ = false; // it is the usual one for the password
     bool next_ = false;     // check what is typed after this attempt
+    // The user no longer wants to know how this attempt ends.
+    bool left_ = false;
+    // When minnow-auth got its last answer, if any.
+    std::optional<Loop::Clock::time_point> answered_;
     bool was_slow_ = false;
     bool accepted_ = false;
 };

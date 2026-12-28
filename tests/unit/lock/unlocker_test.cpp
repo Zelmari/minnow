@@ -3,8 +3,12 @@
 #include "fixture.hpp"
 #include "support/memory_search.hpp"
 
+#include <algorithm>
 #include <csignal>
+#include <filesystem>
+#include <memory>
 #include <string>
+#include <unistd.h>
 #include <vector>
 #include <xkbcommon/xkbcommon-keysyms.h>
 
@@ -17,13 +21,13 @@ class UnlockerTest : public LoopTest {
 
     void press(std::uint32_t symbol, std::string_view text = {}, bool repeated = false,
                wayland::Modifiers modifiers = {}) {
-        unlocker.key({.pressed = true,
-                      .repeated = repeated,
-                      .symbol = symbol,
-                      .shortcut = symbol,
-                      .text = text,
-                      .modifiers = modifiers});
-        unlocker.key({.pressed = false, .symbol = symbol, .shortcut = symbol});
+        unlocker->key({.pressed = true,
+                       .repeated = repeated,
+                       .symbol = symbol,
+                       .shortcut = symbol,
+                       .text = text,
+                       .modifiers = modifiers});
+        unlocker->key({.pressed = false, .symbol = symbol, .shortcut = symbol});
     }
     void type(std::string_view text) {
         while (!text.empty()) {
@@ -36,18 +40,21 @@ class UnlockerTest : public LoopTest {
         }
     }
     void enter() { press(XKB_KEY_Return); }
-    const Status &status() const { return unlocker.status(); }
+    const Status &status() const { return unlocker->status(); }
     void until_checked() {
         until([&] { return !status().checking; });
     }
 
     int unlocked = 0;
     std::vector<Status> history;
-    Unlocker unlocker{*loop,
-                      MINNOW_FAKE,
-                      {.changed = [this] { history.push_back(unlocker.status()); },
-                       .unlock = [this] { ++unlocked; }},
-                      {.slow = 100ms, .too_slow = 400ms}};
+    std::unique_ptr<Unlocker> make(Patience patience) {
+        return std::make_unique<Unlocker>(
+            *loop, MINNOW_FAKE,
+            Unlocker::Events{.changed = [this] { history.push_back(unlocker->status()); },
+                             .unlock = [this] { ++unlocked; }},
+            patience);
+    }
+    std::unique_ptr<Unlocker> unlocker = make({.slow = 100ms, .too_slow = 400ms});
 };
 
 constexpr const char *usual = "hPassword: |read|expect secret|y|exit 0";
@@ -265,6 +272,74 @@ TEST_F(UnlockerTest, EscapeEndsAHangingCheck) {
     until([&] { return unlocked > 0; });
 }
 
+// PAM makes everybody wait after a wrong password, and Escape must not change that.
+TEST_F(UnlockerTest, EscapeDoesNotEndACheckThatHasThePassword) {
+    unlocker = make({});
+    const auto finished = testing::TempDir() + "minnow-finished-" + std::to_string(getpid());
+    play("hPassword: |read|iWait|wait 60|touch " + finished + "|n|exit 1");
+    type("wrong");
+    enter();
+    until([&] { return status().message == "Wait"; });
+    press(XKB_KEY_Escape);
+    EXPECT_EQ(status(), Status{});
+    play(usual);
+    type("secret");
+    press(XKB_KEY_Escape); // Once more changes nothing.
+    type("secret");
+    EXPECT_FALSE(status().checking);
+    enter();
+    EXPECT_TRUE(status().checking);
+    EXPECT_EQ(status().typed, 6U);
+    until([&] { return unlocked > 0; });
+    EXPECT_TRUE(std::filesystem::remove(finished));
+    EXPECT_TRUE(std::ranges::none_of(history, [](const Status &shown) {
+        return !shown.problem.empty();
+    })) << "nobody wants to know about the first one";
+}
+
+TEST_F(UnlockerTest, AfterEscapeNothingUnlocks) {
+    unlocker = make({});
+    const auto finished = testing::TempDir() + "minnow-finished-" + std::to_string(getpid());
+    play("hPassword: |read|iGot it|wait 20|y|touch " + finished + "|exit 0");
+    type("secret");
+    enter();
+    until([&] { return status().message == "Got it"; });
+    press(XKB_KEY_Escape);
+    type("xx");
+    enter();
+    EXPECT_TRUE(status().checking);
+    press(XKB_KEY_BackSpace); // Changed, so it is not checked by itself.
+    EXPECT_FALSE(status().checking);
+    until([&] { return std::filesystem::exists(finished); });
+    for (int i = 0; i < 5; ++i) {
+        loop->turn(20ms);
+    }
+    std::filesystem::remove(finished);
+    EXPECT_EQ(unlocked, 0);
+    EXPECT_FALSE(status().checking);
+    EXPECT_EQ(status().typed, 1U);
+}
+
+TEST_F(UnlockerTest, WhatWasLeftDoesNotGoOnForever) {
+    const auto got_it = testing::TempDir() + "minnow-got-it-" + std::to_string(getpid());
+    // One says nothing more, and the other asks somebody who has gone.
+    for (const std::string rest : {"hang", "wait 50|hAgain: |read|hang"}) {
+        unlocked = 0;
+        unlocker = make({.slow = 300ms, .too_slow = 60s});
+        play("hPassword: |read|touch " + got_it + "|" + rest);
+        type("wrong");
+        enter();
+        until([&] { return std::filesystem::exists(got_it); });
+        std::filesystem::remove(got_it);
+        press(XKB_KEY_Escape);
+        play(usual);
+        type("secret");
+        enter();
+        until([&] { return unlocked > 0; });
+        EXPECT_EQ(unlocked, 1);
+    }
+}
+
 TEST_F(UnlockerTest, SaysWhenNothingCanBeChecked) {
     for (const auto &[steps, problem] : std::vector<std::pair<const char *, const char *>>{
              {"die", "The password could not be checked: minnow-auth ended unexpectedly"},
@@ -287,10 +362,10 @@ TEST_F(UnlockerTest, SaysWhenNothingCanBeChecked) {
 }
 
 TEST_F(UnlockerTest, ShowsTheKeyboard) {
-    unlocker.keyboard({.caps_lock = true, .layout = "German", .layouts = 2});
+    unlocker->keyboard({.caps_lock = true, .layout = "German", .layouts = 2});
     EXPECT_TRUE(status().caps_lock);
     EXPECT_EQ(status().layout, "German");
-    unlocker.keyboard({.caps_lock = true, .num_lock = true, .layout = "German", .layouts = 2});
+    unlocker->keyboard({.caps_lock = true, .num_lock = true, .layout = "German", .layouts = 2});
     EXPECT_EQ(history.size(), 1U) << "nothing new to show";
 }
 

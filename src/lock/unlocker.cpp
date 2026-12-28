@@ -92,7 +92,7 @@ void Unlocker::insert(std::string_view text) {
     if (text.empty() || typed_->bytes().size() + text.size() > auth::answer_limit) {
         return;
     }
-    next_ = false;
+    check_next(false);
     if (!typed_->insert(typed_->bytes().size(), text)) {
         status_.problem = "There is no protected memory for the password";
         return;
@@ -113,23 +113,47 @@ void Unlocker::remove_last() {
     }
     typed_->erase(at, bytes.size());
     status_.typed = std::max(status_.typed, std::size_t{1}) - 1;
-    next_ = false;
+    check_next(false);
 }
 
 void Unlocker::clear() {
     typed_->clear();
     status_.typed = 0;
-    next_ = false;
+    check_next(false);
 }
 
 void Unlocker::cancel() {
     clear();
-    checker_.stop();
-    patience_.stop();
     submitted_.reset();
+    if (!left_ && !leave_check()) {
+        checker_.stop();
+        patience_.stop();
+    }
     forget_question();
     status_.checking = false;
     status_.problem.clear();
+}
+
+// PAM answers late when a password was wrong, so that nobody can try many. That
+// must not be skipped, so an attempt that has the password goes on alone.
+bool Unlocker::leave_check() {
+    if (!checker_.running() || asking_ || !answered_) {
+        return false;
+    }
+    const auto rest = *answered_ + limits_.slow - Loop::Clock::now();
+    if (rest <= Loop::Duration::zero()) {
+        return false;
+    }
+    left_ = true;
+    patience_.start(rest);
+    return true;
+}
+
+void Unlocker::check_next(bool wanted) {
+    next_ = wanted;
+    if (left_) {
+        status_.checking = wanted;
+    }
 }
 
 void Unlocker::submit() {
@@ -141,7 +165,7 @@ void Unlocker::submit() {
             clear();
         }
     } else if (checker_.running()) {
-        next_ = status_.typed != 0;
+        check_next(left_ || status_.typed != 0);
     } else {
         check();
     }
@@ -154,6 +178,8 @@ void Unlocker::check() {
         status_.typed = 0;
     }
     next_ = false;
+    left_ = false;
+    answered_.reset();
     was_slow_ = false;
     errors_.clear();
     notes_.clear();
@@ -170,6 +196,7 @@ void Unlocker::answer(ui::Secret &secret) {
     forget_question();
     status_.checking = true;
     was_slow_ = false;
+    answered_ = Loop::Clock::now();
     patience_.start(limits_.slow);
     if (const auto sent = checker_.answer(secret.bytes()); !sent) {
         checker_.stop();
@@ -178,6 +205,11 @@ void Unlocker::answer(ui::Secret &secret) {
 }
 
 void Unlocker::asked(std::string_view question, bool hidden) {
+    if (left_) {
+        checker_.stop();
+        ended(Checker::Outcome::refused, {});
+        return;
+    }
     // minnow-auth never translates, so this is what PAM itself asks.
     ordinary_ = hidden && trimmed(question) == "Password:";
     if (hidden && submitted_) {
@@ -195,6 +227,9 @@ void Unlocker::asked(std::string_view question, bool hidden) {
 }
 
 void Unlocker::said(std::string_view text, bool error) {
+    if (left_) {
+        return;
+    }
     add_line(error ? errors_ : status_.message, text);
     if (!error) {
         add_line(notes_, text);
@@ -210,6 +245,13 @@ void Unlocker::ended(Checker::Outcome outcome, std::string_view reason) {
     patience_.stop();
     submitted_.reset();
     asking_ = false;
+    if (std::exchange(left_, false)) {
+        if (next_) {
+            check();
+        }
+        tell();
+        return;
+    }
     if (outcome == Checker::Outcome::accepted) {
         accepted_ = true;
         clear();
@@ -236,7 +278,10 @@ void Unlocker::ended(Checker::Outcome outcome, std::string_view reason) {
 }
 
 void Unlocker::waited() {
-    if (asking_) {
+    if (left_) {
+        checker_.stop();
+        ended(Checker::Outcome::failed, {});
+    } else if (asking_) {
         cancel();
     } else if (!std::exchange(was_slow_, true)) {
         add_line(status_.message, "This takes long. Press Escape to try again.");

@@ -10,6 +10,7 @@
 #include <array>
 #include <csignal>
 #include <cstdlib>
+#include <fcntl.h>
 #include <string>
 #include <string_view>
 #include <unistd.h>
@@ -66,6 +67,10 @@ int main() {
             write_all(message('i', "got " + answer));
         } else if (step.starts_with("exit ")) {
             return std::atoi(step.c_str() + 5);
+        } else if (step.starts_with("wait ")) {
+            usleep(static_cast<useconds_t>(std::atoi(step.c_str() + 5)) * 1000);
+        } else if (step.starts_with("touch ")) {
+            close(open(step.c_str() + 6, O_WRONLY | O_CREAT | O_CLOEXEC, 0600));
         } else if (step == "half") {
             write_all(message('y', "").substr(0, 2));
         } else if (step == "flood") {

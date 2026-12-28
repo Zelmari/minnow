@@ -349,6 +349,29 @@ TEST_P(LockTest, StaysLockedWhateverHappensToTheCheck) {
     expect_unlocked();
 }
 
+// PAM makes everybody wait after a wrong password, so that nobody can try many.
+TEST_P(LockTest, EscapeDoesNotSkipTheDelayOfPam) {
+    const auto pam = desktop->folder() / "pam";
+    std::filesystem::create_directory(pam);
+    std::ofstream(pam / "minnow-lock")
+        << "auth optional pam_faildelay.so delay=2000000\n"
+           "auth required " MINNOW_PAM_ACTOR " [ask=Password: ] expect=secret\n";
+    const auto file = desktop->folder() / "auth.new";
+    std::ofstream(file) << "#!/bin/sh\nMINNOW_TEST_PAM='" << pam.string()
+                        << "' exec " MINNOW_REAL_AUTH "\n";
+    std::filesystem::permissions(file, std::filesystem::perms::owner_all);
+    std::filesystem::rename(file, auth());
+    lock();
+    const auto start = Loop::Clock::now();
+    enter("wrong");
+    pass(300ms);
+    desktop->tap(KEY_ESC);
+    enter("secret");
+    expect_unlocked();
+    // PAM varies the two seconds by up to a half.
+    EXPECT_GE(Loop::Clock::now() - start, 1s);
+}
+
 TEST_P(LockTest, DoesNotLockWithoutAWayBack) {
     std::filesystem::remove(auth());
     start();

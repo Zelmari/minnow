@@ -13,10 +13,12 @@ Your compositor must support `ext-session-lock-v1`. Seaside, sway, labwc, Hyprla
 | Key | What it does |
 |---|---|
 | Enter | Checks the password. Without one it starts a check that needs none, such as a fingerprint |
-| Escape | Clears the password, or stops a check that takes too long |
+| Escape | Clears the password, or leaves a check that takes too long |
 | Ctrl+U, Ctrl+Backspace | Clears the password |
 
 You can go on typing while a password is being checked.
+
+After a wrong password, PAM waits a moment, so that nobody can try many. Escape does not skip that: you can type at once, but the next check starts when the last one has ended, or after 8 seconds.
 
 ## What it looks like
 
@@ -76,7 +78,7 @@ If the file has a mistake, also one that only shows up later, Minnow goes back t
 Two times are fixed, because they decide when you can type again, and a mistake in a config must not take that away:
 
 - After 8 seconds without an answer, the lock screen says that the check takes long.
-- After 2 minutes it stops the check, and you can try again. You can stop it earlier with Escape.
+- After 2 minutes it stops the check, and you can try again. You can leave it earlier with Escape.
 
 `minnow-lock` does not lock the screen if `minnow-auth` is missing, because nothing could unlock it again.
 
