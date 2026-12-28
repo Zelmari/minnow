@@ -300,8 +300,10 @@ void Settings::take_text(const Result<std::string> &text) {
         take({});
     } else if (!blank(*text)) {
         if (auto file = entries_in(path_, *text)) {
+            reported_ = 0;
             take(std::move(*file));
-        } else {
+        } else if (const auto hash = std::hash<std::string>{}(*text);
+                   std::exchange(reported_, hash) != hash) {
             report(file.error());
         }
     } else if (!entries_.empty()) {

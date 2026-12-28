@@ -113,6 +113,8 @@ class Settings : public Source {
     Missed missed_;
     // Why the file could not be read so far, if a drive has answered.
     std::string unread_;
+    // The text whose mistake was reported last, as a hash. It may be read several times.
+    std::size_t reported_ = 0;
     bool loaded_ = false;
     // Whether it is known what the file says.
     bool read_ = false;

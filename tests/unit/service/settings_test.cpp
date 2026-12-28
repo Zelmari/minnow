@@ -499,6 +499,22 @@ TEST_F(SettingsTest, AcceptsAnEmptyFileCommentsAndTrailingCommas) {
     EXPECT_TRUE(problems.empty());
 }
 
+TEST_F(SettingsTest, ReportsAMistakeOnlyOnce) {
+    int looks = 0;
+    FileWatcher other(*loop);
+    put("config/settings.json", "{\"a\": 1");
+    EXPECT_EQ(value("a"), "nothing");
+    EXPECT_EQ(problems.size(), 1U);
+    // The file is read again, but it is the same.
+    const auto watch = other.file(path("config/settings.json"), [&] { ++looks; });
+    put("config/settings.json", "{\"a\": 1");
+    ASSERT_TRUE(until([&] { return looks > 0; }));
+    run_for(300ms);
+    EXPECT_EQ(problems.size(), 1U);
+    put("config/settings.json", "{\"b\": 1");
+    EXPECT_TRUE(until([&] { return problems.size() == 2; }));
+}
+
 TEST_F(SettingsTest, FollowsChangesToTheFile) {
     Reactor reactor(*loop);
     put("config/settings.json", R"({"a": 1, "b": 1, "c": 1})");
