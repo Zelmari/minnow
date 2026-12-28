@@ -27,6 +27,7 @@ constexpr auto numbers = bit(Value::Kind::numbers);
 constexpr auto parts = bit(Value::Kind::parts);
 constexpr auto part_style = parts; // no text, and one part that says how others look
 constexpr auto style = PropInfo::is_style;
+constexpr auto object = PropInfo::is_object;
 } // namespace kinds
 
 namespace elements {
@@ -214,7 +215,7 @@ bool is_common(Prop prop) noexcept {
         return false;
     default:
         return !info(prop).accepts(Value::Kind::callback) &&
-               (info(prop).kinds & PropInfo::is_style) == 0;
+               (info(prop).kinds & (PropInfo::is_style | PropInfo::is_object)) == 0;
     }
 }
 

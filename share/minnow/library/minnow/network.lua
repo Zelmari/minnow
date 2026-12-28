@@ -38,7 +38,7 @@
 ---| '"failed"' # Anything else. See the message.
 
 ---@class minnow.network.connect_options
----@field password? string|userdata Needed if the network is neither open nor saved. It also replaces a saved password.
+---@field password? string|userdata Needed if the network is neither open nor saved. It also replaces a saved password. What an entry with `password = true` gives you needs `password_for = network` in the entry.
 ---@field on_done? fun(problem: minnow.wifi_problem?, message: string?) Runs when it is over. `problem` is `nil` if it worked. `message` explains it in English, for the log. Write your own words for each `problem`.
 
 ---A Wi-Fi network.

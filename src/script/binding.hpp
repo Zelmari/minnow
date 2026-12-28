@@ -106,6 +106,14 @@ struct SampleObject {
     unsigned which = 0;
 };
 SampleObject sample_object_at(lua_State *state, int index);
+// Any object of a module.
+struct AnyObject {
+    const Type *type = nullptr; // null if it is something else
+    Object *object = nullptr;   // null while simulating, or if it is gone
+};
+AnyObject any_object_at(lua_State *state, int index);
+// The one whose function is running, without a type for a function of a module.
+AnyObject running_object(lua_State *state);
 // The same object with values of its own: takes a table with fields from the top
 // of the stack. In it and in the table of own_samples_key, a light userdata
 // stands for nil.

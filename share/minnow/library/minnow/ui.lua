@@ -346,6 +346,7 @@
 ---@field caret_width? (number|fun(): any) How thick this line is.
 ---@field password_character? (string|fun(): any) What a password entry shows for each letter. `""` shows nothing, so nobody can see how long it is.
 ---@field password? (boolean|fun(): any) Shows dots, and keeps the text in protected memory. `on_change` gets an empty text, and `on_submit` a value that your config can only pass on to a function that needs a password. The entry is empty again after that.
+---@field password_for? (userdata|fun(): any) The object whose function gets the password, such as `admin.prompt` or a Wi-Fi network. No other object can get it then, not even by mistake. If it changes, what was typed is wiped.
 ---@field read_only? (boolean|fun(): any) The text can be selected but not changed.
 ---@field max_length? (number|fun(): any) The most letters.
 ---@field on_change? (fun(value: any)) The user changed it. The value is a number for `ui.slider`, which calls it again and again while it is dragged, `true` or `false` for `ui.switch`, and a text for `ui.entry`.

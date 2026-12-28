@@ -8,6 +8,7 @@
 
 #include <array>
 #include <cstdint>
+#include <expected>
 #include <functional>
 #include <lua.hpp>
 #include <map>
@@ -30,6 +31,7 @@
 // with a ui::Handle, because a tree may remove elements by itself.
 namespace minnow::script {
 
+struct AnyObject;
 class Block;
 class ChangingDefaults;
 class Content;
@@ -91,7 +93,13 @@ class Elements {
     // Runs a handler with made up values, to check a config.
     void rehearse(std::uint32_t number, ui::Handle node);
     // The password with this number. It is gone once its on_submit has returned.
-    std::optional<std::span<const char>> password(std::uint32_t number);
+    // object: whose function asks, if it is one of an object. Then the entry must say
+    // that the password is for this object, and otherwise that it is for none.
+    std::expected<std::span<const char>, std::string> password(std::uint32_t number,
+                                                               const AnyObject &object);
+    // For the option password_for. Takes the object at an index, or nil. If the entry
+    // had another one, what is typed there is wiped. Returns whether it is one.
+    bool set_password_for(ui::Node &entry, lua_State *state, int index);
 
     // All windows of the config, also closed ones.
     std::vector<Window *> windows;
@@ -166,6 +174,13 @@ class Elements {
         bool taken = false;
     };
     Submitted submitted_;
+    // Whom each password is for. Few configs have any.
+    struct Recipient {
+        ui::Handle entry;
+        const Type *type;
+        Object::Handle object;
+    };
+    std::vector<std::unique_ptr<Recipient>> recipients_;
     std::uint32_t passwords_ = 0;
     bool rehearsing_ = false;
 };

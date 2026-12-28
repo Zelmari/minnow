@@ -53,7 +53,7 @@ enum class Choices : std::uint8_t {
 enum class Effect : std::uint8_t { none, input, paint, color, place, text, layout };
 
 struct PropInfo {
-    std::uint32_t kinds = 0; // one bit for each Value::Kind, and is_style
+    std::uint32_t kinds = 0; // one bit for each Value::Kind, is_style and is_object
     std::uint32_t types = 0; // one bit for each Type
     float low = 0, high = 0; // both 0: does not take numbers
     Effect effect = Effect::none;
@@ -62,6 +62,8 @@ struct PropInfo {
 
     // A table of other properties, such as hover. It is not a Value.
     static constexpr std::uint32_t is_style = 1U << 31;
+    // An object of a module, which only the script part knows. It is not a Value.
+    static constexpr std::uint32_t is_object = 1U << 30;
 
     constexpr bool accepts(Value::Kind kind) const noexcept {
         return (kinds >> static_cast<unsigned>(kind) & 1U) != 0;

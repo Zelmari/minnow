@@ -80,7 +80,8 @@ ui.panel {
             },
             ui.entry {
               id = 'password', width = 200, password = function() return prompt.hidden end,
-                            on_submit = function(it) prompt:answer(it) end,
+              password_for = prompt,
+              on_submit = function(it) prompt:answer(it) end,
             },
           }
         end,

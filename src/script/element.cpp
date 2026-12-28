@@ -265,6 +265,14 @@ int name_password(lua_State *state) {
     return 1;
 }
 
+std::string upper(std::string_view name) {
+    std::string result(name);
+    for (char &letter : result) {
+        letter = letter >= 'a' && letter <= 'z' ? static_cast<char>(letter - 32) : letter;
+    }
+    return result;
+}
+
 // Nothing but a number, so there is nothing in Lua that could leak.
 void push_password(lua_State *state, std::uint32_t number) {
     *static_cast<std::uint32_t *>(lua_newuserdatauv(state, sizeof number, 0)) = number;
@@ -438,14 +446,52 @@ bool Elements::handle(ui::Node &node, std::uint32_t callback, const ui::Event &e
     return result;
 }
 
-std::optional<std::span<const char>> Elements::password(std::uint32_t number) {
-    const auto *entry =
-        number != 0 && number == submitted_.number ? context_.find(submitted_.entry) : nullptr;
+std::expected<std::span<const char>, std::string> Elements::password(std::uint32_t number,
+                                                                     const AnyObject &object) {
+    const auto *entry = number == submitted_.number ? context_.find(submitted_.entry) : nullptr;
     if (!entry) {
-        return std::nullopt;
+        return std::unexpected(
+            "is gone. A password is only there while the on_submit function that "
+            "got it runs");
+    }
+    const auto found = std::ranges::find(recipients_, submitted_.entry, &Recipient::entry);
+    if (object.type && found == recipients_.end()) {
+        return std::unexpected("could go anywhere. Write password_for = THE_" +
+                               upper(object.type->name) +
+                               " in its ui.entry, so that nothing else can get it");
+    }
+    if (found != recipients_.end()) {
+        const auto &recipient = **found;
+        // While a config is checked, the object may be missing only there.
+        const bool same = engine_.simulated()
+                              ? object.type && (!recipient.type || recipient.type == object.type)
+                              : object.object && recipient.object.get() == object.object;
+        if (!same) {
+            return std::unexpected("is for something else, see password_for of its ui.entry");
+        }
     }
     submitted_.taken = true;
     return entry->secret();
+}
+
+bool Elements::set_password_for(ui::Node &entry, lua_State *state, int index) {
+    const auto object = any_object_at(state, index);
+    if (!object.type && !lua_isnil(state, index)) {
+        return false;
+    }
+    std::erase_if(recipients_, [&](const auto &item) { return !context_.find(item->entry); });
+    const auto handle = entry.handle();
+    const auto found = std::ranges::find(recipients_, handle, &Recipient::entry);
+    if (found != recipients_.end()) {
+        if (object.object && (*found)->object.get() == object.object) {
+            return true;
+        }
+        recipients_.erase(found);
+        entry.clear();
+    }
+    recipients_.push_back(std::unique_ptr<Recipient>(
+        new Recipient{handle, object.type, Object::Handle(object.object)}));
+    return true;
 }
 
 api::Password Convert<api::Password>::get(lua_State *state, int index, const Expected &expected) {
@@ -457,16 +503,13 @@ api::Password Convert<api::Password>::get(lua_State *state, int index, const Exp
     if (!number) {
         wrong_type(state, index, expected, "a password from an entry, or a string");
     }
-    const auto &engine = Engine::from(state);
-    if (engine.simulated()) {
+    auto *elements = Engine::from(state).elements();
+    if (!elements) {
         return {};
     }
-    auto *elements = engine.elements();
-    const auto bytes = elements ? elements->password(*number) : std::nullopt;
+    const auto bytes = elements->password(*number, running_object(state));
     if (!bytes) {
-        raise(state, {.message = "'" + std::string(expected.name) +
-                                 "' is gone. A password is only there while the on_submit function "
-                                 "that got it runs"});
+        raise(state, {.message = "'" + std::string(expected.name) + "' " + bytes.error()});
     }
     return {.bytes = *bytes};
 }
@@ -501,6 +544,12 @@ std::optional<ui::Value> read_parts(Elements &elements, const Place &place, Scop
 }
 
 // Keeps one option of an element up to date.
+std::string no_object(lua_State *state, int index) {
+    return "must be the object whose function gets the password, such as admin.prompt or a Wi-Fi "
+           "network, got " +
+           kind_of(state, index);
+}
+
 class PropertyEffect final : public Effect {
   public:
     // Takes the function on top of the stack, or a table with parts of a text.
@@ -551,6 +600,13 @@ class PropertyEffect final : public Effect {
         auto *node = elements_.context().find(node_);
         if (node && lua_istable(state, -1) && takes_parts(prop_, place_.type)) {
             show_parts(state);
+        } else if (node && prop_ == Prop::password_for) {
+            if (!elements_.set_password_for(*node, state, lua_gettop(state))) {
+                complain(engine, place_,
+                         "the function for '" + std::string(name) +
+                             "' returned a wrong value: it " + no_object(state, lua_gettop(state)),
+                         std::string(name));
+            }
         } else if (node) {
             auto value = read_value(state, -1, prop_, From::function);
             if (value) {
@@ -1865,6 +1921,12 @@ void Builder::apply(ui::Node &node, Prop prop, ui::State state, int value, const
         engine_.scope().add<PropertyEffect>(elements_, node, prop, state, place);
         return;
     }
+    if (prop == Prop::password_for) {
+        if (!elements_.set_password_for(node, state_, value)) {
+            complain(engine_, place, "'" + name + "' " + no_object(state_, value), name);
+        }
+        return;
+    }
     if (lua_istable(state_, value) && takes_parts(prop, place.type)) {
         lua_pushvalue(state_, value);
         if (parts_change(state_, value)) {
@@ -2266,7 +2328,12 @@ void Elements::rehearse(std::uint32_t number, ui::Handle node) {
         const auto *element = context_.find(node);
         const bool password =
             element && element->type() == ui::Type::entry && element->get(Prop::password).boolean();
-        found->rehearse(password ? std::optional(0U) : std::nullopt);
+        const auto outer = submitted_;
+        if (password) {
+            submitted_ = {.entry = node, .number = ++passwords_};
+        }
+        found->rehearse(password ? std::optional(submitted_.number) : std::nullopt);
+        submitted_ = outer;
         set_rehearsing(previous);
     }
 }

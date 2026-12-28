@@ -35,6 +35,7 @@ class PaperBook final : public api::Book {
         return {};
     }
     void lend(const api::BookLendOptions &options) override { lent = options; }
+    void lock(const api::BookLockOptions & /*options*/) override {}
 
     api::BookLendOptions lent;
 

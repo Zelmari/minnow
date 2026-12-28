@@ -1184,6 +1184,8 @@ local function ask(prompt)
     ui.entry {
       autofocus = true, padding = { x = 10, y = 8 }, radius = 6, background = "#11111b",
       password = function() return prompt.hidden end,
+      -- Nothing but this prompt can get what is typed here.
+      password_for = prompt,
       read_only = function() return prompt.checking end,
       placeholder = function() return prompt.question or "Password of " .. prompt.user end,
       on_submit = function(password) prompt:answer(password) end,

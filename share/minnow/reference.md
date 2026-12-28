@@ -795,7 +795,7 @@ The window needs the keyboard: set `keyboard` of a `ui.panel` or `ui.bar` to `"a
 
 It is empty again each time the window opens. After Enter it keeps its text, also a password: `ui.find(id):clear()` empties it. That does not call `on_change`, so empty your own copy too.
 
-Options that not all elements have: `text`, `natural_width`, `placeholder`, `placeholder_color`, `selection_color`, `caret_color`, `caret_width`, `password_character`, `password`, `read_only`, `max_length`, `on_change`, `on_submit`.
+Options that not all elements have: `text`, `natural_width`, `placeholder`, `placeholder_color`, `selection_color`, `caret_color`, `caret_width`, `password_character`, `password`, `password_for`, `read_only`, `max_length`, `on_change`, `on_submit`.
 
 ```lua
 local search = minnow.state { text = "" }
@@ -941,6 +941,7 @@ A line that the user can edit. For `entry`.
 - `caret_width`: number, 0 to 1000, default `1`. How thick this line is.
 - `password_character`: string, default `"•"`. What a password entry shows for each letter. `""` shows nothing, so nobody can see how long it is.
 - `password`: true or false. Shows dots, and keeps the text in protected memory. `on_change` gets an empty text, and `on_submit` a value that your config can only pass on to a function that needs a password. The entry is empty again after that.
+- `password_for`: object of a module. The object whose function gets the password, such as `admin.prompt` or a Wi-Fi network. No other object can get it then, not even by mistake. If it changes, what was typed is wiped.
 - `read_only`: true or false. The text can be selected but not changed.
 - `max_length`: number, default `4096`. The most letters.
 
@@ -1330,7 +1331,7 @@ Asks for a password when a program needs one, for example to install updates.
 
 Programs ask polkit, and polkit asks the one program in your session that shows such prompts. Minnow is that program while something in your config reads `prompt`, for example in the `open` of a window. If another one was there first, `taken` is `true`, and Minnow takes over when it ends.
 
-Your config never sees the password. Pass on what `on_submit` of an entry with `password = true` gives you.
+Your config never sees the password. Pass on what `on_submit` of an entry with `password = true` gives you. With `password_for = prompt`, nothing but `answer` of this prompt can get it.
 
 Always offer a way to cancel, because the other program waits until then. Many systems lock an account for some minutes after three failed logins. A prompt that is closed before the user has answered never counts as one, unless you change `ask_at_once`.
 
@@ -1380,6 +1381,7 @@ ui.panel {
             ui.entry {
               autofocus = true,
               password = function() return prompt.hidden end,
+              password_for = prompt,
               placeholder = function() return prompt.question or prompt.user end,
               read_only = function() return prompt.checking end,
               on_submit = function(password) prompt:answer(password) end,
@@ -1446,9 +1448,9 @@ A program that needs a password. `exists` is false once it is gone.
 
 Answers the question with what was typed, or starts asking the system if there is no question yet. After a problem it tries again. While `checking`, it does nothing.
 
-- `password`: a password from `ui.entry`, or a string. What `on_submit` of an entry with `password = true` got.
+- `password`: a password from `ui.entry`, or a string. What `on_submit` of an entry with `password = true` and `password_for = prompt` got.
 
-Fails if: It is too long, or it is an ordinary string although the question is `hidden`.
+Fails if: It is too long, it is an ordinary string although the question is `hidden`, or `password_for` of the entry is not this prompt.
 
 ### `admin_prompt:cancel()`
 
@@ -2375,7 +2377,8 @@ local menu = ui.panel {
       },
       ui.entry {
         visible = function() return state.asks ~= nil end,
-        password = true, autofocus = true, placeholder = "Password",
+        password = true, password_for = function() return state.asks end,
+        autofocus = true, placeholder = "Password",
         on_submit = function(password) if state.asks then connect(state.asks, password) end end,
       },
       ui.text { function() return state.problem end },
@@ -2443,7 +2446,7 @@ A Wi-Fi network. `exists` is false once it is gone.
 
 Connects to it, and saves it if that works. Another attempt that is still going on is cancelled.
 
-- `password`: a password from `ui.entry`, or a string. Needed if the network is neither open nor saved. It also replaces a saved password.
+- `password`: a password from `ui.entry`, or a string. Needed if the network is neither open nor saved. It also replaces a saved password. What an entry with `password = true` gives you needs `password_for = network` in the entry.
 - `on_done`: `function(problem, message)`. Runs when it is over. `problem` is `nil` if it worked. `message` explains it in English, for the log. Write your own words for each `problem`.
 
 ### `wifi_network:forget([on_done])`

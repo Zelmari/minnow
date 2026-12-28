@@ -9,6 +9,7 @@ for _, book in ipairs(shelf.books) do
     print(book.id, book.title, book.author, book.kind)
     book.title = "New"
     book:open(5)
+    book:lock { password = "1234" }
     book:lend { to = "Ann", days = 3, on_return = function(late) print(late) end }
   end
 end
@@ -170,4 +171,11 @@ options = [
   { name = "to", type = "string", summary = "Who gets it.", required = true },
   { name = "days", type = "number", summary = "For how long.", default = 14 },
   { name = "on_return", type = "function(late: boolean)", summary = "It is back." },
+]
+
+[[object.function]]
+name = "lock"
+summary = "Locks its clasp."
+options = [
+  { name = "password", type = "password", summary = "What opens it again.", required = true },
 ]

@@ -6,7 +6,7 @@ Asks for a password when a program needs one, for example to install updates.
 
 Programs ask polkit, and polkit asks the one program in your session that shows such prompts. Minnow is that program while something in your config reads `prompt`, for example in the `open` of a window. If another one was there first, `taken` is `true`, and Minnow takes over when it ends.
 
-Your config never sees the password. Pass on what `on_submit` of an entry with `password = true` gives you.
+Your config never sees the password. Pass on what `on_submit` of an entry with `password = true` gives you. With `password_for = prompt`, nothing but `answer` of this prompt can get it.
 
 Always offer a way to cancel, because the other program waits until then. Many systems lock an account for some minutes after three failed logins. A prompt that is closed before the user has answered never counts as one, unless you change `ask_at_once`.
 
@@ -56,6 +56,7 @@ ui.panel {
             ui.entry {
               autofocus = true,
               password = function() return prompt.hidden end,
+              password_for = prompt,
               placeholder = function() return prompt.question or prompt.user end,
               read_only = function() return prompt.checking end,
               on_submit = function(password) prompt:answer(password) end,
@@ -129,9 +130,9 @@ A program that needs a password. `exists` is false once it is gone.
 
 Answers the question with what was typed, or starts asking the system if there is no question yet. After a problem it tries again. While `checking`, it does nothing.
 
-- `password`: a password from `ui.entry`, or a string. What `on_submit` of an entry with `password = true` got.
+- `password`: a password from `ui.entry`, or a string. What `on_submit` of an entry with `password = true` and `password_for = prompt` got.
 
-Fails if: It is too long, or it is an ordinary string although the question is `hidden`.
+Fails if: It is too long, it is an ordinary string although the question is `hidden`, or `password_for` of the entry is not this prompt.
 
 ### `admin_prompt:cancel()`
 

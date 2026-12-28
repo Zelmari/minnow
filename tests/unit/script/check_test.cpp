@@ -480,5 +480,27 @@ TEST_F(CheckTest, WritesJson) {
               "{\"ok\": true, \"problems\": [\n], \"output\": \"1\\n\"}\n");
 }
 
+// Otherwise nobody would notice before a program asks for a password.
+TEST_F(CheckTest, FindsPasswordsThatCouldGoAnywhere) {
+    const auto config = [&](const std::string &option, const std::string &use) {
+        return std::string(start) +
+               "local admin, network = require('minnow.admin'), require('minnow.network')\n"
+               "ui.panel { id = 'a', open = true, content = function() return ui.column { ui.each "
+               "{\n"
+               "items = function() return { admin.prompt } end, function(prompt)\n"
+               "return ui.entry { password = true, " +
+               option + " on_submit = function(it) " + use + " end } end } } end }";
+    };
+    EXPECT_EQ(problems(config("password_for = prompt,", "prompt:answer(it)")), "");
+    EXPECT_EQ(
+        problems(config("password_for = function() return admin.prompt end,", "prompt:answer(it)")),
+        "");
+    EXPECT_NE(problems(config("", "prompt:answer(it)")).find("password_for = THE_ADMIN_PROMPT"),
+              std::string::npos);
+    const auto wrong = problems(
+        config("password_for = prompt,", "network.wifi_networks[1]:connect { password = it }"));
+    EXPECT_NE(wrong.find("is for something else"), std::string::npos) << wrong;
+}
+
 } // namespace
 } // namespace minnow::script

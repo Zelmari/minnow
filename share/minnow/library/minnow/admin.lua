@@ -26,7 +26,7 @@
 local admin_prompt = {}
 
 ---Answers the question with what was typed, or starts asking the system if there is no question yet. After a problem it tries again. While `checking`, it does nothing.
----@param password string|userdata What `on_submit` of an entry with `password = true` got.
+---@param password string|userdata What `on_submit` of an entry with `password = true` and `password_for = prompt` got.
 function admin_prompt:answer(password) end
 
 ---Tells the program that it does not get what it wants. If the system is waiting for an answer or checks one at that moment, it may count this as a failed login.
