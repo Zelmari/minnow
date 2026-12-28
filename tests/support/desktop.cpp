@@ -1,5 +1,6 @@
 #include "support/desktop.hpp"
 
+#include "security-context-v1-client.h"
 #include "virtual-keyboard-unstable-v1-client.h"
 #include "wlr-output-management-unstable-v1-client.h"
 #include "wlr-virtual-pointer-unstable-v1-client.h"
@@ -15,6 +16,8 @@
 #include <linux/input-event-codes.h>
 #include <stdexcept>
 #include <sys/mman.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
@@ -70,6 +73,9 @@ struct Desktop::Events {
             zwlr_virtual_pointer_manager_v1_destroy(pointers);
         } else if (std::strcmp(interface, wl_seat_interface.name) == 0) {
             self->seat_ = keep(data, static_cast<wl_seat *>(bind(wl_seat_interface)));
+        } else if (std::strcmp(interface, wp_security_context_manager_v1_interface.name) == 0) {
+            self->sandboxes_ = keep(data, static_cast<wp_security_context_manager_v1 *>(
+                                              bind(wp_security_context_manager_v1_interface)));
         } else if (std::strcmp(interface, zwp_virtual_keyboard_manager_v1_interface.name) == 0) {
             self->keyboards_ = keep(data, static_cast<zwp_virtual_keyboard_manager_v1 *>(
                                               bind(zwp_virtual_keyboard_manager_v1_interface)));
@@ -269,6 +275,32 @@ void Desktop::launch(const std::string &compositor, int monitors, const Desktop 
     }
 }
 
+std::string Desktop::sandbox(const std::string &app_id) {
+    if (sandboxes_ == nullptr) {
+        throw std::runtime_error("the compositor knows no sandboxes");
+    }
+    const auto path = (folder_ / ("sandbox-" + std::to_string(sandbox_ends_.size()))).string();
+    sockaddr_un address{.sun_family = AF_UNIX, .sun_path = {}};
+    path.copy(address.sun_path, sizeof(address.sun_path) - 1);
+    const int listener = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    int ends[2];
+    if (::bind(listener, reinterpret_cast<const sockaddr *>(&address), sizeof(address)) != 0 ||
+        listen(listener, 4) != 0 || pipe2(ends, O_CLOEXEC) != 0) {
+        throw std::runtime_error("cannot make a socket for a sandbox");
+    }
+    auto *context =
+        wp_security_context_manager_v1_create_listener(sandboxes_, listener, ends[0]);
+    wp_security_context_v1_set_sandbox_engine(context, "org.flatpak");
+    wp_security_context_v1_set_app_id(context, app_id.c_str());
+    wp_security_context_v1_commit(context);
+    wp_security_context_v1_destroy(context);
+    sync();
+    close(listener);
+    close(ends[0]);
+    sandbox_ends_.push_back(ends[1]);
+    return path;
+}
+
 void Desktop::connect() {
     registry_ = Events::keep(this, wl_display_get_registry(display_));
     wl_registry_add_listener(registry_, &Events::registry, this);
@@ -294,6 +326,9 @@ Desktop::~Desktop() {
     }
     if (display_ != nullptr) {
         wl_display_disconnect(display_);
+    }
+    for (const int end : sandbox_ends_) {
+        close(end);
     }
     if (guard_ > 0) {
         // Closing it is not enough, because later guards have a copy.

@@ -49,6 +49,7 @@ control_code = []
 foreach file : [
   wlr_protocols / 'unstable/wlr-output-management-unstable-v1.xml',
   wlr_protocols / 'unstable/wlr-virtual-pointer-unstable-v1.xml',
+  wayland_protocols / 'staging/security-context/security-context-v1.xml',
   meson.current_source_dir() / 'virtual-keyboard-unstable-v1.xml', # not in any package
 ]
   name = fs.stem(file)

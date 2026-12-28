@@ -13,6 +13,7 @@ struct wl_display;
 struct wl_proxy;
 struct wl_registry;
 struct wl_seat;
+struct wp_security_context_manager_v1;
 struct xkb_context;
 struct xkb_keymap;
 struct xkb_state;
@@ -59,6 +60,9 @@ class Desktop {
     const char *socket() const noexcept { return socket_.c_str(); }
     const std::filesystem::path &folder() const noexcept { return folder_; }
 
+    // The same for a program in a sandbox, as Flatpak does it.
+    std::string sandbox(const std::string &app_id);
+
     void signal(int number) const;
     // Changes a monitor as a settings program would. Returns once it is done.
     void set_monitor(const std::string &name, bool enabled, double scale = 1,
@@ -101,6 +105,8 @@ class Desktop {
     zwlr_virtual_pointer_v1 *pointer_ = nullptr;
     std::uint32_t monitors_serial_ = 0;
     wl_seat *seat_ = nullptr;
+    wp_security_context_manager_v1 *sandboxes_ = nullptr;
+    std::vector<int> sandbox_ends_; // each is there until its end is closed
     zwp_virtual_keyboard_manager_v1 *keyboards_ = nullptr;
     zwp_virtual_keyboard_v1 *keyboard_ = nullptr;
     xkb_context *xkb_ = nullptr;
