@@ -115,6 +115,35 @@ TEST(Damage, RingFollowsWhetherItsWidthIsGiven) {
     window.check_picture();
 }
 
+TEST(Damage, ScrollbarGoesWithTheLastChild) {
+    Window window(60, 60);
+    Node *scroll = window.add(Type::scroll);
+    scroll->set(Prop::height, px(30));
+    Node *child = window.add(Type::box, scroll);
+    child->set(Prop::height, px(90));
+    scroll->scroll_to(60);
+    window.settle();
+    EXPECT_FALSE(window.canvas.boxes.empty());
+    child->remove();
+    window.canvas.boxes.clear();
+    window.settle();
+    window.check_picture();
+    EXPECT_TRUE(window.canvas.boxes.empty());
+}
+
+TEST(Damage, ScrollbarMovesWithoutRoomForRows) {
+    Window window(60, 60);
+    Node *list = window.add(Type::list);
+    list->set(Prop::height, px(30));
+    list->set(Prop::padding_top, px(30));
+    list->set(Prop::count, px(20));
+    window.settle();
+    ASSERT_EQ(list->child_count(), 0U);
+    list->scroll_to(200);
+    window.settle();
+    window.check_picture();
+}
+
 TEST(Damage, PictureOnePixelTooLargeStaysInside) {
     Window window(200, 100, 2);
     window.pictures.natural = {24, 12};

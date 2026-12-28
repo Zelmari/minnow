@@ -856,7 +856,8 @@ void Tree::place_children(Node &node, double x, double y, const paint::Area &cli
     if (node.type_ == Type::list) {
         arrange_rows(node, y + static_cast<double>(content_box(node).y) - node.box_.y, clip);
     }
-    if (node.children_.empty()) {
+    // A scroll area without children may still have a scrollbar, or just have lost it.
+    if (node.children_.empty() && !is_scroller(node.type_)) {
         return;
     }
     paint::Area inner = clip;
