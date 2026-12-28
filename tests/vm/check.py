@@ -585,6 +585,9 @@ def late_writes_outlive_minnow():
     def writers():
         return scopes("minnow-drive-*.scope")
 
+    def launched_scopes():  # not those of apps that earlier checks have launched
+        return scopes("app-minnow-sleep-*.scope")
+
     def restart():
         took = seconds_to("restart")
         # Systemd would wait for 12 s before it kills what is left.
@@ -611,7 +614,7 @@ def late_writes_outlive_minnow():
         assert early in (None, late), f"writers: {early}, then {late}"
         launched = programs("sleep 7005")
         assert len(launched) == 1, f"launched programs: {launched}"
-        assert list(scopes("app-minnow-sleep-*.scope").values()) == [launched]
+        assert list(launched_scopes().values()) == [launched]
         wait("only Minnow in the service",
              lambda: processes_of("minnow.service") == {str(minnow_pid())})
         assert not note.exists() or note.read_text() != text, "the drive did not hang"
@@ -619,7 +622,7 @@ def late_writes_outlive_minnow():
         wait("the text", lambda: note.exists() and note.read_text() == text)
         wait("the end of the writer", lambda: not writers())
         run("kill", *launched)
-        wait("the end of the program", lambda: not scopes("app-minnow-*.scope"))
+        wait("the end of the program", lambda: not launched_scopes())
         return took
 
     try:
@@ -634,7 +637,8 @@ def late_writes_outlive_minnow():
     wait("Minnow", lambda: is_open("bar"))
     stop = seconds_to("stop")
     assert stop < 1, f"the end took {stop:.1f} s"
-    assert not scopes("*minnow-*.scope"), scopes("*minnow-*.scope")
+    left = writers() | launched_scopes()
+    assert not left, f"scopes that were left: {left}"
     run("systemctl", "--user", "start", "minnow")
     wait("Minnow for the next check", lambda: minnow_pid() != 0 and is_open("bar"))
     return f"restart {first:.2f} s and {second:.2f} s, without a drive {quick:.2f} s, " \
