@@ -560,8 +560,11 @@ void Tree::paint_picture(paint::Canvas &canvas, Node &node, float opacity) {
         if (effects_ == nullptr) {
             return;
         }
-        if (const auto live = effects_->live(node, source.substr(live_prefix.size()));
-            live.picture != nullptr) {
+        const auto live = effects_->live(node, source.substr(live_prefix.size()));
+        if (live.over) {
+            node.flags_ |= flag::failed;
+            request_frame(); // with the fallback
+        } else if (live.picture != nullptr) {
             draw(live.width, live.height, [&](const paint::Rect &to, const paint::Corners &round) {
                 effects_->live(live, to, round, opacity);
             });

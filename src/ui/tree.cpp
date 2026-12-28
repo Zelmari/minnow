@@ -85,6 +85,12 @@ void Context::set_reduced_motion(bool on) {
                 tree->request_frame();
             }
         }
+    } else {
+        for (Tree *tree : trees_) {
+            if (tree->needs_gpu_) {
+                tree->request_frame(); // shaders go on
+            }
+        }
     }
 }
 
@@ -134,6 +140,7 @@ void Tree::use(std::shared_ptr<const Defaults> defaults, std::optional<Surface> 
     surface_ = surface;
     const auto refresh = [](const auto &self, Node &node) -> void {
         node.refresh_input();
+        node.refresh_gpu();
         for (const NodePtr &child : node.children_) {
             self(self, *child);
         }

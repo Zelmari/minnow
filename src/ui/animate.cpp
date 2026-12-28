@@ -227,6 +227,9 @@ bool Tree::animate(Node &node, Prop prop, const Value &from, const Value &to, bo
     }
     node.store(prop, running, std::move(begin));
     node.flags_ |= flag::animated;
+    if (prop == Prop::blur) {
+        node.refresh_gpu();
+    }
     if (find_end) {
         mark(node, flag::style, flag::inside);
     }
@@ -278,6 +281,9 @@ void Tree::advance(Time now) {
     }
     for (Node *node : finished) {
         refresh_animated(*node);
+        if (node->has(flag::special)) {
+            node->refresh_gpu();
+        }
     }
     // Nodes that have finished fading out. Each one can take others with it.
     for (std::size_t i = 0; i < leaving_.size();) {

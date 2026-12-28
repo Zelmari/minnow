@@ -190,9 +190,7 @@ class Pictures {
     virtual std::unique_ptr<Picture> request(const Request &request, Handle element) = 0;
 };
 
-// Begins the name of a live picture of a window, for the property `source`. The
-// rest is its identifier in ext_foreign_toplevel_list_v1.
-inline constexpr std::string_view live_prefix = "window:";
+using gpu::live_prefix;
 
 // Draws what only the GPU can, on the canvas that was given to Tree::paint().
 class Effects {
@@ -219,6 +217,7 @@ class Effects {
     struct Live {
         int width = 0, height = 0;
         const void *picture = nullptr;
+        bool over = false; // there will never be one
     };
     virtual Live live(Node &node, std::string_view window) = 0;
     virtual void live(const Live &live, const paint::Rect &rect, const paint::Corners &corners,
@@ -320,8 +319,15 @@ class Tree {
     bool needs_gpu() const noexcept { return needs_gpu_; }
     // What that is, and where in the config.
     std::vector<gpu::Reason> gpu_reasons() const;
-    // Without the GPU, elements that need it are in State::fallback.
+    // How the config wants it to be used.
+    const gpu::Settings &gpu_settings() const noexcept;
+    // Without the GPU, elements that need it are in State::fallback after the next
+    // update().
     void set_gpu(bool available);
+
+    // Blur can only be drawn again together with everything it depends on, so this makes
+    // areas larger. Needed again for areas that were joined after update().
+    void widen(Damage &damage) const;
 
     // While hidden, a tree asks for no frames and frees its layout. Elements
     // stay as they are. Trees start hidden.
@@ -474,7 +480,7 @@ class Tree {
     std::optional<gpu::Feature> need(const Node &node) const noexcept;
     void refresh_fallback();
     void refresh_effects(Time now);
-    void widen(Damage &damage) const;
+    static bool visible(const Node &node) noexcept;
     paint::Area blurred_area(const Node &node) const noexcept;
     void paint_shader(Node &node, float opacity);
 

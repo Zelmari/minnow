@@ -418,10 +418,16 @@ void Node::follow(Prop prop) {
 
 // Whether it may ask for the GPU in one of its states.
 void Node::refresh_gpu() {
-    const bool may = type_ == Type::shader || std::ranges::any_of(values_, [](const Value &value) {
-                         return (value.prop_ == Prop::blur && value.number() > 0) ||
-                                (value.prop_ == Prop::source && is_live(value.text()));
-                     });
+    bool may = type_ == Type::shader;
+    const auto consider = [&](const Value &value) {
+        may |= (value.prop_ == Prop::blur && value.number() > 0) ||
+               (value.prop_ == Prop::source && is_live(value.text()));
+    };
+    if (tree_ != nullptr && tree_->defaults_ != nullptr && tree_->defaults_->blurs()) {
+        each_value(consider);
+    } else {
+        std::ranges::for_each(values_, consider);
+    }
     if (may == has(flag::special)) {
         return;
     }
@@ -536,6 +542,7 @@ void Node::enter_tree(Tree *tree) {
     }
     if (tree->defaults_ != nullptr) {
         refresh_input();
+        refresh_gpu();
     }
     for (const NodePtr &child : children_) {
         child->enter_tree(tree);

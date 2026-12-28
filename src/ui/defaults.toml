@@ -281,6 +281,16 @@ angle = 180
 easing = "ease"
 delay = 0
 
+# Shaders, blur inside of a window and live pictures of windows need it.
+[gpu]
+enabled = true
+unload_after = 30
+unload_after_at_most = 3600
+rest_after = 5
+resets = 3
+texture_memory = 64
+shader_size = 20000
+
 [notes]
 min_width = "no limit"
 min_height = "no limit"

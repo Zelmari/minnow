@@ -52,6 +52,13 @@ bool Defaults::set(Group group, Prop prop, Value value, State state) {
         value.state_ = static_cast<std::uint8_t>(state);
         values.push_back(std::move(value));
     }
+    if (prop == Prop::blur) {
+        blurs_ = std::ranges::any_of(values_, [](const auto &group_values) {
+            return std::ranges::any_of(group_values, [](const Value &one) {
+                return one.prop_ == Prop::blur && one.number() > 0;
+            });
+        });
+    }
     return true;
 }
 

@@ -24,10 +24,14 @@ std::optional<gpu::Feature> Tree::need(const Node &node) const noexcept {
     if (node.type_ == Type::image && is_live(node.resolved(Prop::source, states).text())) {
         return gpu::Feature::live_window;
     }
-    if (node.resolved(Prop::blur, states).number() > 0) {
-        return gpu::Feature::blur;
-    }
-    return std::nullopt;
+    // One that goes away slowly is there until the end.
+    const bool blurs = node.resolved(Prop::blur, states).number() > 0 ||
+                       (!node.has_state(State::fallback) && node.get(Prop::blur).number() > 0);
+    return blurs ? std::optional(gpu::Feature::blur) : std::nullopt;
+}
+
+const gpu::Settings &Tree::gpu_settings() const noexcept {
+    return (defaults_ != nullptr ? defaults_->parts : first_parts).gpu;
 }
 
 void Tree::refresh_fallback() {
@@ -39,11 +43,21 @@ void Tree::refresh_fallback() {
     for (const Handle handle : nodes) {
         if (Node *node = context_.find(handle)) {
             const auto feature = need(*node);
-            const bool possible = gpu_available_ && !node->has(flag::failed) &&
+            const bool possible = gpu_available_ && gpu_settings().enabled &&
+                                  !node->has(flag::failed) &&
                                   (feature != gpu::Feature::live_window || context_.live_windows());
             node->set_state(State::fallback, feature && !possible);
         }
     }
+}
+
+// Whether anything around it, or it itself, is so transparent that nothing is drawn.
+bool Tree::visible(const Node &node) noexcept {
+    const Node *at = &node;
+    while (at != nullptr && at->get(Prop::opacity).number() > 0) {
+        at = at->parent_;
+    }
+    return at == nullptr;
 }
 
 // The last step of a frame, once everything has its place.
@@ -60,23 +74,22 @@ void Tree::refresh_effects(Time now) {
         }
         auto &part = node->part<ShaderPart>();
         const paint::Area seen = intersection(node->box_, clip_around(*node));
-        if (!part.moves || empty(seen)) {
+        if (!part.moves || empty(seen) || !visible(*node)) {
             continue;
         }
         const float rate = node->get(Prop::frame_rate).number();
-        const Time next =
-            rate > 0 ? part.drawn + std::chrono::duration_cast<Clock::duration>(
-                                        std::chrono::duration<float>(1 / std::fmax(rate, 0.001F)))
-                     : now;
-        if (now >= next) {
+        const auto pause = rate > 0 ? std::chrono::duration_cast<Clock::duration>(
+                                          std::chrono::duration<float>(1 / std::fmax(rate, 0.001F)))
+                                    : Clock::duration();
+        if (now >= part.drawn + pause) {
             add_damage(seen);
             part.drawn = now;
         }
         if (rate <= 0) {
             frame_requested_ = true;
         } else {
-            const Time due = now >= next ? now + (next - part.drawn) : next;
-            move_time_ = move_time_ ? std::min(*move_time_, due) : due;
+            const Time next = part.drawn + pause;
+            move_time_ = move_time_ ? std::min(*move_time_, next) : next;
         }
     }
     widen(pending_);
@@ -86,7 +99,8 @@ void Tree::refresh_effects(Time now) {
 // All pixels that the blur behind an element depends on.
 paint::Area Tree::blurred_area(const Node &node) const noexcept {
     const float deviation = node.get(Prop::blur).number() * scale_;
-    if (!node.has(flag::placed) || node.has_state(State::fallback) || !(deviation > 0)) {
+    if (!node.has(flag::placed) || node.has_state(State::fallback) || !(deviation > 0) ||
+        empty(intersection(node.box_, clip_around(node)))) {
         return {};
     }
     const int reach = paint::blur_reach(deviation);
@@ -120,31 +134,28 @@ void Tree::paint_shader(Node &node, float opacity) {
     }
     auto &part = node.part<ShaderPart>();
     if (part.start == Time()) {
-        part.start = now_;
+        part.start = part.drawn = now_;
     }
-    const double passed = std::chrono::duration<double>(now_ - part.start).count();
+    // If only a part of it is drawn again, that must fit to the rest.
+    const double passed = std::chrono::duration<double>(part.drawn - part.start).count();
     const double period = node.get(Prop::period).number();
-    const Effects::Shader shader{
-        .code = code,
-        .inputs = node.get(Prop::inputs).inputs(),
-        .time = context_.reduced_motion() ? 0 : static_cast<float>(std::fmod(passed, period)),
-        .opacity = opacity};
+    const Effects::Shader shader{.code = code,
+                                 .inputs = node.get(Prop::inputs).inputs(),
+                                 .time = static_cast<float>(std::fmod(passed, period)),
+                                 .opacity = opacity};
     const auto drawn = effects_->shader(node, to_rect(node.box_), corners(node), shader);
     if (drawn == Effects::Drawn::broken) {
         node.flags_ |= flag::failed;
     }
     const bool moves = drawn == Effects::Drawn::moving;
     if (drawn == Effects::Drawn::broken || (moves && !part.moves && !context_.reduced_motion())) {
-        part.drawn = now_;
         request_frame(); // which finds out what to do
     }
     part.moves = moves;
 }
 
 void Tree::set_gpu(bool available) {
-    if (std::exchange(gpu_available_, available) != available) {
-        request_frame();
-    }
+    gpu_available_ = available;
 }
 
 std::vector<gpu::Reason> Tree::gpu_reasons() const {
@@ -152,7 +163,10 @@ std::vector<gpu::Reason> Tree::gpu_reasons() const {
     for (const Node *node : special_) {
         const auto feature = need(*node);
         if (feature && node->has(flag::placed) && !node->has_state(State::fallback)) {
-            gpu::Reason reason{*feature, std::string(node->get(Prop::place).text())};
+            const bool own = *feature != gpu::Feature::blur ||
+                             node->effective(Prop::blur, node->states_) != nullptr;
+            gpu::Reason reason{*feature, own ? std::string(node->get(Prop::place).text())
+                                             : defaults_->blur_place};
             if (!std::ranges::contains(reasons, reason)) {
                 reasons.push_back(std::move(reason));
             }
