@@ -193,3 +193,7 @@ minnow.command("programs", function()
   process.run { shell = "sleep 7001 & exec sleep 7002" }
   process.launch { shell = "sleep 7003 & exec foot -T kept sleep 7004" }
 end)
+minnow.command("leave", function()
+  process.launch { command = { "sleep", "7003" } }
+  minnow.quit()
+end)

@@ -505,14 +505,15 @@ def only_launched_programs_outlive_minnow():
         run("minnowctl", "call", "programs")
         wait("programs of the config", lambda: len(programs(own)) == 2)
 
+    wait("Minnow", lambda: is_open("bar"))
     begin()
     wait("launched programs", lambda: len(programs(launched)) == 3 and "kept" in windows())
     kept = programs(launched)
     unit = wait("their scope", lambda: run("systemctl", "--user", "list-units", "--plain",
                                            "--no-legend", scopes)).split()[0]
     group = run("systemctl", "--user", "show", "-P", "ControlGroup", unit).strip()
-    members = Path("/sys/fs/cgroup" + group, "cgroup.procs").read_text().split()
-    assert set(members) == kept, f"{members} are in the scope, not {kept}"
+    members = Path("/sys/fs/cgroup" + group, "cgroup.procs")
+    wait(f"all of {kept} in the scope", lambda: set(members.read_text().split()) == kept)
 
     def ends(how, *command):
         before = minnow_pid()
@@ -537,6 +538,13 @@ def only_launched_programs_outlive_minnow():
         "systemctl", "--user", "list-units", "--all", "--plain", "--no-legend", scopes))
     run("systemctl", "--user", "start", "minnow")
     wait("Minnow for the last check", lambda: minnow_pid() != 0 and is_open("bar"))
+    run("minnowctl", "call", "leave", check=False)
+    wait("the end of Minnow", lambda: minnow_pid() == 0)
+    time.sleep(0.5)
+    assert len(programs(launched)) == 1, "it ended with Minnow, which had just launched it"
+    run("kill", *programs(launched))
+    run("systemctl", "--user", "start", "minnow")
+    wait("Minnow for the next check", lambda: minnow_pid() != 0 and is_open("bar"))
 
 
 def minnow_ends_cleanly():
