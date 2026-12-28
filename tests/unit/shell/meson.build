@@ -48,12 +48,14 @@ shell_graphics = executable('test-shell-graphics', 'graphics_test.cpp', script_e
   dependencies: [shell, test_compositor, xkbcommon, gtest],
   cpp_args: fake_args + ['-DMINNOW_BUILT_GPU_MODULE="@0@"'.format(gpu_module.full_path())],
 )
-# The random changes take long, so they run beside the rest.
-foreach part : [['shell-graphics', '-*RandomChanges*'], ['shell-graphics-random', '*RandomChanges*']]
+# The random changes take long, so they run beside the rest. With sanitizers,
+# they take more than three minutes.
+foreach part : [['shell-graphics', '-*RandomChanges*', 120],
+    ['shell-graphics-random', '*RandomChanges*', 600]]
   test(part[0], shell_graphics,
     args: '--gtest_filter=' + part[1],
     depends: [fake_modules, gpu_module],
     suite: 'unit',
-    timeout: 120,
+    timeout: part[2],
   )
 endforeach
