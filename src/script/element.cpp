@@ -4,6 +4,7 @@
 #include "script/binding.hpp"
 #include "script/state.hpp"
 #include "script/suggest.hpp"
+#include "script/text_parts.hpp"
 #include "script/types.hpp"
 #include "script/value.hpp"
 #include "script/watchdog.hpp"
@@ -274,6 +275,7 @@ int Handler::push_event(lua_State *state, const ui::Event &event) const {
                                   .repeating = event.repeat});
         return 1;
     case Prop::on_submit:
+    case Prop::on_link:
         push(state, event.text);
         return 1;
     case Prop::on_change:
@@ -336,7 +338,11 @@ void Handler::rehearse() const {
         const Content content(elements_, *box, *this);
         return;
     }
-    run({.handler = prop_, .key = ui::Key::enter, .text = "text", .value = 1, .checked = true});
+    run({.handler = prop_,
+         .key = ui::Key::enter,
+         .text = prop_ == Prop::on_link ? "https://example.org" : "text",
+         .value = 1,
+         .checked = true});
 }
 
 std::uint32_t Elements::add(Handler &handler) {
@@ -387,17 +393,69 @@ bool Elements::handle(ui::Node &node, std::uint32_t callback, const ui::Event &e
 
 namespace {
 
+// Whether an option takes a text with parts. The one of an entry does not.
+bool takes_parts(Prop prop, Element type) {
+    return prop == Prop::text && ui::info(Prop::on_link).accepts(type);
+}
+
+// Reads the table on top of the stack and takes it off. scope: for the handlers in it.
+std::optional<ui::Value> read_parts(Elements &elements, const Place &place, Scope &scope,
+                                    From from) {
+    auto &engine = elements.engine();
+    PartsReader reader(
+        engine, {.add_handler =
+                     [&] {
+                         const auto number =
+                             scope.add<Handler>(elements, place, Prop::on_click).number();
+                         engine.rehearse([&elements, number] { elements.rehearse(number); });
+                         return number;
+                     },
+                 .complain =
+                     [&](ValueError error) {
+                         complain(engine, place, std::string(place.name()) + ": " + error.message,
+                                  std::move(error.word), std::move(error.suggestion));
+                     }});
+    return reader.read(place.origin("text"), from);
+}
+
 // Keeps one option of an element up to date.
 class PropertyEffect final : public Effect {
   public:
-    // Takes the function on top of the stack.
+    // Takes the function on top of the stack, or a table with parts of a text.
     PropertyEffect(Elements &elements, const ui::Node &node, Prop prop, ui::State state,
                    const Place &place)
         : elements_(elements), node_(node.handle()), function_(elements.engine().state()),
           place_(place), prop_(prop), state_(state) {}
-    ~PropertyEffect() override { function_.release(elements_.engine().state()); }
+    ~PropertyEffect() override {
+        drop_handlers();
+        function_.release(elements_.engine().state());
+    }
 
   private:
+    void retire() noexcept override {
+        Effect::retire();
+        drop_handlers();
+    }
+    void drop_handlers() noexcept {
+        if (std::exchange(has_handlers_, false)) {
+            elements_.part_handlers.erase(this);
+        }
+    }
+    // The table on top of the stack, which stays there.
+    void show_parts(lua_State *state) {
+        auto handlers = std::make_unique<Scope>();
+        lua_pushvalue(state, -1);
+        auto text = read_parts(elements_, place_, *handlers, From::function);
+        auto *node = elements_.context().find(node_);
+        if (text && node) {
+            node->set(prop_, std::move(*text), state_);
+            drop_handlers();
+            if (!handlers->empty()) {
+                elements_.part_handlers.emplace(this, std::move(handlers));
+                has_handlers_ = true;
+            }
+        }
+    }
     void run() override {
         auto &engine = elements_.engine();
         auto *state = engine.state();
@@ -405,13 +463,17 @@ class PropertyEffect final : public Effect {
         const std::string_view name = ui::info(prop_).name;
         lua_checkstack(state, 8);
         function_.push(state);
-        if (!engine.call(0, 1, place_.origin(name))) {
+        if (!lua_istable(state, -1) && !engine.call(0, 1, place_.origin(name))) {
             return;
         }
-        if (auto *node = elements_.context().find(node_)) {
+        auto *node = elements_.context().find(node_);
+        if (node && lua_istable(state, -1) && takes_parts(prop_, place_.type)) {
+            show_parts(state);
+        } else if (node) {
             auto value = read_value(state, -1, prop_, From::function);
             if (value) {
                 node->set(prop_, std::move(*value), state_);
+                drop_handlers();
             } else {
                 complain(engine, place_,
                          "the function for '" + std::string(name) +
@@ -428,6 +490,7 @@ class PropertyEffect final : public Effect {
     Place place_;
     Prop prop_;
     ui::State state_;
+    bool has_handlers_ = false; // in Elements::part_handlers
 };
 
 class Piece;
@@ -1720,6 +1783,15 @@ void Builder::apply(ui::Node &node, Prop prop, ui::State state, int value, const
         engine_.scope().add<PropertyEffect>(elements_, node, prop, state, place);
         return;
     }
+    if (lua_istable(state_, value) && takes_parts(prop, place.type)) {
+        lua_pushvalue(state_, value);
+        if (parts_change(state_, value)) {
+            engine_.scope().add<PropertyEffect>(elements_, node, prop, state, place);
+        } else if (auto text = read_parts(elements_, place, engine_.scope(), From::config)) {
+            node.set(prop, std::move(*text), state);
+        }
+        return;
+    }
     auto read = read_value(state_, value, prop, From::config);
     if (read) {
         if (prop == Prop::id && engine_.simulated()) {
@@ -1765,13 +1837,24 @@ void Builder::inside(ui::Node &node, int options, const Place &place) {
         std::uint32_t before = 0;
         return children(node, options, list, place, previous, before);
     }
+    if (type == Element::text) {
+        lua_createtable(state_, static_cast<int>(std::min<std::size_t>(list.size(), 1000)), 0);
+        bool only_text = true;
+        for (const auto position : list) {
+            lua_rawgeti(state_, options, position);
+            only_text = only_text && !lua_isuserdata(state_, -1);
+            if (!only_text) {
+                lua_replace(state_, first);
+                break;
+            }
+            lua_rawseti(state_, first + 1, position);
+        }
+        if (only_text) {
+            return apply(node, Prop::text, ui::State::normal, first + 1, place);
+        }
+    }
     if (!lua_toboolean(state_, first)) {
         return;
-    }
-    if (type == Element::text && can_be_text(state_, first)) {
-        return complain(engine_, place,
-                        "ui.text shows one text, but it got " + std::to_string(list.size()) +
-                            ". Put them together with '..'");
     }
     std::string message = std::string(place.name()) + " cannot have " +
                           (type == Element::text ? kind_of(state_, first) : "anything") + " inside";

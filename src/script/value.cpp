@@ -4,6 +4,7 @@
 #include "script/element.hpp"
 #include "script/state.hpp"
 #include "script/suggest.hpp"
+#include "script/text_parts.hpp"
 
 #include <algorithm>
 #include <array>
@@ -563,6 +564,9 @@ Read read_table(lua_State *state, int index, const ui::PropInfo &info, From from
     if (info.accepts(Kind::numbers)) {
         return read_numbers(state, index);
     }
+    if (info.accepts(Kind::parts) && !info.accepts(Kind::text)) {
+        return read_link_style(state, index, from);
+    }
     return wrong({});
 }
 
@@ -617,6 +621,9 @@ std::string accepted_values(ui::Prop prop) {
     add(Kind::shadows, "a table such as { y = 2, blur = 8 }");
     add(Kind::transitions, "a table such as { color = 0.2 }");
     add(Kind::numbers, "a list of numbers");
+    if (!info.accepts(Kind::text)) {
+        add(Kind::parts, "a table such as { underline = true }");
+    }
     add(Kind::callback, "a function");
     if (info.accepts(Kind::choice)) {
         std::string_view word;

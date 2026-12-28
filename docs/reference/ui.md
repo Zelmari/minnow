@@ -275,7 +275,7 @@ Reacts to clicks, and to Enter and Space while it has the focus. It can have a t
 
 A button can be inside of another one: only the one that was clicked runs `on_click`. A click does not take the focus away from an entry.
 
-Options that not all elements have: `gap`, `row_gap`, `column_gap`, `align`, `justify`, `overflow`, `text`, `max_lines`, `shorten`, `shorten_text`.
+Options that not all elements have: `gap`, `row_gap`, `column_gap`, `align`, `justify`, `overflow`, `text`, `max_lines`, `shorten`, `shorten_text`, `on_link`.
 
 ```lua
 ui.button {
@@ -326,10 +326,35 @@ return ui.list {
 
 Shows a text.
 
-Options that not all elements have: `text`, `max_lines`, `shorten`, `shorten_text`.
+Parts of it can have a style of their own. Write each of these parts as a table in the text, with its options:
+
+- `weight`, `italic`, `underline`, `strikethrough`, `color`, `background`, `font`, `size`, `letter_spacing`: the look of the part. Without them, it looks like the text around it. Bold is `weight = 700`.
+- `link`: an address, or any other word. A click on the part calls `on_link` of the whole text with it, and `link_style` of the text is the look of all its links. Minnow opens nothing by itself.
+- `on_click`: a function for a click on this part alone. It gets the same event as that of a button.
+- `cursor`: the pointer over this part, such as `"pointer"` or `"text"`.
+
+A part can also be a function that returns a text, a part or a list of parts, and so can the whole text. Inside of a part there can be others, which take over its options. `nil` and `false` are skipped, and nothing is put between the parts, so write the spaces yourself. A plain table such as `{ text = "Hello", weight = 700 }` is a part too, so `n.body_parts` of a notification can be used as it is.
+
+Options for the whole text, such as `wrap`, `max_lines` and `text_align`, stay outside of the parts. In a `ui.button`, parts go into `text = { ... }`, because its other entries are elements. A `ui.entry` and tooltips have none.
+
+Two things a part cannot do. It has no `hover` or other states: `hover = { link_style = { ... } }` on the whole text changes all of its links when the pointer is anywhere on the text. And the keyboard does not reach it, only a pointer or a finger: for the keyboard, make a `ui.button`.
+
+If a text comes from another program, its links can lead anywhere, whatever they say. Show the address, for example in a `tooltip`, and open only what you expect, such as `if link:find("^https?://") then ... end`. The links in `n.body_parts` are already only web pages and mail addresses. Give a link to a program as an entry of `command`, as below, and never put it into `shell`.
+
+Options that not all elements have: `text`, `max_lines`, `shorten`, `shorten_text`, `on_link`.
 
 ```lua
-ui.text { "Hello", size = 16, weight = 700, color = "#ffd080" }
+local process = require("minnow.process")
+
+ui.column {
+  ui.text { "Hello", size = 16, weight = 700, color = "#ffd080" },
+  ui.text {
+    "Read the ", { "manual", link = "https://example.org" }, " or ",
+    { "stop", weight = 700, color = "#f38ba8", on_click = function() print("stopped") end }, ".",
+    wrap = true, link_style = { color = "#89b4fa", underline = true },
+    on_link = function(link) process.launch { command = { "xdg-open", link } } end,
+  },
+}
 ```
 
 ### ui.icon
@@ -542,7 +567,7 @@ A gradient is a list of colors: `{ "#ff0000", "#0000ff", angle = 90 }`. An angle
 
 Except for `text`, `max_lines`, `shorten` and `shorten_text`, elements inside use these too, unless they have their own. So a color can be set once for a whole bar.
 
-- `text`: string. What it shows. The same as an entry without a name: `ui.text { "Hello" }`. For `button`, `text`, `entry`.
+- `text`: string, list of parts. What it shows. The same as an entry without a name: `ui.text { "Hello" }`. A list gives parts of the text a style of their own, see `ui.text`. For `button`, `text`, `entry`.
 - `color`: color, default `"#ffffff"`. The color of texts and symbolic icons.
 - `font`: string, default `"sans-serif"`. The name of a font. A list such as `"Inter, sans-serif"` is tried in order.
 - `size`: number, 1 to 1000, default `13`, `16` for `icon`. The size of the letters, or of an icon.
@@ -552,6 +577,7 @@ Except for `text`, `max_lines`, `shorten` and `shorten_text`, elements inside us
 - `strikethrough`: true or false. A line through the text.
 - `letter_spacing`: number, -100 to 1000. More or less space between letters.
 - `line_height`: number, 0 to 100. The height of a line as a multiple of the size, such as `1.5`. 0 leaves it to the font.
+- `link_style`: table of options. How the parts of a text with a `link` look, such as `{ color = "#80b0ff", underline = true }`. It takes the options for the look of a part, see `ui.text`.
 - `tab_width`: number, 0 to 100, default `8`. How far apart the places are where a text goes on after a tab, in spaces.
 - `text_align`: `"start"`, `"center"`, `"end"`, `"left"`, `"right"`, default `"start"`. Where lines are if there is room left. `"start"` is the right side for Arabic and Hebrew.
 - `wrap`: true or false, `"none"`, `"word"`, `"anywhere"`. `true` or `"word"` starts a new line between words when the text is too wide, and breaks a word only if it does not fit on a line. `"anywhere"` fills each line and breaks any word, for long addresses and codes. Without it, the end is cut off.
@@ -677,6 +703,7 @@ Functions that run when the user does something. They may change state. Every el
 - `on_right_click`: `function(event: pointer_event)`. The right mouse button.
 - `on_middle_click`: `function(event: pointer_event)`. The middle mouse button.
 - `on_long_press`: `function(event: pointer_event)`. The button or finger stayed down for a while.
+- `on_link`: `function(link: string)`. A click on a part of a text that has a `link`, which it gets. Minnow opens nothing by itself. For `button`, `text`.
 - `on_press`: `function(event: pointer_event)`. A mouse button went down.
 - `on_release`: `function(event: pointer_event)`. It went up again.
 - `on_drag`: `function(event: pointer_event)`. The pointer moves while the button is down.

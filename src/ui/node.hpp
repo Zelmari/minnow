@@ -156,10 +156,17 @@ class Node {
     void store(Prop prop, std::uint8_t state, Value value);
     bool discard(Prop prop, std::uint8_t state) noexcept;
     void set_state(State state, bool on);
-    void refresh_ring(State state);
+    // The ring that shows the focus: its width, and how far it is from the edge.
+    struct Ring {
+        float width = 0, offset = 0;
+        bool operator==(const Ring &) const = default;
+    };
+    Ring ring() const noexcept;
+    void refresh_ring(const Ring &before);
     void refresh_tooltip(State state);
     void changed(Prop prop, const Value &before);
     void follow(Prop prop);
+    void leave_layout() noexcept;
     void refresh_input() noexcept;
     void refresh_enabled();
     bool has(Flags flags) const noexcept { return (flags_ & flags) != 0; }

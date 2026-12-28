@@ -152,6 +152,34 @@ TEST_F(ShotTest, ShowsWhatClickingAndTypingDoes) {
     }
 }
 
+TEST_F(ShotTest, ClicksOnPartsOfATextToo) {
+    constexpr const char *config = R"(
+        local ui = require("minnow.ui")
+        local state = require("minnow").state { color = "#00ff00" }
+        ui.bar { id = "bar", height = 60, background = function() return state.color end,
+          content = function() return ui.row { ui.text { id = "t", width = 120, wrap = true,
+            "some words, then ", { "site", link = "https://x.org" }, " and ",
+            { "more", on_click = function() state.color = "#0000ff" end },
+            on_link = function(link)
+              state.color = link == "https://x.org" and "#ff0000" or "#ffffff"
+            end } } end }
+    )";
+    using enum ShotOptions::Action::Kind;
+    for (const auto &[action, color] : {
+             std::pair{ShotOptions::Action{click, "t:site"}, red},
+             std::pair{ShotOptions::Action{click, "t:https://x.org"}, red},
+             std::pair{ShotOptions::Action{click, "t:more"}, blue},
+             std::pair{ShotOptions::Action{hover, "t:more"}, green},
+         }) {
+        EXPECT_EQ(at(take(config, {.actions = {action}}), 400, 5), color) << action.value;
+    }
+    const ShotOptions options{.config = {.folder = folder.string()},
+                              .actions = {{click, "t:some words"}}};
+    const auto failed = take_shot(*loop, options);
+    ASSERT_FALSE(failed);
+    EXPECT_TRUE(failed.error().message.contains("'some words'")) << failed.error().message;
+}
+
 TEST_F(ShotTest, RunsOnlyWhatTheUserDoes) {
     constexpr const char *config = R"(
         local minnow = require("minnow")

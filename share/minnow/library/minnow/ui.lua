@@ -125,6 +125,7 @@
 ---@field strikethrough? (boolean|fun(): any) A line through the text.
 ---@field letter_spacing? (number|fun(): any) More or less space between letters.
 ---@field line_height? (number|fun(): any) The height of a line as a multiple of the size, such as `1.5`. 0 leaves it to the font.
+---@field link_style? (table|fun(): any) How the parts of a text with a `link` look, such as `{ color = "#80b0ff", underline = true }`. It takes the options for the look of a part, see `ui.text`.
 ---@field tab_width? (number|fun(): any) How far apart the places are where a text goes on after a tab, in spaces.
 ---@field text_align? ("start"|"center"|"end"|"left"|"right"|fun(): any) Where lines are if there is room left. `"start"` is the right side for Arabic and Hebrew.
 ---@field wrap? (boolean|"none"|"word"|"anywhere"|fun(): any) `true` or `"word"` starts a new line between words when the text is too wide, and breaks a word only if it does not fit on a line. `"anywhere"` fills each line and breaks any word, for long addresses and codes. Without it, the end is cut off.
@@ -198,10 +199,11 @@
 ---@field align? ("stretch"|"start"|"center"|"end"|"baseline"|fun(): any) Where elements are across the direction: up and down in a row, left and right in a column.
 ---@field justify? ("start"|"center"|"end"|"space_between"|"space_around"|"space_evenly"|fun(): any) Where elements are along the direction, if there is room left.
 ---@field overflow? ("visible"|"hidden"|fun(): any) `"hidden"` cuts off what is too large, also at round corners.
----@field text? (string|fun(): any) What it shows. The same as an entry without a name: `ui.text { "Hello" }`.
+---@field text? (string|table|fun(): any) What it shows. The same as an entry without a name: `ui.text { "Hello" }`. A list gives parts of the text a style of their own, see `ui.text`.
 ---@field max_lines? (number|fun(): any) The most lines, and 0 for any number. Without `wrap`, a text has more than one only if it contains `\n`.
 ---@field shorten? ("none"|"end"|"middle"|"start"|fun(): any) Where `shorten_text` goes if the text does not fit.
 ---@field shorten_text? (string|fun(): any) What stands for the part that is not shown, up to 16 letters. `""` only cuts it off.
+---@field on_link? (fun(link: string)) A click on a part of a text that has a `link`, which it gets. Minnow opens nothing by itself.
 
 ---@class minnow.scroll_options: minnow.style
 ---@field gap? (number|fun(): any) Space between the elements inside.
@@ -254,10 +256,11 @@
 ---@field items table|fun(): any Returns the list of items. It runs again when something it read has changed.
 
 ---@class minnow.text_options: minnow.style
----@field text? (string|fun(): any) What it shows. The same as an entry without a name: `ui.text { "Hello" }`.
+---@field text? (string|table|fun(): any) What it shows. The same as an entry without a name: `ui.text { "Hello" }`. A list gives parts of the text a style of their own, see `ui.text`.
 ---@field max_lines? (number|fun(): any) The most lines, and 0 for any number. Without `wrap`, a text has more than one only if it contains `\n`.
 ---@field shorten? ("none"|"end"|"middle"|"start"|fun(): any) Where `shorten_text` goes if the text does not fit.
 ---@field shorten_text? (string|fun(): any) What stands for the part that is not shown, up to 16 letters. `""` only cuts it off.
+---@field on_link? (fun(link: string)) A click on a part of a text that has a `link`, which it gets. Minnow opens nothing by itself.
 
 ---@class minnow.icon_options: minnow.style
 ---@field name? (string|string[]|fun(): any) The name of an icon, such as `"firefox"`, or the path of a picture, which starts with `/` or `~`. Of a list, it shows the first that exists: `{ app.icon, "application-x-executable" }`. `nil`, `false` and empty names in it are skipped.
@@ -334,7 +337,7 @@
 ---@field on_change? (fun(value: any)) The user changed it. The value is a number for `ui.slider`, which calls it again and again while it is dragged, `true` or `false` for `ui.switch`, and a text for `ui.entry`.
 
 ---@class minnow.entry_options: minnow.style
----@field text? (string|fun(): any) What it shows. The same as an entry without a name: `ui.text { "Hello" }`.
+---@field text? (string|table|fun(): any) What it shows. The same as an entry without a name: `ui.text { "Hello" }`. A list gives parts of the text a style of their own, see `ui.text`.
 ---@field natural_width? (number|fun(): any) Its width if nothing else decides: no `width`, no `grow` and nothing that stretches it.
 ---@field placeholder? (string|fun(): any) Shown while it is empty.
 ---@field placeholder_color? (string|fun(): any) Without it, the color of the text, but fainter.

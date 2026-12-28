@@ -147,9 +147,10 @@ paint::Corners Tree::corners(const Node &node) const noexcept {
 }
 
 void Tree::paint(paint::Canvas &canvas, std::span<const paint::Area> areas) {
-    if (!shown_ || !root_->has(flag::placed)) {
+    if (!shown_) {
         return;
     }
+    // Also clears the areas if a handler has just hidden everything.
     for (const paint::Area &wanted : areas) {
         const paint::Area area = intersection(wanted, {0, 0, width_, height_});
         if (empty(area)) {
@@ -180,7 +181,7 @@ void Tree::paint_node(paint::Canvas &canvas, Node &node, const paint::Area &area
     const bool plain = !node.get(Prop::background) && !node.get(Prop::shadow) &&
                        node.get(Prop::border_width).number() == 0 &&
                        node.get(Prop::border_width).kind() == Value::Kind::number;
-    const bool alone = plain && node.children_.empty() &&
+    const bool alone = plain && node.children_.empty() && node.get(Prop::text).parts().empty() &&
                        (node.type_ == Type::text || node.type_ == Type::icon ||
                         node.type_ == Type::image || node.type_ == Type::separator);
     const bool group = opacity < 1 && !alone;
@@ -389,10 +390,18 @@ void Tree::paint_content(paint::Canvas &canvas, Node &node, float opacity) {
 }
 
 void Tree::paint_text(paint::Canvas &canvas, Node &node, paint::Color color) {
-    if (!uses_text(node) || color.alpha == 0 || node.text().empty()) {
+    // Parts can have a color of their own.
+    if (!uses_text(node) || node.text().empty() ||
+        (color.alpha == 0 && node.get(Prop::text).parts().empty())) {
         return;
     }
-    const paint::Rect box = content_box(node);
+    const auto [layout, place] = place_text(node);
+    layout->draw(canvas, place, color);
+    node.part<TextPart>().drop_layout(node.text());
+}
+
+std::pair<text::Layout *, paint::Point> Tree::place_text(Node &node) {
+    const paint::Rect box = text_box(node);
     // The layout measured it before anything was moved to whole pixels. Rounded
     // up, there is never less room than it counted on.
     const float width = std::ceil(box.width - 1.F / 64);
@@ -425,8 +434,7 @@ void Tree::paint_text(paint::Canvas &canvas, Node &node, paint::Color color) {
         const float spare = box.height - layout->height();
         y += across == Align::center ? spare / 2 : across == Align::end ? spare : 0;
     }
-    layout->draw(canvas, {std::round(x), std::round(y)}, color);
-    part.drop_layout(node.text());
+    return {layout, {std::round(x), std::round(y)}};
 }
 
 // Finds out where the letters are drawn, which can be outside of the element.
@@ -581,7 +589,9 @@ Tree::Bar Tree::bar(const Node &node) const noexcept {
                            : 0;
     const float thick =
         std::fmin(std::fmax(std::round(node.get(Prop::thickness).number() * scale_), 1.F), room);
-    const float along = std::round(std::fmax(length - knob, 0.F) * fraction(node));
+    // Rounding up must not move the end out of a length with half a pixel.
+    const float most = std::fmax(length - knob, 0.F);
+    const float along = std::fmin(std::round(most * fraction(node)), std::floor(most));
     const float filled = along + std::round(knob / 2);
     const float side = std::round((room - thick) / 2);
     const float knob_side = std::round((room - knob) / 2);

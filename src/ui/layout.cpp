@@ -288,6 +288,53 @@ text::Style Tree::text_style(const Node &node) const {
     return style;
 }
 
+// One for each part, so that they have the same numbers.
+std::vector<text::Span> Tree::text_spans(const Node &node, const text::Style &style) const {
+    const auto parts = node.get(Prop::text).parts();
+    std::vector<text::Span> spans;
+    if (parts.empty()) {
+        return spans;
+    }
+    spans.reserve(parts.size());
+    const auto links = node.get(Prop::link_style).parts();
+    const auto add = [this](text::Span &span, const StyledPart &part) {
+        const auto set = [](auto &to, const auto &from) {
+            if (from) {
+                to = *from;
+            }
+        };
+        if (!part.font.empty()) {
+            span.style.family = part.font;
+        }
+        if (part.size) {
+            span.style.size = *part.size * scale_;
+        }
+        if (part.letter_spacing) {
+            span.style.letter_spacing = *part.letter_spacing * scale_;
+        }
+        if (part.weight) {
+            span.style.weight = static_cast<int>(*part.weight);
+        }
+        set(span.style.italic, part.italic);
+        set(span.style.underline, part.underline);
+        set(span.style.strikethrough, part.strikethrough);
+        set(span.color, part.color);
+        set(span.background, part.background);
+        span.has_color |= part.color.has_value();
+    };
+    for (const StyledPart &part : parts) {
+        text::Span &span = spans.emplace_back();
+        span.begin = part.begin;
+        span.end = part.end;
+        span.style = style;
+        if (!part.link.empty() && !links.empty()) {
+            add(span, links.front());
+        }
+        add(span, part);
+    }
+    return spans;
+}
+
 std::unique_ptr<text::Layout> Tree::make_layout(const Node &node, float width) const {
     text::Options options;
     options.max_width = width;
@@ -298,7 +345,8 @@ std::unique_ptr<text::Layout> Tree::make_layout(const Node &node, float width) c
     options.align = text_alignment(node);
     options.line_height = node.get(Prop::line_height).number();
     options.tab_width = node.get(Prop::tab_width).number();
-    return context_.text().layout(node.text(), text_style(node), options);
+    const text::Style style = text_style(node);
+    return context_.text().layout(node.text(), style, options, text_spans(node, style));
 }
 
 void Tree::remember(TextPart &text, std::unique_ptr<text::Layout> layout, float limit) const {
@@ -751,10 +799,11 @@ paint::Point Tree::content_size(float max_width, float max_height) {
 
 // --- Places on screen ---
 
-// The room for text and pictures inside of a node. It comes from the box in
-// whole pixels, and not from the layout: whatever has the same box as before
-// also has to look the same.
-paint::Rect Tree::content_box(const Node &node) const noexcept {
+// The room for the text inside of a node. It comes from the box in whole pixels,
+// and not from the layout: whatever has the same box as before also has to look the
+// same. Its right and bottom can be up to half a pixel outside of the box, so that
+// a text has as much room as when it was measured.
+paint::Rect Tree::text_box(const Node &node) const noexcept {
     const auto extra = [&](YGEdge edge) {
         return finite(YGNodeLayoutGetPadding(node.yoga_, edge) +
                       YGNodeLayoutGetBorder(node.yoga_, edge));
@@ -765,6 +814,15 @@ paint::Rect Tree::content_box(const Node &node) const noexcept {
     return {box.x + static_cast<float>(to_pixel(left)), box.y + static_cast<float>(to_pixel(top)),
             std::fmax(box.width - left - extra(YGEdgeRight), 0.F),
             std::fmax(box.height - top - extra(YGEdgeBottom), 0.F)};
+}
+
+// The room for everything else, which never reaches out of the box.
+paint::Rect Tree::content_box(const Node &node) const noexcept {
+    const paint::Rect box = to_rect(node.box_);
+    paint::Rect inside = text_box(node);
+    inside.width = std::clamp(box.x + box.width - inside.x, 0.F, inside.width);
+    inside.height = std::clamp(box.y + box.height - inside.y, 0.F, inside.height);
+    return inside;
 }
 
 void Tree::arrange_stack(Node &node) {
@@ -846,7 +904,8 @@ void Tree::place_children(Node &node, double x, double y, const paint::Area &cli
     if (node.type_ == Type::list) {
         arrange_rows(node, y + static_cast<double>(content_box(node).y) - node.box_.y, clip);
     }
-    if (node.children_.empty()) {
+    // A scroll area without children may still have a scrollbar, or just have lost it.
+    if (node.children_.empty() && !is_scroller(node.type_)) {
         return;
     }
     paint::Area inner = clip;

@@ -318,6 +318,16 @@ void Tree::mark(Node &node, std::uint32_t self, std::uint32_t above) {
     }
 }
 
+// Whether two texts are the same but for what a click does. If a function of a config
+// returns a list with handlers, they are new ones each time.
+static bool looks_same(const Value &one, const Value &other) noexcept {
+    return !one.parts().empty() && one.text() == other.text() &&
+           std::ranges::equal(one.parts(), other.parts(), [](StyledPart a, const StyledPart &b) {
+               a.on_click = b.on_click;
+               return a == b;
+           });
+}
+
 // Before is what the property was until now.
 void Tree::invalidate(Node &node, Prop prop, const Value &before) {
     switch (info(prop).effect) {
@@ -364,6 +374,14 @@ void Tree::invalidate(Node &node, Prop prop, const Value &before) {
         mark(node, flag::moved, flag::moved_inside);
         break;
     case Effect::text:
+        if (prop == Prop::text) {
+            // Another part may be under the pointer now.
+            hover_stale_ |= !before.parts().empty() || !node.get(prop).parts().empty();
+            if (looks_same(before, node.get(prop))) {
+                request_frame();
+                return;
+            }
+        }
         if (inherited(prop)) {
             const auto again = [this](const auto &self, Node &element) -> void {
                 mark(element, flag::text, flag::inside);
@@ -450,10 +468,7 @@ void Tree::forget_layout(Node &node) noexcept {
     } else if (node.type_ == Type::box || node.type_ == Type::text || node.type_ == Type::button) {
         node.part_.reset();
     }
-    if (node.yoga_ != nullptr) {
-        YGNodeFree(node.yoga_);
-        node.yoga_ = nullptr;
-    }
+    node.leave_layout();
     node.flags_ &= ~(flag::placed | flag::entered | flag::stacked | flag::moved_inside);
     node.flags_ |= flag::to_sync;
 }
@@ -511,9 +526,8 @@ paint::Area Tree::clip_around(const Node &node) const noexcept {
 }
 
 void Tree::damage_ring(const Node &node, float width, float offset) {
-    const float reach = ring_reach(width, offset);
-    if (width > 0 && reach > 0 && node.has(flag::placed)) {
-        const int more = to_pixel(reach);
+    if (width > 0 && node.has(flag::placed)) {
+        const int more = std::max(to_pixel(ring_reach(width, offset)), 0);
         const paint::Area &box = node.box_;
         add_damage(
             intersection({box.x - more, box.y - more, box.width + 2 * more, box.height + 2 * more},

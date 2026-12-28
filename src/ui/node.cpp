@@ -120,12 +120,23 @@ Node::~Node() {
         tree_->forget(*this);
     }
     children_.clear();
-    if (yoga_ != nullptr) {
-        YGNodeFree(yoga_);
-    }
+    leave_layout();
     if (slot_ != 0) {
         context_.free_slot(slot_);
     }
+}
+
+// Takes it out of the layout first: when a node is only freed, Yoga does not notice
+// that there is less in the one around it.
+void Node::leave_layout() noexcept {
+    if (yoga_ == nullptr) {
+        return;
+    }
+    if (const YGNodeRef around = YGNodeGetOwner(yoga_)) {
+        YGNodeRemoveChild(around, yoga_);
+    }
+    YGNodeFree(yoga_);
+    yoga_ = nullptr;
 }
 
 Handle Node::handle() const noexcept {
@@ -330,6 +341,9 @@ bool Node::set(Prop prop, Value value, State state) {
         return false;
     }
     if (type_ == Type::entry && prop == Prop::text) {
+        if (value.kind() == Value::Kind::parts) {
+            return false;
+        }
         auto &edit = part<EditPart>();
         edit.buffer.set_limit(static_cast<std::size_t>(get(Prop::max_length).number()));
         if (edit.buffer.set(value.text()) && tree_ != nullptr) {
@@ -338,19 +352,23 @@ bool Node::set(Prop prop, Value value, State state) {
         return true;
     }
     const auto number = static_cast<std::uint8_t>(state);
-    if (const Value *old = effective(prop, 1U << number); old != nullptr && *old == value) {
+    const Value *old = effective(prop, 1U << number);
+    if (old != nullptr && *old == value) {
         return true;
     }
+    const bool parts = prop == Prop::text && (value.kind() == Value::Kind::parts ||
+                                              (old != nullptr && !old->parts().empty()));
     const bool counts = tree_ != nullptr && (states_ >> number & 1U) != 0;
     const Value before = counts ? get(prop) : Value();
+    const Ring ring_before = counts ? ring() : Ring();
     store(prop, number, std::move(value));
-    if (row.effect == Effect::input || state != State::normal) {
+    if (row.effect == Effect::input || state != State::normal || parts) {
         refresh_input();
     }
     follow(prop);
     if (counts) {
         changed(prop, before);
-        refresh_ring(state);
+        refresh_ring(ring_before);
     }
     refresh_tooltip(state);
     return true;
@@ -366,6 +384,7 @@ void Node::unset(Prop prop, State state) {
     const auto number = static_cast<std::uint8_t>(state);
     const bool counts = tree_ != nullptr && (states_ >> number & 1U) != 0;
     const Value before = counts ? get(prop) : Value();
+    const Ring ring_before = counts ? ring() : Ring();
     if (!discard(prop, number)) {
         return;
     }
@@ -373,7 +392,7 @@ void Node::unset(Prop prop, State state) {
     follow(prop);
     if (counts) {
         changed(prop, before);
-        refresh_ring(state);
+        refresh_ring(ring_before);
     }
     refresh_tooltip(state);
 }
@@ -415,22 +434,27 @@ void Node::set_state(State state, bool on) {
             changes.push_back({value.prop_, get(value.prop_), target(value.prop_)});
         }
     });
-    if (!on) {
-        refresh_ring(state);
-    }
+    const Ring ring_before = ring();
     states_ = static_cast<std::uint8_t>(on ? states_ | 1U << number : states_ & ~(1U << number));
     for (const Change &change : changes) {
         if (shares_sides(change.prop) || !(target(change.prop) == change.target)) {
             changed(change.prop, change.visible);
         }
     }
-    refresh_ring(state);
+    refresh_ring(ring_before);
 }
 
-// The ring that shows the focus can be larger than the element.
-void Node::refresh_ring(State state) {
-    if (state == State::focused && tree_ != nullptr) {
-        tree_->damage(*this);
+Node::Ring Node::ring() const noexcept {
+    const float width = tree_ != nullptr ? tree_->ring_width(*this) : 0;
+    return width > 0 ? Ring{width, get(Prop::focus_offset).number()} : Ring{};
+}
+
+// Whether there is a ring also depends on which properties have a value, so it can
+// come and go although no property looks different.
+void Node::refresh_ring(const Ring &before) {
+    if (const Ring now = ring(); !(now == before)) {
+        tree_->damage_ring(*this, before.width, before.offset);
+        tree_->damage_ring(*this, now.width, now.offset);
         tree_->request_frame();
     }
 }
@@ -448,6 +472,11 @@ void Node::refresh_input() noexcept {
     each_value([&](const Value &value) {
         reacts |= (value.prop_ >= Prop::on_click && value.prop_ <= Prop::on_leave) ||
                   value.prop_ == Prop::cursor || value.prop_ == Prop::tooltip ||
+                  (value.prop_ == Prop::text && std::ranges::any_of(value.parts(),
+                                                                    [](const StyledPart &part) {
+                                                                        return part.on_click != 0 ||
+                                                                               part.cursor;
+                                                                    })) ||
                   value.state_ == static_cast<std::uint8_t>(State::hover) ||
                   value.state_ == static_cast<std::uint8_t>(State::pressed);
     });

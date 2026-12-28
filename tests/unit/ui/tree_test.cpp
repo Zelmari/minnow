@@ -345,7 +345,32 @@ class Random : public testing::TestWithParam<std::uint32_t> {
         case 9: {
             const std::array<std::string_view, 6> texts{
                 "", "a", "some words", "\u05d0\u05d1\u05d2", "x\ny\nz", "\xff\xc3 broken"};
-            return Value::text(texts[next(texts.size())]);
+            const std::string_view text = texts[next(texts.size())];
+            if (next(2) == 0) {
+                return Value::text(text);
+            }
+            std::vector<StyledPart> parts;
+            for (std::uint32_t at = 0; at < 6; at += 1 + next(3)) {
+                StyledPart &part = parts.emplace_back();
+                part.begin = at;
+                part.end = at + next(4);
+                if (next(2) == 0) {
+                    part.color = color();
+                }
+                if (next(3) == 0) {
+                    part.background = color();
+                }
+                if (next(3) == 0) {
+                    part.size = number();
+                    part.underline = true;
+                }
+                if (next(3) == 0) {
+                    part.cursor = static_cast<std::uint8_t>(next(40));
+                }
+                part.link = next(3) == 0 ? "link" : "";
+                part.on_click = next(3) == 0 ? value(window, Prop::on_click).index() : 0;
+            }
+            return Value::parts(text, parts);
         }
         default:
             // Something that this property takes, to get further than its check.
@@ -571,7 +596,7 @@ TEST_P(Random, DamageIsAlwaysEnough) {
 std::uint32_t seeds() {
     const char *wanted = std::getenv("MINNOW_SEEDS");
     const long count = wanted != nullptr ? std::strtol(wanted, nullptr, 10) : 0;
-    return count > 0 ? static_cast<std::uint32_t>(count) : 40;
+    return count > 0 ? static_cast<std::uint32_t>(count) : 200;
 }
 
 INSTANTIATE_TEST_SUITE_P(Seeds, Random, testing::Range(1U, seeds() + 1));

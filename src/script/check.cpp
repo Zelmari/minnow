@@ -58,6 +58,7 @@ class PlainLayout final : public text::Layout {
     bool shortened() const noexcept override { return false; }
     void draw(paint::Canvas & /*canvas*/, paint::Point /*top_left*/,
               paint::Color /*color*/) override {}
+    int span_at(paint::Point /*point*/) const noexcept override { return -1; }
     std::size_t offset_at(paint::Point /*point*/) const override { return 0; }
     paint::Rect caret(std::size_t /*offset*/) const override { return {0, 0, 0, height_}; }
     std::vector<paint::Rect> selection(std::size_t /*begin*/, std::size_t /*end*/) const override {
