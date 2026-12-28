@@ -369,6 +369,10 @@ Result<End> make_picture(const Request &request, IconThemes *themes, const DiskC
         // Then it is known which version may not be read.
         if (error == EACCES && stat(path.c_str(), &info) == 0) {
             note();
+            // The shell may still show what it has of this version.
+            if (request.known == outcome.stamp) {
+                return End::unchanged;
+            }
         }
         return failure(std::strerror(error));
     }

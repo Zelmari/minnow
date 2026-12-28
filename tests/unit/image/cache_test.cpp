@@ -389,6 +389,22 @@ TEST_F(CacheTest, AFileThatMayNoLongerBeReadIsAnError) {
     until([&] { return request("/proc/self/root" + file).state() == State::failed; });
 }
 
+TEST_F(CacheTest, APictureStaysIfOnlyTheRightToReadItGoes) {
+    const auto file = "/proc/self/root" + files.write("a.png", make_png(8, 8, 0xffff0000));
+    const auto shown = request(file);
+    until_loaded(shown);
+    ASSERT_EQ(shown.state(), State::ready) << shown.error();
+    until_helper_gone();
+    ASSERT_EQ(chmod(file.c_str(), 0), 0);
+    until([&] {
+        static_cast<void>(request(file));
+        return starts() == 2;
+    });
+    until_helper_gone();
+    EXPECT_EQ(middle(shown), 0xffff0000U) << shown.error();
+    EXPECT_EQ(changes, 1);
+}
+
 TEST_F(CacheTest, FilesTheKernelIsUnsureAboutAreNotDecodedAgain) {
     const auto good = "/proc/self/root" + files.write("a.png", make_png(8, 8, 0xffff0000));
     const auto bad = "/proc/self/root" + files.write("b.png", "nonsense");
