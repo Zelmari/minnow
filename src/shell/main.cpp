@@ -34,10 +34,27 @@ FILE is ~/.config/minnow/init.lua if it is not given.
   minnow shot PICTURE.png        Draw a config with sample values into a file.
                                  "minnow shot --help" lists its options
   minnow doc [NAME...]           Explain names, such as ui.text or battery, or
-                                 say how to write a config
+                                 say how to write a config. "minnow doc check"
+                                 and "minnow doc shot" explain these commands
   minnow --version
 
 "minnowctl --help" explains how to control a running Minnow.
+)";
+
+constexpr const char *check_usage = R"(Usage: minnow check [--json] [FILE]
+
+Runs a config with sample values, without showing anything and without changing
+anything outside of Minnow. It fills every window, also closed ones, and tries
+both sides of each condition and every handler. Then it does the same as if
+there was no battery, no network and so on, and warns where that fails.
+
+It prints each mistake with its file and line. The exit code is 0 if there are
+no errors, 1 if there are, and 2 if the command is wrong. FILE is
+~/.config/minnow/init.lua if it is not given.
+
+It does not look for the files of icons and pictures: "minnow shot" does, and
+warns about those it cannot find. It cannot find mistakes in elements that are
+never put into a window.
 )";
 
 constexpr const char *shot_usage = R"(Usage: minnow shot [OPTIONS] PICTURE.png
@@ -133,6 +150,10 @@ int check(std::span<const std::string> arguments) {
     std::string config;
     bool json = false;
     for (const auto &argument : arguments) {
+        if (argument == "--help") {
+            print(check_usage);
+            return success;
+        }
         if (argument == "--json") {
             json = true;
         } else if (argument.starts_with('-') || !config.empty()) {
@@ -251,7 +272,14 @@ int doc(std::span<const std::string> arguments) {
     const std::vector<std::string> everything{""};
     int result = success;
     for (const auto &name : arguments.empty() ? std::span(everything) : arguments) {
-        const auto text = script::find_doc(place("MINNOW_DATA", MINNOW_DATA_FOLDER), name);
+        if (name == "--help") {
+            print(usage);
+            continue;
+        }
+        const auto text = name == "check" ? Result<std::string>(check_usage)
+                          : name == "shot"
+                              ? shot_usage
+                              : script::find_doc(place("MINNOW_DATA", MINNOW_DATA_FOLDER), name);
         if (text) {
             print((&name == arguments.data() || name.empty() ? "" : "\n") + *text);
         } else {
@@ -262,8 +290,13 @@ int doc(std::span<const std::string> arguments) {
 }
 
 int init(std::span<const std::string> arguments) {
-    if (arguments.size() > 1) {
+    if (arguments.size() > 1 ||
+        (!arguments.empty() && arguments[0].starts_with('-') && arguments[0] != "--help")) {
         return misused();
+    }
+    if (!arguments.empty() && arguments[0] == "--help") {
+        print(usage);
+        return success;
     }
     std::string folder;
     if (arguments.empty()) {
