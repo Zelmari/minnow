@@ -3,9 +3,10 @@ foreach name : ['windows', 'popups', 'reload', 'control', 'mistakes', 'modules',
   test('shell-' + name,
     executable('test-shell-' + name, name + '_test.cpp', libwayland_leak,
       dependencies: [shell, test_compositor, xkbcommon, systemd, gtest],
-      cpp_args: fake_args + ['-DMINNOW="@0@"'.format(minnow.full_path())],
+      cpp_args: fake_args + ['-DMINNOW="@0@"'.format(minnow.full_path()),
+        '-DMINNOWCTL="@0@"'.format(minnowctl.full_path())],
     ),
-    depends: [minnow, fake_modules],
+    depends: [minnow, minnowctl, fake_modules],
     suite: 'unit',
     timeout: 120,
   )
@@ -42,13 +43,17 @@ test('shell-shot',
   suite: 'unit',
 )
 # With a GPU that is only pretended, and with the driver's software renderer.
-test('shell-graphics',
-  executable('test-shell-graphics', 'graphics_test.cpp', script_examples, libwayland_leak,
-    keep_driver, include_directories: include_directories('../script'),
-    dependencies: [shell, test_compositor, xkbcommon, gtest],
-    cpp_args: fake_args + ['-DMINNOW_BUILT_GPU_MODULE="@0@"'.format(gpu_module.full_path())],
-  ),
-  depends: [fake_modules, gpu_module],
-  suite: 'unit',
-  timeout: 120,
+shell_graphics = executable('test-shell-graphics', 'graphics_test.cpp', script_examples,
+  libwayland_leak, keep_driver, include_directories: include_directories('../script'),
+  dependencies: [shell, test_compositor, xkbcommon, gtest],
+  cpp_args: fake_args + ['-DMINNOW_BUILT_GPU_MODULE="@0@"'.format(gpu_module.full_path())],
 )
+# The random changes take long, so they run beside the rest.
+foreach part : [['shell-graphics', '-*RandomChanges*'], ['shell-graphics-random', '*RandomChanges*']]
+  test(part[0], shell_graphics,
+    args: '--gtest_filter=' + part[1],
+    depends: [fake_modules, gpu_module],
+    suite: 'unit',
+    timeout: 120,
+  )
+endforeach
