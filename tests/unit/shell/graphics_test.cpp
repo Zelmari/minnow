@@ -264,6 +264,37 @@ TEST_F(SoftwareGraphicsTest, BlursWhatIsBehindAlsoAfterAChange) {
     EXPECT_NEAR(red_of(a().pixel(99, 10)), middle, 1);
 }
 
+// Two changes overlap, and the area around both ends in the middle of the glass.
+TEST_F(SoftwareGraphicsTest, JoinedChangesDoNotCutThroughGlass) {
+    start(R"(
+local minnow = require("minnow")
+local ui = require("minnow.ui")
+local state = minnow.state { color = "#0000ff" }
+minnow.command("color", function(color) state.color = color end)
+local function box(left, top, width, height, color)
+  return ui.box { position = "absolute", left = left, top = top, width = width, height = height,
+                  background = color }
+end
+local function changing() return state.color end
+ui.bar { id = "a", height = 60, content = function() return ui.box {
+  width = 300, height = 60,
+  box(100, 0, 60, 25, "#ff0000"), box(160, 0, 60, 25, "#00ff00"),
+  box(0, 0, 20, 60, changing), box(10, 40, 150, 20, changing),
+  ui.box { position = "absolute", left = 100, top = 0, width = 100, height = 20, blur = 4 },
+} end })");
+    const auto glass = [&] {
+        std::vector<std::uint32_t> row;
+        for (int x = 100; x < 200; ++x) {
+            row.push_back(a().pixel(x, 10));
+        }
+        return row;
+    };
+    const auto before = glass();
+    command("color", "#ffffff");
+    EXPECT_EQ(a().pixel(50, 50), 0xffffffff);
+    EXPECT_EQ(glass(), before);
+}
+
 TEST_F(SoftwareGraphicsTest, AMovingShaderFollowsItsFrameRate) {
     start(bars(R"(ui.shader { width = 50, height = 20, frame_rate = 20,
         code = "uniform float time; vec4 color(vec2 position) { return vec4(fract(time), 0, 0, 1); }",
