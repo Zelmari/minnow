@@ -37,6 +37,7 @@ constexpr int end_wait = 1000; // milliseconds
 struct Outcome {
     std::optional<int> code; // none if it crashed or was killed
     bool asked = false;      // for the lock
+    bool locked = false;
     bool unlocked = false;
     bool hung = false;
 };
@@ -91,6 +92,7 @@ Outcome watch_over(pid_t child, int pipe, int timer, const Fd &connection,
         outcome.asked = true;
         outcome.unlocked = progress == Progress::unlocked;
         if (progress == Progress::locked) {
+            outcome.locked = true;
             locked();
         } else if (outcome.unlocked) {
             visible();
@@ -178,6 +180,9 @@ int supervise(const Job &job) {
         }
         hangs += outcome.hung ? 1 : 0;
         const auto code = outcome.code;
+        if (outcome.locked && code == exit_refused) {
+            visible(); // the compositor has ended a lock that it had granted
+        }
         if (outcome.unlocked || code == exit_unlocked) {
             return exit_unlocked;
         }

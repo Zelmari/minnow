@@ -41,8 +41,9 @@ struct Job {
     std::function<int(Run run)> run;
     // The desktop can no longer be seen. That holds while a run is started again.
     std::function<void()> locked;
-    // It can be seen again: somebody has unlocked it, or the compositor is gone and the
-    // next one may already show another. Comes at once, even if the run then hangs.
+    // It can be seen again: somebody has unlocked it, the compositor has ended the lock, or
+    // it is gone and the next one may already show another. Comes at once, even if the run
+    // then hangs.
     std::function<void()> visible{};
     // For how long a run may be busy.
     Loop::Duration patience = std::chrono::seconds(5);

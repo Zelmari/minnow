@@ -180,6 +180,25 @@ TEST_F(SupervisorTest, AnotherCompositorIsNotLockedYet) {
     EXPECT_EQ(visible, 3);
 }
 
+TEST_F(SupervisorTest, LocksAgainIfTheCompositorEndsTheLock) {
+    EXPECT_EQ(run([](int number, const Report &report) {
+                  report(Progress::asked);
+                  if (number == 2) {
+                      return exit_refused; // nothing has changed since the first one
+                  }
+                  report(Progress::locked);
+                  if (number == 1) {
+                      return exit_refused;
+                  }
+                  report(Progress::unlocked);
+                  return exit_unlocked;
+              }),
+              exit_unlocked);
+    EXPECT_EQ(shared->runs, 3);
+    EXPECT_EQ(locked, 2);
+    EXPECT_EQ(visible, 2);
+}
+
 TEST_F(SupervisorTest, DoesNotWaitForWhatACrashLeavesBehind) {
     EXPECT_EQ(run([](int run, const Report &report) {
                   report(Progress::locked);
