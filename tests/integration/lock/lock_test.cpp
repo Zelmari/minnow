@@ -1,4 +1,5 @@
 #include "base/loop.hpp"
+#include "base/session.hpp"
 #include "support/desktop.hpp"
 #include "support/drives.hpp"
 #include "support/owner.hpp"
@@ -16,6 +17,7 @@
 #include <gtest/gtest.h>
 #include <linux/input-event-codes.h>
 #include <map>
+#include <poll.h>
 #include <set>
 #include <stdexcept>
 #include <sys/resource.h>
@@ -41,6 +43,7 @@ struct Launch {
     std::vector<std::string> options{};
     bool unread = false; // it writes messages into a pipe that nobody reads
     int ready = 0;       // the number for --ready-fd, or any
+    int unlock = -1;     // for --unlock-fd, as its standard input
     std::vector<std::pair<std::string, std::string>> environment{};
     rlim_t files = 1024, most_files = 4096; // how many may be open
 };
@@ -77,6 +80,9 @@ class Program {
                 fcntl(number, F_SETFD, 0);
             } else {
                 dup2(ready[1], number);
+            }
+            if (how.unlock >= 0) {
+                dup2(how.unlock, 0);
             }
             for (const auto &[name, value] : how.environment) {
                 setenv(name.c_str(), value.c_str(), 1);
@@ -515,6 +521,57 @@ TEST_P(LockTest, ASecondOneIsRefused) {
     until([&] { return shows_lock("HEADLESS-1") && shows_lock("HEADLESS-2"); });
     enter("secret");
     expect_unlocked();
+}
+
+// Only for whoever started it, and also after a crash.
+TEST_P(LockTest, UnlocksWhenItsStarterSaysSo) {
+    for (const bool crash : {false, true}) {
+        int ends[2];
+        ASSERT_EQ(pipe2(ends, O_CLOEXEC), 0);
+        start({.options = {"--unlock-fd", "0"}, .unlock = ends[0]});
+        close(ends[0]);
+        until([&] { return program->locked() || program->ended(); });
+        ASSERT_FALSE(program->ended()) << program->log();
+        if (crash) {
+            kill(*program->screens().begin(), SIGKILL);
+        }
+        ASSERT_EQ(write(ends[1], "\n", 1), 1);
+        expect_unlocked();
+        close(ends[1]);
+    }
+}
+
+TEST_P(LockTest, StaysLockedWhenItsStarterEnds) {
+    int ends[2];
+    ASSERT_EQ(pipe2(ends, O_CLOEXEC), 0);
+    start({.options = {"--unlock-fd", "0"}, .unlock = ends[0]});
+    close(ends[0]);
+    until([&] { return program->locked() || program->ended(); });
+    close(ends[1]);
+    until([&] { return shows_lock("HEADLESS-1") && shows_lock("HEADLESS-2"); });
+    pass(300ms);
+    EXPECT_FALSE(program->ended()) << program->log();
+    expect_hidden();
+    enter("secret");
+    expect_unlocked();
+}
+
+TEST_P(LockTest, OthersCanSeeThatItIsLocked) {
+    setenv("XDG_RUNTIME_DIR", desktop->folder().c_str(), 1);
+    setenv("WAYLAND_DISPLAY", desktop->socket(), 1);
+    EXPECT_FALSE(find_lock());
+    lock();
+    const auto seen = find_lock();
+    EXPECT_TRUE(seen);
+    kill(*program->screens().begin(), SIGKILL); // it comes back
+    until([&] { return shows_lock("HEADLESS-1") && shows_lock("HEADLESS-2"); });
+    EXPECT_TRUE(find_lock());
+    enter("secret");
+    expect_unlocked();
+    pollfd item{.fd = seen.get(), .events = POLLIN, .revents = 0};
+    EXPECT_EQ(poll(&item, 1, 0), 1);
+    EXPECT_FALSE(find_lock());
+    unsetenv("WAYLAND_DISPLAY");
 }
 
 TEST_P(LockTest, ReturnsOnceTheDesktopIsHidden) {

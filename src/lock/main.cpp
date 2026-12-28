@@ -1,5 +1,6 @@
 #include "base/fd.hpp"
 #include "base/loop.hpp"
+#include "base/session.hpp"
 #include "lock/complain.hpp"
 #include "lock/config_look.hpp"
 #include "lock/screen.hpp"
@@ -19,6 +20,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <sys/epoll.h>
 #include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/wait.h>
@@ -42,6 +44,8 @@ Locks the screen until the password of the user is typed.
                    a mistake, a plain lock screen appears. Try your file out with:
                    minnow check ~/.config/minnow/lock.lua
   --ready-fd FD    Writes a line to this file descriptor at that moment.
+  --unlock-fd FD   Unlocks without a password when something can be read from this
+                   file descriptor. Whoever can write there can unlock.
   --help           Shows this text.
 
 Exit codes: 0 unlocked, or locked with --background. 1 it did not work. 2 wrong
@@ -51,6 +55,7 @@ options. 3 the compositor refused, usually because the screen is locked already.
 struct Options {
     bool background = false;
     std::optional<int> ready_fd;
+    std::optional<int> unlock_fd;
     std::filesystem::path config; // empty: nobody knows where it could be
     bool config_wanted = false;   // it was given, so it should exist
 };
@@ -82,15 +87,15 @@ Result<Options> read_options(int count, char **arguments) {
             if (*file == '\0' || error) {
                 return failure("--config needs a file");
             }
-        } else if (name == "--ready-fd") {
+        } else if (name == "--ready-fd" || name == "--unlock-fd") {
             const std::string_view value = i + 1 < count ? arguments[++i] : "";
             int fd = -1;
             const auto parsed = std::from_chars(value.data(), value.data() + value.size(), fd);
             if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size() || fd < 0 ||
                 fcntl(fd, F_SETFD, FD_CLOEXEC) != 0) {
-                return failure("--ready-fd needs the number of an open file descriptor");
+                return failure(std::string(name) + " needs the number of an open file descriptor");
             }
-            options.ready_fd = fd;
+            (name == "--ready-fd" ? options.ready_fd : options.unlock_fd) = fd;
         } else {
             return failure("Unknown option " + std::string(name) + ". Try --help");
         }
@@ -171,6 +176,27 @@ int run_screen(const Options &options, Run run) {
     }
     std::function<std::unique_ptr<Look>(shell::Toolkit &)> look;
     Screen *shown = nullptr;
+    Loop::Watch unlock;
+    const auto listen_for_unlock = [&] {
+        if (!options.unlock_fd) {
+            return;
+        }
+        auto watched = (*loop)->watch(*options.unlock_fd, EPOLLIN, [&](auto) {
+            char byte = 0;
+            const auto size = read(*options.unlock_fd, &byte, 1);
+            if (size > 0) {
+                shown->unlock();
+            }
+            if (size > 0 || size == 0 || (errno != EAGAIN && errno != EINTR)) {
+                unlock = {}; // the program at the other end may have ended
+            }
+        });
+        if (watched) {
+            unlock = std::move(*watched);
+        } else {
+            complain(watched.error().message);
+        }
+    };
     if (!run.alone) {
         (*loop)->on_sleep([&](bool asleep) { run.busy(!asleep); });
     }
@@ -194,7 +220,11 @@ int run_screen(const Options &options, Run run) {
                   {.auth_program = auth_program(),
                    .images = {.helper = image_program()},
                    .look = std::move(look),
-                   .asked = [&] { run.report(Progress::asked); },
+                   .asked =
+                       [&] {
+                           run.report(Progress::asked);
+                           listen_for_unlock();
+                       },
                    .locked = [&] { run.report(Progress::locked); },
                    .ended =
                        [&](Screen::End end) {
@@ -248,6 +278,7 @@ class Waiting {
 };
 
 int run(const Options &options, Waiting &waiting) {
+    Fd announced;
     // Whoever reads our output is not kept waiting.
     const auto detach = [&] {
         waiting.leave();
@@ -275,6 +306,7 @@ int run(const Options &options, Waiting &waiting) {
                           },
                       .locked =
                           [&] {
+                              announced = announce_lock();
                               waiting.tell();
                               detach();
                           }});
@@ -326,7 +358,7 @@ int main(int count, char **arguments) {
         return 0;
     }
     never_wait_for_readers();
-    const auto options = read_options(count, arguments);
+    auto options = read_options(count, arguments);
     if (!options) {
         complain(options.error().message);
         return exit_usage;
@@ -365,6 +397,9 @@ int main(int count, char **arguments) {
     Waiting waiting;
     if (options->ready_fd) {
         waiting.add(keep_apart(*options->ready_fd));
+    }
+    if (options->unlock_fd) {
+        options->unlock_fd = keep_apart(*options->unlock_fd);
     }
     return options->background ? run_in_background(*options, waiting) : run(*options, waiting);
 }
