@@ -116,14 +116,21 @@ TEST_F(ComputerTest, TalksToPrograms) {
 }
 
 TEST_F(ComputerTest, ForgivesProgramsThatIgnoreTheirInput) {
-    start(
-        "local process = require('minnow.process')\n"
-        "local left = 200\n"
-        "for i = 1, left do\n"
-        "  process.run { command = 'true', input = i % 2 == 0 and 'x' or string.rep('x', 200000),\n"
-        "    on_exit = function(exit) left = left - 1 if left == 0 then print('all', exit.ok) end "
-        "end }\n"
-        "end\n");
+    start("local process = require('minnow.process')\n"
+          "local started, ended = 0, 0\n"
+          "local function start_some()\n"
+          "  for _ = 1, 20 do\n"
+          "    started = started + 1\n"
+          "    process.run { command = 'true',\n"
+          "      input = started % 2 == 0 and 'x' or string.rep('x', 200000),\n"
+          "      on_exit = function(exit)\n"
+          "        ended = ended + 1\n"
+          "        if ended == 200 then print('all', exit.ok) elseif ended == started then "
+          "start_some() end\n"
+          "      end }\n"
+          "  end\n"
+          "end\n"
+          "start_some()\n");
     expect("all\ttrue");
 }
 
