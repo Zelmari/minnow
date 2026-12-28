@@ -156,6 +156,38 @@ TEST_P(ShaderTest, SaysWhereAMistakeIs) {
     EXPECT_EQ(device->objects(), 0);
 }
 
+// A few lines that become so many that the driver would need minutes.
+TEST_P(ShaderTest, MacrosCannotBlockEverything) {
+    const auto doubling = [](int levels) {
+        std::string source = "#define A0(x) sin(x*1.1)+cos(x)\n";
+        for (int i = 1; i <= levels; i++) {
+            const std::string n = std::to_string(i), m = std::to_string(i - 1);
+            source += "#define A" + n + "(x) A" + m + "(x+0.1) + \\\n A" + m + "(x+0.2)\n";
+        }
+        return source + "vec4 color(vec2 p) { return vec4(A" + std::to_string(levels) + "(p.x)); }";
+    };
+    const std::string refused = "wave.glsl is too large for a shader once its macros are expanded";
+    EXPECT_TRUE(compile(doubling(5)));
+    EXPECT_EQ(mistake(doubling(40)), refused);
+
+    // Inside of each other without other macros.
+    std::string nested = "p.x";
+    for (int i = 0; i < 40; i++) {
+        nested = "D(" + nested + ")";
+    }
+    const std::string end = "\nvec4 color(vec2 p) { return vec4(" + nested + "); }";
+    EXPECT_EQ(mistake("#define D(x) (x+x)" + end), refused);
+    EXPECT_TRUE(compile("#define D(x) (x + 0.1) // (x+x)" + end));
+    EXPECT_EQ(mistake("vec4 color(vec2 p) { return vec4(" + std::string(30'000, '(')),
+              "wave.glsl is too large for a shader once its macros are expanded");
+
+    // Odd ones are left to the driver.
+    for (const char *odd : {"#define", "#define A(", "#define A(x", "#define A A\nA", "/*", "\\",
+                            "#define A(x) x\nA(", "#define A()\nA()", "#"}) {
+        EXPECT_TRUE(mistake(odd).starts_with("wave.glsl:")) << odd;
+    }
+}
+
 MINNOW_ON_EVERY_DEVICE(ShaderTest);
 
 } // namespace

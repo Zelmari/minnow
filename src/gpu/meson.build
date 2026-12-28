@@ -17,7 +17,7 @@ gpu = declare_dependency(
 
 # The module itself, loaded with dlopen when something needs it.
 gpu_module = shared_module('minnow-gpu', 'module/canvas.cpp', 'module/egl.cpp', 'module/gl.cpp',
-  'module/module.cpp', 'module/textures.cpp',
+  'module/macros.cpp', 'module/module.cpp', 'module/textures.cpp',
   name_prefix: '',
   include_directories: include,
   cpp_args: gpu_args,
