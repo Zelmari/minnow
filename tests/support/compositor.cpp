@@ -419,6 +419,9 @@ void Surface::commit() {
                 buffer = nullptr;
                 compositor.release_buffer(next);
             }
+            if (!mapped) {
+                keyboard_when_mapped = layer.keyboard;
+            }
             if (!std::exchange(mapped, true) && output != nullptr) {
                 for (auto *known : output->resources) {
                     if (wl_resource_get_client(known) == wl_resource_get_client(resource)) {

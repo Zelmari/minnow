@@ -171,6 +171,8 @@ class Window {
     virtual bool lend_keyboard() { return false; }
     // Takes it back if no popup needs it any more.
     virtual void take_keyboard_back() {}
+    // The first frame has been committed.
+    virtual void appeared() {}
     bool popups_need_keyboard() const noexcept;
     // Whether to ask for a size with a commit before the first frame.
     virtual bool asks_first() const noexcept { return true; }
@@ -327,7 +329,10 @@ class LayerWindow final : public Window {
     static Margins room_around(const Options &options) noexcept;
     void send_options(const Options *previous);
 
+    void appeared() override;
+
     Options options_;
+    bool appeared_ = false;  // has committed a frame
     bool lent_ = false;      // has the keyboard for a popup
     bool returning_ = false; // still has it, but the compositor will take it back
     Owned<zwlr_layer_surface_v1> role_;

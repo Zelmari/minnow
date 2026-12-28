@@ -448,6 +448,7 @@ void Window::commit(const Damage &damage, std::optional<std::uint32_t> solid) {
         for (auto *popup : popups_) {
             popup->attach_to_parent();
         }
+        appeared();
     }
 }
 
