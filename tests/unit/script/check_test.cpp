@@ -253,7 +253,10 @@ TEST_F(ClosedWindowTest, HaveMistakesToo) {
              {"function() return ('a')() end", "attempt to call a string value"},
              {"function() return {} .. 'a' end", "attempt to concatenate a table value"},
          }) {
-        const auto text = found_in_text(function);
+        // The content reads what opens the window, but that is not the reason.
+        const auto text = found("content = function() return ui.column { ui.text { function() "
+                                "return shared.selected and 'a' or 'b' end }, ui.text { " +
+                                function + " } } end");
         EXPECT_TRUE(text.contains(" error " + message)) << function << "\n" << text;
         EXPECT_FALSE(text.contains("(closed)")) << function << "\n" << text;
     }
