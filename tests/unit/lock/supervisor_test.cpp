@@ -28,6 +28,7 @@ using OneRun = Run; // GoogleTest has a Run too
 struct Shared {
     int runs = 0;
     int again = 0;
+    pid_t first = 0;
 };
 
 class SupervisorTest : public ::testing::Test {
@@ -47,6 +48,7 @@ class SupervisorTest : public ::testing::Test {
         return supervise({.connect = [this] { return connect(); },
                           .run = [&](OneRun run) -> int {
                               shared->again += run.again ? 1 : 0;
+                              shared->first = shared->first == 0 ? getpid() : shared->first;
                               _exit(screen(++shared->runs, run));
                           },
                           .locked = [this] { ++locked; },
@@ -161,6 +163,7 @@ TEST_F(SupervisorTest, EndsOneThatHangs) {
     EXPECT_EQ(shared->runs, 2);
     EXPECT_EQ(shared->again, 1);
     EXPECT_GE(std::chrono::steady_clock::now() - start, 200ms);
+    EXPECT_EQ(kill(shared->first, 0), -1) << "it is still there";
 }
 
 // Nothing ends a process that waits for such a file system.

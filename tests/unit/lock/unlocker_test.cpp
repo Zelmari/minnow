@@ -340,6 +340,22 @@ TEST_F(UnlockerTest, WhatWasLeftDoesNotGoOnForever) {
     }
 }
 
+TEST_F(UnlockerTest, EscapeEndsACheckWithoutAPassword) {
+    unlocker = make({.slow = 60s, .too_slow = 90s});
+    play(usual);
+    type("wrong");
+    enter();
+    until_checked();
+    play("iPlace your finger on the reader|hang");
+    enter();
+    until([&] { return !status().message.empty(); });
+    press(XKB_KEY_Escape);
+    play(usual);
+    type("secret");
+    enter(); // Need not wait for the finger.
+    until([&] { return unlocked > 0; });
+}
+
 TEST_F(UnlockerTest, SaysWhenNothingCanBeChecked) {
     for (const auto &[steps, problem] : std::vector<std::pair<const char *, const char *>>{
              {"die", "The password could not be checked: minnow-auth ended unexpectedly"},
