@@ -448,6 +448,29 @@ INSTANTIATE_TEST_SUITE_P(Panel, MonitorTest,
                                          Way{"click = function() panel:toggle() end",
                                              R"(monitor = "NEXT",)"}));
 
+TEST_F(PopupTest, AButtonOnAnotherMonitorMovesAMenuThatNamesItsButton) {
+    compositor->add_output({.compositor = *compositor, .name = "NEXT"});
+    start(R"(
+        local minnow = require("minnow")
+        local ui = require("minnow.ui")
+        local state = minnow.state { at = "", log = "" }
+        local menu = ui.popup { id = "menu",
+          attach_to = function() return "button-" .. state.at end,
+          on_open = function() state.log = state.log .. "open " end,
+          on_close = function() state.log = state.log .. "close " end,
+          content = function() return ui.text { "Hello" } end }
+        ui.bar { id = "main", height = 30, content = function(monitor)
+          return ui.button { id = "button-" .. monitor.name, width = 100, height = 30,
+            on_click = function() state.at = monitor.name; menu:toggle() end }
+        end }
+        minnow.command("log", function() local log = state.log; state.log = ""; return log end)
+    )");
+    slow_click(*windows("minnow-main").at(0), 50, 10);
+    EXPECT_EQ(command("log"), "open ");
+    slow_click(*windows("minnow-main").at(1), 50, 10);
+    EXPECT_EQ(command("log"), "close open ");
+}
+
 // The compositor may tell about the keyboard before or after the click.
 TEST_F(PopupTest, AClickOnTheButtonMayTakeTheKeyboardAway) {
     start(toggles("click = function() panel:toggle() end"));
