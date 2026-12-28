@@ -1291,6 +1291,7 @@ ui.bar {
 To let the computer sleep after an hour, add this. It is locked before:
 
 ```lua
+local power = require("minnow.power")
 idle.watch { after = 3600, on_idle = function() power.suspend() end }
 ```
 
