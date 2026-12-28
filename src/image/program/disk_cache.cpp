@@ -1,5 +1,7 @@
 #include "image/program/disk_cache.hpp"
 
+#include "base/remembered.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cerrno>
@@ -99,9 +101,11 @@ std::optional<DiskCache::Picture> DiskCache::load(std::string_view key, bool wai
     how.flags = O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK;
     how.resolve = RESOLVE_CACHED;
     const auto name = file_name(key);
-    const Fd file(wait ? openat(directory_.get(), name.data(), static_cast<int>(how.flags))
-                       : static_cast<int>(syscall(SYS_openat2, directory_.get(), name.data(), &how,
-                                                  sizeof(how))));
+    const Fd file = wait ? Fd(openat(directory_.get(), name.data(), static_cast<int>(how.flags)))
+                         : try_remembered(1, [&] {
+                               return Fd(static_cast<int>(syscall(SYS_openat2, directory_.get(),
+                                                                  name.data(), &how, sizeof(how))));
+                           });
     const int flags = wait ? 0 : RWF_NOWAIT;
     Header header;
     const iovec start{.iov_base = &header, .iov_len = sizeof(header)};
