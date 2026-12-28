@@ -47,6 +47,13 @@ minnow.command("color", function(color) state.color = color end)
     static constexpr const char *shader =
         R"(ui.shader { code = "yellow", width = 50, height = 20, visible = function() return state.on end,
              fallback = { background = "#ff0000" } })";
+    // In steps, because a timer may start another one.
+    void pass(Loop::Duration time) {
+        for (int i = 0; i < 20; ++i) {
+            loop->skip(time / 20);
+            settle();
+        }
+    }
     test::Surface &a() const { return window("minnow-a"); }
     test::Surface &b() const { return window("minnow-b"); }
 };
@@ -73,16 +80,29 @@ TEST_F(GraphicsTest, OnlyTheWindowThatNeedsItUsesTheGpu) {
 }
 
 TEST_F(GraphicsTest, AStillShaderCostsNothing) {
-    start(bars(shader));
+    start(bars(shader, "ui.text { 'b' }", "ui.defaults { gpu = { unload_after = 80000 } }"));
+    // Now it rests.
+    pass(1min);
     const int before = a().commits;
-    const auto end = Loop::Clock::now() + 300ms;
-    int turns = 0;
-    while (Loop::Clock::now() < end) {
-        loop->turn(100ms);
-        ++turns;
-    }
+    pass(10min);
     EXPECT_EQ(a().commits, before);
-    EXPECT_LE(turns, 5);
+    const auto now = Loop::Clock::now();
+    loop->turn(200ms);
+    EXPECT_GE(Loop::Clock::now() - now, 190ms) << "something woke up";
+    EXPECT_EQ(a().pixel(5, 5), yellow);
+}
+
+TEST_F(GraphicsTest, FollowsTheTimesOfTheConfig) {
+    start(bars(shader, "ui.text { 'b' }",
+               "ui.defaults { gpu = { rest_after = 50, unload_after = 100 } }"));
+    const int before = a().commits;
+    pass(140s);
+    EXPECT_TRUE(loaded());
+    pass(20s);
+    EXPECT_FALSE(loaded());
+    // The picture stays, without another frame.
+    EXPECT_EQ(a().commits, before);
+    EXPECT_EQ(a().pixel(5, 5), yellow);
 }
 
 TEST_F(GraphicsTest, WithoutTheGpuTheFallbackIsShownAndReportedOnce) {
