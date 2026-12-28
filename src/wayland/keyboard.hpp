@@ -30,6 +30,7 @@ class Keyboard {
     // text. With compose, dead keys and compose sequences work; the first use
     // reads the table for the user's language.
     std::string translate(KeyEvent &event, bool compose);
+    KeyboardState state() const;
     // Forgets an unfinished sequence.
     void reset_compose() noexcept;
 

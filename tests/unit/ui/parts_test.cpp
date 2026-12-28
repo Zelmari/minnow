@@ -446,5 +446,36 @@ TEST(Parts, TouchClicksThemToo) {
     EXPECT_EQ(window.cursor, Cursor::default_);
 }
 
+// Such paddings are common at scales like 1.25. The element gets a whole pixel less
+// than the layout gave it, but the text still has the room it was measured with.
+TEST(Parts, HalfPixelsOfPaddingChangeNothing) {
+    Window window;
+    auto part = link(3, 5, "there");
+    Node *text = add_text(window, Value::parts("ab cd", {&part, 1}));
+    text->set(Prop::wrap, Value::choice(Wrap::word));
+    text->set(Prop::margin_left, px(0.5F));
+    text->set(Prop::padding_left, px(2.5F));
+    text->set(Prop::on_link, note_link(window));
+    window.frame();
+    ASSERT_EQ(text->box(), (paint::Rect{1, 0, 52, 25}));
+    // All on one line, which begins at 4. So the link is from 34 to the end.
+    window.click(33, 10);
+    EXPECT_EQ(window.take_log(), "");
+    EXPECT_EQ(window.cursor, Cursor::default_);
+    window.click(35, 10);
+    window.click(52, 10);
+    EXPECT_EQ(window.take_log(), "on_link there, on_link there");
+    EXPECT_EQ(window.cursor, Cursor::pointer);
+    window.check_picture();
+    // Only the text is drawn again when a part looks different.
+    part.color = red;
+    text->set(Prop::text, Value::parts("ab cd", {&part, 1}));
+    const auto areas = window.frame().areas();
+    ASSERT_EQ(areas.size(), 1U);
+    EXPECT_EQ(areas[0], (paint::Area{1, 0, 52, 25}));
+    EXPECT_EQ(window.canvas.at(40, 15), red);
+    window.check_picture();
+}
+
 } // namespace
 } // namespace minnow::ui

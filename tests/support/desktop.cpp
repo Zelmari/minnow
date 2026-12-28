@@ -12,6 +12,7 @@
 #include <cstring>
 #include <fcntl.h>
 #include <fstream>
+#include <linux/input-event-codes.h>
 #include <stdexcept>
 #include <sys/mman.h>
 #include <sys/wait.h>
@@ -275,6 +276,9 @@ void Desktop::sync() const {
 }
 
 Desktop::~Desktop() {
+    xkb_state_unref(keys_);
+    xkb_keymap_unref(keymap_);
+    xkb_context_unref(xkb_);
     for (auto *object : objects_) {
         wl_proxy_destroy(object);
     }
@@ -347,22 +351,23 @@ void Desktop::scroll(double distance, int clicks) {
 }
 
 void Desktop::add_keyboard() {
-    if (seat_ == nullptr || keyboards_ == nullptr) {
-        throw std::runtime_error("the compositor has no virtual keyboards");
+    if (keyboards_ == nullptr || seat_ == nullptr) {
+        throw std::runtime_error("the compositor takes no keyboard from a test");
     }
-    auto *context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
-    const xkb_rule_names names{
-        .rules = nullptr, .model = nullptr, .layout = "us", .variant = nullptr, .options = nullptr};
-    auto *layout = xkb_keymap_new_from_names(context, &names, XKB_KEYMAP_COMPILE_NO_FLAGS);
-    char *text = xkb_keymap_get_as_string(layout, XKB_KEYMAP_FORMAT_TEXT_V1);
-    const auto size = std::strlen(text) + 1;
+    const xkb_rule_names names{.rules = "evdev",
+                               .model = "pc105",
+                               .layout = "us,de",
+                               .variant = nullptr,
+                               .options = nullptr};
+    xkb_ = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+    keymap_ = xkb_keymap_new_from_names(xkb_, &names, XKB_KEYMAP_COMPILE_NO_FLAGS);
+    keys_ = xkb_state_new(keymap_);
+    const std::unique_ptr<char, void (*)(void *)> text(
+        xkb_keymap_get_as_string(keymap_, XKB_KEYMAP_FORMAT_TEXT_V1), std::free);
+    const auto size = std::strlen(text.get()) + 1;
     const int file = memfd_create("keymap", MFD_CLOEXEC);
-    const bool written = write(file, text, size) == static_cast<ssize_t>(size);
-    std::free(text);
-    xkb_keymap_unref(layout);
-    xkb_context_unref(context);
-    if (!written) {
-        throw std::runtime_error("cannot write a keyboard layout");
+    if (write(file, text.get(), size) != static_cast<ssize_t>(size)) {
+        throw std::runtime_error("cannot write a keymap");
     }
     keyboard_ = Events::keep(
         this, zwp_virtual_keyboard_manager_v1_create_virtual_keyboard(keyboards_, seat_));
@@ -372,14 +377,65 @@ void Desktop::add_keyboard() {
     close(file);
 }
 
-void Desktop::type(std::uint32_t key) {
+void Desktop::send_modifiers() {
+    zwp_virtual_keyboard_v1_modifiers(
+        keyboard_, xkb_state_serialize_mods(keys_, XKB_STATE_MODS_DEPRESSED),
+        xkb_state_serialize_mods(keys_, XKB_STATE_MODS_LATCHED),
+        xkb_state_serialize_mods(keys_, XKB_STATE_MODS_LOCKED),
+        xkb_state_serialize_layout(keys_, XKB_STATE_LAYOUT_EFFECTIVE));
+}
+
+void Desktop::key(std::uint32_t code, bool pressed) {
     if (keyboard_ == nullptr) {
         add_keyboard();
     }
-    for (const std::uint32_t pressed : {1U, 0U}) {
-        zwp_virtual_keyboard_v1_key(keyboard_, 0, key, pressed);
-        sync();
+    zwp_virtual_keyboard_v1_key(keyboard_, 0, code, pressed ? 1 : 0);
+    // Xkb counts from 8.
+    if (xkb_state_update_key(keys_, code + 8, pressed ? XKB_KEY_DOWN : XKB_KEY_UP) != 0) {
+        send_modifiers();
     }
+    sync();
+}
+
+void Desktop::tap(std::uint32_t code) {
+    key(code, true);
+    key(code, false);
+}
+
+void Desktop::type(std::string_view text) {
+    for (const char letter : text) {
+        const auto wanted = xkb_utf32_to_keysym(static_cast<unsigned char>(letter));
+        bool found = false;
+        for (auto code = xkb_keymap_min_keycode(keymap_);
+             !found && code <= xkb_keymap_max_keycode(keymap_); ++code) {
+            for (xkb_level_index_t level = 0;
+                 !found && level < std::min(2U, xkb_keymap_num_levels_for_key(keymap_, code, 0));
+                 ++level) {
+                const xkb_keysym_t *symbols = nullptr;
+                found = xkb_keymap_key_get_syms_by_level(keymap_, code, 0, level, &symbols) == 1 &&
+                        *symbols == wanted;
+                if (found) {
+                    if (level == 1) {
+                        key(KEY_LEFTSHIFT, true);
+                    }
+                    tap(code - 8);
+                    if (level == 1) {
+                        key(KEY_LEFTSHIFT, false);
+                    }
+                }
+            }
+        }
+        if (!found) {
+            throw std::runtime_error("there is no key for a letter");
+        }
+    }
+}
+
+void Desktop::use_layout(std::uint32_t index) {
+    xkb_state_update_mask(keys_, 0, 0, xkb_state_serialize_mods(keys_, XKB_STATE_MODS_LOCKED), 0, 0,
+                          index);
+    send_modifiers();
+    sync();
 }
 
 Screenshot Desktop::screenshot(const std::string &monitor) const {

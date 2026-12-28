@@ -550,7 +550,7 @@ class KeyboardTest : public ShellTest {
     void type_into_app() {
         std::string seen;
         until([&] {
-            desktop->type(KEY_A);
+            desktop->tap(KEY_A);
             seen += ctl({"call", "log"}).output;
             return seen.contains("app=");
         });
@@ -583,19 +583,19 @@ TEST_P(KeyboardTest, PopupsGetTheKeysAndGiveThemBack) {
     for (int i = 0; i < 2; ++i) {
         click(50, 20);
         expect_popup("menu");
-        desktop->type(KEY_B);
-        desktop->type(KEY_C);
+        desktop->tap(KEY_B);
+        desktop->tap(KEY_C);
         expect_log("menu=b menu=bc ");
-        desktop->type(KEY_ESC);
+        desktop->tap(KEY_ESC);
         expect_log("no-menu ");
         type_into_app();
     }
     // A command opens it, and it wants the keyboard anyway.
     ctl({"call", "held"});
     expect_popup("held");
-    desktop->type(KEY_B);
+    desktop->tap(KEY_B);
     expect_log("held=b ");
-    desktop->type(KEY_ESC);
+    desktop->tap(KEY_ESC);
     expect_log("no-held ");
     EXPECT_EQ(log(), "");
 }
@@ -605,9 +605,9 @@ TEST_P(KeyboardTest, PopupsGetTheKeysOfABarThatHasThem) {
     open_app();
     click(50, 20);
     expect_popup("menu");
-    desktop->type(KEY_B);
+    desktop->tap(KEY_B);
     expect_log("menu=b ");
-    desktop->type(KEY_ESC);
+    desktop->tap(KEY_ESC);
     expect_log("no-menu ");
     EXPECT_EQ(log(), "");
 }
@@ -622,10 +622,10 @@ TEST_P(KeyboardTest, AClickInAMenuLeavesTheKeyboardToTheWindow) {
         click(50, 70);
         expect_log("clicked ");
         if (on_sway()) {
-            desktop->type(KEY_ESC); // for the window
+            desktop->tap(KEY_ESC); // for the window
             click(50, 20);
         } else {
-            desktop->type(KEY_ESC);
+            desktop->tap(KEY_ESC);
         }
         expect_log("no-plain ");
         type_into_app();
@@ -642,7 +642,7 @@ TEST_P(KeyboardTest, AMenuGetsTheKeyboardIfTheConfigSaysSo) {
         open_app();
         click(50, 20);
         expect_popup("plain");
-        desktop->type(KEY_ESC);
+        desktop->tap(KEY_ESC);
         expect_log("no-plain ");
         type_into_app();
         EXPECT_EQ(log(), "");
@@ -706,7 +706,7 @@ class PanelTest : public KeyboardTest {
         if (IsSkipped()) {
             return;
         }
-        desktop->type(KEY_A); // without a keyboard, no window gets it
+        desktop->tap(KEY_A); // without a keyboard, no window gets it
         other = folder / "other";
         std::filesystem::create_directories(other / "minnow");
         std::filesystem::create_directories(other / "run");
@@ -875,22 +875,22 @@ class PanelTest : public KeyboardTest {
         // The first click in it already changes the size.
         click(1160, 385); // where the button is in both sizes
         expect_blue(1064, 305, true);
-        desktop->type(KEY_A);
+        desktop->tap(KEY_A);
         expect_log("panel=a ");
         ctl({"call", "more"});
         expect_blue(1064, 305, false);
-        desktop->type(KEY_B);
+        desktop->tap(KEY_B);
         expect_log("panel=ab ");
         ctl({"call", "more"});
         expect_blue(1064, 305, true);
-        desktop->type(KEY_C);
+        desktop->tap(KEY_C);
         expect_log("panel=abc ");
     }
     void type_into_other() const {
         in_other([&] {
             ctl({"call", "typed"}); // forgets what came before
             until([&] {
-                desktop->type(KEY_X);
+                desktop->tap(KEY_X);
                 return ctl({"call", "typed"}).output.starts_with("x");
             });
         });
@@ -978,13 +978,13 @@ TEST_P(PanelTest, AMenuKeepsTheKeyboardWhenItsSizeChanges) {
     expect_popup("menu");
     click(110, 110);
     expect_blue(5, 195, true);
-    desktop->type(KEY_A);
+    desktop->tap(KEY_A);
     expect_log("menu=a ");
     ctl({"call", "more"});
     expect_blue(5, 195, false);
-    desktop->type(KEY_B);
+    desktop->tap(KEY_B);
     expect_log("menu=ab ");
-    desktop->type(KEY_ESC);
+    desktop->tap(KEY_ESC);
     expect_log("no-menu ");
     EXPECT_EQ(log(), "");
 }

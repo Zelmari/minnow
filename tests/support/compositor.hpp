@@ -206,6 +206,8 @@ class Compositor {
     void throw_out();
     // Stops reading and writing, as if it hangs.
     void freeze(bool frozen);
+    // Reads what clients have sent so far, while nothing else runs.
+    void read_requests();
     // Ends as if it crashed.
     void die();
     std::uint32_t serial() { return wl_display_next_serial(display_); }

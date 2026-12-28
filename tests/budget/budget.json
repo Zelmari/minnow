@@ -15,6 +15,20 @@
     "wakeups_per_minute": 0,
     "cpu_ms_per_minute": 0
   },
+  "lock": {
+    "private_kib": 4724,
+    "threads": 2,
+    "open_files": 15,
+    "wakeups_per_minute": 0,
+    "cpu_ms_per_minute": 0
+  },
+  "lock-clock": {
+    "private_kib": 8508,
+    "threads": 2,
+    "open_files": 16,
+    "wakeups_per_minute": 4,
+    "cpu_ms_per_minute": 3
+  },
   "bar": {
     "private_kib": 464,
     "threads": 1,

@@ -6,5 +6,7 @@ subdir('unit')
 subdir('bench')
 subdir('budget')
 test('docs-up-to-date', python, args: [generate_api, '--docs', '--check'], suite: 'docs')
+test('installed-programs', python, args: [files('installed_programs.py'), meson.project_build_root()],
+  depends: [minnow, minnowctl, minnow_image, minnow_auth, minnow_lock], suite: 'unit')
 subdir('integration')
 subdir('vm')

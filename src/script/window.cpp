@@ -46,6 +46,8 @@ Window::Options initial(WindowKind kind) {
         return api::PanelOptions{};
     case WindowKind::popup:
         return api::PopupOptions{};
+    case WindowKind::lock_screen:
+        return api::LockScreenOptions{};
     case WindowKind::mistakes:
         return api::MistakesOptions{};
     case WindowKind::window:
@@ -127,7 +129,8 @@ class Window::Update final : public Effect {
 };
 
 Window::Window(Elements &elements, lua_State *state, WindowKind kind)
-    : elements_(elements), options_(initial(kind)), open_(kind == WindowKind::bar) {
+    : elements_(elements), options_(initial(kind)),
+      open_(kind == WindowKind::bar || kind == WindowKind::lock_screen) {
     std::tie(file_, line_) = elements.engine().place(state);
     lua_checkstack(state, 20);
     lua_pushvalue(state, 1);

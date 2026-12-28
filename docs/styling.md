@@ -577,6 +577,12 @@ All defaults of Minnow are in these tables. To change one for everything, write 
 | `wrap` | `"word"` |
 | `max_lines` | `12` |
 
+#### `ui.lock_screen`: `lock_screen`
+
+| Option | If you say nothing |
+| --- | --- |
+| `blur` | `false` |
+
 #### The entries of `shadow`: `shadow`
 
 | Option | If you say nothing |

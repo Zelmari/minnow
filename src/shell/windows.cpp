@@ -86,6 +86,10 @@ void Windows::monitors_changed() {
 
 void Windows::added(script::Window &window) {
     const Untracked untracked;
+    if (window.kind() == script::WindowKind::lock_screen) {
+        window.complain(script::lock_screen_elsewhere, {});
+        return;
+    }
     auto entry = std::make_unique<Entry>(&window);
     entry->open_at_first = window.is_open();
     entries_.push_back(std::move(entry));

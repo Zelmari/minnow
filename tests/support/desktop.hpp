@@ -5,6 +5,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <sys/types.h>
 #include <vector>
 
@@ -12,6 +13,9 @@ struct wl_display;
 struct wl_proxy;
 struct wl_registry;
 struct wl_seat;
+struct xkb_context;
+struct xkb_keymap;
+struct xkb_state;
 struct zwlr_output_head_v1;
 struct zwlr_output_manager_v1;
 struct zwlr_virtual_pointer_v1;
@@ -53,8 +57,15 @@ class Desktop {
     void move_pointer(int x, int y);
     void press(std::uint32_t button, bool pressed);
     void scroll(double distance, int clicks);
-    // Presses a key and lets go of it: KEY_A and so on, on a US layout.
-    void type(std::uint32_t key);
+    // Plugs in a keyboard with an American and a German layout. The first key does
+    // the same.
+    void add_keyboard();
+    // KEY_ENTER and so on. Shift, Caps Lock and the like work as usual.
+    void key(std::uint32_t code, bool pressed);
+    void tap(std::uint32_t code);
+    // The keys for a text in the American layout.
+    void type(std::string_view text);
+    void use_layout(std::uint32_t index);
 
     Screenshot screenshot(const std::string &monitor) const;
 
@@ -62,9 +73,9 @@ class Desktop {
     struct Events;
     Desktop() = default;
     void launch(const std::string &compositor, int monitors, const Desktop *outer);
-    void add_keyboard();
     void connect();
     void sync() const;
+    void send_modifiers();
 
     std::filesystem::path folder_;
     std::string socket_;
@@ -78,10 +89,13 @@ class Desktop {
     std::vector<wl_proxy *> objects_; // all but the display
     zwlr_output_manager_v1 *monitors_ = nullptr;
     zwlr_virtual_pointer_v1 *pointer_ = nullptr;
+    std::uint32_t monitors_serial_ = 0;
     wl_seat *seat_ = nullptr;
     zwp_virtual_keyboard_manager_v1 *keyboards_ = nullptr;
-    zwp_virtual_keyboard_v1 *keyboard_ = nullptr; // made by its first use
-    std::uint32_t monitors_serial_ = 0;
+    zwp_virtual_keyboard_v1 *keyboard_ = nullptr;
+    xkb_context *xkb_ = nullptr;
+    xkb_keymap *keymap_ = nullptr;
+    xkb_state *keys_ = nullptr;
     std::map<std::string, zwlr_output_head_v1 *> heads_;
     int applied_ = 0;
     int width_ = 0, height_ = 0;

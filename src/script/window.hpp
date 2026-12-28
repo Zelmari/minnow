@@ -5,6 +5,7 @@
 #include "script/element.hpp"
 #include "script/types.hpp"
 
+#include <array>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -15,14 +16,26 @@
 
 namespace minnow::script {
 
-// A window as a config describes it with ui.bar, ui.panel, ui.popup or
-// ui.window. A WindowHost turns it into real ones, for example a bar into one on
+// What lock.lua may load, and what is wrong with one or with a lock screen elsewhere.
+// minnow-lock and "minnow check" say the same.
+inline constexpr std::array lock_screen_modules{&Minnow_type, &Ui_type, &Time_type,
+                                                &LockScreen_type};
+inline constexpr const char *lock_screen_missing =
+    "it describes no lock screen. Use ui.lock_screen { ... }";
+inline constexpr const char *lock_screen_only = "the lock screen shows only ui.lock_screen";
+inline constexpr const char *lock_screen_twice =
+    "there is already a lock screen. It covers every monitor";
+inline constexpr const char *lock_screen_elsewhere =
+    "the lock screen belongs into a file of its own, lock.lua. The program minnow-lock shows it";
+
+// A window as a config describes it with ui.bar, ui.panel and so on.
+// A WindowHost turns it into real ones, for example a bar into one on
 // each monitor.
 class Window final : public api::WindowHandle, public Owned {
   public:
     // In the order of WindowKind.
     using Options = std::variant<api::BarOptions, api::PanelOptions, api::PopupOptions,
-                                 api::WindowOptions, api::MistakesOptions>;
+                                 api::WindowOptions, api::MistakesOptions, api::LockScreenOptions>;
 
     // Takes the table with options at 1 of the stack.
     Window(Elements &elements, lua_State *state, WindowKind kind);

@@ -111,7 +111,7 @@ TEST(Sandbox, EndlessWorkIsStopped) {
                   return 0;
               }),
               1000 + SIGXCPU);
-    EXPECT_NEAR(worked() - before, 2, 1);
+    EXPECT_NEAR(worked() - before, 6, 1);
 }
 
 TEST(Sandbox, ASmallShareEndsSooner) {

@@ -442,6 +442,8 @@
 ---@field check_time? (number|fun(): any) How long checking a changed config may take until a message says so. With 0, there is none.
 ---@field title_weight? (number|fun(): any) How bold the title is, if there is no `content`.
 
+---@class minnow.lock_screen_options: minnow.shared_window_options
+
 ---What ui.defaults takes.
 ---@class minnow.defaults
 ---@field all? minnow.style For every element.
@@ -467,6 +469,7 @@
 ---@field popup? minnow.popup_options For every `ui.popup`.
 ---@field window? minnow.window_options For every `ui.window`.
 ---@field mistakes? minnow.mistakes_options The message that appears when a config has a mistake. Minnow shows it by itself, so there is no function for it.
+---@field lock_screen? minnow.lock_screen_options For every `ui.lock_screen`.
 ---@field tooltip? minnow.style The box of tooltips, and their `delay`, `side` and `distance`.
 ---@field shadow? table For the entries of `shadow`.
 ---@field gradient? table For the entries of a gradient.
@@ -498,7 +501,7 @@ function element:scroll_to(position) end
 ---@param row integer Its position, counted from 1.
 function element:scroll_to_row(row) end
 
----What `ui.bar`, `ui.panel`, `ui.popup` and `ui.window` return.
+---What `ui.bar`, `ui.panel` and other functions for windows return.
 ---@class minnow.window_handle
 ---@field id string Its `id`.
 ---@field is_open boolean Whether it is on screen. What reads it updates when that changes.
@@ -664,5 +667,10 @@ function ui.popup(options) end
 ---@param options minnow.window_options
 ---@return minnow.window_handle
 function ui.window(options) end
+
+---Covers every monitor while the screen is locked. Only for `lock.lua`, see [minnow.lock_screen](lock_screen.md).
+---@param options minnow.lock_screen_options
+---@return minnow.window_handle
+function ui.lock_screen(options) end
 
 return ui
