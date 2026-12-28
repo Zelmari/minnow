@@ -379,22 +379,6 @@ void Window::dismiss() {
     }
 }
 
-std::vector<std::string> Window::read_by_open() const {
-    std::vector<std::string> names;
-    if (open_function_) {
-        auto &engine = elements_.engine();
-        const Untracked untracked;
-        const Engine::ReadOnly read_only(engine);
-        engine.follow_reads(&names);
-        open_function_.push(engine.state());
-        if (engine.call(0, 1, origin("open"))) {
-            lua_pop(engine.state(), 1);
-        }
-        engine.follow_reads(nullptr);
-    }
-    return names;
-}
-
 void Window::try_options() {
     const Untracked untracked;
     trying_ = true;

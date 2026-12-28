@@ -44,10 +44,8 @@ class Window final : public api::WindowHandle, public Owned {
     // is a function, the config decides.
     void dismiss();
 
-    // While checking a config: the names of the values that the option 'open'
-    // reads, if it is a function.
-    std::vector<std::string> read_by_open() const;
-    // The same: works out the options that are functions, although it is closed.
+    // While checking a config: works out the options that are functions, although
+    // it is closed.
     void try_options();
 
     // Popups: the element it belongs to, or null if there is none now.

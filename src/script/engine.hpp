@@ -210,14 +210,6 @@ class Engine {
     // While checking a config: warns if a value is read where it does not stay
     // up to date, or where a change makes a whole window again.
     void check_read(lua_State *state, const std::string &name, bool from_module);
-    // While checking a config: the names of all values that are read from now on
-    // are added here, until this is called with null.
-    void follow_reads(std::vector<std::string> *names) noexcept { reads_ = names; }
-    void note_read(const std::string &name) const {
-        if (reads_) {
-            reads_->push_back(name);
-        }
-    }
     // The function for the content of a window is running.
     class MakesContent {
       public:
@@ -312,6 +304,7 @@ class Engine {
     // The error being thrown. Its message is what Lua code can see of it.
     std::unique_ptr<Fault> fault_;
     std::string traced_message_, last_message_;
+    std::string syntax_message_; // of the last file that is no Lua, for require
     std::vector<std::string> trace_;
     struct Command {
         std::string name;
@@ -344,7 +337,6 @@ class Engine {
     bool loading_ = false;
     const Effect *maker_ = nullptr;
     std::string left_out_;
-    std::vector<std::string> *reads_ = nullptr;
     std::unique_ptr<Elements> elements_;
 };
 

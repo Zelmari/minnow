@@ -247,6 +247,30 @@ TEST_F(ReloadTest, ABrokenConfigChangesNothing) {
     EXPECT_EQ(compositor->window_count(), 0U);
 }
 
+// The check tries the panel, although it is closed and has nothing to show.
+TEST_F(ReloadTest, ClosedWindowsMayWaitForTheirValues) {
+    start(bar("#ff0000"));
+    seen = shell->reloads();
+    write(bar("#00ff00", R"(
+        local shared = minnow.state { selected = nil }
+        local current
+        ui.panel { open = function() return shared.selected ~= nil end,
+          content = function() return ui.column {
+            ui.text { function() local s = shared.selected; return s.name end },
+            ui.text { function() return current.name end },
+          } end }
+        minnow.command("choose", function(name)
+          if name == "lamp" then
+            current = { name = name }
+            shared.selected = current
+          end
+        end)
+    )"));
+    EXPECT_TRUE(reload());
+    EXPECT_EQ(window("minnow-main").pixel(5, 5), green);
+    EXPECT_EQ(windows("minnow-message").size(), 0U);
+}
+
 // A program that takes the place of "minnow check".
 class FakeCheckTest : public ReloadTest {
   protected:

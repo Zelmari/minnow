@@ -18,6 +18,8 @@ struct Problem {
     std::string suggestion = {}; // the word to use instead, or nothing
     // Where it happened, innermost first: "in on_click of ui.button (bar.lua:12)".
     std::vector<std::string> trace = {};
+    // Lua or the config itself gave up while code ran, so this can depend on values.
+    bool raised = false;
 
     // "bar.lua:12:5: error: Unknown option ...", then the trace, indented.
     std::string text() const;

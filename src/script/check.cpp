@@ -100,6 +100,22 @@ int push_sample_monitor(lua_State *state) {
     return 1;
 }
 
+// Whether an error can come from a value that is not there yet, which is nil or
+// false until then. Lua tells it by the type, and the config in its own words. What
+// Minnow or Lua say about anything else is a mistake whatever the values are.
+bool may_lack_a_value(const Problem &problem) {
+    const auto has = [&](std::string_view text) { return problem.message.contains(text); };
+    constexpr std::array signs{"nil value",    "got nil",     "got no value",    "nil with",
+                               "with nil",     "got false",   "boolean value",   "boolean with",
+                               "with boolean", " is missing", "returned nothing"};
+    constexpr std::array words_of_lua{"attempt to ", "bad argument ", "this ran for ",
+                                      "this function keeps "};
+    return std::ranges::any_of(signs, has) ||
+           (problem.raised && std::ranges::none_of(words_of_lua, [&](std::string_view text) {
+                return problem.message.starts_with(text);
+            }));
+}
+
 // Fills every window once, without a screen.
 class Rehearsal final : public WindowHost {
   public:
@@ -154,8 +170,8 @@ class Rehearsal final : public WindowHost {
                  .message = "this config needs so much time that the check stopped after " +
                             std::to_string(most_time.count()) +
                             " seconds, so there may be mistakes that it did not find"});
-        } else {
-            check_popups();
+        } else if (!excused_) {
+            check_popups(); // all elements have been made
         }
     }
 
@@ -238,46 +254,24 @@ class Rehearsal final : public WindowHost {
             return;
         }
         tried_ = &window;
-        opened_by_ = window.read_by_open();
-        reads_.clear();
-        engine_->follow_reads(&reads_);
         window.try_options();
         if (tried_) {
             fill(window);
         }
         run_handlers();
-        engine_->follow_reads(nullptr);
         tried_ = nullptr;
     }
-    // Whether the error is that a value was nil which 'open' reads as well, as in
-    // shared.selected.name. Lua names the field, and it was the last one read. In
-    // any other case the reason could be a mistake, so nothing is assumed. Fields
-    // of modules have sample values here.
-    bool lacks_what_opens(const std::string &message) const {
-        return !reads_.empty() && std::ranges::contains(opened_by_, reads_.back()) &&
-               message.contains("a nil value (field " + reads_.back() + ")");
-    }
-    // What 'open' waits for is not there while the window is closed.
+    // Handlers may set what the content needs just before they open the window, and
+    // nobody knows which values that are. A config that works must not be refused.
     void add(Problem problem) {
-        const auto waits_for = [&](const std::string &name) {
-            return std::ranges::contains(opened_by_, name);
-        };
-        if (tried_ && problem.severity == Problem::Severity::error &&
-            (problem.message.contains("nil value") ||
-             problem.message.contains("returned nothing")) &&
-            std::ranges::any_of(reads_, waits_for)) {
-            const bool harmless = lacks_what_opens(problem.message);
+        if (tried_ && problem.severity == Problem::Severity::error && may_lack_a_value(problem)) {
+            excused_ = true;
+            problem.severity = Problem::Severity::warning;
             problem.message +=
                 (problem.message.ends_with('?') ? " The window '" : ". The window '") +
-                tried_->id() + "' was closed here. ";
-            if (harmless) {
-                problem.severity = Problem::Severity::warning;
-                problem.message += "If its option 'open' makes sure that this value is there, "
-                                   "all is well";
-            } else {
-                problem.message += "If the reason is a value that its option 'open' waits for, "
-                                   "handle nil here too";
-            }
+                tried_->id() +
+                "' was closed here. If this cannot happen while it is open, all is "
+                "well";
         }
         result.problems.push_back(std::move(problem));
     }
@@ -306,9 +300,8 @@ class Rehearsal final : public WindowHost {
     std::vector<Window *> waiting_; // to be filled, because they are open
     std::vector<Window *> closed_;
     std::vector<std::string> skip_;
-    Window *tried_ = nullptr;            // although it is closed
-    std::vector<std::string> opened_by_; // the values that its option 'open' reads
-    std::vector<std::string> reads_;     // all values that were read since then
+    Window *tried_ = nullptr; // although it is closed
+    bool excused_ = false;    // something failed in one of these, perhaps for no reason
     std::vector<std::unique_ptr<Filled>> filled_;
 };
 

@@ -36,9 +36,6 @@ class LuaComputed final : public Computed {
 
     // Called by the function that a config has. The value ends up on the stack.
     void get(lua_State *state) {
-        if (engine_.simulated()) {
-            engine_.note_read("computed " + std::to_string(file_) + ":" + std::to_string(line_));
-        }
         if (!refresh()) {
             raise(state, {.message = "this computed value needs itself"});
         }

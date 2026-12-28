@@ -14,6 +14,7 @@
 #include <span>
 #include <string>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 
 namespace minnow::script {
@@ -99,7 +100,7 @@ minnow.command("x", function() lamp.percent = 500 end))"),
               R"(6:46 error Unknown option 'colour' for ui.text. Did you mean 'color'?
 7:58 error Unknown option 'sise' for ui.text. Did you mean 'size'?
 8:69 error Unknown option 'colr' for ui.text. Did you mean 'color'?
-9:0 error attempt to index a nil value (field 'opne')
+9:0 warning attempt to index a nil value (field 'opne'). The window 'panel' was closed here. If this cannot happen while it is open, all is well
 10:83 error Unknown option 'widht' for ui.text. Did you mean 'width'?
 12:33 error lamp has no 'blnk'. Did you mean 'blink'?
 13:37 error 'percent' must be from 0 to 100, got 500
@@ -177,80 +178,105 @@ end } end })"),
               "");
 }
 
-// Nothing in the config opens these.
-TEST_F(CheckTest, ClosedWindowsMayLackWhatOpensThem) {
-    const std::string popup = R"(
-local shared = minnow.state { selected = nil, other = nil }
+// Nothing in the config opens these while it is checked.
+class ClosedWindowTest : public CheckTest {
+  protected:
+    // What is found in a panel with this content, without the common part.
+    std::string found(const std::string &content) {
+        auto text = problems(std::string(start) + R"(
+local shared = minnow.state { selected = nil, wide = false }
+local current
+local names = {}
 local item = minnow.computed(function() return shared.selected end)
-ui.bar { content = function() return ui.button { id = "button", "x" } end }
-ui.popup { attach_to = "button", )";
-    const std::string closed = " The window 'popup' was closed here. If its option 'open' makes "
-                               "sure that this value is there, all is well\n";
-    EXPECT_EQ(problems(std::string(start) + popup + R"(open = function() return shared.selected end,
-  width = function() return shared.selected.width end,
-  content = function() return ui.text { function() return shared.selected.name .. "!" end } end })"),
-              "7:0 warning attempt to index a nil value (field 'selected')." + closed +
-                  "8:0 warning attempt to index a nil value (field 'selected')." + closed);
-    // It is not clear where these come from.
-    const std::string perhaps = " The window 'popup' was closed here. If the reason is a value "
-                                "that its option 'open' waits for, handle nil here too\n";
-    EXPECT_EQ(problems(std::string(start) + popup + R"(open = function() return item() end,
-  content = function() return ui.text { function() return item().name .. "!" end } end })"),
-              "7:0 error attempt to index a nil value." + perhaps);
-    EXPECT_EQ(problems(std::string(start) + popup + R"(open = function() return item() end,
-  content = function() if item() then return ui.text { "x" } end end })"),
-              "7:3 error the function for 'content' returned nothing. Is 'return' missing "
-              "before the element?" +
-                  perhaps);
-    // Everything else is still a mistake.
-    EXPECT_EQ(problems(std::string(start) + popup + R"(open = function() return shared.selected end,
-  content = function() return ui.column {
-    ui.text { function() return shared.other.name end },
-    ui.text { "x", colour = "#ffffff" },
-    ui.button { on_click = function() lamp.blnk() end },
-  } end })"),
-              "8:0 error attempt to index a nil value (field 'other')\n"
-              "9:20 error Unknown option 'colour' for ui.text. Did you mean 'color'?\n"
-              "10:44 error lamp has no 'blnk'. Did you mean 'blink'?\n");
+ui.panel { id = "panel", open = function() return shared.selected ~= nil end,
+)" + content + " }");
+        constexpr std::string_view hint = " The window 'panel' was closed here. If this cannot "
+                                          "happen while it is open, all is well\n";
+        while (text.contains(hint)) {
+            text.replace(text.find(hint), hint.size(), " (closed) ");
+        }
+        return text;
+    }
+    std::string found_in_text(const std::string &function) {
+        return found("content = function() return ui.text { " + function + " } end");
+    }
+};
+
+TEST_F(ClosedWindowTest, MayLackWhatOpensThem) {
+    for (const auto &[function, message] : std::vector<std::pair<std::string, std::string>>{
+             {"function() return shared.selected.name end",
+              "attempt to index a nil value (field 'selected')."},
+             {"function() local s = shared.selected; return s.name end",
+              "attempt to index a nil value (local 's')."},
+             {"function() return item().name end", "attempt to index a nil value."},
+             {"function() return current.name end",
+              "attempt to index a nil value (upvalue 'current')."},
+             {"function() return names[1].title end",
+              "attempt to index a nil value (field 'integer index')."},
+             {"function() return shared.wide.name end",
+              "attempt to index a boolean value (field 'wide')."},
+             {"function() return shared.count > 1 and 'a' or 'b' end",
+              "attempt to compare number with nil."},
+             {"function() return string.upper(shared.label) end",
+              "bad argument #1 to 'upper' (string expected, got nil)."},
+             {"function() for i = 1, shared.count do end return '' end",
+              "bad 'for' limit (number expected, got nil)."},
+             {"function() assert(shared.selected, 'nothing chosen') return '' end",
+              "nothing chosen."},
+             {"function() return shared.wide end",
+              "the function for 'text' returned a wrong value: it must be a string, got false."},
+         }) {
+        EXPECT_EQ(found_in_text(function), "8:0 warning " + message + " (closed) ") << function;
+    }
+    EXPECT_EQ(found("width = function() return shared.selected.width end, "
+                    "content = function() return ui.text { 'x' } end"),
+              "8:0 warning attempt to index a nil value (field 'selected'). (closed) ");
+    EXPECT_EQ(found("content = function() if item() then return ui.text { 'x' } end end"),
+              "8:1 warning the function for 'content' returned nothing. Is 'return' missing before "
+              "the element? (closed) ");
+    EXPECT_EQ(found_in_text("'x', on_click = function() names[1].go() end"),
+              "8:0 warning attempt to index a nil value (field 'integer index'). (closed) ");
 }
 
-// Its content has read what opens it, but that is not the reason.
-TEST_F(CheckTest, ClosedWindowsHaveMistakesToo) {
-    const auto severities = [&](const std::string &content) {
-        std::string found;
-        for (const auto &problem : check(std::string(start) + R"(
-local shared = minnow.state { selected = nil, wide = false }
-local names = {}
-ui.panel { open = function() return shared.selected ~= nil and shared.wide end,
-)" + content + " }")
-                                       .problems) {
-            found += problem.severity == Problem::Severity::error ? "error " : "warning ";
-        }
-        return found;
-    };
-    const std::string column = R"(content = function() return ui.column {
-  ui.text { function() return shared.selected and "a" or "b" end }, )";
-    EXPECT_EQ(severities(column + "ui.text { function() return shared.selected.name end } } end"),
-              "warning ");
-    for (const auto *mistake : {
-             "ui.text { function() return shared.selcted.name end }",
-             "ui.text { function() return shared.selected and '' or shared.selcted.name end }",
-             "ui.text { function() return names[1].title end }",
-             "ui.text { function() return names.selcted.title end }",
-             "ui.text { function() return string.uper('b') end }",
-             "ui.text { function() return nothing.x end }",
-             "ui.text { function() return nil .. 'a' end }",
-             "ui.text { 'x', size = function() return tostring(nil) end }",
-             "ui.button { 'x', on_click = function() names[1].go() end }",
+TEST_F(ClosedWindowTest, HaveMistakesToo) {
+    for (const auto &[function, message] : std::vector<std::pair<std::string, std::string>>{
+             {"'x', colour = '#ffffff'",
+              "Unknown option 'colour' for ui.text. Did you mean 'color'?"},
+             {"'x', size = function() return 'nil' end",
+              "the function for 'size' returned a wrong value: it must be a number, got 'nil'"},
+             {"'x', size = function() return tostring(nil) end",
+              "the function for 'size' returned a wrong value: it must be a number, got 'nil'"},
+             {"function() return string.uper('b') end",
+              "there is no 'string.uper'. Did you mean 'upper'?"},
+             {"'x', on_click = function() lamp.blnk() end",
+              "lamp has no 'blnk'. Did you mean 'blink'?"},
+             {"function() return ('a')() end", "attempt to call a string value"},
+             {"function() return {} .. 'a' end", "attempt to concatenate a table value"},
          }) {
-        EXPECT_EQ(severities(column + mistake + " } end"), "error ") << mistake;
+        const auto text = found_in_text(function);
+        EXPECT_TRUE(text.contains(" error " + message)) << function << "\n" << text;
+        EXPECT_FALSE(text.contains("(closed)")) << function << "\n" << text;
     }
-    EXPECT_EQ(severities("content = function() local x = shared.wide; ui.text { 'x' } end"),
-              "warning error ")
-        << "the first is about reading it there";
-    EXPECT_EQ(severities("width = function() return shared.wide and 10 or 'nil' end, "
-                         "content = function() return ui.text { 'x' } end"),
-              "error ");
+    const std::vector<SourceFile> files{{"other.lua", "local x = = 3"}};
+    const auto result = check(std::string(start) + R"(
+ui.panel { open = function() return lamp.percent > 1000 end,
+  content = function() return require("other") end })",
+                              files);
+    ASSERT_EQ(result.problems.size(), 1U) << result.text();
+    EXPECT_TRUE(result.failed()) << result.text();
+}
+
+// The button that the popup belongs to was never made.
+TEST_F(ClosedWindowTest, MayHaveElementsForPopups) {
+    const std::string popup = R"( }
+ui.popup { attach_to = "button", content = function() return ui.text { "x" } end)";
+    EXPECT_EQ(found("content = function() return ui.button { id = 'button', current.name } "
+                    "end" +
+                    popup),
+              "8:0 warning attempt to index a nil value (upvalue 'current'). (closed) ");
+    EXPECT_TRUE(found_in_text("'x'").empty());
+    EXPECT_TRUE(found("content = function() return ui.text { 'x' } end" + popup)
+                    .contains("error no element has the id 'button'"));
 }
 
 // Without the lamp, it is never on screen.

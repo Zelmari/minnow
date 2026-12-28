@@ -197,4 +197,4 @@ ui.text {
 }
 ```
 
-It also tries windows that nothing in the config opens. If the content of a popup reads `shared.selected.name`, and its option `open` waits for `shared.selected`, you get a warning at most. With a local variable or a function in between, `minnow check` cannot know that, and reports an error. Write it directly, or allow for `nil`.
+It also tries windows that it could not open. If something fails there because a value is `nil` or `false`, you get a warning, because the value may be there whenever the window is open. Such a warning does not keep a config from loading.
