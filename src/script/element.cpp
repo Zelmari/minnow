@@ -760,7 +760,7 @@ class Visibility final : public Effect {
             // Looks for mistakes in what would be there, but only twice in what
             // shows itself again.
             constexpr std::string_view name = "visible";
-            if (engine.simulated() && description_ &&
+            if (engine.rehearses() && description_ &&
                 (!elements_.step || elements_.step->doubts(place_, name) < 2)) {
                 const Step step(elements_, Step::Kind::doubt, place_, name);
                 const Engine::Doubt doubt(engine);
@@ -1260,7 +1260,7 @@ class When final : public Group {
         }
         // Looks for mistakes in the other one, but only twice in what shows
         // itself again.
-        if (engine.simulated() && !shown_ && step.doubts(Block::place(), name) < 2) {
+        if (engine.rehearses() && !shown_ && step.doubts(Block::place(), name) < 2) {
             const Step other(elements_, Step::Kind::doubt, Block::place(), name);
             const Engine::Doubt doubt(engine);
             const auto count = engine.rehearsal_count();
@@ -1350,7 +1350,7 @@ class ListRows final : public Effect {
         rows_.clear();
         list->set(Prop::count, ui::Value::number(static_cast<float>(count)));
         list->refresh_rows();
-        if (engine.simulated() && count > 0) {
+        if (engine.rehearses() && count > 0) {
             sample_ = elements_.context().create(Element::column);
             fill(0, *sample_);
         }
@@ -1706,10 +1706,8 @@ void Builder::apply(ui::Node &node, Prop prop, ui::State state, int value, const
         lua_pushvalue(state_, value);
         const auto &handler = engine_.scope().add<Handler>(elements_, place, prop);
         node.set(prop, ui::Value::callback(handler.number()), state);
-        if (engine_.simulated()) {
-            engine_.rehearse(
-                [&elements = elements_, number = handler.number()] { elements.rehearse(number); });
-        }
+        engine_.rehearse(
+            [&elements = elements_, number = handler.number()] { elements.rehearse(number); });
         return;
     }
     if (lua_isfunction(state_, value)) {
@@ -2253,7 +2251,7 @@ int ui_find(lua_State *state) {
     check_count(state, 1);
     const auto id = argument<std::string>(state, 1, {.name = "id"});
     const auto &engine = Engine::from(state);
-    if (engine.simulated()) {
+    if (engine.rehearses()) {
         push_sample_object(state, Element_type, 0);
         return 1;
     }

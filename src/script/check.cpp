@@ -114,6 +114,7 @@ class Rehearsal final : public WindowHost {
             .elements = &context_,
             .windows = this,
             .simulate = true,
+            .rehearse = true,
             .missing = missing,
             .problem = [this](const Problem &problem) { result.problems.push_back(problem); },
             .log = [this](Engine::Level, std::string_view text) { print(text); },

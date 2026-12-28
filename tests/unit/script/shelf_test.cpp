@@ -306,7 +306,7 @@ TEST_F(ShelfTest, RefusesTooMuchData) {
 }
 
 TEST_F(ShelfTest, Simulates) {
-    restart({.simulate = true});
+    restart({.simulate = true, .rehearse = true});
     ASSERT_TRUE(run(begin +
                     "for _, book in ipairs(shelf.books) do\n"
                     "  print(book.id, book.title, book.kind, book.exists)\n"

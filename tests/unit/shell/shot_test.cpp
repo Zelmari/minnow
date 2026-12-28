@@ -126,6 +126,60 @@ TEST_F(ShotTest, ShowsWhatClickingAndTypingDoes) {
     }
 }
 
+TEST_F(ShotTest, RunsOnlyWhatTheUserDoes) {
+    constexpr const char *config = R"(
+        local minnow = require("minnow")
+        local ui = require("minnow.ui")
+        local state = minnow.state { touched = "", names = { "a" } }
+        local function touch(name) return function() state.touched = state.touched .. name end end
+        minnow.command("one", touch("command "))
+        minnow.after(1, touch("after "))
+        minnow.watch(function() return state.names end, touch("watch "))
+        ui.bar { height = 30, content = function()
+          return ui.row {
+            ui.button { id = "shown", width = 20, height = 20, on_click = touch("shown ") },
+            ui.when { condition = function() return false end, function()
+              touch("when ")()
+              return ui.button { on_click = touch("hidden ") }
+            end },
+            ui.row { visible = function() return false end, ui.button { on_click = touch("invisible ") } },
+            ui.list { items = function() return state.names end, width = 20, height = 20, row_height = 20,
+                      function() return ui.button { on_click = touch("row ") } end },
+          }
+        end }
+        ui.bar { id = "result", height = 30,
+                 background = function() return state.touched == "" and "#00ff00"
+                   or state.touched == "shown " and "#0000ff" or "#ff0000" end,
+                 content = function() return ui.row {} end }
+    )";
+    EXPECT_EQ(at(take(config, {.window = "result"}), 5, 5), green);
+    EXPECT_EQ(at(take(config), 200, 40), green);
+    EXPECT_EQ(at(take(config, {.actions = {{ShotOptions::Action::Kind::click, "shown"}}}), 200, 40),
+              blue);
+}
+
+TEST_F(ShotTest, FindsTheRealElements) {
+    constexpr const char *config = R"(
+        local ui = require("minnow.ui")
+        local state = require("minnow").state { good = false }
+        ui.bar { height = 30, background = function() return state.good and "#00ff00" or "#ff0000" end,
+                 content = function()
+          return ui.row {
+            ui.entry { id = "entry", width = 50, autofocus = true },
+            ui.button { id = "button", width = 20, height = 20, on_click = function()
+              local entry = ui.find("entry")
+              local before = entry.text
+              entry:clear()
+              state.good = before == "word" and entry.text == "" and ui.find("other") == nil
+            end },
+          }
+        end }
+    )";
+    using enum ShotOptions::Action::Kind;
+    EXPECT_EQ(at(take(config, {.actions = {{type, "word"}}}), 200, 5), red);
+    EXPECT_EQ(at(take(config, {.actions = {{type, "word"}, {click, "button"}}}), 200, 5), green);
+}
+
 TEST_F(ShotTest, TakesOtherSampleValues) {
     const auto samples = (folder / "samples.lua").string();
     constexpr const char *config = R"(
