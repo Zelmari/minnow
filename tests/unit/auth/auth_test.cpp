@@ -303,10 +303,13 @@ TEST_F(AuthTest, NobodyCanLookIntoIt) {
     start({"[ask=Password: ]"});
     next();
     const auto process = "/proc/" + std::to_string(pid);
-    // Files of a process that is closed to others belong to root.
+    // Files of a process that is closed to others belong to root. In a user namespace
+    // without root in it, root's files show up as the overflow user, like the root folder.
+    struct stat root{};
+    ASSERT_EQ(stat("/", &root), 0);
     struct stat status{};
     ASSERT_EQ(stat((process + "/mem").c_str(), &status), 0);
-    EXPECT_EQ(status.st_uid, 0U);
+    EXPECT_EQ(status.st_uid, root.st_uid);
     if (getuid() != 0) {
         EXPECT_LT(open((process + "/mem").c_str(), O_RDONLY | O_CLOEXEC), 0);
     }
