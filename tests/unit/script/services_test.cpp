@@ -409,11 +409,14 @@ TEST(ServiceWordsTest, MeanTheSameInLua) {
     SAME(BluetoothState, BluetoothState, connecting);
     SAME(BluetoothState, BluetoothState, connected);
     SAME(BluetoothState, BluetoothState, disconnecting);
+    SAME(BluetoothState, BluetoothState, pairing);
     SAME(BluetoothProblem, BluetoothProblem, no_answer);
     SAME(BluetoothProblem, BluetoothProblem, off);
     SAME(BluetoothProblem, BluetoothProblem, blocked);
     SAME(BluetoothProblem, BluetoothProblem, busy);
     SAME(BluetoothProblem, BluetoothProblem, not_paired);
+    SAME(BluetoothProblem, BluetoothProblem, rejected);
+    SAME(BluetoothProblem, BluetoothProblem, cancelled);
     SAME(BluetoothProblem, BluetoothProblem, denied);
     SAME(BluetoothProblem, BluetoothProblem, unavailable);
     SAME(BluetoothProblem, BluetoothProblem, failed);

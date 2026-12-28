@@ -6,6 +6,7 @@
 ---| '"connecting"' # It will be soon, or not.
 ---| '"connected"' # It is.
 ---| '"disconnecting"' # Not for long.
+---| '"pairing"' # `pair` is working on it.
 
 ---@alias minnow.bluetooth_problem
 ---| '"no_answer"' # The device did not answer. It may be off or too far away.
@@ -13,6 +14,8 @@
 ---| '"blocked"' # Airplane mode or a switch turns Bluetooth off.
 ---| '"busy"' # Bluetooth is still busy with something else.
 ---| '"not_paired"' # The device is not paired any more.
+---| '"rejected"' # The code was wrong, or somebody refused to pair.
+---| '"cancelled"' # The user or another program ended it.
 ---| '"denied"' # The user may not do this.
 ---| '"unavailable"' # There is no Bluetooth.
 ---| '"failed"' # Anything else. See the message.

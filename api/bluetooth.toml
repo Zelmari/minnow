@@ -138,6 +138,7 @@ value = [
   { name = "connecting", summary = "It will be soon, or not." },
   { name = "connected", summary = "It is." },
   { name = "disconnecting", summary = "Not for long." },
+  { name = "pairing", summary = "`pair` is working on it." },
 ]
 
 [[enum]]
@@ -149,6 +150,8 @@ value = [
   { name = "blocked", summary = "Airplane mode or a switch turns Bluetooth off." },
   { name = "busy", summary = "Bluetooth is still busy with something else." },
   { name = "not_paired", summary = "The device is not paired any more." },
+  { name = "rejected", summary = "The code was wrong, or somebody refused to pair." },
+  { name = "cancelled", summary = "The user or another program ended it." },
   { name = "denied", summary = "The user may not do this." },
   { name = "unavailable", summary = "There is no Bluetooth." },
   { name = "failed", summary = "Anything else. See the message." },

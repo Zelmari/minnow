@@ -70,7 +70,7 @@ A paired device. `exists` is false once it is gone.
 - `id`: string. Its address.
 - `name`: string. Its name. If it has none, its address, which is the same as `id`.
 - `icon`: string. The name of an icon for this kind of device, or empty.
-- `state`: one of `"disconnected"`, `"connecting"`, `"connected"`, `"disconnecting"`. Whether it is connected.
+- `state`: one of `"disconnected"`, `"connecting"`, `"connected"`, `"disconnecting"`, `"pairing"`. Whether it is connected.
 - `percent`: number, 0 to 100 or `nil`. How full its battery is, if the device tells it over Bluetooth. `devices` of `minnow.battery` knows some more. `nil`: The device does not say.
 
 ### `bluetooth_device:connect([on_done])`
@@ -99,6 +99,7 @@ Whether a device is connected.
 - `"connecting"`: It will be soon, or not.
 - `"connected"`: It is.
 - `"disconnecting"`: Not for long.
+- `"pairing"`: `pair` is working on it.
 
 ## bluetooth_problem
 
@@ -109,6 +110,8 @@ Why something with a device did not work.
 - `"blocked"`: Airplane mode or a switch turns Bluetooth off.
 - `"busy"`: Bluetooth is still busy with something else.
 - `"not_paired"`: The device is not paired any more.
+- `"rejected"`: The code was wrong, or somebody refused to pair.
+- `"cancelled"`: The user or another program ended it.
 - `"denied"`: The user may not do this.
 - `"unavailable"`: There is no Bluetooth.
 - `"failed"`: Anything else. See the message.
