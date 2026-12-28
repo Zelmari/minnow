@@ -189,11 +189,14 @@ struct Seat::Events {
     static void touch_cancel(Seat &self) { self.touch_cancelled(); }
 
     static void text_enter(Seat &self, wl_surface *surface) {
-        self.text_window_ = window_of(surface);
+        self.text_surface_ = window_of(surface);
+        self.text_window_ =
+            self.text_surface_ != nullptr ? &self.text_surface_->key_target() : nullptr;
         self.text_enabled_ = false;
         self.send_text_field();
     }
     static void text_leave(Seat &self, wl_surface *) {
+        self.text_surface_ = nullptr;
         auto *window = std::exchange(self.text_window_, nullptr);
         self.text_enabled_ = false;
         self.edit_ = {};
@@ -306,7 +309,7 @@ void Seat::update_keyboard() {
     // On-screen keyboards need no real one.
     if (!keyboard_wanted_) {
         text_input_.reset();
-        text_window_ = nullptr;
+        text_surface_ = text_window_ = nullptr;
         text_commits_ = 0;
         text_enabled_ = preedit_shown_ = false;
         edit_ = {};
@@ -333,11 +336,19 @@ void Seat::forget(const Window &window) noexcept {
     if (keyboard_window_ == &window) {
         keyboard_window_ = nullptr;
         repeat_timer_.stop();
+    }
+    if (keyboard_surface_ == &window) {
+        keyboard_surface_ = nullptr;
         keys_.reset();
     }
     if (text_window_ == &window) {
         text_window_ = nullptr;
-        text_enabled_ = preedit_shown_ = false;
+        preedit_shown_ = false;
+        edit_ = {};
+    }
+    if (text_surface_ == &window) {
+        text_surface_ = nullptr;
+        text_enabled_ = false;
     }
     std::erase_if(fingers_, [&](const Finger &finger) { return finger.window == &window; });
 }
@@ -436,7 +447,7 @@ void Seat::keymap(std::uint32_t format, Fd fd, std::uint32_t size) {
         keymap_ = std::move(fd);
         keymap_size_ = size;
     }
-    if (keyboard_window_ != nullptr) {
+    if (keyboard_surface_ != nullptr) {
         // The layout was changed in the middle. Modifiers follow.
         load_keymap();
     }
@@ -473,16 +484,37 @@ bool Seat::others_focus(const Window *window) const noexcept {
     });
 }
 
+bool Seat::has_keyboard(const Window &window) const noexcept {
+    const auto *at = keyboard_surface_;
+    while (at != nullptr && at != &window) {
+        const auto *popup = dynamic_cast<const Popup *>(at);
+        at = popup != nullptr ? popup->parent() : nullptr;
+    }
+    return at != nullptr;
+}
+
 void Seat::focus(Window *window) {
+    if (std::exchange(keyboard_surface_, window) != window) {
+        repeat_timer_.stop();
+        if (window == nullptr) {
+            keys_.reset();
+        } else {
+            load_keymap();
+        }
+    }
+    route_keys();
+}
+
+void Seat::route_keys() {
+    route_text();
+    auto *window = keyboard_surface_ != nullptr ? &keyboard_surface_->key_target() : nullptr;
     auto *previous = std::exchange(keyboard_window_, window);
     if (previous == window) {
         return;
     }
     repeat_timer_.stop();
-    if (window == nullptr) {
-        keys_.reset();
-    } else {
-        load_keymap();
+    if (keys_ != nullptr) {
+        keys_->reset_compose();
     }
     // With several seats, a window has the focus as long as one of them is there.
     if (previous != nullptr && !others_focus(previous)) {
@@ -495,6 +527,7 @@ void Seat::focus(Window *window) {
 }
 
 void Seat::key(std::uint32_t serial, std::uint32_t time, std::uint32_t key, bool pressed) {
+    route_keys(); // a popup may have come or gone since the last key
     if (keys_ != nullptr && pressed && repeat_rate_ > 0 && keys_->repeats(key)) {
         repeat_key_ = key;
         repeat_serial_ = serial;
@@ -547,6 +580,26 @@ void Seat::text_field_changed(const Window &window) {
     }
 }
 
+void Seat::route_text() {
+    auto *window = text_surface_ != nullptr ? &text_surface_->key_target() : nullptr;
+    auto *previous = std::exchange(text_window_, window);
+    if (previous == window) {
+        return;
+    }
+    // It starts over in the other window.
+    edit_ = {};
+    const bool unfinished = std::exchange(preedit_shown_, false);
+    if (std::exchange(text_enabled_, false)) {
+        zwp_text_input_v3_disable(text_input_.get());
+        zwp_text_input_v3_commit(text_input_.get());
+        ++text_commits_;
+    }
+    send_text_field();
+    if (unfinished && previous != nullptr) {
+        previous->owner_.edit_text({});
+    }
+}
+
 void Seat::send_text_field() {
     text_outdated_ = false;
     if (text_window_ == nullptr || text_input_ == nullptr) {
@@ -583,7 +636,14 @@ void Seat::send_text_field() {
         hint |= ZWP_TEXT_INPUT_V3_CONTENT_HINT_MULTILINE;
     }
     zwp_text_input_v3_set_content_type(input, hint, static_cast<std::uint32_t>(field->purpose));
-    const auto &area = field->cursor_area;
+    auto area = field->cursor_area;
+    // It counts from the surface that has the input method.
+    for (const auto *window = text_window_; window != text_surface_;) {
+        const auto &popup = static_cast<const Popup &>(*window);
+        area.x += popup.x();
+        area.y += popup.y();
+        window = popup.parent();
+    }
     zwp_text_input_v3_set_cursor_rectangle(input, area.x, area.y, area.width, area.height);
     zwp_text_input_v3_commit(input);
     ++text_commits_;

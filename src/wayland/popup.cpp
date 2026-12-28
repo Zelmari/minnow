@@ -32,7 +32,13 @@ Area inside(const Area &area, Size size) noexcept {
 struct Popup::Events {
     static void place(Popup &self, std::int32_t x, std::int32_t y, std::int32_t width,
                       std::int32_t height) {
-        self.place_ = {x, y, width, height};
+        const Area place{x, y, width, height};
+        if (std::exchange(self.place_, place) != place && self.text_field_) {
+            // Input methods show their suggestions next to it.
+            for (const auto &seat : self.connection().internal().seats) {
+                seat->text_field_changed(self);
+            }
+        }
     }
     static void done(Popup &self) { self.close(); }
     static void configure(Popup &self, std::uint32_t serial) {
@@ -85,9 +91,29 @@ Result<void> Popup::create_role() {
 }
 
 void Popup::attach_to_parent() {
-    if (!visible() || role_ != nullptr) {
+    if (!visible() || std::exchange(attached_, true)) {
         return;
     }
+    if (!borrow_keyboard()) {
+        return create_popup();
+    }
+    // The grab keeps the keyboard where it is, so it has to be there before.
+    waiting_ = std::make_shared<bool>();
+    connection().after_sync([this, waiting = std::weak_ptr(waiting_)] {
+        if (waiting.expired()) {
+            return;
+        }
+        // Some compositors answer before they move the keyboard.
+        connection().after_sync([this, waiting] {
+            if (!waiting.expired()) {
+                waiting_.reset();
+                create_popup();
+            }
+        });
+    });
+}
+
+void Popup::create_popup() {
     auto &internal = connection().internal();
     shell_surface_.reset(xdg_wm_base_get_xdg_surface(internal.manager<xdg_wm_base>(), surface()));
     xdg_surface_add_listener(shell_surface_.get(), &Events::surface, this);
@@ -140,6 +166,8 @@ void Popup::destroy_role() noexcept {
     role_.reset();
     shell_surface_.reset();
     place_ = {};
+    attached_ = false;
+    waiting_.reset();
 }
 
 void Popup::acknowledge(std::uint32_t serial) {
@@ -147,7 +175,18 @@ void Popup::acknowledge(std::uint32_t serial) {
 }
 
 bool Popup::wants_keyboard() const noexcept {
-    return options_.grab || (parent_ != nullptr && parent_->wants_keyboard());
+    return options_.keyboard || options_.grab || (parent_ != nullptr && parent_->wants_keyboard());
+}
+
+bool Popup::borrow_keyboard() {
+    if (!options_.keyboard) {
+        return false;
+    }
+    auto *root = parent_;
+    while (const auto *popup = dynamic_cast<const Popup *>(root)) {
+        root = popup->parent_;
+    }
+    return root != nullptr && root->lend_keyboard();
 }
 
 bool Popup::asks_first() const noexcept {
@@ -159,7 +198,15 @@ Result<void> Popup::change(Options options) {
         return valid;
     }
     options.grab = visible() ? options_.grab : options.grab;
-    if (std::exchange(options_, options) == options || role_ == nullptr) {
+    auto previous = std::exchange(options_, options);
+    if (role_ == nullptr) {
+        return {};
+    }
+    if (std::exchange(previous.keyboard, options_.keyboard) != options_.keyboard) {
+        static_cast<void>(borrow_keyboard());
+        connection().internal().keyboards_changed();
+    }
+    if (previous == options_) {
         return {};
     }
     if (xdg_popup_get_version(role_.get()) >= XDG_POPUP_REPOSITION_SINCE_VERSION) {

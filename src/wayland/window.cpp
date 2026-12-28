@@ -185,6 +185,25 @@ void Window::monitor_removed(wl_output *output) {
     }
 }
 
+Window &Window::key_target() noexcept {
+    auto *target = this;
+    while (true) {
+        const auto newest = std::ranges::find_last_if(target->popups_, [](const auto *popup) {
+            return popup->visible() && popup->takes_keys_of_parent();
+        });
+        if (newest.empty()) {
+            return *target;
+        }
+        target = newest.front();
+    }
+}
+
+bool Window::popups_need_keyboard() const noexcept {
+    return std::ranges::any_of(popups_, [](const auto *popup) {
+        return (popup->visible() && popup->takes_keys_of_parent()) || popup->popups_need_keyboard();
+    });
+}
+
 Size Window::pixel_size() const noexcept {
     const auto scaled = [this](int side) {
         return static_cast<int>((std::int64_t{side} * scale_ + 60) / 120);
