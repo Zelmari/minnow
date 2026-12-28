@@ -113,8 +113,9 @@ class Errand {
                                         const std::function<Found()> &work);
     // If Minnow is a service of systemd, the end of Minnow is the end of every process
     // in it, and whoever stops or starts it again waits for those that cannot end.
-    // This moves all errands that are still at work out of the service, and waits for
-    // that no longer than it is told. Outside of a service it does nothing.
+    // This moves all errands that are still at work out of the service. With patience, for
+    // the end of Minnow, it does the same with everybody else who was killed but cannot
+    // end, and waits that long for systemd. Outside of a service it does nothing.
     static void leave_service(Loop::Duration patience);
     // Whether this is the process of an errand.
     static bool inside() noexcept;

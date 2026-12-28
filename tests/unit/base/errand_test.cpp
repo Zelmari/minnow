@@ -407,10 +407,10 @@ TEST_F(ServiceTest, LeavesNobodyBehind) {
     EXPECT_EQ(calls(), "") << "this is not the service, but something in it";
     setenv("SYSTEMD_EXEC_PID", std::to_string(getpid()).c_str(), 1);
     Errand::leave_service(20s);
-    const auto said = calls();
-    EXPECT_EQ(std::ranges::count(said, '\n'), 2) << said;
+    // Once is enough.
     Errand::leave_service(20s);
-    EXPECT_EQ(calls(), said) << "once is enough";
+    const auto said = calls();
+    EXPECT_FALSE(said.contains(" " + std::to_string(getpid()) + " ")) << said;
     put("go", "");
     ASSERT_TRUE(until([&] { return !one.running() && !two.running(); }));
     std::string pid;
@@ -419,10 +419,51 @@ TEST_F(ServiceTest, LeavesNobodyBehind) {
             pid += c;
             continue;
         }
-        EXPECT_TRUE(said.contains(" minnow-drive-" + pid + ".scope ")) << said;
+        const auto name = " minnow-drive-" + pid + ".scope ";
+        EXPECT_TRUE(said.contains(name)) << said;
+        EXPECT_EQ(said.find(name), said.rfind(name)) << said;
         EXPECT_TRUE(said.contains(" PIDs au 1 " + pid + " ")) << said;
         pid.clear();
     }
+}
+
+// Such as a picture that is being loaded.
+TEST_F(ServiceTest, TakesAlongWhoeverCannotEnd) {
+    testing::with_drives(folder, [&](testing::Drives &drives) {
+        std::filesystem::create_directory(path("real"));
+        {
+            testing::SlowFolder drive(drives.connection.get(), path("real"));
+            drive.hang();
+            setenv("SYSTEMD_EXEC_PID", std::to_string(getpid()).c_str(), 1);
+            const auto file = drives.dead + "/a";
+            const pid_t stuck = fork();
+            if (stuck == 0) {
+                // Or the drive could never go away.
+                drives.connection.reset();
+                static_cast<void>(access(file.c_str(), F_OK));
+                _exit(0);
+            }
+            const pid_t busy = fork();
+            if (busy == 0) {
+                drives.connection.reset();
+                pause();
+                _exit(0);
+            }
+            ASSERT_TRUE(until([&] { return drive.waiting() > 0; }));
+            const auto told = [&](pid_t pid) {
+                return calls().contains(" PIDs au 1 " + std::to_string(pid) + " ");
+            };
+            Errand::leave_service(20s);
+            EXPECT_FALSE(told(stuck)) << "nobody has killed it";
+            kill(stuck, SIGKILL);
+            Errand::leave_service(20s);
+            EXPECT_TRUE(told(stuck)) << calls();
+            EXPECT_FALSE(told(busy)) << calls();
+            kill(busy, SIGKILL);
+            waitpid(busy, nullptr, 0);
+        }
+        drives.connection.reset();
+    });
 }
 
 TEST_F(ServiceTest, AWriterThatTakesLongLeavesByItself) {

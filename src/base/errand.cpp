@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <charconv>
 #include <csignal>
 #include <cstdlib>
 #include <cstring>
@@ -20,6 +21,7 @@
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
+#include <thread>
 #include <unistd.h>
 #include <utility>
 
@@ -483,6 +485,63 @@ bool wait_for_answer(pid_t pid, int fd, Clock::time_point until, Clock::time_poi
     }
 }
 
+std::string read_proc(const std::string &path) {
+    const Fd file(open(path.c_str(), O_RDONLY | O_CLOEXEC));
+    std::string text;
+    std::array<char, 4096> part;
+    for (ssize_t size = 0; file && (size = read(file.get(), part.data(), part.size())) > 0;) {
+        text.append(part.data(), static_cast<std::size_t>(size));
+    }
+    return text;
+}
+
+// Whether somebody has already killed this process, but it is still there.
+bool cannot_end(const std::string &pid) {
+    const auto status = read_proc("/proc/" + pid + "/status");
+    return std::ranges::any_of(std::array{"\nSigPnd:\t", "\nShdPnd:\t"},
+                               [&](std::string_view name) {
+                                   std::uint64_t signals = 0;
+                                   const auto at = status.find(name);
+                                   if (at != std::string::npos) {
+                                       std::from_chars(status.data() + at + name.size(),
+                                                       status.data() + status.size(), signals, 16);
+                                   }
+                                   return (signals >> (SIGKILL - 1) & 1) != 0;
+                               });
+}
+
+// Processes in the same group of the kernel as this one, which is the service, that
+// have been killed but wait for a drive. Not only errands do that: also processes that
+// load pictures or fonts, and programs that the config has started.
+std::vector<pid_t> find_stuck() {
+    const auto own = read_proc("/proc/self/cgroup");
+    const auto start = own.find("0::/");
+    if (start == std::string::npos) {
+        return {};
+    }
+    const auto group = own.substr(start + 3, own.find('\n', start) - start - 3);
+    const auto list = "/sys/fs/cgroup" + group + "/cgroup.procs";
+    // Most of them are only about to end.
+    constexpr auto pause = std::chrono::milliseconds(10);
+    std::vector<pid_t> stuck;
+    for (int attempt = 0; attempt < 10; ++attempt) {
+        stuck.clear();
+        const auto members = read_proc(list);
+        for (std::string_view rest = members; !rest.empty();) {
+            const std::string pid(rest.substr(0, rest.find('\n')));
+            rest.remove_prefix(std::min(pid.size() + 1, rest.size()));
+            if (cannot_end(pid)) {
+                stuck.push_back(std::atoi(pid.c_str()));
+            }
+        }
+        if (stuck.empty()) {
+            break;
+        }
+        std::this_thread::sleep_for(pause);
+    }
+    return stuck;
+}
+
 // Asks systemd for a scope, which is a group of processes of its own. A program
 // does that, because it has to work without the loop, also at the very end. Returns
 // its process, or -1.
@@ -786,8 +845,17 @@ Result<std::string> Errand::ask(const std::string &path, const std::function<std
 void Errand::leave_service(Loop::Duration patience) {
     const char *const service = std::getenv("SYSTEMD_EXEC_PID");
     forget_ended();
-    if (!service || service != std::to_string(getpid()) ||
-        std::ranges::all_of(children, &Child::apart)) {
+    if (!service || service != std::to_string(getpid())) {
+        return;
+    }
+    if (patience > Loop::Duration::zero()) {
+        for (const pid_t pid : find_stuck()) {
+            if (!std::ranges::contains(children, pid, &Child::pid)) {
+                children.push_back({.pid = pid, .path = {}, .hurdle = {}, .owned = false});
+            }
+        }
+    }
+    if (std::ranges::all_of(children, &Child::apart)) {
         return;
     }
     const auto busctl = find_program("busctl");
