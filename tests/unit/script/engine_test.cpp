@@ -5,6 +5,7 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <sys/wait.h>
 #include <thread>
 
@@ -432,6 +433,52 @@ TEST_F(FolderTest, ChangesNoFileAfterItHasGivenUp) {
         drives.connection.reset();
         EXPECT_TRUE(std::filesystem::exists(folder + "/real/a"));
         EXPECT_TRUE(std::filesystem::exists(folder + "/real/b"));
+    });
+}
+
+// The kernel may still know that there is no such file when its drive is gone.
+TEST_F(FolderTest, MakesNoFileOnADriveThatDoesNotAnswer) {
+    minnow::testing::with_drives(folder, [&](minnow::testing::Drives &drives) {
+        std::filesystem::create_directory(folder + "/real");
+        write("a", "old");
+        std::filesystem::create_symlink(drives.dead + "/new", folder + "/link");
+        {
+            minnow::testing::SlowFolder drive(drives.connection.get(), folder + "/real");
+            drive.remember_missing = true;
+            for (const char *name : {"/new", "/other"}) {
+                EXPECT_FALSE(std::filesystem::exists(drives.dead + name));
+                ASSERT_EQ(reach(drives.dead + name), Reach::nothing);
+            }
+            drive.hang();
+            drive_patience = std::chrono::milliseconds(50);
+            // Otherwise this test would wait forever.
+            std::promise<void> done;
+            std::thread rescue([&, over = done.get_future()] {
+                over.wait_for(std::chrono::seconds(10));
+                drive.go_on();
+            });
+            const auto start = std::chrono::steady_clock::now();
+            EXPECT_TRUE(run("local slow = '" + drives.dead + "/'\n" +
+                            "print(io.open(slow .. 'new'))\n"
+                            "print(io.open(slow .. 'new', 'w'))\n"
+                            "print(os.rename('" +
+                            folder +
+                            "/a', slow .. 'other'))\n"
+                            "print(select(3, io.open('" +
+                            folder + "/link', 'w')))\n"))
+                << all_problems();
+            EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(9));
+            const auto silent = ": its drive does not answer\t110\n";
+            EXPECT_EQ(printed, "nil\t" + drives.dead + "/new: No such file or directory\t2\nnil\t" +
+                                   drives.dead + "/new" + silent + "nil\t" + drives.dead +
+                                   "/other" + silent + "110\n");
+            drive_patience = std::chrono::milliseconds(100);
+            done.set_value();
+            rescue.join();
+        }
+        drives.connection.reset();
+        EXPECT_TRUE(std::filesystem::exists(folder + "/a"));
+        EXPECT_TRUE(std::filesystem::is_empty(folder + "/real"));
     });
 }
 

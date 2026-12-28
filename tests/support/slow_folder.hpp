@@ -44,6 +44,8 @@ class SlowFolder {
 
     // How long each answer takes.
     std::atomic<std::chrono::milliseconds> delay{};
+    // The kernel remembers for a minute which files do not exist, as with NFS.
+    std::atomic<bool> remember_missing = false;
 
     // From now on, nothing gets an answer.
     void hang() { hanging_ = true; }
@@ -142,7 +144,12 @@ class SlowFolder {
 
     void answer_entry(std::uint64_t unique, const std::string &path) {
         fuse_entry_out out{};
-        const int error = entry(path, out);
+        int error = entry(path, out);
+        if (error == ENOENT && remember_missing) {
+            out = {};
+            out.entry_valid = 60;
+            error = 0;
+        }
         send(unique, error, &out, error == 0 ? sizeof(out) : 0);
     }
 
