@@ -474,7 +474,7 @@ class Service {
             give_turns();
             give_up_held();
             start_next();
-            if (std::ranges::all_of(jobs_, &Job::given_up) && held_.empty()) {
+            if (std::ranges::all_of(jobs_, &Job::given_up) && held_.empty() && large_.empty()) {
                 // By the next request, icons may have been installed.
                 themes_.reset();
             }
