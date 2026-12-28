@@ -1,6 +1,7 @@
 #include "service/battery.hpp"
 
 #include "base/files.hpp"
+#include "base/short_text.hpp"
 #include "service/set_field.hpp"
 
 #include <algorithm>
@@ -24,7 +25,7 @@ constexpr std::uint32_t battery = 2;
 constexpr std::uint32_t ups = 3;
 
 // In the order of UPower's numbers.
-constexpr std::array<std::string_view, 29> kinds = {
+constexpr std::array<ShortText<14>, 29> kinds = {
     "unknown",  "line_power", "battery",  "ups",          "monitor",        "mouse",
     "keyboard", "pda",        "phone",    "media_player", "tablet",         "computer",
     "gamepad",  "pen",        "touchpad", "modem",        "network",        "headset",
@@ -295,7 +296,7 @@ void BatteryDevices::update() {
         auto &shown = next.emplace_back();
         shown.id = device->path.substr(slash + 1);
         shown.name = cut(raw.model, limits::name);
-        shown.kind = raw.type < kinds.size() ? kinds[raw.type] : "unknown";
+        shown.kind = raw.type < kinds.size() ? std::string_view(kinds[raw.type]) : "unknown";
         shown.percent = percentage(raw.percent);
         shown.state = charge_state(raw.state);
         shown.health = raw.capacity > 0 ? percentage(raw.capacity) : std::nullopt;

@@ -40,14 +40,17 @@ constexpr std::uint32_t bars = of(Type::progress, Type::slider);
 constexpr std::uint32_t meters = bars | of(Type::ring);
 } // namespace elements
 
+consteval ShortText<20> table_name(std::string_view name) {
+    return ShortText<20>(name.ends_with('_') ? name.substr(0, name.size() - 1) : name);
+}
+
 constexpr std::string_view without_underscore(std::string_view name) {
     return name.ends_with('_') ? name.substr(0, name.size() - 1) : name;
 }
 
 constexpr PropInfo table[] = {
 #define PROPERTY(name, kind, effect, types, low, high, choices)                                    \
-    {without_underscore(#name),                                                                    \
-     [] {                                                                                          \
+    {[] {                                                                                          \
          using namespace kinds;                                                                    \
          return kind;                                                                              \
      }(),                                                                                          \
@@ -58,7 +61,8 @@ constexpr PropInfo table[] = {
      low,                                                                                          \
      high,                                                                                         \
      Effect::effect,                                                                               \
-     Choices::choices},
+     Choices::choices,                                                                             \
+     table_name(#name)},
 #include "ui/props.def"
 };
 
@@ -72,8 +76,8 @@ constexpr Type types[] = {
 #include "ui/props.def"
 };
 
-constexpr std::string_view type_names[] = {
-#define ELEMENT(name) without_underscore(#name),
+constexpr ShortText<20> type_names[] = {
+#define ELEMENT(name) table_name(#name),
 #include "ui/props.def"
 };
 
@@ -82,7 +86,7 @@ constexpr Surface surfaces[] = {
 #include "ui/props.def"
 };
 
-constexpr std::string_view surface_names[] = {
+constexpr ShortText<20> surface_names[] = {
 #define WINDOW(name) #name,
 #include "ui/props.def"
 };

@@ -1,6 +1,7 @@
 #include "wayland/cursor_image.hpp"
 
 #include "base/files.hpp"
+#include "base/short_text.hpp"
 
 #include <algorithm>
 #include <array>
@@ -11,9 +12,9 @@ namespace minnow::wayland {
 namespace {
 
 struct Name {
-    std::string_view css;
+    ShortText<19> css;
     // Older themes only have names from X11.
-    std::array<std::string_view, 2> old = {};
+    std::array<ShortText<19>, 2> old = {};
 };
 
 // In the order of the enum.
@@ -170,7 +171,7 @@ std::optional<CursorImage> find_cursor(Cursor cursor, int scale) {
         }
         for (const auto &folder : folders) {
             const auto theme = folder + "/" + themes[i];
-            for (const auto file : {name.css, name.old[0], name.old[1]}) {
+            for (const std::string_view file : {name.css, name.old[0], name.old[1]}) {
                 if (file.empty()) {
                     continue;
                 }
