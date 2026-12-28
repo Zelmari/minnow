@@ -1,5 +1,6 @@
 #include "base/fd.hpp"
 #include "base/loop.hpp"
+#include "lock/complain.hpp"
 #include "lock/config_look.hpp"
 #include "lock/screen.hpp"
 #include "lock/supervisor.hpp"
@@ -65,10 +66,6 @@ std::filesystem::path usual_config() {
     }
     const auto home = folder("HOME");
     return home.empty() ? home : home / ".config/minnow/lock.lua";
-}
-
-void complain(const std::string &message) {
-    std::fprintf(stderr, "minnow-lock: %s\n", message.c_str());
 }
 
 Result<Options> read_options(int count, char **arguments) {
@@ -167,7 +164,7 @@ int run_screen(const Options &options, bool plain, const Report &report) {
                 {.folder = options.config.parent_path().string(),
                  .file = options.config.filename().string(),
                  .problem = [](const script::Problem &problem) { complain(problem.text()); },
-                 .print = [](std::string_view text) { complain(std::string(text)); },
+                 .print = [](std::string_view text) { complain(text); },
                  .broken = [&] { shown->use_built_in_look(); }});
         };
     }
@@ -281,6 +278,7 @@ int main(int count, char **arguments) {
         std::fputs(help, stdout);
         return 0;
     }
+    never_wait_for_readers();
     const auto options = read_options(count, arguments);
     if (!options) {
         complain(options.error().message);
@@ -293,8 +291,9 @@ int main(int count, char **arguments) {
         }
     }
     hide();
-    // The lock stays when the terminal that started it is closed.
-    for (const int ignored : {SIGINT, SIGHUP, SIGQUIT, SIGPIPE}) {
+    // The lock stays when the terminal that started it is closed, and nothing that
+    // happens there stops the program.
+    for (const int ignored : {SIGINT, SIGHUP, SIGQUIT, SIGPIPE, SIGTSTP, SIGTTOU}) {
         std::signal(ignored, SIG_IGN);
     }
     // Whoever started this may ignore it, and then nobody learns how minnow-auth ended.

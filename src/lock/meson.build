@@ -1,7 +1,7 @@
 lock = declare_dependency(
   include_directories: include,
-  link_with: static_library('minnow-lock-parts', 'built_in_look.cpp', 'checker.cpp', 'config_look.cpp', 'screen.cpp',
-    'supervisor.cpp', 'unlocker.cpp',
+  link_with: static_library('minnow-lock-parts', 'built_in_look.cpp', 'checker.cpp', 'complain.cpp', 'config_look.cpp',
+    'screen.cpp', 'supervisor.cpp', 'unlocker.cpp',
     include_directories: include,
     dependencies: [base, paint, text, ui, wayland, script, shell],
   ),

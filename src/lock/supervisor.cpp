@@ -1,12 +1,12 @@
 #include "lock/supervisor.hpp"
 
 #include "base/fd.hpp"
+#include "lock/complain.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cerrno>
 #include <chrono>
-#include <cstdio>
 #include <fcntl.h>
 #include <optional>
 #include <poll.h>
@@ -98,7 +98,7 @@ int supervise(const std::function<int(bool, const Report &)> &run,
         if ((refused || !was_locked) && failures >= most) {
             return refused ? *code : exit_failed;
         }
-        std::fprintf(stderr, "minnow-lock: the lock screen has ended, starting it again\n");
+        complain("the lock screen has ended, starting it again");
         std::this_thread::sleep_for(std::chrono::seconds(std::min(failures - 1, longest_pause)));
     }
 }

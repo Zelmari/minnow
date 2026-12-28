@@ -4,6 +4,7 @@
 #include "wayland/connection.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <csignal>
 #include <cstdlib>
@@ -17,6 +18,8 @@
 #include <stdexcept>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <utility>
+#include <vector>
 
 // The real program on a real compositor. Only the program that checks passwords
 // is replaced, see fake_auth.cpp.
@@ -30,18 +33,31 @@ constexpr std::uint32_t green = 0xff00ff00;
 constexpr std::uint32_t red_text = 0xffff8078, orange_text = 0xffffc85a;
 constexpr const char *usual = "hPassword: |read|expect secret|y|exit 0";
 
+// How somebody starts it.
+struct Launch {
+    std::vector<std::string> options{};
+    bool unread = false; // it writes messages into a pipe that nobody reads
+    int ready = 0;       // the number for --ready-fd, or any
+    std::vector<std::pair<std::string, std::string>> environment{};
+};
+
 // A minnow-lock in its own process.
 class Program {
   public:
-    Program(const test::Desktop &desktop, const std::string &auth,
-            std::vector<std::string> options) {
+    Program(const test::Desktop &desktop, const std::string &auth, Launch how = {}) {
+        auto &options = how.options;
         log_ = desktop.folder() / "lock-log";
         int ready[2];
         if (pipe2(ready, O_CLOEXEC | O_NONBLOCK) != 0) {
             throw std::runtime_error("cannot create a pipe");
         }
         options.insert(options.begin(), MINNOW_LOCK);
-        options.insert(options.end(), {"--ready-fd", std::to_string(ready[1])});
+        const int number = how.ready > 0 ? how.ready : ready[1];
+        options.insert(options.end(), {"--ready-fd", std::to_string(number)});
+        std::array<int, 2> messages{-1, -1};
+        if (how.unread && pipe2(messages.data(), O_CLOEXEC) != 0) {
+            throw std::runtime_error("cannot create a pipe");
+        }
         process_ = fork();
         if (process_ == 0) {
             setpgid(0, 0);
@@ -52,8 +68,15 @@ class Program {
             setenv("XDG_CONFIG_HOME", desktop.folder().c_str(), 1);
             const int log = open(log_.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0600);
             dup2(log, 1);
-            dup2(log, 2);
-            fcntl(ready[1], F_SETFD, 0);
+            dup2(how.unread ? messages[1] : log, 2);
+            if (number == ready[1]) {
+                fcntl(number, F_SETFD, 0);
+            } else {
+                dup2(ready[1], number);
+            }
+            for (const auto &[name, value] : how.environment) {
+                setenv(name.c_str(), value.c_str(), 1);
+            }
             std::vector<char *> arguments;
             for (auto &option : options) {
                 arguments.push_back(option.data());
@@ -65,6 +88,8 @@ class Program {
         setpgid(process_, process_);
         close(ready[1]);
         ready_ = ready[0];
+        close(messages[1]);
+        messages_ = messages[0];
     }
     ~Program() {
         kill(-process_, SIGKILL);
@@ -75,6 +100,7 @@ class Program {
             waitpid(process_, nullptr, 0);
         }
         close(ready_);
+        close(messages_);
     }
     Program(const Program &) = delete;
     Program &operator=(const Program &) = delete;
@@ -115,7 +141,7 @@ class Program {
 
   private:
     pid_t process_ = -1;
-    int ready_ = -1;
+    int ready_ = -1, messages_ = -1;
     bool locked_ = false;
     std::optional<int> code_;
     std::filesystem::path log_;
@@ -190,12 +216,12 @@ class LockTest : public testing::TestWithParam<const char *> {
             << text;
     }
     std::string auth() const { return desktop->folder() / "auth"; }
-    Program &start(std::vector<std::string> options = {}) {
-        program = std::make_unique<Program>(*desktop, auth(), std::move(options));
+    Program &start(Launch how = {}) {
+        program = std::make_unique<Program>(*desktop, auth(), std::move(how));
         return *program;
     }
-    Program &lock() {
-        start();
+    Program &lock(Launch how = {}) {
+        start(std::move(how));
         until([&] { return program->locked() || program->ended(); });
         EXPECT_FALSE(program->ended()) << program->log();
         return *program;
@@ -430,7 +456,7 @@ TEST_P(LockTest, ASecondOneIsRefused) {
     lock();
     until([&] { return shows_lock("HEADLESS-2"); });
     {
-        Program second(*desktop, auth(), {});
+        Program second(*desktop, auth());
         until([&] { return second.ended().has_value(); });
         EXPECT_EQ(second.ended(), 3);
         EXPECT_FALSE(second.locked());
@@ -441,7 +467,7 @@ TEST_P(LockTest, ASecondOneIsRefused) {
 }
 
 TEST_P(LockTest, ReturnsOnceTheDesktopIsHidden) {
-    start({"--background"});
+    start({.options = {"--background"}});
     until([&] { return program->ended().has_value(); });
     EXPECT_EQ(program->ended(), 0) << program->log();
     EXPECT_TRUE(program->locked());
@@ -449,7 +475,7 @@ TEST_P(LockTest, ReturnsOnceTheDesktopIsHidden) {
     expect_hidden();
     until([&] { return shows_lock("HEADLESS-1") && shows_lock("HEADLESS-2"); });
 
-    Program second(*desktop, auth(), {"--background"});
+    Program second(*desktop, auth(), {.options = {"--background"}});
     until([&] { return second.ended().has_value(); });
     EXPECT_EQ(second.ended(), 3);
 
@@ -554,6 +580,28 @@ TEST_P(LockTest, AConfigCannotKeepItBusy) {
         return now.size() == 1 && now != before && shows_lock("HEADLESS-1");
     });
     enter("secret");
+    expect_unlocked();
+}
+
+// Whoever started it may hang, and then nobody reads what the config prints.
+TEST_P(LockTest, NeverWaitsForAReader) {
+    configure(R"(
+        local text = ("x"):rep(1000)
+        local function flood() for i = 1, 200 do print(text) end end
+        flood()
+        ui.lock_screen { content = function()
+            return ui.box { width = 200, height = 200, background = function()
+                if lock_screen.typed > 2 then flood() return "#0000ff" end
+                return "#ffff00" end }
+        end })");
+    lock({.unread = true});
+    expect_hidden();
+    until([&] { return count(0xffffff00) > 10 * 1000; });
+    const auto before = program->screens();
+    desktop->type("sec");
+    until([&] { return count(0xff0000ff) > 10 * 1000; });
+    EXPECT_EQ(program->screens(), before);
+    enter("ret");
     expect_unlocked();
 }
 
