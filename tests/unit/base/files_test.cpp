@@ -38,12 +38,14 @@ class ReadWriteTest : public testing::LoopFixture {
             setenv("XDG_RUNTIME_DIR", runtime.c_str(), 1);
         }
     }
+    const pid_t test = getpid();
     const std::string runtime =
         std::getenv("XDG_RUNTIME_DIR") ? std::getenv("XDG_RUNTIME_DIR") : "";
 
-    // For a change that must take long. If a test fails, it ends anyway.
+    // For a change that must take long. If a test fails or is stopped, it ends anyway.
     void wait_for_go() const {
-        for (int i = 0; i < 30000 && access(path("go").c_str(), F_OK) != 0; ++i) {
+        for (int i = 0; i < 30000 && kill(test, 0) == 0 && access(path("go").c_str(), F_OK) != 0;
+             ++i) {
             std::this_thread::sleep_for(1ms);
         }
     }
