@@ -986,9 +986,8 @@ local function card(n)
   }
 end
 
-local list = ui.panel {
-  id = "notification-list", position = "top_right", margin = 8, width = 380,
-  keyboard = "on_click", close_on_click_outside = true,
+local list = ui.popup {
+  id = "notification-list", width = 380,
   background = "#1e1e2e", color = "#cdd6f4", radius = 12, padding = 12, gap = 10,
   content = function()
     return ui.column {
