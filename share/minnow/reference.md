@@ -621,10 +621,31 @@ return ui.list {
 
 Shows a text.
 
+Parts of it can have a style of their own. Write each of these parts as a table in the text, with its options:
+
+- `weight`, `italic`, `underline`, `strikethrough`, `color`, `background`, `font`, `size`, `letter_spacing`: the look of the part. Without them, it looks like the text around it. Bold is `weight = 700`.
+- `link`: an address, or any other word. A click on the part calls `on_link` of the whole text with it, and `link_style` of the text is the look of all its links. Minnow opens nothing by itself.
+- `on_click`: a function for a click on this part alone. It gets the same event as that of a button.
+- `cursor`: the pointer over this part, such as `"pointer"` or `"text"`.
+
+A part can also be a function that returns a text, a part or a list of parts, and so can the whole text. Inside of a part there can be others, which take over its options. `nil` and `false` are skipped, and nothing is put between the parts, so write the spaces yourself. A plain table such as `{ text = "Hello", weight = 700 }` is a part too, so `n.body_parts` of a notification can be used as it is.
+
+Options for the whole text, such as `wrap`, `max_lines` and `text_align`, stay outside of the parts. In a `ui.button`, parts go into `text = { ... }`, because its other entries are elements. A `ui.entry` and tooltips have none. Only a pointer or a finger reaches a link in a text: for the keyboard, make a `ui.button`.
+
 Options that not all elements have: `text`, `max_lines`, `shorten`, `shorten_text`, `on_link`.
 
 ```lua
-ui.text { "Hello", size = 16, weight = 700, color = "#ffd080" }
+local process = require("minnow.process")
+
+ui.column {
+  ui.text { "Hello", size = 16, weight = 700, color = "#ffd080" },
+  ui.text {
+    "Read the ", { "manual", link = "https://example.org" }, " or ",
+    { "stop", weight = 700, color = "#f38ba8", on_click = function() print("stopped") end }, ".",
+    wrap = true, link_style = { color = "#89b4fa", underline = true },
+    on_link = function(link) process.launch { command = { "xdg-open", link } } end,
+  },
+}
 ```
 
 ### ui.icon

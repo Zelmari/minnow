@@ -187,6 +187,7 @@ Good to know before changing something:
 - **What is drawn depends only on whole pixels.** An element that keeps its box does not have to be drawn again. `tests/unit/ui/tree_test.cpp` changes elements at random and compares every partial redraw with a full one.
 - **A list only has the rows that can be seen,** and a few more. It guesses the height of the others. That also counts for a list inside of scroll areas, which is as high as all of its rows. `limits::list_rows` is the most that exist at once.
 - **A password** exists once, in memory that is never swapped out, is not copied to other processes and is wiped after use. `text()` is empty and events do not contain it.
+- **A text with parts is still one element with one layout.** `Value::parts` holds the letters and a list of `StyledPart`, and a text without styles stays a plain string, which costs nothing more. A click runs what a part does only if the same part is under the pointer when the button goes down and when it goes up. `script/text_parts` reads the tables from Lua.
 - **Elements can be nested 256 deep.**
 - **Yoga is not a browser:** with `aspect_ratio` and `min_width`, it computes the height before `min_width` applies.
 - **Our second patch for Yoga,** `content-sizes.patch`, brings it nearer to browsers where configs ran into the difference: a row that is as wide as its content has room for elements with a `basis`, its texts wrap as they will in the end, and an element with `shrink = 0` and `basis = 0` keeps its content. For other elements Yoga has no smallest size, as if browsers had `min-width: 0` everywhere.
@@ -334,6 +335,7 @@ Looks, layout, times that can be seen and formats belong to the config: `src/ui/
 | 1 to 64 seconds before a reload that the config asks for by itself, while something is wrong with it. The time doubles while new mistakes come up, and handlers, commands and changed files do not wait | The message about mistakes is made by the config too. If it asked for a reload, that would never end |
 | 8 moves of the focus by handlers that answer each other | They would never end |
 | A shortened text ends in at most 16 characters of `shorten_text` | It is made again for each text that does not fit |
+| A text has at most 10000 parts with a style, 20 inside of each other, and 1 MiB of letters | A table can contain itself |
 | At most 32 bytes of `password_character` | They are repeated for each letter of a password |
 | In the order of the apps, a start counts half as much after 14 days | It only decides which app comes first |
 | How long a program may take to answer: 2 to 90 seconds | One that hangs must not hold up the others. `on_done` gets `"timed_out"`, `"no_answer"` or `"unavailable"` |

@@ -830,6 +830,10 @@ local small_button = {
   background = "#ffffff18", hover = { background = "#ffffff30" },
 }
 
+local function open_link(link)
+  process.launch { command = { "xdg-open", link } }
+end
+
 local function header(n)
   return ui.row {
     gap = 10, align = "start",
@@ -847,8 +851,9 @@ local function header(n)
       ui.text { function() return n.title end, size = look.title_size, weight = 700, wrap = true, max_lines = 2 },
       ui.text {
         visible = function() return n.body ~= "" end,
-        function() return n.body end,
+        function() return n.body_parts end, -- with bold words and links
         wrap = true, max_lines = look.body_lines,
+        link_style = { color = look.link, underline = true }, on_link = open_link,
       },
     },
     ui.button { look.close, shrink = 0, padding = { x = 6 }, on_click = function() n:dismiss() end },
@@ -862,7 +867,7 @@ local function links(n)
     function(link)
       return ui.button {
         link, color = look.link,
-        on_click = function() process.launch { command = { "xdg-open", link } } end,
+        on_click = function() open_link(link) end,
       }
     end,
   }
@@ -950,6 +955,7 @@ A bell in the bar with the number of notifications. It opens a list of all that 
 ```lua
 local minnow = require("minnow")
 local ui = require("minnow.ui")
+local process = require("minnow.process")
 local settings = require("minnow.settings")
 local notifications = require("minnow.notifications")
 
@@ -980,7 +986,11 @@ local function card(n)
       },
       ui.text {
         visible = function() return n.body ~= "" end,
-        function() return n.body end, wrap = true, max_lines = 4,
+        function() return n.body_parts end, wrap = true, max_lines = 4,
+        link_style = { color = "#89b4fa", underline = true },
+        on_link = function(link) process.launch { command = { "xdg-open", link } } end,
+        -- Where the links lead, because their text may promise something else.
+        tooltip = function() return table.concat(n.links, "\n") end,
       },
     },
   }
