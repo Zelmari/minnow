@@ -85,7 +85,7 @@ Result<void> LayerWindow::create_role() {
 }
 
 void LayerWindow::destroy_role() noexcept {
-    lent_ = false;
+    lent_ = returning_ = false;
     role_.reset();
 }
 
@@ -109,11 +109,12 @@ void LayerWindow::send_keyboard() {
 }
 
 bool LayerWindow::lend_keyboard() {
-    // If the keyboard is here already, asking could only lose it afterwards.
+    // If the keyboard is here to stay, asking could only lose it afterwards.
     if (role_ == nullptr || options_.keyboard == KeyboardMode::exclusive ||
-        connection().internal().has_keyboard(*this)) {
+        (!returning_ && connection().internal().has_keyboard(*this))) {
         return false;
     }
+    returning_ = false;
     if (!std::exchange(lent_, true)) {
         send_keyboard(); // exclusive, because on_demand would need another click
         wl_surface_commit(surface());
@@ -122,8 +123,14 @@ bool LayerWindow::lend_keyboard() {
 }
 
 void LayerWindow::take_keyboard_back() {
+    if (!lent_ && !returning_) {
+        return;
+    }
+    const bool here = connection().internal().has_keyboard(*this);
+    returning_ = returning_ && here;
     if (lent_ && !popups_need_keyboard()) {
         lent_ = false;
+        returning_ = here; // until the compositor has heard of it
         send_keyboard();
         changed();
     }

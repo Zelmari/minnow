@@ -285,7 +285,8 @@ class LayerWindow final : public Window {
     void send_options(const Options *previous);
 
     Options options_;
-    bool lent_ = false; // has the keyboard for a popup
+    bool lent_ = false;      // has the keyboard for a popup
+    bool returning_ = false; // still has it, but the compositor will take it back
     Owned<zwlr_layer_surface_v1> role_;
 };
 

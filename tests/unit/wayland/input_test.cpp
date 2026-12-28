@@ -595,6 +595,31 @@ TEST_F(InputTest, AMenuOnlyAsksForAKeyboardThatIsNotThere) {
     EXPECT_TRUE(focused(owner));
 }
 
+// The compositor needs a moment to take the keyboard away again.
+TEST_F(InputTest, AMenuAsksAgainWhileTheKeyboardIsOnItsWayBack) {
+    Owner owner, first_owner, second_owner;
+    const auto window = show(owner, bar());
+    auto wanting = bar();
+    wanting.keyboard = KeyboardMode::on_demand;
+    Owner panel_owner;
+    const auto panel = show(panel_owner, wanting); // so that Minnow keeps listening for keys
+    Popup first(*window, first_owner,
+                {.size = {10, 10}, .anchor = {0, 0, 10, 10}, .keyboard = true});
+    Popup second(*window, second_owner, first.options());
+    first_owner.window = &first;
+    second_owner.window = &second;
+    EXPECT_TRUE(first.show());
+    settle();
+    seat().focus(surface());
+    settle();
+    first.hide();
+    settle();
+    EXPECT_EQ(surface().layer.keyboard, 0U);
+    EXPECT_TRUE(second.show());
+    settle();
+    EXPECT_EQ(surface().layer.keyboard, 1U);
+}
+
 TEST_F(InputTest, AHeldKeyDoesNotRepeatInAnotherPopup) {
     seat().repeat_rate = 1000;
     seat().repeat_delay = 1;
