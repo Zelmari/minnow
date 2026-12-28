@@ -114,7 +114,7 @@ minnow.command("forget-clipboard", function() clipboard.clear() end)
 
 ## clipboard_entry
 
-Something that was copied.
+Something that was copied. `exists` is false once it is gone.
 
 - `id`: whole number. A number that stays the same and is never used again.
 - `preview`: string. The beginning of the text, on one line. Empty for a picture.

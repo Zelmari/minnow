@@ -105,7 +105,7 @@ ui.each {
 
 ## sound
 
-Something with a volume: a device, or a program that uses one.
+Something with a volume: a device, or a program that uses one. `exists` is false once it is gone.
 
 - `id`: whole number. Different for each. A device that comes back has a new one.
 - `name`: string. The name to show. Empty if there is no device.

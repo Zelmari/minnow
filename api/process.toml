@@ -43,7 +43,7 @@ options = [
   { name = "keep_output", type = "boolean", default = true, summary = "Whether `on_exit` gets what it prints. Use `false` for programs that run for a long time: then it is thrown away and needs no memory.", synonyms = ["capture", "collect"] },
   { name = "input", type = "string?", summary = "Text that the program reads.", synonyms = ["stdin"] },
   { name = "keep_input", type = "boolean", default = false, summary = "Whether you want to `write` more later. Without it, the program knows that nothing more comes, which many wait for." },
-  { name = "folder", type = "string?", summary = "The folder it runs in, instead of the home folder.", synonyms = ["cwd", "directory"] },
+  { name = "folder", type = "string?", summary = "The folder it runs in, instead of the home folder. It may start with `~/`.", synonyms = ["cwd", "directory"] },
   { name = "environment", type = "data?", summary = "Changes to its environment, such as `{ LANG = \"C\" }`. `false` removes a variable.", synonyms = ["env"] },
   { name = "time_limit", type = "number?", unit = "seconds", low = 0.01, high = 86400, summary = "Stops the program after this time.", synonyms = ["timeout"] },
 ]
@@ -98,7 +98,7 @@ What it prints is thrown away. For installed apps, `minnow.apps` has a better `l
 options = [
   { name = "command", type = "string[]?", summary = "The program and its arguments, as in `run`.", synonyms = ["cmd", "args", "arguments", "program"] },
   { name = "shell", type = "string?", summary = "A line for the shell instead." },
-  { name = "folder", type = "string?", summary = "The folder it runs in, instead of the home folder.", synonyms = ["cwd", "directory"] },
+  { name = "folder", type = "string?", summary = "The folder it runs in, instead of the home folder. It may start with `~/`.", synonyms = ["cwd", "directory"] },
   { name = "environment", type = "data?", summary = "Changes to its environment.", synonyms = ["env"] },
 ]
 errors = "The program does not exist or cannot be started."

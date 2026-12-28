@@ -4,7 +4,7 @@
 
 How busy the computer is: processor, memory, disks, network and temperatures.
 
-Nothing tells when these values change, so Minnow measures them, but only those that are on screen. Load, temperatures and traffic are new every 2 seconds, memory every 5, and disks every minute. Set `interval` for another pace, for example at the top of your config.
+Nothing tells when these values change, so Minnow measures them, but only those that something shows or a `minnow.watch` reads. A timer that reads one does not keep it up to date. Load, temperatures and traffic are new every 2 seconds, memory every 5, and disks every minute. Set `interval` for another pace, for example at the top of your config.
 
 ```lua
 local ui = require("minnow.ui")

@@ -142,7 +142,7 @@ ui.icon { name = "audio-volume-high-symbolic", size = 20 }
 [[element]]
 name = "image"
 summary = "Shows a picture from a file."
-description = "`source` is a path or a `file://` address, not a web address. A path without `/` or `~` at the beginning starts in the folder of the config."
+description = "`source` is a path or a `file://` address, not a web address: load such a picture with `process.run` and `curl` into a file first. A path without `/` or `~` at the beginning starts in the folder of the config."
 example = '''
 ui.image { source = "~/Pictures/cat.jpg", width = 200, height = 120, fit = "cover", radius = 8 }
 '''
@@ -217,7 +217,7 @@ summary = "A line of text that the user can edit."
 description = """
 The window needs the keyboard: set `keyboard` of a `ui.panel` or `ui.bar` to `"always"` or `"on_click"`. A `ui.popup` does not get it on every compositor.
 
-It is empty again each time the window opens. After Enter it keeps its text, also a password: `ui.find(id):clear()` empties it.
+It is empty again each time the window opens. After Enter it keeps its text, also a password: `ui.find(id):clear()` empties it. That does not call `on_change`, so empty your own copy too.
 """
 example = '''
 local search = minnow.state { text = "" }
@@ -318,7 +318,7 @@ properties = [
   { name = "line_height", summary = "The height of a line as a multiple of the size, such as `1.5`. 0 leaves it to the font." },
   { name = "tab_width", summary = "How far apart the places are where a text goes on after a tab, in spaces.", synonyms = ["tab_size", "tab_stops"] },
   { name = "text_align", summary = "Where lines are if there is room left. `\"start\"` is the right side for Arabic and Hebrew.", synonyms = ["halignment", "horizontal_alignment", "xalign"] },
-  { name = "wrap", summary = "`true` or `\"word\"` starts a new line when the text is too wide, `\"anywhere\"` also inside of words. Without it, the end is cut off.", synonyms = ["word_wrap", "wrap_mode", "white_space"] },
+  { name = "wrap", summary = "`true` or `\"word\"` starts a new line between words when the text is too wide, and breaks a word only if it does not fit on a line. `\"anywhere\"` fills each line and breaks any word, for long addresses and codes. Without it, the end is cut off.", synonyms = ["word_wrap", "wrap_mode", "white_space"] },
   { name = "max_lines", summary = "The most lines, and 0 for any number. Without `wrap`, a text has more than one only if it contains `\\n`.", synonyms = ["lines", "line_clamp", "maximum_line_count"] },
   { name = "shorten", summary = "Where `shorten_text` goes if the text does not fit.", synonyms = ["ellipsize", "elide", "text_overflow", "truncate"] },
   { name = "shorten_text", summary = "What stands for the part that is not shown, up to 16 letters. `\"\"` only cuts it off.", synonyms = ["ellipsis", "ellipsis_text"] },
@@ -394,7 +394,7 @@ properties = [
   { name = "flick_pause", summary = "Nor one that rested for longer than this before it let go." },
   { name = "flick_smoothing", summary = "Over how much time the speed of the finger is measured. More gives calmer flicks, less follows the last moment." },
   { name = "page_step", summary = "How far the Page Up and Page Down keys go. In percent, it is a part of what can be seen, or of the range of a slider.", synonyms = ["page_size", "page_increment"] },
-  { name = "row_height", summary = "The height of each row of a list.", synonyms = ["item_height", "delegate_height"] },
+  { name = "row_height", summary = "The height of each row of a list. An element with a background fills its row if it has `grow = 1`.", synonyms = ["item_height", "delegate_height"] },
   { name = "row_height_varies", summary = "Rows are as high as their content, and `row_height` is only a guess for rows that were never seen." },
 ]
 
@@ -462,7 +462,7 @@ properties = [
   { name = "on_key_release", type = "function(event: key_event)", summary = "A key went up.", synonyms = ["on_key_up"] },
   { name = "on_focus", type = "function()", summary = "It got the keyboard." },
   { name = "on_blur", type = "function()", summary = "It lost the keyboard.", synonyms = ["on_unfocus"] },
-  { name = "on_change", type = "function(value: value)", summary = "The user changed it. The value is a number for `ui.slider`, `true` or `false` for `ui.switch`, and a text for `ui.entry`.", synonyms = ["on_value_changed", "on_changed", "on_toggle", "on_toggled", "on_text_changed", "on_input"] },
+  { name = "on_change", type = "function(value: value)", summary = "The user changed it. The value is a number for `ui.slider`, which calls it again and again while it is dragged, `true` or `false` for `ui.switch`, and a text for `ui.entry`.", synonyms = ["on_value_changed", "on_changed", "on_toggle", "on_toggled", "on_text_changed", "on_input"] },
   { name = "on_submit", type = "function(text: string)", summary = "Enter in an entry.", synonyms = ["on_accept", "on_enter_pressed", "on_accepted"] },
 ]
 
@@ -717,7 +717,7 @@ properties = [
 ]
 options = [
   { name = "id", type = "string", summary = "A name of its own, which appears in messages. Without it, `bar`, `bar-2` and so on." },
-  { name = "content", type = "function(monitor: monitor)", summary = "Returns the element to show. It runs each time the window opens, once for each monitor the window is on, and gets that monitor: a table with `name`, such as `\"DP-1\"`, `description`, `width` and `height` in logical pixels, and `scale`.", synonyms = ["child", "children", "body", "render"] },
+  { name = "content", type = "function(monitor: monitor)", summary = "Returns the element to show. It runs each time the window opens, once for each monitor the window is on, and gets that monitor: a table with `name`, such as `\"DP-1\"`, `description`, `width` and `height` of the whole monitor in logical pixels, and `scale`. Functions for other options of the window do not get it.", synonyms = ["child", "children", "body", "render"] },
   { name = "open", type = "boolean", summary = "Whether it is on screen. A bar is by default. If this is a function, it decides alone, and the functions `open` and `close` cannot be used.", synonyms = ["visible", "show", "shown"] },
   { name = "blur", type = "boolean", summary = "Blurs what is behind the window, if the compositor can. Use it with a background that is not quite opaque." },
   { name = "on_open", type = "function()", summary = "It appeared." },
@@ -759,7 +759,7 @@ minnow.command("launcher", function() launcher:toggle() end)
 '''
 options = [
   { name = "position", type = "panel_position", summary = "Where on the monitor it is. When its content grows, one at `\"center\"` grows up and down, and one at `\"top\"` only down.", synonyms = ["anchor", "location"] },
-  { name = "monitor", type = "monitor_choice", summary = "Where to show it.", synonyms = ["monitors", "screen", "output", "display"] },
+  { name = "monitor", type = "monitor_choice", summary = "Where to show it. `\"focused\"` is where you work when it opens, and it stays there until it is closed.", synonyms = ["monitors", "screen", "output", "display"] },
   { name = "width", type = "length?", summary = "Its width, or `\"fill\"` for the whole monitor. With `\"fill\"` for the height too, it also covers the room of bars, and `layer = \"overlay\"` puts it in front of them. Without it, as wide as its content." },
   { name = "height", type = "length?", summary = "Its height, or `\"fill\"`. Without it, as high as its content." },
   { name = "margin", type = "edges", summary = "Space between it and the edges it is at. A bar at that edge counts as the edge." },
@@ -767,7 +767,7 @@ options = [
   { name = "layer", type = "layer", summary = "What it is in front of. Use `\"overlay\"` only for what should cover fullscreen windows too, and `\"background\"` for a wallpaper." },
   { name = "keyboard", type = "keyboard_mode", summary = "When it gets the keyboard.", synonyms = ["keyboard_focus", "keymode"] },
   { name = "click_through", type = "boolean", summary = "Clicks go to what is behind it.", synonyms = ["pass_through"] },
-  { name = "close_on_escape", type = "boolean", summary = "Whether Escape closes it. Without `keyboard`, it never gets that key." },
+  { name = "close_on_escape", type = "boolean", summary = "Whether Escape closes it. Without `keyboard`, it never gets that key. Say `false` for something that stays on the desktop." },
   { name = "close_on_click_outside", type = "boolean", summary = "Whether it closes when the user clicks somewhere else. It needs `keyboard`. The whole window counts as inside, also where it is transparent." },
 ]
 
@@ -777,7 +777,9 @@ summary = "A menu or small window next to an element, such as a button. The user
 description = """
 Open it in a handler, and it appears at the element of that handler. To open it from anywhere else, such as `minnow.command` or an event of a module, set `attach_to`.
 
-With `menu:toggle()`, a second click on the button closes it. Several buttons can share one popup: a click on another button closes it there and opens it here. 
+With `menu:toggle()`, a second click on the button closes it. Several buttons can share one popup: a click on another button closes it there and opens it here.
+
+It has no background until you give it one.
 
 **The keyboard:** on Seaside, a popup that a click opened gets the keyboard at once. On Sway, no popup ever gets it, so nobody can type in one or close it with Escape. For something to type into, use a `ui.panel` with `keyboard = "always"` and `close_on_click_outside = true`, for example with `position = "top_right"`. That works everywhere, also if a command opens it.
 
@@ -957,6 +959,6 @@ name = "keyboard_mode"
 summary = "When a window gets the keyboard."
 value = [
   { name = "none", summary = "Never." },
-  { name = "on_click", summary = "After the user clicked it." },
+  { name = "on_click", summary = "After the user clicked it, until they click another window." },
   { name = "always", summary = "As long as it is open." },
 ]

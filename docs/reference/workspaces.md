@@ -85,7 +85,7 @@ end)
 
 ## workspace
 
-One workspace.
+One workspace. `exists` is false once it is gone.
 
 - `id`: whole number. A number that stays the same and is never used again. It is not the number the compositor shows.
 - `name`: string. Its name, which is often a number.

@@ -129,7 +129,7 @@ require("minnow.network").disconnect(function(problem) print(problem or "Disconn
 
 ## wifi_network
 
-A Wi-Fi network.
+A Wi-Fi network. `exists` is false once it is gone.
 
 - `id`: string. Stays the same for a network.
 - `name`: string. Its name.

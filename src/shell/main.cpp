@@ -52,6 +52,9 @@ It prints each mistake with its file and line. The exit code is 0 if there are
 no errors, 1 if there are, and 2 if the command is wrong. FILE is
 ~/.config/minnow/init.lua if it is not given.
 
+An error ends the function it is in, so what comes after it is not checked. Run
+it again when you have corrected one.
+
 It does not look for the files of icons and pictures: "minnow shot" does, and
 warns about those it cannot find. It cannot find mistakes in elements that are
 never put into a window.
@@ -82,7 +85,7 @@ You can give the last five several times. They happen in this order, and only
 the handlers for them run. What print() writes is shown here, and
 minnow.settings remembers values until the picture is done. Nothing else happens
 outside of the config: a click changes no volume and starts no program, and
-timers do not run.
+timers do not run. The monitor is called DP-1.
 
 The FILE for --samples is Lua. It returns the modules and fields that differ:
 

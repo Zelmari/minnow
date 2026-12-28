@@ -115,7 +115,7 @@ tray.on_menu(function(item) print(item.name, item.id, "wants to show its menu") 
 
 ## tray_item
 
-The icon of a program.
+The icon of a program. `exists` is false once it is gone.
 
 - `id`: string. Different for every icon. It stays the same while the program runs.
 - `app_id`: string. What the program calls itself. Some programs share the same text.
@@ -201,7 +201,7 @@ end)
 
 ## menu_entry
 
-A line in the menu of a tray icon.
+A line in the menu of a tray icon. `exists` is false once it is gone.
 
 - `id`: string. Different for every entry of a menu.
 - `separator`: true or false. Whether this is a line between other entries. Then it has no text.

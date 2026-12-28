@@ -77,7 +77,7 @@ end)
 
 ## media_player
 
-A program that plays something, such as a music player or a browser.
+A program that plays something, such as a music player or a browser. `exists` is false once it is gone.
 
 - `id`: string. Stays the same while the program runs.
 - `name`: string. The name of the program.
@@ -89,7 +89,7 @@ A program that plays something, such as a music player or a browser.
 - `art`: string or `nil`. The address of a picture, such as an album cover, for `ui.image`. Some browsers and players give a web address, which `ui.image` cannot show: `art:match("^https?:")` finds those. `nil`: It has no picture.
 - `track`: whole number. Goes up with every new song or video, even if it has the same title.
 - `length`: number, seconds or `nil`. How long the song or video is. `nil`: It has no end, or the player does not say.
-- `position`: number, seconds or `nil`. How much has been played. While something shows the position of the active player, it updates every second. `nil`: Nothing is open.
+- `position`: number, seconds or `nil`. How much has been played. While something shows the position of the active player, it updates every second. For other players, it is only right when you read it. `nil`: Nothing is open.
 - `volume`: number, 0 to 100 or `nil`. The volume in the player. Set it to change it. `nil`: The player has no volume of its own. **Can be set.**
 - `shuffle`: true or false or `nil`. Whether songs play in random order. Set it to change that. `nil`: The player does not say. **Can be set.**
 - `repeat_mode`: one of `"none"`, `"track"`, `"all"` or `nil`. What happens at the end. Set it to change that. `nil`: The player does not say. **Can be set.**

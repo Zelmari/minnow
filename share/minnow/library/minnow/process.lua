@@ -37,14 +37,14 @@ function program:stop() end
 ---@field keep_output? boolean Whether `on_exit` gets what it prints. Use `false` for programs that run for a long time: then it is thrown away and needs no memory.
 ---@field input? string Text that the program reads.
 ---@field keep_input? boolean Whether you want to `write` more later. Without it, the program knows that nothing more comes, which many wait for.
----@field folder? string The folder it runs in, instead of the home folder.
+---@field folder? string The folder it runs in, instead of the home folder. It may start with `~/`.
 ---@field environment? any Changes to its environment, such as `{ LANG = "C" }`. `false` removes a variable.
 ---@field time_limit? number Stops the program after this time.
 
 ---@class minnow.process.launch_options
 ---@field command? string[] The program and its arguments, as in `run`.
 ---@field shell? string A line for the shell instead.
----@field folder? string The folder it runs in, instead of the home folder.
+---@field folder? string The folder it runs in, instead of the home folder. It may start with `~/`.
 ---@field environment? any Changes to its environment.
 
 ---Run programs, read what they print, and start others that stay.
