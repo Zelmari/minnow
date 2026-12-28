@@ -59,18 +59,20 @@ ui.popup {
 
 Sleeps until a key is pressed or the lid is opened.
 
-- `on_done`: `function(problem)`. Runs when it is clear whether that works. The problem is `nil` if it does. Can be left out.
+- `on_done`: `function(problem, message)`. Runs when it is clear whether that works. `problem` is `nil` if it does. `message` explains it in English, for the log. Write your own words for each `problem`. Can be left out.
 
 ```lua
 local power = require("minnow.power")
-power.suspend(function(problem) if problem then print(problem) end end)
+power.suspend(function(problem)
+  if problem == "denied" then print("You may not do that") end
+end)
 ```
 
 ## `power.hibernate([on_done])`
 
 Saves everything to the disk and turns off.
 
-- `on_done`: `function(problem)`. Runs when it is clear whether that works. Can be left out.
+- `on_done`: `function(problem, message)`. Runs when it is clear whether that works. Can be left out.
 
 ```lua
 require("minnow.power").hibernate()
@@ -80,7 +82,7 @@ require("minnow.power").hibernate()
 
 Restarts the computer.
 
-- `on_done`: `function(problem)`. Runs when it is clear whether that works. Can be left out.
+- `on_done`: `function(problem, message)`. Runs when it is clear whether that works. Can be left out.
 
 ```lua
 require("minnow.power").restart()
@@ -90,7 +92,7 @@ require("minnow.power").restart()
 
 Turns the computer off.
 
-- `on_done`: `function(problem)`. Runs when it is clear whether that works. Can be left out.
+- `on_done`: `function(problem, message)`. Runs when it is clear whether that works. Can be left out.
 
 ```lua
 require("minnow.power").shut_down()
@@ -100,7 +102,7 @@ require("minnow.power").shut_down()
 
 Ends the session with every program in it.
 
-- `on_done`: `function(problem)`. Runs when it is clear whether that works. Can be left out.
+- `on_done`: `function(problem, message)`. Runs when it is clear whether that works. Can be left out.
 
 ```lua
 require("minnow.power").log_out()
@@ -122,3 +124,13 @@ The computer is awake again.
 local power = require("minnow.power")
 power.on_wake(function() if not power.lid_closed then print("good morning") end end)
 ```
+
+## power_problem
+
+Why the computer did not do it.
+
+- `"denied"`: The user may not do this, or gave no password.
+- `"busy"`: Something else is going on, or a program does not allow it now.
+- `"timed_out"`: There was no answer in time.
+- `"unavailable"`: There is no program that could do it, such as logind.
+- `"failed"`: Anything else. See the message.

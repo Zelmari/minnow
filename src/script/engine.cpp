@@ -188,6 +188,17 @@ std::pair<std::uint16_t, std::uint32_t> Engine::place(lua_State *state) {
     return {0, 0};
 }
 
+std::pair<std::uint16_t, std::uint32_t> Engine::place_of_function(lua_State *state) {
+    lua_Debug info;
+    lua_pushvalue(state, -1);
+    lua_getinfo(state, ">S", &info);
+    if (info.linedefined <= 0) {
+        return {0, 0}; // one of Lua itself
+    }
+    return {file_number(info.source + (*info.source == '@' ? 1 : 0)),
+            static_cast<std::uint32_t>(info.linedefined)};
+}
+
 int Engine::load(lua_State *state, std::string_view text, const std::string &name) {
     file_number(name);
     if (text.starts_with("\xEF\xBB\xBF")) {

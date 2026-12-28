@@ -79,7 +79,7 @@ samples = ["00:00:5E:00:53:01", "00:00:5E:00:53:02"]
 [[object.field]]
 name = "name"
 type = "string"
-summary = "Its name."
+summary = "Its name. If it has none, its address, which is the same as `id`."
 samples = ["Headphones", "Keyboard"]
 
 [[object.field]]
@@ -107,18 +107,18 @@ sample = 70
 [[object.function]]
 name = "connect"
 summary = "Connects it. That can take a while."
-parameters = [{ name = "on_done", type = "function(problem: string?)?", summary = "Runs when it is over. The problem is `nil` if it worked." }]
+parameters = [{ name = "on_done", type = "function(problem: bluetooth_problem?, message: string?)?", summary = "Runs when it is over. `problem` is `nil` if it worked. `message` explains it in English, for the log. Write your own words for each `problem`." }]
 
 [[object.function]]
 name = "disconnect"
 summary = "Disconnects it."
-parameters = [{ name = "on_done", type = "function(problem: string?)?", summary = "Runs when it is over." }]
+parameters = [{ name = "on_done", type = "function(problem: bluetooth_problem?, message: string?)?", summary = "Runs when it is over." }]
 
 [[object.function]]
 name = "forget"
 summary = "Ends the pairing."
 synonyms = ["remove", "unpair"]
-parameters = [{ name = "on_done", type = "function(problem: string?)?", summary = "Runs when it is over." }]
+parameters = [{ name = "on_done", type = "function(problem: bluetooth_problem?, message: string?)?", summary = "Runs when it is over." }]
 
 [[enum]]
 name = "bluetooth_state"
@@ -128,4 +128,18 @@ value = [
   { name = "connecting", summary = "It will be soon, or not." },
   { name = "connected", summary = "It is." },
   { name = "disconnecting", summary = "Not for long." },
+]
+
+[[enum]]
+name = "bluetooth_problem"
+summary = "Why something with a device did not work."
+value = [
+  { name = "no_answer", summary = "The device did not answer. It may be off or too far away." },
+  { name = "off", summary = "Bluetooth is off." },
+  { name = "blocked", summary = "Airplane mode or a switch turns Bluetooth off." },
+  { name = "busy", summary = "Bluetooth is still busy with something else." },
+  { name = "not_paired", summary = "The device is not paired any more." },
+  { name = "denied", summary = "The user may not do this." },
+  { name = "unavailable", summary = "There is no Bluetooth." },
+  { name = "failed", summary = "Anything else. See the message." },
 ]

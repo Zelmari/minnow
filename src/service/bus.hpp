@@ -32,6 +32,10 @@ struct BusError : Error {
     // The other side does not have this method, object or interface.
     bool unsupported() const noexcept;
     bool timed_out() const noexcept;
+    // The user may not do this, or has given no password.
+    bool denied() const noexcept;
+    // There is no such service, or no connection to the bus.
+    bool unavailable() const noexcept;
 };
 
 // Shortens text without splitting a character.

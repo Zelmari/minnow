@@ -3,6 +3,7 @@
 #include "paint/canvas.hpp"
 #include "text/text.hpp"
 #include "ui/damage.hpp"
+#include "ui/defaults.hpp"
 #include "ui/node.hpp"
 
 #include <array>
@@ -142,8 +143,9 @@ class Host {
     virtual void fill_row(Node & /*list*/, std::uint32_t /*callback*/, std::size_t /*index*/,
                           Node & /*row*/) {}
     virtual void cursor_changed(Cursor /*cursor*/) {}
-    // Show this text next to the element, or hide the tooltip if it is null.
-    virtual void tooltip_changed(Node * /*node*/, std::string_view /*text*/) {}
+    // Show the tooltip of this element, or show it again because something about
+    // it has changed. Null: hide it.
+    virtual void tooltip_changed(Node * /*node*/) {}
     // Put this on the clipboard, or into the primary selection.
     virtual void copy(std::string_view /*text*/, bool /*primary*/) {}
     // Wants the clipboard. Answer with Tree::paste(), now or later.
@@ -241,6 +243,10 @@ class Tree {
 
     // A column that fills the window.
     Node &root() const noexcept { return *root_; }
+    // What counts for properties that nobody set. surface: what the root is the
+    // content of. Call it again when the defaults have changed.
+    void use(std::shared_ptr<const Defaults> defaults, std::optional<Surface> surface);
+    const std::shared_ptr<const Defaults> &defaults() const noexcept { return defaults_; }
     Node *focused() const noexcept;
 
     // --- Size and frames ---
@@ -340,6 +346,7 @@ class Tree {
 
     // tree.cpp
     void request_frame();
+    const Parts &parts() const noexcept { return defaults_ ? defaults_->parts : first_parts; }
     void mark(Node &node, std::uint32_t self, std::uint32_t above);
     void invalidate(Node &node, Prop prop, const Value &before);
     void forget(Node &node) noexcept;
@@ -348,6 +355,7 @@ class Tree {
     void destroy(Node &node);
     void hide_now(Node &node);
     void damage(const Node &node);
+    void damage_ring(const Node &node, float width, float offset);
     void damage_everything(const Node &node);
     void damage_color(const Node &node);
     void add_damage(const paint::Area &area) noexcept;
@@ -382,7 +390,12 @@ class Tree {
 
     // scroll.cpp
     bool scroll_by(Node &node, paint::Point delta, bool smooth);
-    void set_scroll(Node &node, double position, bool smooth);
+    bool scroll_far(Node &node, double by, bool smooth);
+    // glide: how it gets there. Without a duration it jumps.
+    void set_scroll(Node &node, double position, const Transition &glide = {});
+    void flick(Node &node);
+    bool flicks(const Node &node, Time now) const noexcept;
+    static void follow_speed(Node &node, float speed, float seconds) noexcept;
     double content_length(const Node &node) const noexcept;
     void limit_scroll(Node &node, double content);
     void damage_thumb(const Node &node);
@@ -396,6 +409,11 @@ class Tree {
     // paint.cpp
     void paint_node(paint::Canvas &canvas, Node &node, const paint::Area &area);
     void paint_box(paint::Canvas &canvas, const Node &node);
+    void paint_ring(paint::Canvas &canvas, const Node &node);
+    // How thick the ring around an element with the focus is, in real pixels.
+    float ring_width(const Node &node) const noexcept;
+    // How far it reaches out of the element. Negative if it does not.
+    float ring_reach(float width, float offset) const noexcept;
     void paint_content(paint::Canvas &canvas, Node &node, float opacity);
     void paint_text(paint::Canvas &canvas, Node &node, paint::Color color);
     void find_ink(Node &node);
@@ -448,10 +466,12 @@ class Tree {
     text::Layout &edit_layout(Node &node);
     float edit_left(const Node &node, const text::Layout &layout) const;
     void show_caret(Node &node);
+    float caret_width(const Node &node) const noexcept;
     void refresh_text_input();
 
     Context &context_;
     Host &host_;
+    std::shared_ptr<const Defaults> defaults_; // null if there are none
     NodePtr root_;
     std::vector<Animation> animations_;
     std::vector<Handle> scrolling_; // areas that glide
@@ -466,6 +486,7 @@ class Tree {
     bool autofocus_ = false;
     bool closing_ = false;
     bool content_known_ = false; // content_size_ is still right
+    std::optional<Surface> surface_;
     paint::Point content_limit_, content_size_;
 
     Time now_{}; // of the last input or frame

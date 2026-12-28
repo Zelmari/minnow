@@ -177,12 +177,12 @@ TEST_F(ServicesTest, Bluetooth) {
           "  end\n"
           "end)\n"
           "minnow.command('go', function()\n"
-          "  bluetooth.devices[1]:connect(function(problem) print('problem:', problem) end)\n"
+          "  bluetooth.devices[1]:connect(function(...) print('problem:', ...) end)\n"
           "end)\n"
           "minnow.command('off', function() bluetooth.enabled = false end)\n");
     expect("00:01\tEars\taudio-headset\tdisconnected\t70");
     go();
-    expect("problem:\tThe device did not answer. Is it on and close?");
+    expect("problem:\tno_answer\tThe device did not answer. Is it on and close?");
     go("off");
     expect("true\tfalse");
 }
@@ -270,13 +270,32 @@ TEST_F(ServicesTest, Power) {
           "power.on_wake(function() print('wake') end)\n"
           "minnow.command('go', function()\n"
           "  power.profile = 'power-saver'\n"
-          "  power.suspend(function(problem) print('suspend', problem) end)\n"
+          "  power.suspend(function(...) print('suspend', ...) end)\n"
+          "end)\n"
+          "minnow.command('restart', function()\n"
+          "  power.restart(function(problem) print('restart', problem) end)\n"
           "end)\n");
     wait_for([&] { return printed.contains("true\tfalse\ttrue\ttrue\ttrue"); });
     expect("balanced\t2\tnil");
     go();
     wait_for([&] { return printed.contains("suspend\tnil"); });
     expect("power-saver\t2\tnil");
+    std::string refusal;
+    peer->on_call = [&](const Message &call) {
+        peer->refuse(call, refusal.c_str(), "no");
+        return true;
+    };
+    for (const auto &[error, problem] :
+         {std::pair{"org.freedesktop.DBus.Error.InteractiveAuthorizationRequired", "denied"},
+          std::pair{"org.freedesktop.login1.OperationInProgress", "busy"},
+          std::pair{"org.freedesktop.login1.BlockedByInhibitorLock", "busy"},
+          std::pair{"org.freedesktop.DBus.Error.NoReply", "timed_out"},
+          std::pair{"org.freedesktop.DBus.Error.UnknownMethod", "unavailable"},
+          std::pair{"org.freedesktop.login1.Strange", "failed"}}) {
+        refusal = error;
+        go("restart");
+        expect(std::string("restart\t") + problem);
+    }
     for (const int begins : {1, 0}) {
         peer->send(peer->signal(path, manager, "PrepareForSleep").add("b", begins));
         expect(begins != 0 ? "sleep" : "wake");
@@ -390,6 +409,14 @@ TEST(ServiceWordsTest, MeanTheSameInLua) {
     SAME(BluetoothState, BluetoothState, connecting);
     SAME(BluetoothState, BluetoothState, connected);
     SAME(BluetoothState, BluetoothState, disconnecting);
+    SAME(BluetoothProblem, BluetoothProblem, no_answer);
+    SAME(BluetoothProblem, BluetoothProblem, off);
+    SAME(BluetoothProblem, BluetoothProblem, blocked);
+    SAME(BluetoothProblem, BluetoothProblem, busy);
+    SAME(BluetoothProblem, BluetoothProblem, not_paired);
+    SAME(BluetoothProblem, BluetoothProblem, denied);
+    SAME(BluetoothProblem, BluetoothProblem, unavailable);
+    SAME(BluetoothProblem, BluetoothProblem, failed);
 }
 #undef SAME
 

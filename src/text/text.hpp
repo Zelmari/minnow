@@ -63,10 +63,14 @@ struct Options {
     int max_lines = 0; // 0: no limit
     Wrap wrap = Wrap::none;
     Shorten shorten = Shorten::end; // when it does not fit
+    // The ellipsis, of up to 16 characters. If the font does not have all of them,
+    // it is three dots. Has to live as long as the call.
+    std::string_view ellipsis = "\u2026";
     Align align = Align::start;
     // A factor of the size. 0: from the font, and more if a character from another
     // font needs it.
     float line_height = 0;
+    float tab_width = 8; // in spaces
 };
 
 // A text that is ready to draw. It stays valid when the engine drops caches or

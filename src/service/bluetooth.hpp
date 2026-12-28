@@ -4,6 +4,8 @@
 #include "service/bus_properties.hpp"
 
 #include <cstdint>
+#include <expected>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -15,6 +17,21 @@ namespace minnow {
 
 enum class BluetoothState : std::uint8_t { disconnected, connecting, connected, disconnecting };
 std::string_view to_string(BluetoothState state) noexcept;
+
+enum class BluetoothProblem : std::uint8_t {
+    no_answer,
+    off,
+    blocked,
+    busy,
+    not_paired,
+    denied,
+    unavailable,
+    failed
+};
+
+struct BluetoothError : Error {
+    BluetoothProblem problem = BluetoothProblem::failed;
+};
 
 struct BluetoothDevice {
     // The address, such as "AA:BB:CC:DD:EE:FF".
@@ -44,12 +61,13 @@ class Bluetooth final : public Service {
     // Connected ones first, then by name.
     const std::vector<BluetoothDevice> &devices();
 
-    void power(bool powered, Bus::Done done);
+    using Done = std::function<void(std::expected<void, BluetoothError>)>;
+    void power(bool powered, Done done);
     // Connecting can take a minute, for example if the device is off.
-    void connect(std::string_view id, Bus::Done done);
-    void disconnect(std::string_view id, Bus::Done done);
+    void connect(std::string_view id, Done done);
+    void disconnect(std::string_view id, Done done);
     // Ends the pairing.
-    void forget(std::string_view id, Bus::Done done);
+    void forget(std::string_view id, Done done);
 
     static constexpr Loop::Duration connect_limit = std::chrono::seconds(60);
 
@@ -79,9 +97,9 @@ class Bluetooth final : public Service {
     void receive(std::string_view path, std::string_view interface, Reader *properties, bool all);
     void update();
     std::map<std::string, Device, std::less<>>::iterator find(std::string_view id);
-    void run(std::string_view id, const char *method, BluetoothState busy, Bus::Done done);
+    void run(std::string_view id, const char *method, BluetoothState busy, Done done);
     void finish(const std::string &path, unsigned request);
-    void fail(Bus::Done done, const char *message);
+    void fail(Done done, BluetoothError error);
 
     Bus &bus_;
     bool available_ = false;

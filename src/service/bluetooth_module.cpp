@@ -5,6 +5,10 @@
 namespace minnow {
 namespace {
 
+api::BluetoothProblem kind_of(const BluetoothError &error) {
+    return static_cast<api::BluetoothProblem>(error.problem);
+}
+
 class DeviceItem final : public api::BluetoothDevice {
   public:
     DeviceItem(Bluetooth &bluetooth, minnow::BluetoothDevice first)
@@ -27,13 +31,15 @@ class DeviceItem final : public api::BluetoothDevice {
     std::string icon() override { return value.icon; }
     api::BluetoothState state() override { return static_cast<api::BluetoothState>(value.state); }
     std::optional<double> percent() override { return value.battery; }
-    void connect(Hear on_done) override {
-        bluetooth_.connect(value.id, report(std::move(on_done)));
+    void connect(Hear<api::BluetoothProblem> on_done) override {
+        bluetooth_.connect(value.id, report(std::move(on_done), kind_of));
     }
-    void disconnect(Hear on_done) override {
-        bluetooth_.disconnect(value.id, report(std::move(on_done)));
+    void disconnect(Hear<api::BluetoothProblem> on_done) override {
+        bluetooth_.disconnect(value.id, report(std::move(on_done), kind_of));
     }
-    void forget(Hear on_done) override { bluetooth_.forget(value.id, report(std::move(on_done))); }
+    void forget(Hear<api::BluetoothProblem> on_done) override {
+        bluetooth_.forget(value.id, report(std::move(on_done), kind_of));
+    }
 
     minnow::BluetoothDevice value;
 

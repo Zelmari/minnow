@@ -65,7 +65,7 @@ Replaces a file, or creates it and the folders it is in.
 
 - `path`: string. Which file. **Must be there.**
 - `text`: string. What to write. **Must be there.**
-- `on_done`: `function(problem)`. Runs when it is written. `problem` says why it did not work, or is nil.
+- `on_done`: `function(problem, message)`. Runs when it is written. `problem` is `nil` if it worked. `message` explains it in English, for the log. Write your own words for each `problem`.
 
 Fails if: The path starts with something else.
 
@@ -76,6 +76,15 @@ local files = require("minnow.files")
 files.write {
   path = "~/note.txt",
   text = "Buy bread\n",
-  on_done = function(problem) if problem then print(problem) end end,
+  on_done = function(problem, message) if problem then print(problem, message) end end,
 }
 ```
+
+## file_problem
+
+Why a file could not be written.
+
+- `"denied"`: The user may not write there.
+- `"full"`: There is no space left.
+- `"wrong_path"`: Something in the path is not what it should be, such as a file in place of a folder.
+- `"failed"`: Anything else. See the message.

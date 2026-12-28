@@ -34,13 +34,17 @@ ui.bar {
 
 -- A list of networks. Clicking one connects, and asks for a password if needed.
 local state = minnow.state { asks = nil, problem = "" }
+local words = {
+  password_required = "It needs a password", password_rejected = "Wrong password",
+  not_found = "Too far away", timed_out = "No answer",
+}
 
 local function connect(wifi, password)
   wifi:connect {
     password = password,
-    on_done = function(problem, message)
+    on_done = function(problem)
       state.asks = (problem == "password_required" or problem == "password_rejected") and wifi or nil
-      state.problem = message or ""
+      state.problem = problem and (words[problem] or "That did not work") or ""
     end,
   }
 end
@@ -100,12 +104,20 @@ end)
 - `wifi_enabled`: true or false. Whether Wi-Fi is on. Set it to turn it on or off. **Can be set.**
 - `airplane_mode`: true or false. Whether all radios are off: Wi-Fi, Bluetooth and mobile. Set it to turn them off or on. **Can be set.**
 - `wifi_networks`: list of [wifi_network](#wifi_network). Saved Wi-Fi networks and those nearby. While something shows them, the computer keeps looking for more, which uses power.
+- `scan_interval`: number, 5 to 3600, seconds. How long to wait before looking for networks again, while something shows `wifi_networks`. Longer saves power. **Can be set.** Default: `15`.
+
+`network.scan_interval`:
+
+```lua
+local network = require("minnow.network")
+network.scan_interval = 60
+```
 
 ## `network.disconnect([on_done])`
 
 Ends the connection in use. It stays off until someone connects again.
 
-- `on_done`: `function(problem)`. Runs when it is over. The problem is `nil` if it worked. Can be left out.
+- `on_done`: `function(problem, message)`. Runs when it is over. `problem` is `nil` if it worked. `message` explains it in English, for the log. Write your own words for each `problem`. Can be left out.
 
 ```lua
 require("minnow.network").disconnect(function(problem) print(problem or "Disconnected") end)
@@ -129,13 +141,13 @@ A Wi-Fi network.
 Connects to it, and saves it if that works. Another attempt that is still going on is cancelled.
 
 - `password`: string. Needed if the network is neither open nor saved. It also replaces a saved password.
-- `on_done`: `function(problem, message)`. Runs when it is over. The problem is `nil` if it worked. The message is for people.
+- `on_done`: `function(problem, message)`. Runs when it is over. `problem` is `nil` if it worked. `message` explains it in English, for the log. Write your own words for each `problem`.
 
 ### `wifi_network:forget([on_done])`
 
 Deletes the saved password and settings.
 
-- `on_done`: `function(problem)`. Runs when it is over. Can be left out.
+- `on_done`: `function(problem, message)`. Runs when it is over. Can be left out.
 
 ## network_kind
 
@@ -176,7 +188,7 @@ What a Wi-Fi network needs.
 
 ## wifi_problem
 
-Why connecting to a Wi-Fi network did not work.
+Why something with a network did not work.
 
 - `"password_required"`: It needs a password.
 - `"password_rejected"`: The password is wrong.
@@ -185,4 +197,5 @@ Why connecting to a Wi-Fi network did not work.
 - `"no_address"`: It gave the computer no address.
 - `"denied"`: The user may not do this.
 - `"cancelled"`: Another attempt or the user ended it.
+- `"unavailable"`: NetworkManager is not running.
 - `"failed"`: Anything else. See the message.

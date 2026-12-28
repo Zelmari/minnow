@@ -197,6 +197,7 @@ class FakeText final : public text::Engine {
                                          std::span<const text::Span> /*spans*/) override {
         ++layouts;
         seen.emplace_back(text);
+        tab_width = options.tab_width;
         return std::make_unique<FakeLayout>(text, style, options);
     }
     void shrink() noexcept override {}
@@ -204,6 +205,7 @@ class FakeText final : public text::Engine {
 
     int layouts = 0;
     std::vector<std::string> seen;
+    float tab_width = 0; // of the last one
 };
 
 // Draws without smoothing. Good enough to see whether two pictures are equal.
@@ -594,8 +596,9 @@ class Window final : public Host {
         }
     }
     void cursor_changed(Cursor next) override { cursor = next; }
-    void tooltip_changed(Node *node, std::string_view shown) override {
-        tooltip = node != nullptr ? std::optional(std::string(shown)) : std::nullopt;
+    void tooltip_changed(Node *node) override {
+        tooltip = node != nullptr ? std::optional(std::string(node->get(Prop::tooltip).text()))
+                                  : std::nullopt;
     }
     void copy(std::string_view copied, bool to_primary) override {
         (to_primary ? primary : clipboard) = copied;

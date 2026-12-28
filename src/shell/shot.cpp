@@ -341,9 +341,14 @@ class Studio final : public script::WindowHost {
                             static_cast<std::size_t>(shot_.height));
         // Squares, as in image editors, show what can be seen through.
         const int side = pixels(16);
+        std::uint32_t one = backdrop, other = dark;
+        if (const auto &own = options_.background) {
+            one = other = 0xff000000U | static_cast<std::uint32_t>(own->red) << 16U |
+                          static_cast<std::uint32_t>(own->green) << 8U | own->blue;
+        }
         for (int y = 0; y < shot_.height; ++y) {
             for (int x = 0; x < shot_.width; ++x) {
-                pixel(x, y) = (x / side + y / side) % 2 == 0 ? backdrop : dark;
+                pixel(x, y) = (x / side + y / side) % 2 == 0 ? one : other;
             }
         }
     }
