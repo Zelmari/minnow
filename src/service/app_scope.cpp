@@ -103,6 +103,8 @@ void AppScopes::start(Job &job, const std::vector<pid_t> &processes) {
     message.add("(sv)", "Slice", "s", "app.slice");
     // Leaves nothing behind when a program ends badly.
     message.add("(sv)", "CollectMode", "s", "inactive-or-failed");
+    // Without this, systemd lets nobody add processes later, see collect().
+    message.add("(sv)", "DelegateControllers", "as", 0U);
     message.open('r', "sv").add("s", "PIDs").open('v', "au");
     add_processes(message, processes);
     message.close().close().close().add("a(sa(sv))", 0U);

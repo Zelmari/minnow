@@ -35,6 +35,7 @@ class AppScopeTest : public BusTest {
     struct Wish {
         std::string method, unit, mode, slice, collect, description;
         std::vector<pid_t> processes;
+        bool delegated = false;
     };
 
     AppScopeTest() {
@@ -60,6 +61,14 @@ class AppScopeTest : public BusTest {
     }
     // What the real one does, but it moves nothing.
     bool do_it(const Message &call) {
+        if (call.member() == "AttachProcessesToUnit" && !wishes.front().delegated) {
+            manager->refuse(call, "org.freedesktop.DBus.Error.InvalidArgs",
+                            "Process migration not available on non-delegated units.");
+            return true;
+        }
+        if (call.member() == "AttachProcessesToUnit") {
+            attached = wishes.back().processes;
+        }
         auto reply = Bus::answer(call);
         if (call.member() == "StartTransientUnit") {
             reply.add("o", "/org/freedesktop/systemd1/job/7");
@@ -103,6 +112,9 @@ class AppScopeTest : public BusTest {
                 property.inside([&](Reader &value) {
                     if (name == "PIDs") {
                         read_processes(value);
+                    } else if (name == "DelegateControllers") {
+                        std::vector<std::string> controllers;
+                        wish.delegated = value.read(controllers) && controllers.empty();
                     } else {
                         value.read(name == "Slice"         ? wish.slice
                                    : name == "CollectMode" ? wish.collect
@@ -135,6 +147,7 @@ class AppScopeTest : public BusTest {
     std::vector<pid_t> started;
     std::unique_ptr<Peer> manager;
     std::vector<Wish> wishes;
+    std::vector<pid_t> attached; // by the last call that worked
     std::function<bool(const Message &)> answer = [this](const Message &call) {
         return do_it(call);
     };
@@ -168,6 +181,7 @@ TEST_F(AppScopeTest, MovesAProgramAndWhatItHasStarted) {
         }
         EXPECT_FALSE(std::ranges::contains(wish.processes, getpid()));
     }
+    EXPECT_EQ(attached, wishes[2].processes);
 }
 
 TEST_F(AppScopeTest, LeavesOtherProgramsOfMinnowAlone) {
