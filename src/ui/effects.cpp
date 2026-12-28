@@ -31,7 +31,10 @@ std::optional<gpu::Feature> Tree::need(const Node &node) const noexcept {
 }
 
 const gpu::Settings &Tree::gpu_settings() const noexcept {
-    return (defaults_ != nullptr ? defaults_->parts : first_parts).gpu;
+    if (defaults_ != nullptr) {
+        return defaults_->parts.gpu;
+    }
+    return first_parts.gpu;
 }
 
 void Tree::refresh_fallback() {
