@@ -25,15 +25,21 @@ namespace minnow::ui::test {
 using namespace std::chrono_literals;
 
 // Every character is size / 2 wide and every line size * 5 / 4 high. Hebrew
-// letters make the whole text run from right to left.
+// letters make the whole text run from right to left. Of the style of a span, only the
+// colors and lines are drawn.
 class FakeLayout final : public text::Layout {
   public:
-    FakeLayout(std::string_view text, const text::Style &style, const text::Options &options)
-        : advance_(style.size / 2), line_(style.size * 1.25F), ascent_(style.size) {
+    FakeLayout(std::string_view text, const text::Style &style, const text::Options &options,
+               std::span<const text::Span> spans = {})
+        : advance_(style.size / 2), line_(style.size * 1.25F), ascent_(style.size),
+          spans_(spans.begin(), spans.end()) {
         std::vector<Letter> letters;
         for (std::size_t at = 0; at < text.size();) {
             const text::Decoded decoded = text::decode(text, at);
-            letters.push_back({at, decoded.character});
+            const auto span = std::ranges::find_if(
+                spans, [at](const text::Span &one) { return one.begin <= at && at < one.end; });
+            letters.push_back({at, decoded.character,
+                               span != spans.end() ? static_cast<int>(span - spans.begin()) : -1});
             at += decoded.length;
         }
         size_ = text.size();
@@ -105,22 +111,54 @@ class FakeLayout final : public text::Layout {
         for (std::size_t row = 0; row < lines_.size(); ++row) {
             const auto &line = lines_[row];
             for (std::size_t i = 0; i < line.size(); ++i) {
+                const std::size_t place = reversed_ ? line.size() - 1 - i : i;
+                const text::Span *span =
+                    line[i].span >= 0 ? &spans_[static_cast<std::size_t>(line[i].span)] : nullptr;
+                const auto fill = [&](paint::Color with, float from, float height) {
+                    canvas.box({std::round(top_left.x + starts_[row] +
+                                           advance_ * static_cast<float>(place)),
+                                std::round(top_left.y + line_ * static_cast<float>(row) + from),
+                                std::max(std::floor(advance_), 1.F), height},
+                               {},
+                               {.kind = paint::Fill::Kind::solid,
+                                .color = with,
+                                .angle = 0,
+                                .stops = {}});
+                };
+                const paint::Color own = span != nullptr && span->has_color ? span->color : color;
+                if (span != nullptr && span->background.alpha != 0) {
+                    fill(span->background, 0, ascent_);
+                }
+                if (span != nullptr && span->style.underline) {
+                    fill(own, ascent_, 1);
+                }
                 if (line[i].character == ' ') {
                     continue;
                 }
-                const std::size_t place = reversed_ ? line.size() - 1 - i : i;
                 const auto gap = static_cast<float>(line[i].character % 7);
                 canvas.box(
                     {std::round(top_left.x + starts_[row] + advance_ * static_cast<float>(place)),
                      std::round(top_left.y + line_ * static_cast<float>(row) + gap / 2),
                      std::max(std::floor(advance_) - 1, 1.F), std::max(ascent_ - gap, 1.F)},
                     {},
-                    {.kind = paint::Fill::Kind::solid, .color = color, .angle = 0, .stops = {}});
+                    {.kind = paint::Fill::Kind::solid, .color = own, .angle = 0, .stops = {}});
             }
         }
     }
 
-    int span_at(paint::Point /*point*/) const noexcept override { return -1; }
+    int span_at(paint::Point point) const noexcept override {
+        if (point.x < 0 || point.y < 0 || point.y >= height()) {
+            return -1;
+        }
+        const auto row = static_cast<std::size_t>(point.y / line_);
+        const auto &line = lines_[row];
+        const float place = std::floor((point.x - starts_[row]) / advance_);
+        if (place < 0 || place >= static_cast<float>(line.size())) {
+            return -1;
+        }
+        const auto index = static_cast<std::size_t>(place);
+        return line[reversed_ ? line.size() - 1 - index : index].span;
+    }
     std::size_t offset_at(paint::Point point) const override {
         const auto &line = lines_[std::min(static_cast<std::size_t>(std::max(point.y / line_, 0.F)),
                                            lines_.size() - 1)];
@@ -182,8 +220,10 @@ class FakeLayout final : public text::Layout {
     struct Letter {
         std::size_t offset;
         char32_t character;
+        int span = -1;
     };
     float advance_, line_, ascent_;
+    std::vector<text::Span> spans_;
     float width_ = 0;
     std::size_t size_ = 0;
     bool shortened_ = false, reversed_ = false;
@@ -195,11 +235,12 @@ class FakeText final : public text::Engine {
   public:
     std::unique_ptr<text::Layout> layout(std::string_view text, const text::Style &style,
                                          const text::Options &options,
-                                         std::span<const text::Span> /*spans*/) override {
+                                         std::span<const text::Span> spans) override {
         ++layouts;
         seen.emplace_back(text);
         tab_width = options.tab_width;
-        return std::make_unique<FakeLayout>(text, style, options);
+        last_spans.assign(spans.begin(), spans.end());
+        return std::make_unique<FakeLayout>(text, style, options, spans);
     }
     void shrink() noexcept override {}
     void fonts_changed() override {}
@@ -207,6 +248,7 @@ class FakeText final : public text::Engine {
     int layouts = 0;
     std::vector<std::string> seen;
     float tab_width = 0; // of the last one
+    std::vector<text::Span> last_spans;
 };
 
 // Draws without smoothing. Good enough to see whether two pictures are equal.

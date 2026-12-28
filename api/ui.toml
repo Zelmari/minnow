@@ -306,7 +306,7 @@ properties = [
 name = "Text"
 summary = "Except for `text`, `max_lines`, `shorten` and `shorten_text`, elements inside use these too, unless they have their own. So a color can be set once for a whole bar."
 properties = [
-  { name = "text", summary = "What it shows. The same as an entry without a name: `ui.text { \"Hello\" }`.", synonyms = ["content", "string", "value", "title", "markup"] },
+  { name = "text", summary = "What it shows. The same as an entry without a name: `ui.text { \"Hello\" }`. A list gives parts of the text a style of their own, see `ui.text`.", synonyms = ["content", "string", "value", "title", "markup"] },
   { name = "color", summary = "The color of texts and symbolic icons.", synonyms = ["text_color", "foreground", "fg", "font_color"] },
   { name = "font", summary = "The name of a font. A list such as `\"Inter, sans-serif\"` is tried in order.", synonyms = ["font_family", "family", "font_name"] },
   { name = "size", summary = "The size of the letters, or of an icon.", synonyms = ["font_size", "text_size", "pixel_size", "icon_size"] },
@@ -316,6 +316,7 @@ properties = [
   { name = "strikethrough", summary = "A line through the text.", synonyms = ["strikeout", "line_through"] },
   { name = "letter_spacing", summary = "More or less space between letters.", synonyms = ["tracking"] },
   { name = "line_height", summary = "The height of a line as a multiple of the size, such as `1.5`. 0 leaves it to the font." },
+  { name = "link_style", summary = "How the parts of a text with a `link` look, such as `{ color = \"#80b0ff\", underline = true }`. It takes the options for the look of a part, see `ui.text`.", synonyms = ["link_color", "links"] },
   { name = "tab_width", summary = "How far apart the places are where a text goes on after a tab, in spaces.", synonyms = ["tab_size", "tab_stops"] },
   { name = "text_align", summary = "Where lines are if there is room left. `\"start\"` is the right side for Arabic and Hebrew.", synonyms = ["halignment", "horizontal_alignment", "xalign"] },
   { name = "wrap", summary = "`true` or `\"word\"` starts a new line between words when the text is too wide, and breaks a word only if it does not fit on a line. `\"anywhere\"` fills each line and breaks any word, for long addresses and codes. Without it, the end is cut off.", synonyms = ["word_wrap", "wrap_mode", "white_space"] },
@@ -452,6 +453,7 @@ properties = [
   { name = "on_right_click", type = "function(event: pointer_event)", summary = "The right mouse button.", synonyms = ["on_secondary_click", "on_context_menu"] },
   { name = "on_middle_click", type = "function(event: pointer_event)", summary = "The middle mouse button." },
   { name = "on_long_press", type = "function(event: pointer_event)", summary = "The button or finger stayed down for a while." },
+  { name = "on_link", type = "function(link: string)", summary = "A click on a part of a text that has a `link`, which it gets. Minnow opens nothing by itself.", synonyms = ["on_link_click", "on_link_activated", "on_activate_link", "open_link"] },
   { name = "on_press", type = "function(event: pointer_event)", summary = "A mouse button went down." },
   { name = "on_release", type = "function(event: pointer_event)", summary = "It went up again." },
   { name = "on_drag", type = "function(event: pointer_event)", summary = "The pointer moves while the button is down." },

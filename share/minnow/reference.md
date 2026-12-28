@@ -570,7 +570,7 @@ Reacts to clicks, and to Enter and Space while it has the focus. It can have a t
 
 A button can be inside of another one: only the one that was clicked runs `on_click`. A click does not take the focus away from an entry.
 
-Options that not all elements have: `gap`, `row_gap`, `column_gap`, `align`, `justify`, `overflow`, `text`, `max_lines`, `shorten`, `shorten_text`.
+Options that not all elements have: `gap`, `row_gap`, `column_gap`, `align`, `justify`, `overflow`, `text`, `max_lines`, `shorten`, `shorten_text`, `on_link`.
 
 ```lua
 ui.button {
@@ -621,7 +621,7 @@ return ui.list {
 
 Shows a text.
 
-Options that not all elements have: `text`, `max_lines`, `shorten`, `shorten_text`.
+Options that not all elements have: `text`, `max_lines`, `shorten`, `shorten_text`, `on_link`.
 
 ```lua
 ui.text { "Hello", size = 16, weight = 700, color = "#ffd080" }
@@ -837,7 +837,7 @@ A gradient is a list of colors: `{ "#ff0000", "#0000ff", angle = 90 }`. An angle
 
 Except for `text`, `max_lines`, `shorten` and `shorten_text`, elements inside use these too, unless they have their own. So a color can be set once for a whole bar.
 
-- `text`: string. What it shows. The same as an entry without a name: `ui.text { "Hello" }`. For `button`, `text`, `entry`.
+- `text`: string, list of parts. What it shows. The same as an entry without a name: `ui.text { "Hello" }`. A list gives parts of the text a style of their own, see `ui.text`. For `button`, `text`, `entry`.
 - `color`: color, default `"#ffffff"`. The color of texts and symbolic icons.
 - `font`: string, default `"sans-serif"`. The name of a font. A list such as `"Inter, sans-serif"` is tried in order.
 - `size`: number, 1 to 1000, default `13`, `16` for `icon`. The size of the letters, or of an icon.
@@ -847,6 +847,7 @@ Except for `text`, `max_lines`, `shorten` and `shorten_text`, elements inside us
 - `strikethrough`: true or false. A line through the text.
 - `letter_spacing`: number, -100 to 1000. More or less space between letters.
 - `line_height`: number, 0 to 100. The height of a line as a multiple of the size, such as `1.5`. 0 leaves it to the font.
+- `link_style`: table of options. How the parts of a text with a `link` look, such as `{ color = "#80b0ff", underline = true }`. It takes the options for the look of a part, see `ui.text`.
 - `tab_width`: number, 0 to 100, default `8`. How far apart the places are where a text goes on after a tab, in spaces.
 - `text_align`: `"start"`, `"center"`, `"end"`, `"left"`, `"right"`, default `"start"`. Where lines are if there is room left. `"start"` is the right side for Arabic and Hebrew.
 - `wrap`: true or false, `"none"`, `"word"`, `"anywhere"`. `true` or `"word"` starts a new line between words when the text is too wide, and breaks a word only if it does not fit on a line. `"anywhere"` fills each line and breaks any word, for long addresses and codes. Without it, the end is cut off.
@@ -972,6 +973,7 @@ Functions that run when the user does something. They may change state. Every el
 - `on_right_click`: `function(event: pointer_event)`. The right mouse button.
 - `on_middle_click`: `function(event: pointer_event)`. The middle mouse button.
 - `on_long_press`: `function(event: pointer_event)`. The button or finger stayed down for a while.
+- `on_link`: `function(link: string)`. A click on a part of a text that has a `link`, which it gets. Minnow opens nothing by itself. For `button`, `text`.
 - `on_press`: `function(event: pointer_event)`. A mouse button went down.
 - `on_release`: `function(event: pointer_event)`. It went up again.
 - `on_drag`: `function(event: pointer_event)`. The pointer moves while the button is down.

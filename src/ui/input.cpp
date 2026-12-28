@@ -47,6 +47,18 @@ bool inside(const paint::Area &box, const paint::Corners &corners, float x, floa
            !cut(corners.bottom_right, right, bottom) && !cut(corners.bottom_left, left, bottom);
 }
 
+// What a click on this part would do, compared with the part that was pressed. The text
+// can change in between, and then another link must not open by accident.
+bool same_target(const Value &text, int part, const Value &before, int pressed) noexcept {
+    const StyledPart &now = text.parts()[static_cast<std::size_t>(part)];
+    const StyledPart &then = before.parts()[static_cast<std::size_t>(pressed)];
+    const auto letters = [](const Value &value, const StyledPart &piece) {
+        return value.text().substr(piece.begin, piece.end - piece.begin);
+    };
+    return now.link == then.link && (now.on_click != 0) == (then.on_click != 0) &&
+           letters(text, now) == letters(before, then);
+}
+
 bool is_control(Type type) noexcept {
     return type == Type::button || type == Type::slider || type == Type::switch_ ||
            type == Type::entry;
@@ -103,11 +115,43 @@ Node *Tree::hit(paint::Point position) const noexcept {
     return search(search, *root_);
 }
 
+// The number of the part of a text that is under the pointer, or -1. While the text
+// waits for its new layout, the one on screen has other parts.
+int Tree::part_under_pointer(Node *node) {
+    if (node == nullptr || !pointer_inside_ || !uses_text(*node) || !node->has(flag::placed) ||
+        node->has(flag::text) || node->get(Prop::text).parts().empty()) {
+        return -1;
+    }
+    const auto [layout, place] = place_text(*node);
+    const auto [x, y] = to_pixels(pointer_);
+    const int part = layout->span_at({x - place.x, y - place.y});
+    node->part<TextPart>().drop_layout(node->text());
+    return part;
+}
+
+bool Tree::can_click(const Node &node, const StyledPart &part) noexcept {
+    return part.on_click != 0 || (!part.link.empty() && node.target(Prop::on_link));
+}
+
+// text: a copy, because the handler may change that of the node.
+void Tree::click_part(Node &node, const Value &text, int part, Modifiers modifiers) {
+    const StyledPart &clicked = text.parts()[static_cast<std::size_t>(part)];
+    Event event{.handler = clicked.on_click != 0 ? Prop::on_click : Prop::on_link,
+                .modifiers = modifiers,
+                .clicks = std::max(clicks_, 1),
+                .text = clicked.link};
+    emit(node, event, clicked.on_click != 0 ? Value::callback(clicked.on_click)
+                                            : node.target(Prop::on_link));
+}
+
 // --- Telling the host ---
 
 // Runs the handler of a node, if it has one. The node may be gone afterwards.
 bool Tree::emit(Node &node, Event &event) {
-    const Value callback = node.target(event.handler);
+    return emit(node, event, node.target(event.handler));
+}
+
+bool Tree::emit(Node &node, Event &event, const Value &callback) {
     if (!callback || !node.enabled()) {
         return false;
     }
@@ -197,7 +241,25 @@ void Tree::refresh_cursor() {
     const Value *all =
         defaults_ ? defaults_->find(Defaults::Group::all(), Prop::cursor, 1) : nullptr;
     Cursor cursor = all != nullptr ? all->choice<Cursor>() : Cursor::default_;
-    for (const Node *node = context_.find(hovered_); node != nullptr; node = node->parent_) {
+    Node *const under = context_.find(hovered_);
+    const int part = part_under_pointer(under);
+    for (const Node *node = under; node != nullptr; node = node->parent_) {
+        if (node == under && part >= 0 && node->enabled()) {
+            const StyledPart &styled =
+                node->get(Prop::text).parts()[static_cast<std::size_t>(part)];
+            const auto links = node->get(Prop::link_style).parts();
+            const auto own = styled.cursor || styled.link.empty() || links.empty()
+                                 ? styled.cursor
+                                 : links.front().cursor;
+            if (own) {
+                cursor = static_cast<Cursor>(*own);
+                break;
+            }
+            if (all == nullptr && can_click(*node, styled)) {
+                cursor = Cursor::pointer;
+                break;
+            }
+        }
         if (const Value *own = node->special(Prop::cursor, node->states_)) {
             cursor = own->choice<Cursor>();
             break;
@@ -351,7 +413,12 @@ void Tree::press(Button button, Modifiers modifiers, Time now) {
                         node.target(Prop::on_long_press) || node.target(Prop::on_drag));
     };
     Node *node = context_.find(hovered_);
-    while (node != nullptr && !wants(*node)) {
+    int part = left ? part_under_pointer(node) : -1;
+    if (part >= 0 &&
+        !can_click(*node, node->get(Prop::text).parts()[static_cast<std::size_t>(part)])) {
+        part = -1;
+    }
+    while (node != nullptr && part < 0 && !wants(*node)) {
         node = node->parent_;
     }
     if (left) {
@@ -383,6 +450,10 @@ void Tree::press(Button button, Modifiers modifiers, Time now) {
     press.node = handle;
     press.start = pointer_;
     press.active = true;
+    if (part >= 0) {
+        press.part = part;
+        press.text = node->get(Prop::text);
+    }
     if (left) {
         const bool again =
             last_click_ == handle &&
@@ -554,6 +625,11 @@ void Tree::release(Button button, Modifiers modifiers, Time now) {
         }
         const Node *under = pointer_inside_ ? hit(pointer_) : nullptr;
         const bool inside = under != nullptr && is_part_of(under, *node);
+        int part = press.part >= 0 ? part_under_pointer(node) : -1;
+        if (part >= 0 && !same_target(node->get(Prop::text), part, press.text, press.part)) {
+            part = -1;
+        }
+        const Value text = part >= 0 ? node->get(Prop::text) : Value();
         emit(press.node, {.handler = Prop::on_release,
                           .button = button,
                           .modifiers = modifiers,
@@ -575,7 +651,11 @@ void Tree::release(Button button, Modifiers modifiers, Time now) {
             emit(*node, event);
         } else if (node != nullptr && node->has(flag::placed) && !node->has(flag::hiding) &&
                    inside && !press.used && node->enabled()) {
-            if (button == Button::left) {
+            if (press.part >= 0) {
+                if (part >= 0) {
+                    click_part(*node, text, part, modifiers);
+                }
+            } else if (button == Button::left) {
                 click(*node, modifiers);
             } else if (button == Button::right || button == Button::middle) {
                 if (button == Button::middle && node->type_ == Type::entry) {

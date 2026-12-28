@@ -102,8 +102,8 @@ struct Event {
     Phase phase = Phase::start; // on_drag
     // on_key, on_key_release. Letters typed into a password entry never come here.
     Key key = Key::none;
-    // on_key: what it types. on_change and on_submit of an entry: its text, which
-    // is only valid until the entry changes.
+    // on_key: what it types. on_link: where it leads. on_change and on_submit of an
+    // entry: its text, which is only valid until the entry changes.
     std::string_view text{};
     bool repeat = false;
     float value = 0;       // on_change of a slider
@@ -342,6 +342,9 @@ class Tree {
         Handle node;
         paint::Point start;
         Time long_press{};
+        // The part of a text that is pressed, or -1, and the text at that moment.
+        int part = -1;
+        Value text{};
         bool active = false;
         bool dragging = false;
         bool scrolling = false; // moves the content or the scrollbar of an area
@@ -380,6 +383,7 @@ class Tree {
                         bool covered);
     void measure_ends();
     text::Style text_style(const Node &node) const;
+    std::vector<text::Span> text_spans(const Node &node, const text::Style &style) const;
     std::unique_ptr<text::Layout> make_layout(const Node &node, float width) const;
     TextPart &measure_text(Node &node, float width);
     void remember(TextPart &text, std::unique_ptr<text::Layout> layout, float limit) const;
@@ -420,6 +424,8 @@ class Tree {
     float ring_reach(float width, float offset) const noexcept;
     void paint_content(paint::Canvas &canvas, Node &node, float opacity);
     void paint_text(paint::Canvas &canvas, Node &node, paint::Color color);
+    // The layout of a text and where it is, in real pixels.
+    std::pair<text::Layout *, paint::Point> place_text(Node &node);
     void find_ink(Node &node);
     void paint_picture(paint::Canvas &canvas, Node &node, float opacity);
     void paint_graph(paint::Canvas &canvas, const Node &node, paint::Color color);
@@ -441,6 +447,7 @@ class Tree {
     // input.cpp
     paint::Point to_pixels(paint::Point position) const noexcept;
     bool emit(Node &node, Event &event);
+    bool emit(Node &node, Event &event, const Value &callback);
     bool emit(Handle node, Event event);
     void set_hover(Node *node);
     void refresh_hover();
@@ -450,6 +457,9 @@ class Tree {
     void release(Button button, Modifiers modifiers, Time now);
     void drag(Time now);
     void click(Node &node, Modifiers modifiers);
+    int part_under_pointer(Node *node);
+    static bool can_click(const Node &node, const StyledPart &part) noexcept;
+    void click_part(Node &node, const Value &text, int part, Modifiers modifiers);
     void cancel_press();
     void end_presses(const Node &around);
     void end_input(const Node &around);

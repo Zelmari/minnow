@@ -27,6 +27,8 @@ KINDS = {
     "shadows": ("table", "table"),
     "transitions": ("table", "table"),
     "numbers": ("list of numbers", "number[]"),
+    "parts": ("list of parts", "table"),
+    "part_style": ("table of options", "table"),
     "style": ("table of options", "table"),
     "callback": ("function that returns an element", "table"),
 }

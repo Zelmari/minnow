@@ -24,6 +24,8 @@ constexpr auto gradient = bit(Value::Kind::gradient);
 constexpr auto shadows = bit(Value::Kind::shadows);
 constexpr auto transitions = bit(Value::Kind::transitions);
 constexpr auto numbers = bit(Value::Kind::numbers);
+constexpr auto parts = bit(Value::Kind::parts);
+constexpr auto part_style = parts; // no text, and one part that says how others look
 constexpr auto style = PropInfo::is_style;
 } // namespace kinds
 
