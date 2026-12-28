@@ -1,22 +1,15 @@
 #include "image/known.hpp"
 
-#include "base/fd.hpp"
+#include "base/remembered.hpp"
 
 #include <cerrno>
 #include <fcntl.h>
-#include <linux/openat2.h>
 #include <sys/stat.h>
-#include <sys/syscall.h>
-#include <unistd.h>
 
 namespace minnow::image {
 
 Known look_up(const std::string &path) {
-    open_how how{};
-    how.flags = O_PATH | O_CLOEXEC;
-    how.resolve = RESOLVE_CACHED;
-    const Fd file(
-        static_cast<int>(syscall(SYS_openat2, AT_FDCWD, path.c_str(), &how, sizeof(how))));
+    const Fd file = open_remembered(path.c_str());
     if (!file) {
         return {.state = errno == ENOENT || errno == ENOTDIR ? Known::State::nothing
                                                              : Known::State::unsure};
