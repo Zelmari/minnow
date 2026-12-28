@@ -96,9 +96,11 @@ ui.bar {
 - `minnow.brightness`: The brightness of built-in monitors and of keyboards.
 - `minnow.clipboard`: What was copied: text and pictures, with a history.
 - `minnow.files`: Read, write and watch files.
+- `minnow.idle`: Do something when nobody uses the computer, and when somebody returns.
 - `minnow.lock`: Lock the screen, and lock it before the computer sleeps.
 - `minnow.lock_screen`: What the lock screen has to say. Only for `lock.lua`.
 - `minnow.media`: What music and video players are playing, and buttons to control them.
+- `minnow.monitors`: Turn the monitors off, and on again.
 - `minnow.network`: The connection in use, Wi-Fi networks, VPNs and airplane mode.
 - `minnow.notifications`: Receives notifications from programs, for you to show.
 - `minnow.power`: Suspend, restart, turn off, and how the computer trades speed for power.

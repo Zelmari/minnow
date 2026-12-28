@@ -2,7 +2,9 @@
 
 #include "base/errand.hpp"
 #include "desktop/clipboard.hpp"
+#include "desktop/idle.hpp"
 #include "desktop/modules.hpp"
+#include "desktop/monitors.hpp"
 #include "service/apps_module.hpp"
 #include "service/lock_module.hpp"
 #include "service/notifications.hpp"
@@ -98,6 +100,12 @@ Result<void> Shell::start() {
                       [this] { return desktop::make_workspaces(desktop()); });
     modules_->provide(script::Clipboard_type,
                       [this] { return std::make_unique<desktop::ClipboardHistory>(*connection_); });
+    modules_->provide(script::Idle_type,
+                      [this] { return std::make_unique<desktop::IdleModule>(*connection_); });
+    modules_->provide(script::Monitors_type, [this] {
+        return std::make_unique<desktop::MonitorsModule>(
+            *connection_, [this](const Error &error) { log(Level::warning, error.message); });
+    });
     modules_->provide(script::Lock_type, [this] {
         // Next to the config that is running, which need not be the usual one.
         const auto usual = find_config("");

@@ -10,6 +10,7 @@ desktop = declare_dependency(
     'desktop.cpp',
     'details.cpp',
     'hyprland.cpp',
+    'idle.cpp',
     'identifier_list.cpp',
     'matcher.cpp',
     'modules.cpp',
