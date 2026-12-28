@@ -111,6 +111,10 @@ Result<void> GlCanvas::compile(GlShader &shader, std::string_view source, std::s
     shader.values_ = glGetUniformLocation(program, "minnow_values");
     shader.size_ = glGetUniformLocation(program, "size");
     GLint count = 0;
+    glGetProgramiv(program, GL_ACTIVE_UNIFORM_BLOCKS, &count);
+    if (count > 0) {
+        return failure(std::string(name) + ": inputs cannot be in a block");
+    }
     glGetProgramiv(program, GL_ACTIVE_UNIFORMS, &count);
     for (int i = 0; i < count; i++) {
         char text_of_name[256] = {};
@@ -119,7 +123,8 @@ Result<void> GlCanvas::compile(GlShader &shader, std::string_view source, std::s
         glGetActiveUniform(program, static_cast<GLuint>(i), sizeof text_of_name, nullptr, &size,
                            &type, text_of_name);
         const std::string_view found = text_of_name;
-        if (found == "size" || found.starts_with("minnow_")) {
+        if (found == "size" || found == "minnow_place" || found == "minnow_kind" ||
+            found == "minnow_values[0]") {
             continue;
         }
         if ((type != GL_FLOAT && type != GL_FLOAT_VEC4) || size != 1) {

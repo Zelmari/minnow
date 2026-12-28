@@ -162,6 +162,15 @@ TEST_P(ShaderTest, SaysWhereAMistakeIs) {
               "wave.glsl: the input place must be a float for a number or a vec4 for a color");
     EXPECT_EQ(mistake("uniform float a[3];\nvec4 color(vec2 p) { return vec4(a[int(p.x)]); }"),
               "wave.glsl: the input a[0] must be a float for a number or a vec4 for a color");
+    // A texture would show what was drawn last, perhaps in another window.
+    for (const std::string texture : {"picture", "minnow_picture"}) {
+        EXPECT_EQ(mistake("uniform sampler2D " + texture +
+                          ";\nvec4 color(vec2 p) { return texture(" + texture + ", p); }"),
+                  "wave.glsl: the input " + texture +
+                      " must be a float for a number or a vec4 for a color");
+    }
+    EXPECT_EQ(mistake("uniform block { float a; };\nvec4 color(vec2 p) { return vec4(a); }"),
+              "wave.glsl: inputs cannot be in a block");
     EXPECT_EQ(mistake(std::string(100'000, ' ')), "wave.glsl is too large for a shader");
     // None of that has an effect on what comes later.
     expect_one_color("vec4 color(vec2 position) { return vec4(1); }", 0xffffffff);
