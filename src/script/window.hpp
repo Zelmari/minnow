@@ -46,6 +46,8 @@ class Window final : public api::WindowHandle, public Owned {
 
     // Popups: the element it belongs to, or null if there is none now.
     ui::Node *anchor() const;
+    // Whether `attach_to` is a function, so that it may name another element later.
+    bool moves() const noexcept;
     // Puts the content into the root of a tree, and keeps it up to date for as
     // long as the result exists. push_monitor: pushes the argument of the
     // function for the content and returns 1.

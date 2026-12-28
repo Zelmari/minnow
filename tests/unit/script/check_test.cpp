@@ -144,6 +144,12 @@ ui.bar { content = function() return ui.row {
 }
 
 TEST_F(CheckTest, FindsMissingReturnsAndElements) {
+    // One that a handler decides later may still be wrong now.
+    EXPECT_EQ(problems(std::string(start) + R"(
+local state = minnow.state { button = "none" }
+ui.popup { attach_to = function() return state.button end,
+           content = function() return ui.text { "x" } end })"),
+              "");
     EXPECT_EQ(
         problems(std::string(start) + R"(
 ui.bar { content = function() ui.row {} end }

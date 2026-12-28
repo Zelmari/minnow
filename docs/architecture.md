@@ -259,7 +259,7 @@ ui.bar {
     return ui.row {
       padding = { 0, 12 }, gap = 8,
       ui.each {
-        items = function() return workspaces.on(monitor.name) end,
+        items = function() return workspaces.on(monitor) end,
         key = "id",
         function(workspace)
           return ui.button {
@@ -285,9 +285,9 @@ ui.bar {
 |---|---|
 | `minnow` | `state`, `computed`, `watch`, `after`, `every`, `command`, `log`, `reload`, `quit` |
 | `minnow.ui` | Windows (`bar`, `panel`, `popup`, `window`) and elements |
-| `minnow.time`, `minnow.monitors`, `minnow.windows`, `minnow.workspaces` | The desktop |
+| `minnow.time`, `windows`, `workspaces` | The desktop |
 | `minnow.battery`, `brightness`, `audio`, `network`, `bluetooth`, `media`, `tray`, `system`, `power` | The computer |
-| `minnow.process`, `files`, `settings`, `apps`, `clipboard`, `notifications`, `idle`, `lock` | Building blocks |
+| `minnow.process`, `files`, `settings`, `apps`, `clipboard`, `notifications` | Building blocks |
 
 `require` starts nothing. A service starts when one of its fields is first read inside something visible.
 

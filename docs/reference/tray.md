@@ -11,55 +11,75 @@ local minnow = require("minnow")
 local ui = require("minnow.ui")
 local tray = require("minnow.tray")
 
--- The icon whose menu is open.
-local state = minnow.state { item = nil }
-tray.on_menu(function(item) state.item = item end)
+-- What the popup shows, and the `id` of the button it belongs to.
+local state = minnow.state { owner = nil, button = "tray" }
 
-local function icon(item)
-  return ui.button {
-    visible = function() return item.status ~= "passive" end,
-    ui.icon { name = function() return item.icon end },
-    ui.icon { name = function() return item.overlay end, width = 8, height = 8 },
-    ui.text { function() return item.label end },
-    tooltip = function() return item.tooltip or item.name end,
-    on_click = function() item:click() end,
-    on_right_click = function() item:click("right") end,
-    on_scroll = function(event) item:scroll(event.steps_y) end,
-  }
-end
-
--- Shows an open menu below the entry that opens it.
-local function entries(owner)
-  return ui.each {
-    items = function() return owner.menu end,
-    key = "id",
-    function(entry)
-      if entry.separator then return ui.box { height = 1, background = "#ffffff20" } end
-      local mark = function()
-        if entry.toggle == "none" or not entry.checked then return "" end
-        return entry.toggle == "check" and "✓ " or "• "
-      end
-      return ui.button {
-        ui.icon { name = function() return entry.icon end },
-        ui.text { function() return mark() .. entry.label .. (entry.has_menu and " ›" or "") end },
-        enabled = function() return entry.enabled end,
-        on_click = function()
-          if entry.has_menu then state.item = entry else entry:click(); state.item = nil end
+local menu
+menu = ui.popup {
+  id = "tray-menu", attach_to = function() return state.button end,
+  background = "#202028", radius = 8, padding = 6,
+  content = function()
+    return ui.column {
+      ui.each {
+        items = function() return state.owner and state.owner.menu or {} end,
+        key = "id",
+        function(entry)
+          if entry.separator then return ui.separator { margin = { y = 4 }, color = "#ffffff20" } end
+          local function mark()
+            if entry.toggle == "none" or not entry.checked then return "" end
+            return entry.toggle == "check" and "✓ " or "• "
+          end
+          return ui.button {
+            justify = "start", gap = 8, padding = { x = 8, y = 4 }, radius = 4,
+            enabled = function() return entry.enabled end,
+            hover = { background = "#ffffff20" }, disabled = { opacity = 0.4 },
+            ui.icon { name = function() return entry.icon end, visible = function() return entry.icon ~= "" end },
+            ui.text { function() return mark() .. entry.label .. (entry.has_menu and " ›" or "") end },
+            on_click = function()
+              -- An entry with a menu of its own shows that one instead.
+              if entry.has_menu then state.owner = entry else entry:click() menu:close() end
+            end,
+          }
         end,
-      }
-    end,
-  }
-end
+      },
+    }
+  end,
+}
+
+-- Some programs answer a little later, so the click has to say which button it was.
+tray.on_menu(function(item)
+  state.owner = item
+  menu:open()
+end)
 
 ui.bar {
-  id = "tray",
-  content = function()
+  content = function(monitor)
     return ui.row {
-      ui.each { items = function() return tray.items end, key = "id", icon },
+      id = "tray", gap = 4,
       ui.each {
-        items = function() return state.item and { state.item } or {} end,
+        items = function() return tray.items end,
         key = "id",
-        function(open) return ui.column { entries(open) } end,
+        function(item)
+          local id = "tray-" .. monitor.name .. item.id
+          local function click(button)
+            state.button = id
+            item:click(button)
+          end
+          return ui.button {
+            id = id, padding = 4, label = function() return item.name end,
+            visible = function() return item.status ~= "passive" end,
+            tooltip = function() return item.tooltip or item.name end,
+            ui.icon { name = function() return item.icon end },
+            ui.icon {
+              name = function() return item.overlay end, visible = function() return item.overlay ~= "" end,
+              size = 8, position = "absolute", right = 2, bottom = 2,
+            },
+            ui.text { function() return item.label end },
+            on_click = function() click("left") end,
+            on_right_click = function() click("right") end,
+            on_scroll = function(event) item:scroll(event.steps_y) end,
+          }
+        end,
       },
     }
   end,
@@ -72,7 +92,7 @@ ui.bar {
 
 ## `tray.on_menu(function(item) ... end)`
 
-Someone clicked an icon in a way that should open its menu. Show `item.menu` in a popup.
+Someone clicked an icon in a way that should open its menu. Show `item.menu` in a popup. This may come later than the click, so give that popup an `attach_to`, as in the example of the module.
 
 - `item`: [tray_item](#tray_item). The icon.
 

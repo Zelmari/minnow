@@ -104,6 +104,11 @@ TEST_F(DesktopModulesTest, ListsFollowTheDesktop) {
     printed.clear();
     Reactor::run_effects();
     EXPECT_EQ(printed, "1=1: one; 2=2:; \n");
+    ASSERT_TRUE(run(begin + "local on = workspaces.on\n"
+                            "assert(#on { name = 'DP-1' } == #on('DP-1') and #on('DP-1') == 2)\n"
+                            "assert(#on { name = 'DP-9' } == 0)\n"
+                            "assert(not pcall(on, {}) and not pcall(on, 1))\n"))
+        << all_problems();
     auto &two = open("two", 1);
     printed.clear();
     Reactor::run_effects();

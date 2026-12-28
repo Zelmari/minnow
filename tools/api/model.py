@@ -18,7 +18,8 @@ class Type:
              "edges": ("Edges", "number, `{ 4, 8 }` or `{ x = 8 }`"),
              "length": ("Length", 'number or `"fill"`'),
              "monitor_choice": ("MonitorChoice", '`"all"`, `"focused"`, a name such as `"DP-1"`, '
-                                                 'or a list of names')}
+                                                 'or a list of names'),
+             "monitor_name": ("MonitorName", 'a monitor, or its name such as `"DP-1"`')}
 
     def __init__(self, api, text, where):
         self.api, self.text, self.where = api, text.strip(), where
@@ -64,6 +65,8 @@ class Type:
         """The C++ type of a parameter."""
         if self.base == "string":
             return "std::optional<std::string_view>" if self.optional else "std::string_view"
+        if self.base == "monitor_name":
+            return "std::string_view"
         value = self.value()
         if self.kind in ("list", "record") or self.base in ("data", "monitor_choice"):
             return f"const {value} &"
@@ -78,7 +81,7 @@ class Type:
                                         for name, kind in self.arguments) + ")"
         elif self.kind == "basic":
             result = {"data": "any", "edges": "number|number[]|table", "length": 'number|"fill"',
-                      "monitor_choice": "string|string[]"}.get(self.base, self.base)
+                      "monitor_choice": "string|string[]", "monitor_name": "string|table"}.get(self.base, self.base)
         else:
             result = "minnow." + self.base
         return result + "?" if self.optional else result

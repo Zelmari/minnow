@@ -59,6 +59,7 @@ ui.column { gap = 4, padding = 12, ui.text { "Title", weight = 700 }, ui.text { 
 [[element]]
 name = "box"
 summary = "Places elements on top of each other. The last one is in front."
+description = "Here `align` moves the elements left and right, and `justify` up and down. To put one of them in a corner, give it `position = \"absolute\"`."
 example = '''
 ui.box {
   ui.icon { name = "mail-unread", size = 24 },
@@ -116,6 +117,9 @@ ui.text { "Hello", size = 16, weight = 700, color = "#ffd080" }
 [[element]]
 name = "icon"
 summary = "Shows an icon from the icon theme. Icons with a name that ends in `-symbolic` have the color of the text."
+description = """
+If the theme has no such icon, its place stays empty, and a message names it. These are in nearly every theme: `audio-volume-high-symbolic`, `audio-volume-muted-symbolic`, `network-wireless-symbolic`, `battery-good-symbolic`, `media-playback-start-symbolic`, `system-shutdown-symbolic`, `edit-find-symbolic`, `window-close-symbolic`, `go-next-symbolic`. A letter or symbol in `ui.text` always works.
+"""
 example = '''
 ui.icon { name = "audio-volume-high-symbolic", size = 20 }
 '''
@@ -123,6 +127,7 @@ ui.icon { name = "audio-volume-high-symbolic", size = 20 }
 [[element]]
 name = "image"
 summary = "Shows a picture from a file."
+description = "`source` is a path or a `file://` address, not a web address."
 example = '''
 ui.image { source = "~/Pictures/cat.jpg", width = 200, height = 120, fit = "cover", radius = 8 }
 '''
@@ -194,7 +199,7 @@ return ui.switch {
 [[element]]
 name = "entry"
 summary = "A line of text that the user can edit."
-description = "The window needs the keyboard: set `keyboard` of a `ui.panel` to `\"always\"` or `\"on_click\"`."
+description = "The window needs the keyboard: set `keyboard` of a `ui.panel` or `ui.bar` to `\"always\"` or `\"on_click\"`. A `ui.popup` does not get it on every compositor."
 example = '''
 local search = minnow.state { text = "" }
 
@@ -210,7 +215,7 @@ return ui.entry {
 [[group]]
 name = "Size and place"
 summary = """
-Sizes are logical pixels. A size can also be a part of what is around the element, such as `"50%"`, or `"auto"` for the size of its content.
+Sizes are logical pixels, and include `padding` and the border. A size can also be a part of the room inside the element around it, such as `"50%"`, or `"auto"` for the size of its content.
 """
 properties = [
   { name = "width", summary = "Its width." },
@@ -294,8 +299,8 @@ properties = [
   { name = "line_height", summary = "The height of a line as a multiple of the size, such as `1.5`. 0 leaves it to the font." },
   { name = "tab_width", summary = "How far apart the places are where a text goes on after a tab, in spaces.", synonyms = ["tab_size", "tab_stops"] },
   { name = "text_align", summary = "Where lines are if there is room left. `\"start\"` is the right side for Arabic and Hebrew.", synonyms = ["halignment", "horizontal_alignment", "xalign"] },
-  { name = "wrap", summary = "`true` or `\"word\"` starts a new line when the text is too wide, `\"anywhere\"` also inside of words.", synonyms = ["word_wrap", "wrap_mode", "white_space"] },
-  { name = "max_lines", summary = "The most lines, and 0 for any number.", synonyms = ["lines", "line_clamp", "maximum_line_count"] },
+  { name = "wrap", summary = "`true` or `\"word\"` starts a new line when the text is too wide, `\"anywhere\"` also inside of words. Without it, the end is cut off.", synonyms = ["word_wrap", "wrap_mode", "white_space"] },
+  { name = "max_lines", summary = "The most lines, and 0 for any number. Without `wrap`, a text has more than one only if it contains `\\n`.", synonyms = ["lines", "line_clamp", "maximum_line_count"] },
   { name = "shorten", summary = "Where `shorten_text` goes if the text does not fit.", synonyms = ["ellipsize", "elide", "text_overflow", "truncate"] },
   { name = "shorten_text", summary = "What stands for the part that is not shown, up to 16 letters. `\"\"` only cuts it off.", synonyms = ["ellipsis", "ellipsis_text"] },
 ]
@@ -310,11 +315,11 @@ properties = [
 ]
 
 [[group]]
-name = "Values"
+name = "Sliders and other values"
 summary = "For sliders, progress bars, rings, graphs and switches."
 properties = [
   { name = "value", summary = "The number that is shown.", synonyms = ["percent", "fraction", "current"] },
-  { name = "min", summary = "The value at the start.", synonyms = ["minimum", "lower", "from"] },
+  { name = "min", summary = "The value at the start. Without it, 0.", synonyms = ["minimum", "lower", "from"] },
   { name = "max", summary = "The value at the end.", synonyms = ["maximum", "upper", "to"] },
   { name = "step", summary = "How much an arrow key changes. Values are multiples of it, and 0 allows all values.", synonyms = ["step_size", "increment"] },
   { name = "key_step", summary = "How much an arrow key changes if `step` is 0. In percent, it is a part of the range." },
@@ -382,7 +387,7 @@ properties = [
   { name = "style", summary = "A table with options that several elements share, or a list of such tables. Options of the element itself win.", extra = true, type = "a table, or a list of tables", synonyms = ["class", "class_name", "css"] },
   { name = "enabled", summary = "`false` makes it and everything inside ignore the user.", synonyms = ["sensitive", "interactive"] },
   { name = "focusable", summary = "Whether the Tab key reaches it.", synonyms = ["can_focus"] },
-  { name = "autofocus", summary = "It gets the keyboard when the window opens.", synonyms = ["auto_focus", "focus"] },
+  { name = "autofocus", summary = "It gets the keyboard when it appears, with its window or later.", synonyms = ["auto_focus", "focus"] },
   { name = "cursor", summary = "What the pointer looks like here. Without it, elements with `on_click` show a hand.", synonyms = ["cursor_shape", "pointer"] },
   { name = "tooltip", summary = "A text that appears when the pointer stays here. If it is a function, it runs when the tooltip appears, and can return a text, any element, or `nil` for no tooltip.", synonyms = ["tooltip_text"] },
   { name = "tooltip_side", summary = "Where the tooltip appears. `\"auto\"` is away from the edge the bar is at.", synonyms = ["tooltip_position"] },
@@ -399,7 +404,9 @@ properties = [
 [[group]]
 name = "States"
 summary = """
-Tables with other values for options while something is true: `hover = { background = "#ffffff20" }`. Together with `transition`, they change smoothly.
+Tables with other values for options while something is true: `hover = { background = "#ffffff20" }`. Together with `transition`, they change smoothly. A value in such a table can be a function too.
+
+`enter` and `leave` also work on the element that `content` returns: `enter` when the window opens, and the window waits for `leave` before it closes.
 """
 properties = [
   { name = "hover", summary = "While the pointer is over it.", synonyms = ["hovered", "on_hover", "hover_style"] },
@@ -423,7 +430,7 @@ properties = [
   { name = "on_press", type = "function(event: pointer_event)", summary = "A mouse button went down." },
   { name = "on_release", type = "function(event: pointer_event)", summary = "It went up again." },
   { name = "on_drag", type = "function(event: pointer_event)", summary = "The pointer moves while the button is down." },
-  { name = "on_scroll", type = "function(event: pointer_event)", summary = "The wheel or two fingers, see `delta_y` and `steps_y`. Return `true` so that nothing else scrolls.", synonyms = ["on_wheel"] },
+  { name = "on_scroll", type = "function(event: pointer_event)", summary = "The wheel or two fingers, see `delta_y` and `steps_y`. If the pointer is on an element inside, this one gets it as well. Return `true` so that nothing around it scrolls.", synonyms = ["on_wheel"] },
   { name = "on_enter", type = "function()", summary = "The pointer came.", synonyms = ["on_hover_start", "on_mouse_enter"] },
   { name = "on_leave", type = "function()", summary = "The pointer went away.", synonyms = ["on_hover_end", "on_hover_lost", "on_mouse_leave"] },
   { name = "on_key", type = "function(event: key_event)", summary = "A key went down while this or something inside has the focus. Return `true` if you used it.", synonyms = ["on_key_press", "on_key_pressed", "on_key_down"] },
@@ -444,6 +451,8 @@ summary = "What handlers for the pointer get."
 field = [
   { name = "x", type = "number", summary = "Where, in logical pixels from the left of the element." },
   { name = "y", type = "number", summary = "Where, from the top of the element." },
+  { name = "width", type = "number", summary = "How wide the element is. `event.x / event.width` is where in it the pointer is, from 0 to 1." },
+  { name = "height", type = "number", summary = "How high the element is." },
   { name = "button", type = "string", summary = "`\"left\"`, `\"right\"`, `\"middle\"`, `\"back\"`, `\"forward\"` or `\"other\"`." },
   { name = "clicks", type = "integer", summary = "2 for the second click of a double click." },
   { name = "shift", type = "boolean", summary = "Whether Shift is held down." },
@@ -479,7 +488,7 @@ summary = "Makes one element for each entry of a list, and keeps them up to date
 description = """
 Put it inside a row, column or other element. When the list changes, elements of entries that are still there are kept and moved. The others are created or removed.
 
-Entries are recognised by themselves. If your `items` function creates new tables each time, set `key` to a field that is different for each entry and stays the same, such as `"id"`.
+Entries are recognised by themselves. If your `items` function creates new tables each time, set `key` to a field that is different for each entry and stays the same, such as `"id"`. If an entry with the same key comes with other values, its element is made again.
 """
 options = [
   { name = "items", type = "function()", required = true, summary = "Returns the list. It runs again when something it read has changed." },
@@ -552,7 +561,7 @@ name = "defaults"
 custom = true
 summary = "Changes what elements and windows are like if they do not say it themselves."
 description = """
-Everything Minnow does by itself is a default that you can change here: colors, sizes, places, times and distances. "What Minnow does if you say nothing" in the styling guide lists all of them.
+Everything Minnow does by itself is a default that you can change here: colors, sizes, places, times and distances. [What Minnow does if you say nothing](../styling.md#what-minnow-does-if-you-say-nothing) lists all of them.
 
 There is one table for each kind of element or window, with the options it has: `text`, `button`, `bar` and so on. States such as `hover` work as in `style`. The other tables are:
 
@@ -671,6 +680,8 @@ example = 'ui.find("history"):scroll_to_row(20)'
 [window_options]
 summary = """
 Windows also take the options from "Looks" and "Text", `padding`, `gap`, `enter`, `leave`, `style` and `on_key`. They count for the whole window, and everything except `id`, `content` and handlers can be a function.
+
+The element that `content` returns fills the window. The `margin` of a window is written like that of elements.
 """
 properties = [
   "background", "radius", "border_width", "border_color", "shadow", "opacity", "transition",
@@ -681,7 +692,7 @@ properties = [
 ]
 options = [
   { name = "id", type = "string", summary = "A name of its own, which appears in messages. Without it, `bar`, `bar-2` and so on." },
-  { name = "content", type = "function(monitor: monitor)", summary = "Returns the element to show. It runs once for each monitor the window is on, and the monitor has a `name`.", synonyms = ["child", "children", "body", "render"] },
+  { name = "content", type = "function(monitor: monitor)", summary = "Returns the element to show. It runs once for each monitor the window is on, and gets that monitor: a table with `name`, such as `\"DP-1\"`, `description`, `width` and `height` in logical pixels, and `scale`.", synonyms = ["child", "children", "body", "render"] },
   { name = "open", type = "boolean", summary = "Whether it is on screen. A bar is by default. If this is a function, it decides alone, and the functions `open` and `close` cannot be used.", synonyms = ["visible", "show", "shown"] },
   { name = "blur", type = "boolean", summary = "Blurs what is behind the window, if the compositor can. Use it with a background that is not quite opaque." },
   { name = "on_open", type = "function()", summary = "It appeared." },
@@ -728,18 +739,24 @@ options = [
   { name = "height", type = "length?", summary = "Its height, or `\"fill\"`. Without it, as high as its content." },
   { name = "margin", type = "edges", summary = "Space between it and the edges it is at." },
   { name = "reserve", type = "boolean", summary = "Whether other windows leave room.", synonyms = ["exclusive", "exclusive_zone"] },
-  { name = "layer", type = "layer", summary = "What it is in front of. Use `\"overlay\"` for volume popups, and `\"background\"` for a wallpaper." },
+  { name = "layer", type = "layer", summary = "What it is in front of. Use `\"overlay\"` only for what should cover fullscreen windows too, and `\"background\"` for a wallpaper." },
   { name = "keyboard", type = "keyboard_mode", summary = "When it gets the keyboard.", synonyms = ["keyboard_focus", "keymode"] },
   { name = "click_through", type = "boolean", summary = "Clicks go to what is behind it.", synonyms = ["pass_through"] },
-  { name = "close_on_escape", type = "boolean", summary = "Whether Escape closes it, if it has the keyboard." },
+  { name = "close_on_escape", type = "boolean", summary = "Whether Escape closes it. Without `keyboard`, it never gets that key." },
   { name = "close_on_click_outside", type = "boolean", summary = "Whether it closes when the user clicks somewhere else. It needs `keyboard`." },
 ]
 
 [[window]]
 name = "popup"
-summary = "A menu or small window next to an element, such as a button. The user closes it with Escape or a click elsewhere."
+summary = "A menu or small window next to an element, such as a button. The user closes it with a click elsewhere, or with Escape if it has the keyboard."
 description = """
-Open it in a handler, and it appears at the element of that handler. To open it from anywhere else, set `attach_to`.
+Open it in a handler, and it appears at the element of that handler. To open it from anywhere else, such as `minnow.command` or an event of a module, set `attach_to`.
+
+With `menu:toggle()`, a second click on the button closes it. Several buttons can share one popup: a click on another button closes it there and opens it here. 
+
+**The keyboard:** on Seaside, a popup that a click opened gets the keyboard at once. On Sway, no popup ever gets it, so nobody can type in one or close it with Escape. For something to type into, use a `ui.panel` with `keyboard = "always"` and `close_on_click_outside = true`, for example with `position = "top_right"`. That works everywhere, also if a command opens it.
+
+Functions inside of the table that use the popup itself, such as `menu:close()`, need a `local menu` on a line before it.
 """
 example = '''
 local menu = ui.popup {
@@ -754,7 +771,7 @@ ui.bar {
 }
 '''
 options = [
-  { name = "attach_to", type = "string", summary = "The `id` of the element it belongs to.", synonyms = ["parent", "relative_to", "anchor"] },
+  { name = "attach_to", type = "string", summary = "The `id` of the element it belongs to. If a bar is on several monitors, put `monitor.name` into the `id`, and remember in a state which one was clicked.", synonyms = ["parent", "relative_to", "anchor"] },
   { name = "side", type = "popup_side", summary = "On which side of the element it appears. `\"auto\"` is away from the edge the bar is at." },
   { name = "distance", type = "number", low = -1000, high = 1000, summary = "Space between it and the element.", synonyms = ["offset", "gap_to_parent"] },
   { name = "width", type = "number?", low = 1, high = 16384, summary = "Its width. Without it, as wide as its content." },

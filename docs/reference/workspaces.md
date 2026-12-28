@@ -15,7 +15,7 @@ ui.bar {
   content = function(monitor)
     return ui.row {
       ui.each {
-        items = function() return workspaces.on(monitor.name) end,
+        items = function() return workspaces.on(monitor) end,
         key = "id",
         function(workspace)
           return ui.button {
@@ -68,7 +68,7 @@ end)
 
 The workspaces of one monitor, in their order and without hidden ones.
 
-- `monitor`: string. The name of the monitor, such as `DP-1`.
+- `monitor`: a monitor, or its name such as `"DP-1"`. What `content` of a window gets.
 
 Returns list of [workspace](#workspace). Empty if there is no such monitor.
 

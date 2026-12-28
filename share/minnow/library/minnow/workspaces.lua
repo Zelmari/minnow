@@ -23,7 +23,7 @@ function workspace:activate() end
 local workspaces = {}
 
 ---The workspaces of one monitor, in their order and without hidden ones.
----@param monitor string The name of the monitor, such as `DP-1`.
+---@param monitor string|table What `content` of a window gets.
 ---@return minnow.workspace[] # Empty if there is no such monitor.
 function workspaces.on(monitor) end
 

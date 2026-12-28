@@ -74,15 +74,20 @@ end)
 name = "active"
 type = "window?"
 absent = "No window has the keyboard, for example while a menu is open."
-summary = "The window that has the keyboard."
+summary = "The window that has the keyboard. A title in a bar would vanish while a menu is open. To avoid that, let a `minnow.watch` copy it into a `minnow.state` whenever `active` is not `nil`."
 synonyms = ["focused", "current"]
 example = '''
 local minnow = require("minnow")
 local windows = require("minnow.windows")
 
+-- The title stays while a menu is open.
+local shown = minnow.state { title = "Desktop" }
 minnow.watch(function()
-  local window = windows.active
-  print(window and window.title or "Desktop")
+  if windows.active then
+    shown.title = windows.active.title
+  elseif #windows.all == 0 then
+    shown.title = "Desktop"
+  end
 end)
 '''
 
