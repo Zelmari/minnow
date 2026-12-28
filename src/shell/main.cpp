@@ -74,7 +74,8 @@ values and without showing anything.
                    What is behind the windows, such as "#336699". Squares in
                    two shades of gray if it is not given
   --click ID       Click on the element with this id first, such as a button
-                   that opens a menu
+                   that opens a menu. ID:TEXT is a part of its text, by what it
+                   says or by its link, such as "body:https://example.org"
   --right-click ID The same with the right mouse button
   --hover ID       Put the pointer on this element. Its tooltip is not drawn
   --type TEXT      Type a text into the entry that has the focus

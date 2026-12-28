@@ -20,8 +20,8 @@ TEST(Props, EveryRowMakesSense) {
     for (std::size_t i = 0; i < prop_count; ++i) {
         const auto prop = static_cast<Prop>(i);
         const PropInfo &row = info(prop);
-        SCOPED_TRACE(row.name);
-        EXPECT_TRUE(names.insert(row.name).second);
+        SCOPED_TRACE(std::string_view(row.name));
+        EXPECT_TRUE(names.insert(std::string_view(row.name)).second);
         ASSERT_NE(find_prop(row.name), nullptr);
         EXPECT_EQ(*find_prop(row.name), prop);
         EXPECT_NE(row.kinds, 0U);
@@ -54,11 +54,11 @@ TEST(Props, NamesHaveNoTrailingUnderscore) {
 
 TEST(Props, WhatDecidesAboutAStateHasNoStates) {
     for (const Prop prop : {Prop::visible, Prop::enabled, Prop::focusable, Prop::on_click}) {
-        EXPECT_FALSE(allowed_in(prop, State::hover)) << info(prop).name;
-        EXPECT_TRUE(allowed_in(prop, State::normal)) << info(prop).name;
+        EXPECT_FALSE(allowed_in(prop, State::hover)) << std::string_view(info(prop).name);
+        EXPECT_TRUE(allowed_in(prop, State::normal)) << std::string_view(info(prop).name);
     }
     for (const Prop prop : {Prop::opacity, Prop::width, Prop::text, Prop::cursor}) {
-        EXPECT_TRUE(allowed_in(prop, State::hover)) << info(prop).name;
+        EXPECT_TRUE(allowed_in(prop, State::hover)) << std::string_view(info(prop).name);
     }
     for (const State state :
          {State::hover, State::focused, State::pressed, State::enter, State::leave}) {

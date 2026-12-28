@@ -142,6 +142,16 @@ class NotificationsTest : public Stage {
     std::unique_ptr<App> app;
 };
 
+std::string list_recipe() {
+    for (const auto &example : examples()) {
+        if (example.place.starts_with("docs/recipes.md") &&
+            example.code.contains("id = \"notification-list\"")) {
+            return example.code;
+        }
+    }
+    return "error('the recipe is gone')";
+}
+
 std::string recipe() {
     for (const auto &example : examples()) {
         if (example.place.starts_with("docs/recipes.md") &&
@@ -282,6 +292,38 @@ TEST_F(NotificationsTest, RecipeShowsPopups) {
     EXPECT_EQ(content("notifications"), "closed");
     EXPECT_EQ(ask("#notifications.all"), "7");
     then("require('minnow.notifications').dismiss_all()");
+}
+
+TEST_F(NotificationsTest, RecipeTellsWhereEachLinkLeads) {
+    ASSERT_TRUE(run(list_recipe(), "init.lua")) << all_problems();
+    update();
+    until([&] { return is_running(); });
+    const std::string address = "https://x.org/" + std::string(1000, 'x');
+    send({.title = "Anna",
+          .body = "<a href='" + address + "'>one</a> <a href='https://y.org'>https://bank</a>"});
+    update();
+    auto &bell = node("bell");
+    bell.tree()->pointer_move({bell.box().x + 10, bell.box().y + 10}, now);
+    bell.tree()->pointer_button(ui::Button::left, true, {}, now);
+    bell.tree()->pointer_button(ui::Button::left, false, {}, now);
+    update();
+    auto *list = find("notification-list");
+    ASSERT_TRUE(list) << all_problems();
+    auto *text = find_text(list->tree.root(), "one https://bank");
+    ASSERT_TRUE(text);
+    const auto shown = [&] {
+        const auto box = context.create(ui::Type::column);
+        const auto content =
+            engine->elements()->fill_tooltip(text->get(ui::Prop::tooltip).index(), *box);
+        Reactor::run_effects();
+        return outline(*box);
+    };
+    // In one text, a long address would push the next ones off the screen.
+    EXPECT_EQ(shown(), "column[column[text'" + address + "' text'https://y.org']]");
+    send({.replaces = app->ids[0], .title = "Anna", .body = "no links"});
+    update();
+    EXPECT_EQ(shown(), "column");
+    EXPECT_EQ(all_problems(), "");
 }
 
 TEST_F(NotificationsTest, RecipeShowsAllOneAfterTheOther) {

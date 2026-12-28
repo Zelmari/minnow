@@ -120,6 +120,8 @@ class Window {
     // How much of that is only room around the content, for its shadow. Nothing
     // is ever placed or sized by it, and it lets clicks through.
     virtual Margins around() const noexcept { return {}; }
+    // What a popup belongs to. Null for other windows, and once that was destroyed.
+    virtual Window *parent() const noexcept { return nullptr; }
     // The size without around().
     Size content_size() const noexcept;
     Size pixel_size() const noexcept;
@@ -384,7 +386,7 @@ class Popup final : public Window {
     int x() const noexcept { return place_.x; }
     int y() const noexcept { return place_.y; }
     // Null after it was destroyed.
-    const Window *parent() const noexcept { return parent_; }
+    Window *parent() const noexcept override { return parent_; }
 
   private:
     struct Events;

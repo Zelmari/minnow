@@ -339,7 +339,7 @@ void ChangingDefaults::run() {
     const Engine::ReadOnly read_only(engine);
     lua_checkstack(state, 8);
     for (const auto &[place, function, file, line] : entries_) {
-        const auto option = ui::info(place.prop).name;
+        const std::string_view option = ui::info(place.prop).name;
         const Origin origin{
             .role = option, .element = function_name, .file = file, .line = line, .repeats = true};
         function.push(state);

@@ -288,6 +288,53 @@ text::Style Tree::text_style(const Node &node) const {
     return style;
 }
 
+// One for each part, so that they have the same numbers.
+std::vector<text::Span> Tree::text_spans(const Node &node, const text::Style &style) const {
+    const auto parts = node.get(Prop::text).parts();
+    std::vector<text::Span> spans;
+    if (parts.empty()) {
+        return spans;
+    }
+    spans.reserve(parts.size());
+    const auto links = node.get(Prop::link_style).parts();
+    const auto add = [this](text::Span &span, const StyledPart &part) {
+        const auto set = [](auto &to, const auto &from) {
+            if (from) {
+                to = *from;
+            }
+        };
+        if (!part.font.empty()) {
+            span.style.family = part.font;
+        }
+        if (part.size) {
+            span.style.size = *part.size * scale_;
+        }
+        if (part.letter_spacing) {
+            span.style.letter_spacing = *part.letter_spacing * scale_;
+        }
+        if (part.weight) {
+            span.style.weight = static_cast<int>(*part.weight);
+        }
+        set(span.style.italic, part.italic);
+        set(span.style.underline, part.underline);
+        set(span.style.strikethrough, part.strikethrough);
+        set(span.color, part.color);
+        set(span.background, part.background);
+        span.has_color |= part.color.has_value();
+    };
+    for (const StyledPart &part : parts) {
+        text::Span &span = spans.emplace_back();
+        span.begin = part.begin;
+        span.end = part.end;
+        span.style = style;
+        if (!part.link.empty() && !links.empty()) {
+            add(span, links.front());
+        }
+        add(span, part);
+    }
+    return spans;
+}
+
 std::unique_ptr<text::Layout> Tree::make_layout(const Node &node, float width) const {
     text::Options options;
     options.max_width = width;
@@ -298,7 +345,8 @@ std::unique_ptr<text::Layout> Tree::make_layout(const Node &node, float width) c
     options.align = text_alignment(node);
     options.line_height = node.get(Prop::line_height).number();
     options.tab_width = node.get(Prop::tab_width).number();
-    return context_.text().layout(node.text(), text_style(node), options);
+    const text::Style style = text_style(node);
+    return context_.text().layout(node.text(), style, options, text_spans(node, style));
 }
 
 void Tree::remember(TextPart &text, std::unique_ptr<text::Layout> layout, float limit) const {

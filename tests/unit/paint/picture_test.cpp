@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
+#include <unistd.h>
 
 namespace minnow::test {
 namespace {
@@ -17,7 +18,10 @@ TEST(Picture, SurvivesAFile) {
                                        static_cast<std::uint32_t>(alpha - value);
         }
     }
-    const std::string path = testing::TempDir() + "minnow-picture-test/picture.png";
+    // Another run of the tests may be at work at the same time.
+    const std::string folder =
+        testing::TempDir() + "minnow-picture-test-" + std::to_string(getpid());
+    const std::string path = folder + "/picture.png";
     ASSERT_TRUE(write_png(path, picture));
     const auto read = read_png(path);
     ASSERT_TRUE(read) << read.error().message;
@@ -26,7 +30,7 @@ TEST(Picture, SurvivesAFile) {
 
     std::ofstream(path) << "not a picture";
     EXPECT_FALSE(read_png(path));
-    std::filesystem::remove(path);
+    std::filesystem::remove_all(folder);
     EXPECT_FALSE(read_png(path));
 }
 

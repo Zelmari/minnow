@@ -1,13 +1,15 @@
 {
   "shell-empty": {
-    "private_kib": 568,
+    "private_kib": 552,
+    "loader_kib": 44,
     "threads": 1,
     "open_files": 8,
     "wakeups_per_minute": 0,
     "cpu_ms_per_minute": 0
   },
   "shell-bar": {
-    "private_kib": 884,
+    "private_kib": 860,
+    "loader_kib": 44,
     "threads": 1,
     "open_files": 8,
     "wakeups_per_minute": 0,
@@ -35,7 +37,8 @@
     "cpu_ms_per_minute": 0
   },
   "script": {
-    "private_kib": 588,
+    "private_kib": 580,
+    "loader_kib": 28,
     "threads": 1,
     "open_files": 6,
     "wakeups_per_minute": 0,

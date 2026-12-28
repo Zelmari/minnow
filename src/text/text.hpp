@@ -44,6 +44,8 @@ struct Span {
     Style style{};
     paint::Color color{};
     bool has_color = false;
+    // Behind the letters, as high as their font.
+    paint::Color background{0, 0, 0, 0};
 };
 
 // `word` breaks between words, and inside a word only if it does not fit on a line
@@ -89,6 +91,10 @@ class Layout {
     // Lines start on whole pixels, letters on quarters of a pixel. The color is for
     // text without a color of its own.
     virtual void draw(paint::Canvas &canvas, paint::Point top_left, paint::Color color) = 0;
+
+    // The number of the span whose letters are at a point, relative to the top left
+    // corner, or -1. An ellipsis belongs to the letters next to it.
+    virtual int span_at(paint::Point point) const noexcept = 0;
 
     // For text entry and selection, relative to the top left corner. Any offset
     // is accepted, and moves to the start of its character.

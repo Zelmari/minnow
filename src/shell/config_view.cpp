@@ -52,8 +52,9 @@ class LayerView final : public ConfigView {
             return false;
         }
         const auto before = layer_->options();
-        const auto now = std::visit([&](const auto &options) { return wanted(options); },
-                                    described()->options());
+        auto now = std::visit([&](const auto &options) { return wanted(options); },
+                              described()->options());
+        keep_keyboard(before, now);
         if (layer_->move_popups_first(now)) {
             window().request_frame();
             return true;
@@ -63,6 +64,23 @@ class LayerView final : public ConfigView {
         }
         check(layer_->change(now));
         return now.size != before.size || now.anchors != before.anchors;
+    }
+    // As if it always wanted the keyboard, until the user turns to something else.
+    void keep_keyboard(const Options &before, Options &now) {
+        using enum wayland::KeyboardMode;
+        if (!window().visible() || now.keyboard != on_demand) {
+            keeps_keyboard_ = false;
+        } else if (before.keyboard == on_demand && now != before && keyboard_is_here()) {
+            keeps_keyboard_ = screen().changes_lose_keyboard();
+        }
+        if (keeps_keyboard_) {
+            now.keyboard = exclusive;
+        }
+    }
+    void release_keyboard() override {
+        if (std::exchange(keeps_keyboard_, false)) {
+            rearrange();
+        }
     }
     Options wanted(const auto &options) {
         if constexpr (requires { options.layer; }) {
@@ -119,6 +137,7 @@ class LayerView final : public ConfigView {
     }
 
     wayland::LayerWindow *layer_ = nullptr;
+    bool keeps_keyboard_ = false;
 };
 
 class PopupView final : public ConfigView {

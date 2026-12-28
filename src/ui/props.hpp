@@ -1,5 +1,6 @@
 #pragma once
 
+#include "base/short_text.hpp"
 #include "ui/value.hpp"
 
 #include <cstddef>
@@ -52,12 +53,12 @@ enum class Choices : std::uint8_t {
 enum class Effect : std::uint8_t { none, input, paint, color, place, text, layout };
 
 struct PropInfo {
-    std::string_view name;
     std::uint32_t kinds = 0; // one bit for each Value::Kind, and is_style
     std::uint32_t types = 0; // one bit for each Type
     float low = 0, high = 0; // both 0: does not take numbers
     Effect effect = Effect::none;
     Choices choices = Choices::none;
+    ShortText<20> name;
 
     // A table of other properties, such as hover. It is not a Value.
     static constexpr std::uint32_t is_style = 1U << 31;

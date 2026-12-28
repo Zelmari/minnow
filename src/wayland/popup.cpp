@@ -213,8 +213,8 @@ bool Popup::borrow_keyboard() {
         return false;
     }
     auto *root = parent_;
-    while (const auto *popup = dynamic_cast<const Popup *>(root)) {
-        root = popup->parent_;
+    while (root != nullptr && root->parent() != nullptr) {
+        root = root->parent();
     }
     return root != nullptr && root->lend_keyboard();
 }

@@ -114,8 +114,34 @@ return ui.list {
 [[element]]
 name = "text"
 summary = "Shows a text."
+description = """
+Parts of it can have a style of their own. Write each of these parts as a table in the text, with its options:
+
+- `weight`, `italic`, `underline`, `strikethrough`, `color`, `background`, `font`, `size`, `letter_spacing`: the look of the part. Without them, it looks like the text around it. Bold is `weight = 700`.
+- `link`: an address, or any other word. A click on the part calls `on_link` of the whole text with it, and `link_style` of the text is the look of all its links. Minnow opens nothing by itself.
+- `on_click`: a function for a click on this part alone. It gets the same event as that of a button.
+- `cursor`: the pointer over this part, such as `"pointer"` or `"text"`.
+
+A part can also be a function that returns a text, a part or a list of parts, and so can the whole text. Inside of a part there can be others, which take over its options. `nil` and `false` are skipped, and nothing is put between the parts, so write the spaces yourself. A plain table such as `{ text = "Hello", weight = 700 }` is a part too, so `n.body_parts` of a notification can be used as it is.
+
+Options for the whole text, such as `wrap`, `max_lines` and `text_align`, stay outside of the parts. In a `ui.button`, parts go into `text = { ... }`, because its other entries are elements. A `ui.entry` and tooltips have none.
+
+Two things a part cannot do. It has no `hover` or other states: `hover = { link_style = { ... } }` on the whole text changes all of its links when the pointer is anywhere on the text. And the keyboard does not reach it, only a pointer or a finger: for the keyboard, make a `ui.button`.
+
+If a text comes from another program, its links can lead anywhere, whatever they say. Show the address, for example in a `tooltip`, and open only what you expect, such as `if link:find("^https?://") then ... end`. The links in `n.body_parts` are already only web pages and mail addresses. Give a link to a program as an entry of `command`, as below, and never put it into `shell`.
+"""
 example = '''
-ui.text { "Hello", size = 16, weight = 700, color = "#ffd080" }
+local process = require("minnow.process")
+
+ui.column {
+  ui.text { "Hello", size = 16, weight = 700, color = "#ffd080" },
+  ui.text {
+    "Read the ", { "manual", link = "https://example.org" }, " or ",
+    { "stop", weight = 700, color = "#f38ba8", on_click = function() print("stopped") end }, ".",
+    wrap = true, link_style = { color = "#89b4fa", underline = true },
+    on_link = function(link) process.launch { command = { "xdg-open", link } } end,
+  },
+}
 '''
 
 [[element]]
@@ -306,7 +332,7 @@ properties = [
 name = "Text"
 summary = "Except for `text`, `max_lines`, `shorten` and `shorten_text`, elements inside use these too, unless they have their own. So a color can be set once for a whole bar."
 properties = [
-  { name = "text", summary = "What it shows. The same as an entry without a name: `ui.text { \"Hello\" }`.", synonyms = ["content", "string", "value", "title", "markup"] },
+  { name = "text", summary = "What it shows. The same as an entry without a name: `ui.text { \"Hello\" }`. A list gives parts of the text a style of their own, see `ui.text`.", synonyms = ["content", "string", "value", "title", "markup"] },
   { name = "color", summary = "The color of texts and symbolic icons.", synonyms = ["text_color", "foreground", "fg", "font_color"] },
   { name = "font", summary = "The name of a font. A list such as `\"Inter, sans-serif\"` is tried in order.", synonyms = ["font_family", "family", "font_name"] },
   { name = "size", summary = "The size of the letters, or of an icon.", synonyms = ["font_size", "text_size", "pixel_size", "icon_size"] },
@@ -316,6 +342,7 @@ properties = [
   { name = "strikethrough", summary = "A line through the text.", synonyms = ["strikeout", "line_through"] },
   { name = "letter_spacing", summary = "More or less space between letters.", synonyms = ["tracking"] },
   { name = "line_height", summary = "The height of a line as a multiple of the size, such as `1.5`. 0 leaves it to the font." },
+  { name = "link_style", summary = "How the parts of a text with a `link` look, such as `{ color = \"#80b0ff\", underline = true }`. It takes the options for the look of a part, see `ui.text`.", synonyms = ["link_color", "links"] },
   { name = "tab_width", summary = "How far apart the places are where a text goes on after a tab, in spaces.", synonyms = ["tab_size", "tab_stops"] },
   { name = "text_align", summary = "Where lines are if there is room left. `\"start\"` is the right side for Arabic and Hebrew.", synonyms = ["halignment", "horizontal_alignment", "xalign"] },
   { name = "wrap", summary = "`true` or `\"word\"` starts a new line between words when the text is too wide, and breaks a word only if it does not fit on a line. `\"anywhere\"` fills each line and breaks any word, for long addresses and codes. Without it, the end is cut off.", synonyms = ["word_wrap", "wrap_mode", "white_space"] },
@@ -452,6 +479,7 @@ properties = [
   { name = "on_right_click", type = "function(event: pointer_event)", summary = "The right mouse button.", synonyms = ["on_secondary_click", "on_context_menu"] },
   { name = "on_middle_click", type = "function(event: pointer_event)", summary = "The middle mouse button." },
   { name = "on_long_press", type = "function(event: pointer_event)", summary = "The button or finger stayed down for a while." },
+  { name = "on_link", type = "function(link: string)", summary = "A click on a part of a text that has a `link`, which it gets. Minnow opens nothing by itself.", synonyms = ["on_link_click", "on_link_activated", "on_activate_link", "open_link"] },
   { name = "on_press", type = "function(event: pointer_event)", summary = "A mouse button went down." },
   { name = "on_release", type = "function(event: pointer_event)", summary = "It went up again." },
   { name = "on_drag", type = "function(event: pointer_event)", summary = "The pointer moves while the button is down." },
@@ -777,6 +805,8 @@ ui.bar {
 ```
 
 A `ui.popup` always opens at its button.
+
+**Clicks in other programs** close a panel with `close_on_click_outside` only if the compositor tells Minnow about them. On labwc and niri, it does not for `keyboard = "always"`, so the panel stays open. If your compositor gives the focus to the window under the pointer, a panel with `"on_click"` that has the keyboard closes as soon as the pointer moves to a window of another program.
 """
 example = '''
 local launcher = ui.panel {

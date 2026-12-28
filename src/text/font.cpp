@@ -1,5 +1,7 @@
 #include "text/font.hpp"
 
+#include "base/short_text.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cerrno>
@@ -507,7 +509,7 @@ std::string_view language_of(hb_script_t script) {
     // Languages by script, the most common one first.
     struct Entry {
         hb_script_t script;
-        std::string_view languages;
+        ShortText<32> languages;
     };
     static constexpr auto entries = std::to_array<Entry>({
         {HB_SCRIPT_ARABIC, "ar fa ur ps sd ug ku ckb pa-pk"},
@@ -545,14 +547,15 @@ std::string_view language_of(hb_script_t script) {
     if (found == entries.end())
         return user;
     const auto main_part = user.substr(0, user.find('-'));
-    auto rest = found->languages;
+    const std::string_view languages = found->languages;
+    auto rest = languages;
     while (!rest.empty()) {
         const auto name = rest.substr(0, rest.find(' '));
         if (!user.empty() && (name == user || name == main_part))
             return user;
         rest.remove_prefix(std::min(name.size() + 1, rest.size()));
     }
-    return found->languages.substr(0, found->languages.find(' '));
+    return languages.substr(0, languages.find(' '));
 }
 
 } // namespace minnow::text

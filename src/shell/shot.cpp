@@ -398,7 +398,13 @@ class Studio final : public script::WindowHost {
     }
     // Without a button, the pointer only goes there.
     Result<void> point_at(const std::string &id, std::optional<ui::Button> button) {
-        const auto *node = engine_->elements()->find(id);
+        auto *node = engine_->elements()->find(id);
+        // "notes:website" is a part of the text of "notes".
+        std::string_view part;
+        if (const auto colon = id.find(':'); !node && colon != std::string::npos) {
+            node = engine_->elements()->find(id.substr(0, colon));
+            part = std::string_view(id).substr(colon + 1);
+        }
         if (!node || !node->tree()) {
             return failure("There is no element with the id '" + id +
                            "' in the windows that are open");
@@ -406,13 +412,38 @@ class Studio final : public script::WindowHost {
         auto &tree = *node->tree();
         const auto box = node->box();
         const auto now = Loop::Clock::now() + 1h; // see update()
-        tree.pointer_move({box.x + box.width / 2, box.y + box.height / 2}, now);
+        paint::Point place{box.x + box.width / 2, box.y + box.height / 2};
+        if (!part.empty()) {
+            const auto found = find_part(*node, part);
+            if (!found) {
+                return failure(
+                    "The text of '" + id.substr(0, id.find(':')) +
+                    "' shows no part with a style, link or handler of its own that is '" +
+                    std::string(part) + "'");
+            }
+            place = *found;
+        }
+        tree.pointer_move(place, now);
         for (const bool pressed : {true, false}) {
             if (button) {
                 tree.pointer_button(*button, pressed, {}, now);
             }
         }
         return {};
+    }
+    // The part with these letters or this link.
+    static std::optional<paint::Point> find_part(ui::Node &node, std::string_view wanted) {
+        const auto &text = node.get(ui::Prop::text);
+        for (std::size_t i = 0; i < text.parts().size(); ++i) {
+            const auto &part = text.parts()[i];
+            if (part.link == wanted ||
+                text.text().substr(part.begin, part.end - part.begin) == wanted) {
+                if (const auto place = node.tree()->find_part(node, i)) {
+                    return place;
+                }
+            }
+        }
+        return std::nullopt;
     }
     Result<void> type_text(const std::string &text) {
         for (auto drawn = drawn_.rbegin(); drawn != drawn_.rend(); ++drawn) {

@@ -12,7 +12,7 @@ Minnow is a desktop shell for Wayland: bars, menus, launchers, notifications and
 2. **Never guess a name.** Names from CSS, GTK or other shells often differ.
 3. **Write the config.** `init.lua` may load other files of its folder: `require("theme")` loads `theme.lua`.
 4. **Run `minnow check`** until it finds nothing. It runs the config with sample values and without a window, and lists mistakes with file, line and a suggestion. An error ends the function it is in, so run it again after you corrected one. `minnow check FILE` checks another config.
-5. **Look at it.** `minnow shot picture.png` draws the open windows into a file, also without a desktop, and warns about missing icons. `--window ID` draws one that is closed, `--click ID` clicks on something first, `--type TEXT` types, `--key enter` presses a key, `--right-click ID` and `--hover ID` do what they say, and `--samples FILE` shows other values, such as no battery or many networks. `minnow doc shot` explains them. Don't change your config only to see something.
+5. **Look at it.** `minnow shot picture.png` draws the open windows into a file, also without a desktop, and warns about missing icons. `--window ID` draws one that is closed, `--click ID` clicks on something first, `--click ID:TEXT` on a link or another part of its text, `--type TEXT` types, `--key enter` presses a key, `--right-click ID` and `--hover ID` do what they say, and `--samples FILE` shows other values, such as no battery or many networks. `minnow doc shot` explains them. Don't change your config only to see something.
 
 Minnow notices changed files and reloads by itself. If the new config has a mistake, the old one keeps running.
 
