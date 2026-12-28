@@ -95,12 +95,33 @@ Place place_of(const Fd &file) {
     return place;
 }
 
+Fd open_if_remembered(const char *path, unsigned flags) {
+    open_how how{};
+    how.flags = O_PATH | O_CLOEXEC | flags;
+    how.resolve = RESOLVE_CACHED;
+    return Fd(static_cast<int>(syscall(SYS_openat2, AT_FDCWD, path, &how, sizeof(how))));
+}
+
+// Opens a path, only to look at it, if the kernel remembers the way. Otherwise
+// errno is EAGAIN. Never waits.
+Fd open_remembered(const char *path, bool follow) {
+    // The kernel also says EAGAIN while anybody mounts something, wherever that is.
+    // Then it does not even remember the root.
+    constexpr int most_attempts = 100;
+    for (int attempt = 0, calm = 0; attempt < most_attempts && calm < 3; ++attempt) {
+        Fd file = open_if_remembered(path, follow ? 0U : static_cast<unsigned>(O_NOFOLLOW));
+        if (file || errno != EAGAIN) {
+            return file;
+        }
+        calm += open_if_remembered("/", 0) ? 1 : 0;
+    }
+    errno = EAGAIN;
+    return {};
+}
+
 // Where the kernel remembers a path to lead, or an errno value. Never waits.
 std::expected<Place, int> look_up(const char *path, bool follow) {
-    open_how how{};
-    how.flags = O_PATH | O_CLOEXEC | (follow ? 0U : static_cast<unsigned>(O_NOFOLLOW));
-    how.resolve = RESOLVE_CACHED;
-    const Fd file(static_cast<int>(syscall(SYS_openat2, AT_FDCWD, path, &how, sizeof(how))));
+    const Fd file = open_remembered(path, follow);
     if (!file) {
         return std::unexpected(errno);
     }
@@ -168,11 +189,7 @@ Reach walk_in_memory(const Obstacle &found, bool follow) {
 // Where a link leads if the kernel remembers it, or nothing. Only for links on
 // disks of this computer.
 std::string remembered_link(const std::string &path) {
-    open_how how{};
-    how.flags = O_PATH | O_CLOEXEC | O_NOFOLLOW;
-    how.resolve = RESOLVE_CACHED;
-    const Fd link(
-        static_cast<int>(syscall(SYS_openat2, AT_FDCWD, path.c_str(), &how, sizeof(how))));
+    const Fd link = open_remembered(path.c_str(), false);
     std::array<char, 4096> target;
     const auto size = link ? readlinkat(link.get(), "", target.data(), target.size()) : -1;
     return size <= 0 || static_cast<std::size_t>(size) == target.size()
@@ -494,12 +511,7 @@ std::string remembered_path(const std::string &path) {
     const auto known = follow(path);
     const auto &start = known.place ? known.path : known.obstacle.folder;
     std::string result;
-    open_how how{};
-    how.flags = O_PATH | O_CLOEXEC;
-    how.resolve = RESOLVE_CACHED;
-    if (const Fd file(
-            static_cast<int>(syscall(SYS_openat2, AT_FDCWD, start.c_str(), &how, sizeof(how))));
-        file) {
+    if (const Fd file = open_remembered(start.c_str(), true)) {
         std::array<char, 4096> name;
         const auto size = readlink(("/proc/self/fd/" + std::to_string(file.get())).c_str(),
                                    name.data(), name.size());
