@@ -753,7 +753,12 @@ class PanelTest : public KeyboardTest {
         // Without any other window.
         open_panel();
         use_panel();
-        close_panel();
+        if (follows && std::string_view(GetParam()) == "niri") {
+            desktop->move_pointer(150, 20); // niri takes the keyboard away here too
+            expect_log("no-panel ");
+        } else {
+            close_panel();
+        }
 
         toggle_window("first");
         expect_color(monitor(), 600, 400, green);
