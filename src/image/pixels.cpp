@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
+#include <span>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -128,17 +129,8 @@ Weights weigh(int source_size, double start, double length, int size) {
     return result;
 }
 
-// Adds up `count` pixels that lie `step` apart.
-std::uint32_t mix(const std::uint32_t *source, std::ptrdiff_t step, const int *weights, int count) {
-    std::array<int, 4> sum{};
-    for (int i = 0; i < count; ++i) {
-        const std::uint32_t pixel = source[i * step];
-        const int weight = weights[i];
-        sum[0] += static_cast<int>(pixel & 0xff) * weight;
-        sum[1] += static_cast<int>(pixel >> 8 & 0xff) * weight;
-        sum[2] += static_cast<int>(pixel >> 16 & 0xff) * weight;
-        sum[3] += static_cast<int>(pixel >> 24) * weight;
-    }
+// From the sum of each channel, with the weights in it.
+std::uint32_t join(const int *sum) {
     constexpr int half = Weights::one / 2;
     const int alpha = std::clamp((sum[3] + half) / Weights::one, 0, 255);
     const auto color = [&](int value) {
@@ -148,48 +140,70 @@ std::uint32_t mix(const std::uint32_t *source, std::ptrdiff_t step, const int *w
            color(sum[0]);
 }
 
+// Pixels that lie next to each other.
+std::uint32_t mix(const std::uint32_t *source, const int *weights, int count) {
+    std::array<int, 4> sum{};
+    for (int i = 0; i < count; ++i) {
+        const std::uint32_t pixel = source[i];
+        const int weight = weights[i];
+        sum[0] += static_cast<int>(pixel & 0xff) * weight;
+        sum[1] += static_cast<int>(pixel >> 8 & 0xff) * weight;
+        sum[2] += static_cast<int>(pixel >> 16 & 0xff) * weight;
+        sum[3] += static_cast<int>(pixel >> 24) * weight;
+    }
+    return join(sum.data());
+}
+
+// The same for whole rows, which the compiler turns into work on many at once.
+void add_row(const std::uint32_t *row, std::span<int> sums, int weight) {
+    const auto *values = reinterpret_cast<const std::uint8_t *>(row);
+    const auto times = static_cast<std::int16_t>(weight);
+    for (std::size_t i = 0; i < sums.size(); ++i) {
+        sums[i] += static_cast<std::int16_t>(values[i]) * times;
+    }
+}
+
 struct Part {
     double x, y, width, height;
 };
 
 // Draws a part of the source into a box of the result, one direction at a time.
-Result<void> resize(const Pixels &source, const Part &part, Pixels &result, int x, int y, int width,
-                    int height) {
-    const Weights across = weigh(source.width(), part.x, part.width, width);
-    const Weights down = weigh(source.height(), part.y, part.height, height);
-    const int first_row = *std::ranges::min_element(down.first);
-    const int rows = *std::ranges::max_element(down.first) + down.count - first_row;
-    auto between = Pixels::create(width, rows);
-    if (!between) {
-        return std::unexpected(std::move(between.error()));
-    }
-    for (int row = 0; row < rows; ++row) {
-        const auto *from = source.data() + std::ptrdiff_t{first_row + row} * source.width();
-        auto *to = between->data() + std::ptrdiff_t{row} * width;
-        for (int column = 0; column < width; ++column) {
-            to[column] = mix(from + across.first[static_cast<std::size_t>(column)], 1,
-                             &across.values[static_cast<std::size_t>(column) *
-                                            static_cast<std::size_t>(across.count)],
-                             across.count);
+// It keeps only as many rows as one row of the result needs.
+void resize(const Rows &source, int source_width, int source_height, const Part &part,
+            Pixels &result, int x, int y, int width, int height) {
+    const Weights across = weigh(source_width, part.x, part.width, width);
+    const Weights down = weigh(source_height, part.y, part.height, height);
+    const auto wide = static_cast<std::size_t>(width);
+    const auto kept = static_cast<std::size_t>(down.count);
+    std::vector<std::uint32_t> rows(wide * kept);
+    std::vector<int> sums(wide * 4);
+    int next = down.first.front();
+    for (std::size_t line = 0; line < static_cast<std::size_t>(height); ++line) {
+        const int first = down.first[line];
+        for (next = std::max(next, first); next < first + down.count; ++next) {
+            const auto *from = source(next);
+            auto *to = &rows[static_cast<std::size_t>(next) % kept * wide];
+            const int *weights = across.values.data();
+            for (std::size_t column = 0; column < wide; ++column, weights += across.count) {
+                to[column] = mix(from + across.first[column], weights, across.count);
+            }
+        }
+        std::ranges::fill(sums, 0);
+        for (std::size_t i = 0; i < kept; ++i) {
+            add_row(&rows[(static_cast<std::size_t>(first) + i) % kept * wide], sums,
+                    down.values[line * kept + i]);
+        }
+        auto *to = result.data() + (y + static_cast<std::ptrdiff_t>(line)) * result.width() + x;
+        for (std::size_t column = 0; column < wide; ++column) {
+            to[column] = join(&sums[column * 4]);
         }
     }
-    for (int row = 0; row < height; ++row) {
-        const auto *from =
-            between->data() +
-            std::ptrdiff_t{down.first[static_cast<std::size_t>(row)] - first_row} * width;
-        const auto *weights =
-            &down.values[static_cast<std::size_t>(row) * static_cast<std::size_t>(down.count)];
-        auto *to = result.data() + std::ptrdiff_t{y + row} * result.width() + x;
-        for (int column = 0; column < width; ++column) {
-            to[column] = mix(from + column, width, weights, down.count);
-        }
-    }
-    return {};
 }
 
 } // namespace
 
-Result<Pixels> fit(Pixels source, int natural_width, int natural_height, const Target &target) {
+Result<Pixels> fit(const Rows &source, int source_width, int source_height, int natural_width,
+                   int natural_height, const Target &target) {
     const auto place = image::place(natural_width, natural_height, false, target);
     // The box in the result that the picture covers, and the part of the source in it.
     const int left = static_cast<int>(std::max(place.x, 0.0));
@@ -198,16 +212,12 @@ Result<Pixels> fit(Pixels source, int natural_width, int natural_height, const T
         std::min(place.width - left, static_cast<int>(std::ceil(place.picture_width)));
     const int height =
         std::min(place.height - top, static_cast<int>(std::ceil(place.picture_height)));
-    const double across = source.width() / place.picture_width;
-    const double down = source.height() / place.picture_height;
+    const double across = source_width / place.picture_width;
+    const double down = source_height / place.picture_height;
     const Part part{.x = (left - place.x) * across,
                     .y = (top - place.y) * down,
                     .width = width * across,
                     .height = height * down};
-    if (across == 1 && down == 1 && source.width() == place.width &&
-        source.height() == place.height) {
-        return source;
-    }
     auto result = Pixels::create(place.width, place.height);
     if (!result) {
         return result;
@@ -215,17 +225,24 @@ Result<Pixels> fit(Pixels source, int natural_width, int natural_height, const T
     if (across == 1 && down == 1) {
         for (int row = 0; row < height; ++row) {
             std::memcpy(result->data() + std::ptrdiff_t{top + row} * result->width() + left,
-                        source.data() +
-                            (static_cast<std::ptrdiff_t>(part.y) + row) * source.width() +
+                        source(static_cast<int>(part.y) + row) +
                             static_cast<std::ptrdiff_t>(part.x),
                         static_cast<std::size_t>(width) * sizeof(std::uint32_t));
         }
         return result;
     }
-    if (auto done = resize(source, part, *result, left, top, width, height); !done) {
-        return std::unexpected(std::move(done.error()));
-    }
+    resize(source, source_width, source_height, part, *result, left, top, width, height);
     return result;
+}
+
+Result<Pixels> fit(Pixels source, int natural_width, int natural_height, const Target &target) {
+    const auto place = image::place(natural_width, natural_height, false, target);
+    if (source.width() == place.width && source.height() == place.height &&
+        source.width() == place.picture_width && source.height() == place.picture_height) {
+        return source;
+    }
+    return fit([&source](int y) { return source.data() + std::ptrdiff_t{y} * source.width(); },
+               source.width(), source.height(), natural_width, natural_height, target);
 }
 
 } // namespace minnow::image
