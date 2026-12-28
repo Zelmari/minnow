@@ -343,6 +343,7 @@ bool Node::set(Prop prop, Value value, State state) {
     }
     const bool counts = tree_ != nullptr && (states_ >> number & 1U) != 0;
     const Value before = counts ? get(prop) : Value();
+    const Ring ring_before = counts ? ring() : Ring();
     store(prop, number, std::move(value));
     if (row.effect == Effect::input || state != State::normal) {
         refresh_input();
@@ -350,7 +351,7 @@ bool Node::set(Prop prop, Value value, State state) {
     follow(prop);
     if (counts) {
         changed(prop, before);
-        refresh_ring(state);
+        refresh_ring(ring_before);
     }
     refresh_tooltip(state);
     return true;
@@ -366,6 +367,7 @@ void Node::unset(Prop prop, State state) {
     const auto number = static_cast<std::uint8_t>(state);
     const bool counts = tree_ != nullptr && (states_ >> number & 1U) != 0;
     const Value before = counts ? get(prop) : Value();
+    const Ring ring_before = counts ? ring() : Ring();
     if (!discard(prop, number)) {
         return;
     }
@@ -373,7 +375,7 @@ void Node::unset(Prop prop, State state) {
     follow(prop);
     if (counts) {
         changed(prop, before);
-        refresh_ring(state);
+        refresh_ring(ring_before);
     }
     refresh_tooltip(state);
 }
@@ -415,22 +417,27 @@ void Node::set_state(State state, bool on) {
             changes.push_back({value.prop_, get(value.prop_), target(value.prop_)});
         }
     });
-    if (!on) {
-        refresh_ring(state);
-    }
+    const Ring ring_before = ring();
     states_ = static_cast<std::uint8_t>(on ? states_ | 1U << number : states_ & ~(1U << number));
     for (const Change &change : changes) {
         if (shares_sides(change.prop) || !(target(change.prop) == change.target)) {
             changed(change.prop, change.visible);
         }
     }
-    refresh_ring(state);
+    refresh_ring(ring_before);
 }
 
-// The ring that shows the focus can be larger than the element.
-void Node::refresh_ring(State state) {
-    if (state == State::focused && tree_ != nullptr) {
-        tree_->damage(*this);
+Node::Ring Node::ring() const noexcept {
+    const float width = tree_ != nullptr ? tree_->ring_width(*this) : 0;
+    return width > 0 ? Ring{width, get(Prop::focus_offset).number()} : Ring{};
+}
+
+// Whether there is a ring also depends on which properties have a value, so it can
+// come and go although no property looks different.
+void Node::refresh_ring(const Ring &before) {
+    if (const Ring now = ring(); !(now == before)) {
+        tree_->damage_ring(*this, before.width, before.offset);
+        tree_->damage_ring(*this, now.width, now.offset);
         tree_->request_frame();
     }
 }

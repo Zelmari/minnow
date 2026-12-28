@@ -511,9 +511,8 @@ paint::Area Tree::clip_around(const Node &node) const noexcept {
 }
 
 void Tree::damage_ring(const Node &node, float width, float offset) {
-    const float reach = ring_reach(width, offset);
-    if (width > 0 && reach > 0 && node.has(flag::placed)) {
-        const int more = to_pixel(reach);
+    if (width > 0 && node.has(flag::placed)) {
+        const int more = std::max(to_pixel(ring_reach(width, offset)), 0);
         const paint::Area &box = node.box_;
         add_damage(
             intersection({box.x - more, box.y - more, box.width + 2 * more, box.height + 2 * more},

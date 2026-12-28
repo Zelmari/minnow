@@ -77,6 +77,7 @@ TEST(Damage, RingGoesWhenTheConfigSaysHowFocusLooks) {
     Card card;
     Window &window = card.window;
     card.node->set(Prop::on_click, window.note());
+    card.node->set(Prop::focus_offset, px(3));
     card.node->focus();
     window.frame();
     // It cannot be seen by itself, but there is no ring any more.
@@ -84,6 +85,32 @@ TEST(Damage, RingGoesWhenTheConfigSaysHowFocusLooks) {
     window.frame();
     window.check_picture();
     card.node->unset(Prop::radius, State::focused);
+    window.frame();
+    window.check_picture();
+}
+
+TEST(Damage, RingFollowsWhetherItsWidthIsGiven) {
+    Card card;
+    Window &window = card.window;
+    card.node->set(Prop::on_click, window.note());
+    card.node->set(Prop::focus_offset, px(3));
+    card.node->set(Prop::radius, px(3), State::focused);
+    card.node->focus();
+    window.frame();
+    window.check_picture();
+    // The same width as before, but now the config asks for it.
+    const Value width = card.node->get(Prop::focus_width);
+    card.node->set(Prop::focus_width, width);
+    window.frame();
+    window.check_picture();
+    card.node->unset(Prop::focus_width);
+    window.frame();
+    window.check_picture();
+    card.node->set(Prop::focus_width, width, State::hover);
+    window.move(30, 25);
+    window.frame();
+    window.check_picture();
+    window.tree.pointer_leave();
     window.frame();
     window.check_picture();
 }
