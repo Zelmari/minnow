@@ -1,5 +1,7 @@
 #include "base/errand.hpp"
 
+#include "base/process.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cerrno>
@@ -11,6 +13,7 @@
 #include <linux/openat2.h>
 #include <optional>
 #include <poll.h>
+#include <spawn.h>
 #include <sys/epoll.h>
 #include <sys/pidfd.h>
 #include <sys/prctl.h>
@@ -256,6 +259,8 @@ struct Child {
     bool overdue = false;
     // An errand looks after it.
     bool owned = true;
+    // It has left the service that Minnow runs in, or never has to.
+    bool apart = false;
     // Only for one that nobody looks after, while others wait for it to end.
     Fd handle{};
     Loop::Watch end{};
@@ -476,6 +481,39 @@ bool wait_for_answer(pid_t pid, int fd, Clock::time_point until, Clock::time_poi
             return false;
         }
     }
+}
+
+// Asks systemd for a scope, which is a group of processes of its own. A program
+// does that, because it has to work without the loop, also at the very end. Returns
+// its process, or -1.
+pid_t give_scope(const std::string &busctl, pid_t pid) {
+    const auto number = std::to_string(pid);
+    // The words that follow describe the name, the mode, three properties and no other
+    // units. At the end of the session, the process gets 15 seconds.
+    auto line = "busctl --user --quiet call org.freedesktop.systemd1 /org/freedesktop/systemd1 "
+                "org.freedesktop.systemd1.Manager StartTransientUnit ssa(sv)a(sa(sv)) "
+                "minnow-drive-" +
+                number + ".scope fail 3 PIDs au 1 " + number +
+                " TimeoutStopUSec t 15000000 CollectMode s inactive-or-failed 0";
+    std::vector<char *> arguments{line.data()};
+    for (char &c : line) {
+        if (c == ' ') {
+            c = '\0';
+            arguments.push_back(&c + 1);
+        }
+    }
+    arguments.push_back(nullptr);
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    for (const int stream : {STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO}) {
+        posix_spawn_file_actions_addopen(&actions, stream, "/dev/null", O_RDWR, 0);
+    }
+    pid_t helper = -1;
+    if (posix_spawn(&helper, busctl.c_str(), &actions, nullptr, arguments.data(), environ) != 0) {
+        helper = -1;
+    }
+    posix_spawn_file_actions_destroy(&actions);
+    return helper;
 }
 
 } // namespace
@@ -743,6 +781,36 @@ Result<std::string> Errand::ask(const std::string &path, const std::function<std
         return failure("Could not ask for " + path + ": it was stopped", EIO);
     }
     return std::move(messages.front());
+}
+
+void Errand::leave_service(Loop::Duration patience) {
+    const char *const service = std::getenv("SYSTEMD_EXEC_PID");
+    forget_ended();
+    if (!service || service != std::to_string(getpid()) ||
+        std::ranges::all_of(children, &Child::apart)) {
+        return;
+    }
+    const auto busctl = find_program("busctl");
+    if (!busctl) {
+        return;
+    }
+    std::vector<pid_t> helpers;
+    for (auto &child : children) {
+        if (!std::exchange(child.apart, true)) {
+            helpers.push_back(give_scope(*busctl, child.pid));
+        }
+    }
+    std::erase(helpers, -1);
+    for (const pid_t helper : helpers) {
+        children.push_back(
+            {.pid = helper, .path = {}, .hurdle = {}, .owned = false, .apart = true});
+    }
+    const auto until = Clock::now() + patience;
+    for (const pid_t helper : helpers) {
+        if (const Fd ended(pidfd_open(helper, 0)); ended && patience > Loop::Duration::zero()) {
+            wait_for(ended.get(), until);
+        }
+    }
 }
 
 bool Errand::inside() noexcept {

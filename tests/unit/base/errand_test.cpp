@@ -1,6 +1,7 @@
 #include "base/errand.hpp"
 
 #include "../support/loop_fixture.hpp"
+#include "base/files.hpp"
 #include "base/pack.hpp"
 #include "support/drives.hpp"
 #include "support/slow_folder.hpp"
@@ -8,7 +9,9 @@
 #include <algorithm>
 #include <cerrno>
 #include <csignal>
+#include <cstdlib>
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
@@ -368,6 +371,75 @@ TEST_F(ErrandTest, LooksAgainAfterASlowAnswer) {
         ASSERT_TRUE(until([&] { return !inquiry; }));
         EXPECT_EQ(got, ".");
     });
+}
+
+// Pretends to be a service, with a program that writes down what systemd is told.
+class ServiceTest : public ErrandTest {
+  protected:
+    ServiceTest() {
+        const auto program = put("busctl", "#!/bin/sh\necho \"$*\" >> " + path("calls") + "\n");
+        chmod(program.c_str(), 0700);
+        setenv("PATH", (folder + ":" + usual).c_str(), 1);
+        setenv("SYSTEMD_EXEC_PID", std::to_string(getpid()).c_str(), 1);
+    }
+    ~ServiceTest() override {
+        setenv("PATH", usual.c_str(), 1);
+        unsetenv("SYSTEMD_EXEC_PID");
+    }
+    std::string calls() const { return text_of(path("calls")); }
+
+    const std::string usual = std::getenv("PATH");
+};
+
+TEST_F(ServiceTest, LeavesNobodyBehind) {
+    Errand::leave_service(20s); // for those that other tests have left
+    static_cast<void>(put("calls", ""));
+    const auto wait = [&](const Errand::Send &send) {
+        send(std::to_string(getpid()));
+        while (access(path("go").c_str(), F_OK) != 0) {
+            std::this_thread::sleep_for(1ms);
+        }
+    };
+    Errand one(*loop, {.path = folder, .work = wait, .answer = collect(), .must_finish = true});
+    Errand two(*loop, {.path = folder, .work = wait, .answer = collect()});
+    setenv("SYSTEMD_EXEC_PID", "1", 1);
+    Errand::leave_service(20s);
+    EXPECT_EQ(calls(), "") << "this is not the service, but something in it";
+    setenv("SYSTEMD_EXEC_PID", std::to_string(getpid()).c_str(), 1);
+    Errand::leave_service(20s);
+    const auto said = calls();
+    EXPECT_EQ(std::ranges::count(said, '\n'), 2) << said;
+    Errand::leave_service(20s);
+    EXPECT_EQ(calls(), said) << "once is enough";
+    put("go", "");
+    ASSERT_TRUE(until([&] { return !one.running() && !two.running(); }));
+    std::string pid;
+    for (const char c : got) {
+        if (c != '.') {
+            pid += c;
+            continue;
+        }
+        EXPECT_TRUE(said.contains(" minnow-drive-" + pid + ".scope ")) << said;
+        EXPECT_TRUE(said.contains(" PIDs au 1 " + pid + " ")) << said;
+        pid.clear();
+    }
+}
+
+TEST_F(ServiceTest, AWriterThatTakesLongLeavesByItself) {
+    FileWriter writer(*loop);
+    writer.update(
+        path("a"),
+        [&](const Result<std::string> &) {
+            while (access(path("go").c_str(), F_OK) != 0) {
+                std::this_thread::sleep_for(1ms);
+            }
+            return std::to_string(getpid());
+        },
+        limits::file);
+    ASSERT_TRUE(until([&] { return calls().contains("\n"); }));
+    put("go", "");
+    ASSERT_TRUE(until([&] { return !text_of(path("a")).empty(); }));
+    EXPECT_TRUE(calls().contains(" PIDs au 1 " + text_of(path("a")) + " ")) << calls();
 }
 
 TEST(PackTest, UnpacksWhatWasPacked) {

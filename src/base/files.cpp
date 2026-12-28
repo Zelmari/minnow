@@ -479,6 +479,8 @@ void FileWriter::late(Job &job) {
     if (job.started && !job.overtaken) {
         job.overtaken = true;
         job.slow.start(give_up_after - overtaken_after);
+        // So that it goes on even if Minnow crashes.
+        Errand::leave_service({});
         start_next();
         return;
     }
