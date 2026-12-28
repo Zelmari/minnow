@@ -127,6 +127,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--settle", type=float, default=1, help="seconds to wait first")
     parser.add_argument("--seconds", type=float, default=5, help="seconds to watch")
+    parser.add_argument("--minute-after", type=float, metavar="SECONDS",
+                        help="start so that a full minute, when clocks change, comes after "
+                             "this time")
     parser.add_argument("--pid", type=int, help="measure a running program instead")
     parser.add_argument("--children", action="store_true",
                         help="add up the program and all that it has started")
@@ -148,6 +151,8 @@ def main():
         time.sleep(options.settle)
         if process and process.poll() is not None:
             sys.exit(f"measure: the program ended by itself with code {process.returncode}")
+        if options.minute_after is not None:
+            time.sleep(-(time.time() + options.minute_after) % 60)
         result = measure(with_children(pid) if options.children else [pid], options.seconds)
     finally:
         if process and process.poll() is None:

@@ -4,6 +4,7 @@
 #include "base/fd.hpp"
 
 #include <chrono>
+#include <ctime>
 #include <cstdint>
 #include <functional>
 #include <initializer_list>
@@ -130,6 +131,10 @@ class Loop {
     int depth_ = 0;
     std::vector<std::unique_ptr<Once>> once_; // last, because they stop watches
 };
+
+// Seconds since 1970. std::time() lags behind by some milliseconds, so what runs at a
+// full minute would still get the one before.
+std::time_t wall_time() noexcept;
 
 // Runs at a time on the wall clock, also after suspend. When someone changes
 // the clock it runs early, with changed = true.
