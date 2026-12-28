@@ -284,12 +284,12 @@ std::string Desktop::sandbox(const std::string &app_id) {
     path.copy(address.sun_path, sizeof(address.sun_path) - 1);
     const int listener = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     int ends[2];
-    if (::bind(listener, reinterpret_cast<const sockaddr *>(&address), sizeof(address)) != 0 ||
+    if (listener < 0 ||
+        ::bind(listener, reinterpret_cast<const sockaddr *>(&address), sizeof(address)) != 0 ||
         listen(listener, 4) != 0 || pipe2(ends, O_CLOEXEC) != 0) {
         throw std::runtime_error("cannot make a socket for a sandbox");
     }
-    auto *context =
-        wp_security_context_manager_v1_create_listener(sandboxes_, listener, ends[0]);
+    auto *context = wp_security_context_manager_v1_create_listener(sandboxes_, listener, ends[0]);
     wp_security_context_v1_set_sandbox_engine(context, "org.flatpak");
     wp_security_context_v1_set_app_id(context, app_id.c_str());
     wp_security_context_v1_commit(context);

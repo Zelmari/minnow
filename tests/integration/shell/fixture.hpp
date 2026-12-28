@@ -40,8 +40,7 @@ class ShellTest : public testing::TestWithParam<const char *> {
             outer = Desktop::start("sway", 1);
             desktop = outer ? Desktop::start("niri", 1, outer.get(), focus_follows_mouse) : nullptr;
         } else {
-            desktop =
-                Desktop::start(GetParam(), monitors, nullptr, focus_follows_mouse, drawing);
+            desktop = Desktop::start(GetParam(), monitors, nullptr, focus_follows_mouse, drawing);
         }
         if (!desktop) {
             GTEST_SKIP() << GetParam() << " is not installed";

@@ -96,8 +96,10 @@ class EffectsTest : public ShellTest {
     void TearDown() override {
         if (HasFailure() && desktop) {
             std::ifstream other(other_ / "log"), compositor(desktop->folder() / "log");
-            std::cerr << "Log of minnow:\n" << log() << "Log of the other program:\n"
-                      << other.rdbuf() << "Log of " << GetParam() << ":\n" << compositor.rdbuf();
+            std::cerr << "Log of minnow:\n"
+                      << log() << "Log of the other program:\n"
+                      << other.rdbuf() << "Log of " << GetParam() << ":\n"
+                      << compositor.rdbuf();
         }
         if (programs_ > 0) {
             kill(programs_, SIGKILL);
@@ -137,9 +139,7 @@ class EffectsTest : public ShellTest {
         ASSERT_EQ(answer.code, 0) << answer.output;
     }
     static void expect_windows(int count) {
-        until([count] {
-            return ctl({"call", "windows"}).output == std::to_string(count) + "\n";
-        });
+        until([count] { return ctl({"call", "windows"}).output == std::to_string(count) + "\n"; });
     }
     // The middle of a picture, on the side with the color of the window.
     void expect_preview(int index, std::uint32_t color, const char *monitor = "HEADLESS-1") const {
@@ -438,10 +438,9 @@ TEST_P(EffectsTest, TheLockScreenShowsNoWindows) {
     EXPECT_FALSE(std::ranges::contains(desktop->screenshot("HEADLESS-1").pixels, 0xffff00ff));
     EXPECT_FALSE(has_driver(lock));
     std::istringstream children(
-        (std::ostringstream()
-         << std::ifstream("/proc/" + std::to_string(lock) + "/task/" + std::to_string(lock) +
-                          "/children")
-                .rdbuf())
+        (std::ostringstream() << std::ifstream("/proc/" + std::to_string(lock) + "/task/" +
+                                               std::to_string(lock) + "/children")
+                                     .rdbuf())
             .str());
     int screens = 0;
     for (pid_t child = 0; children >> child; ++screens) {
