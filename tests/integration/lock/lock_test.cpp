@@ -270,6 +270,23 @@ class LockTest : public ::testing::TestWithParam<const char *> {
         };
         return {row(375), row(405)};
     }
+    // The built-in look without its clock, which can change at any time.
+    std::vector<std::uint32_t> below_clock() const {
+        const auto picture = desktop->screenshot("HEADLESS-1");
+        return {picture.pixels.begin() + std::ptrdiff_t{300} * picture.width, picture.pixels.end()};
+    }
+    // How many characters its entry shows. The cursor is higher than the dots.
+    int dots() const {
+        const auto picture = desktop->screenshot("HEADLESS-1");
+        int result = 0;
+        bool inside = false;
+        for (int x = 480; x < 800; ++x) {
+            const bool dot = picture.at(x, 340) == 0xffffffff && picture.at(x, 334) != 0xffffffff;
+            result += dot && !inside ? 1 : 0;
+            inside = dot;
+        }
+        return result;
+    }
     bool hidden(const std::string &monitor) const {
         return std::ranges::count(desktop->screenshot(monitor).pixels, green) == 0;
     }
@@ -602,8 +619,8 @@ TEST_P(LockTest, ThePointerDoesNothing) {
     lock();
     until([&] { return shows_lock("HEADLESS-1") && shows_lock("HEADLESS-2"); });
     desktop->type("sec");
-    pass(200ms);
-    const auto before = desktop->screenshot("HEADLESS-1").pixels;
+    until([&] { return dots() == 3; });
+    const auto before = below_clock();
     // Over the entry, where another program has a menu, a selection or a tooltip.
     desktop->move_pointer(505, 340);
     for (const std::uint32_t button : {BTN_LEFT, BTN_RIGHT, BTN_MIDDLE}) {
@@ -613,7 +630,7 @@ TEST_P(LockTest, ThePointerDoesNothing) {
     }
     desktop->scroll(15, 1);
     pass(1200ms);
-    until([&] { return desktop->screenshot("HEADLESS-1").pixels == before; });
+    until([&] { return below_clock() == before; });
     enter("ret");
     expect_unlocked();
 }
