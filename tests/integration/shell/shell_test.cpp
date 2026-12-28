@@ -473,7 +473,7 @@ std::string windows(const std::string &bar_keyboard, const std::string &panel_ke
         local panel = ui.panel(window("panel", { position = "right", keyboard = ")" +
            panel_keyboard + R"(", close_on_click_outside = true }))
         local app = ui.window(window("app", { width = 300, height = 200 }))
-        ui.bar { id = "main", height = 40, keyboard = ")" +
+        ui.bar { id = "main", height = 40, background = "#ff0000", keyboard = ")" +
            bar_keyboard + R"(", content = function()
           return ui.row { gap = 0,
             ui.button { id = "button", width = 100, height = 40,
@@ -509,6 +509,17 @@ class KeyboardTest : public ShellTest {
         if (desktop && on_sway()) {
             name_sway();
         }
+    }
+    // Clicks before the bar is there would go to the desktop, where labwc opens a
+    // menu that takes all the next ones.
+    void start(const std::string &config) {
+        ShellTest::start(config);
+        expect_color(monitor(), 700, 20, red);
+    }
+    void stop() {
+        kill(minnow, SIGTERM);
+        EXPECT_EQ(wait(), 0);
+        until([&] { return !similar(desktop->screenshot(monitor()).at(700, 20), red); });
     }
     static bool on_sway() { return std::string_view(GetParam()) == "sway"; }
     void click(int x, int y) {
@@ -634,8 +645,7 @@ TEST_P(KeyboardTest, AMenuGetsTheKeyboardIfTheConfigSaysSo) {
         expect_log("no-plain ");
         type_into_app();
         EXPECT_EQ(log(), "");
-        kill(minnow, SIGTERM);
-        EXPECT_EQ(wait(), 0);
+        stop();
     }
 }
 
