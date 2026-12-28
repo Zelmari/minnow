@@ -65,7 +65,7 @@ class Screen {
     void pressed(View &view, const ui::Node *element);
     // It went up, and the handlers for that have run.
     void released();
-    void keyboard_left();
+    void keyboard_left(View &from);
     void follow_click();
     // Runs when the compositor has said everything it had to say until now.
     void after_answers(std::function<void()> callback);
@@ -166,7 +166,10 @@ class View : public wayland::WindowOwner {
     void show_text_input(const ui::TextInput &input);
     void faded_out();
     void left() noexcept;
+    // Whether it is this window or a popup on it.
+    bool belongs_to(const View &other) const;
     void begin();
+    std::shared_ptr<View *> self();
     void hold();
     void describe_areas();
 
@@ -185,7 +188,8 @@ class View : public wayland::WindowOwner {
     } shape_;
     std::shared_ptr<View *> self_; // for answers that may come too late
     bool has_keyboard_ = false;
-    bool had_keyboard_ = false;
+    bool had_keyboard_ = false;  // for more than a moment, since it opened
+    bool left_keyboard_ = false; // just now
     bool composing_ = false;
     bool resized_ = false;
     bool holding_ = false;  // waits for the answer to a new size

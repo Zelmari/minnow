@@ -96,15 +96,8 @@ void Screen::after_answers(std::function<void()> callback) {
 
 void Screen::pressed(View &view, const ui::Node *element) {
     after_answers([this, click = ++clicks_] { settled_clicks_ = click; });
-    const auto belongs_to = [&](const View *other) {
-        const View *window = &view;
-        while (window && window != other) {
-            window = window->parent_view();
-        }
-        return window != nullptr;
-    };
     for (auto *other : std::vector(views_)) {
-        if (!belongs_to(other)) {
+        if (!view.belongs_to(*other)) {
             other->clicked_outside(view, element);
         }
     }
@@ -127,17 +120,29 @@ void Screen::follow_click() {
 // Usually the user has clicked in another program. But a click in our own
 // windows can take the keyboard away too, and the compositor may tell so before
 // or after the click itself.
-void Screen::keyboard_left() {
+void Screen::keyboard_left(View &from) {
+    from.left_keyboard_ = true;
     if (std::exchange(keyboard_leaving_, true)) {
         return;
     }
     after_answers([this, clicks = settled_clicks_] {
         keyboard_leaving_ = false;
-        if (clicks != clicks_ || std::ranges::any_of(views_, &View::has_keyboard_)) {
+        // Sway takes it from a window with keyboard = "always" for a click
+        // elsewhere, and gives it back at once.
+        std::vector<const View *> returned;
+        for (auto *view : views_) {
+            if (std::exchange(view->left_keyboard_, false) && view->has_keyboard_) {
+                returned.push_back(view);
+            }
+        }
+        if (clicks != clicks_) {
             return;
         }
+        const bool gone = std::ranges::none_of(views_, &View::has_keyboard_);
         for (auto *view : std::vector(views_)) {
-            if (std::exchange(view->had_keyboard_, false)) {
+            const auto belongs = [&](const View *other) { return other->belongs_to(*view); };
+            if (view->had_keyboard_ && (gone || std::ranges::any_of(returned, belongs))) {
+                view->had_keyboard_ = view->has_keyboard_;
                 view->keyboard_lost();
             }
         }
@@ -227,6 +232,14 @@ void Screen::empty() {
 }
 
 // --- View ---
+
+bool View::belongs_to(const View &other) const {
+    const auto *view = this;
+    while (view && view != &other) {
+        view = view->parent_view();
+    }
+    return view != nullptr;
+}
 
 View::~View() {
     if (self_) {
@@ -336,7 +349,10 @@ void View::left() noexcept {
     pointer_.reset();
     text_field_ = {};
     shape_ = {};
-    has_keyboard_ = had_keyboard_ = composing_ = resized_ = holding_ = false;
+    if (has_keyboard_) {
+        screen_.keyboard_left(*this);
+    }
+    has_keyboard_ = had_keyboard_ = left_keyboard_ = composing_ = resized_ = holding_ = false;
     screen_.tidy_later();
 }
 
@@ -346,6 +362,13 @@ void View::rearrange() {
     }
 }
 
+std::shared_ptr<View *> View::self() {
+    if (!self_) {
+        self_ = std::make_shared<View *>(this);
+    }
+    return self_;
+}
+
 // Drawing before the compositor has confirmed a new size would show the new
 // content cut off or with a gap, for one frame. It answers at once, unless it
 // does not allow another size. Then this goes on anyway.
@@ -353,10 +376,7 @@ void View::hold() {
     if (std::exchange(holding_, true)) {
         return;
     }
-    if (!self_) {
-        self_ = std::make_shared<View *>(this);
-    }
-    screen_.after_answers([self = self_] {
+    screen_.after_answers([self = self()] {
         if (auto *view = *self; view && std::exchange(view->holding_, false)) {
             view->window_->request_frame();
         }
@@ -494,12 +514,17 @@ void View::keyboard_focus(bool focused) {
     has_keyboard_ = focused;
     auto &tree = scene_->tree();
     if (focused) {
-        had_keyboard_ = true;
+        // Sway gives it to a window that opens, and may take it back at once.
+        screen_.after_answers([self = self()] {
+            if (auto *view = *self; view && view->has_keyboard_) {
+                view->had_keyboard_ = true;
+            }
+        });
         tree.keyboard_enter();
     } else {
         modifiers_ = {};
         tree.keyboard_leave();
-        screen_.keyboard_left();
+        screen_.keyboard_left(*this);
     }
 }
 

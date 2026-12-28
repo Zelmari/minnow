@@ -145,7 +145,9 @@ class PopupView final : public ConfigView {
         }
     }
     bool moves_to_click() const override {
-        return described() && std::get<api::PopupOptions>(described()->options()).attach_to.empty();
+        return described() &&
+               (described()->moves() ||
+                std::get<api::PopupOptions>(described()->options()).attach_to.empty());
     }
     const View *parent_view() const override { return &parent_; }
 

@@ -478,9 +478,18 @@ TEST_F(PopupTest, AClickOnTheButtonMayTakeTheKeyboardAway) {
     seat().unfocus(window("minnow-panel"));
     settle();
     EXPECT_EQ(windows("minnow-panel").size(), 0U);
+    // Sway takes it only for a moment if the panel always wants it.
+    click(bar, 50, 10);
+    seat().focus(window("minnow-panel"));
+    settle();
+    seat().unfocus(window("minnow-panel"));
+    seat().focus(window("minnow-panel"));
+    settle();
+    EXPECT_EQ(windows("minnow-panel").size(), 0U);
     // The bar had it in between.
     click(bar, 50, 10);
     seat().focus(window("minnow-panel"));
+    settle();
     seat().unfocus(window("minnow-panel"));
     seat().focus(bar);
     settle();
@@ -488,6 +497,17 @@ TEST_F(PopupTest, AClickOnTheButtonMayTakeTheKeyboardAway) {
     seat().unfocus(bar);
     settle();
     EXPECT_EQ(windows("minnow-panel").size(), 0U);
+}
+
+// As Sway does with keyboard = "on_click".
+TEST_F(PopupTest, APanelMayLoseTheKeyboardWhileItOpens) {
+    start(toggles("click = function() panel:toggle() end"));
+    click(window("minnow-main"), 50, 10);
+    auto &panel = window("minnow-panel");
+    seat().focus(panel);
+    seat().unfocus(panel);
+    settle();
+    EXPECT_EQ(windows("minnow-panel").size(), 1U);
 }
 
 TEST_F(PopupTest, APanelStaysOpenBehindItsOwnMenu) {
