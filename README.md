@@ -2,14 +2,34 @@
 
 A desktop shell you script in Lua: bars, taskbars, menus, launchers and notifications for Wayland. It is built for [Seaside](https://github.com/Zelmari/seaside), and works on other compositors through standard protocols.
 
-Minnow draws bars, menus and popups on the CPU. It loads the graphics driver only when something on screen needs it, and `minnow check` tells you which line of your config caused that.
+![A bar and a panel with music and Wi-Fi](docs/pictures/shell.png)
 
-**Minnow is not ready to use yet.** The plan and its progress are in the [design doc](Design_Doc.md).
+*Drawn by `minnow shot` from [one Lua file](docs/pictures/shell.lua).*
+
+- **Small.** Minnow draws everything on the CPU. A graphics driver costs more memory than a whole bar, so it will only be loaded for what needs it: shaders, blur inside a window and live previews of windows, which are not there yet. A bar takes about 1 MiB of memory of its own, and nothing wakes up while nothing changes.
+- **Everything comes from Lua.** Colors, sizes, places, texts, icons, animations and what a click does are all in your config. Save it, and the screen follows at once.
+- **Mistakes are cheap.** A broken config never replaces a working one. The message names the line, and often what you meant.
+
+**Minnow is not finished yet.** The plan and its progress are in the [design doc](Design_Doc.md).
+
+## Install
+
+Minnow needs Linux, a Wayland compositor with the layer shell protocol, and a compiler for C++23. On Arch:
+
+```sh
+sudo pacman -S --needed git base-devel meson python fontconfig freetype2 harfbuzz libjpeg-turbo \
+  librsvg libwebp libxkbcommon systemd-libs wayland wayland-protocols wlr-protocols yyjson zlib
+git clone https://github.com/Zelmari/minnow && cd minnow
+meson setup build --buildtype=release -Db_lto=true -Dtests=disabled
+meson install -C build
+```
+
+This installs to `/usr/local`, and asks for your password at the end. With `--prefix ~/.local` after `meson setup build` it needs none. `sudo ninja -C build uninstall` removes it again.
 
 ## A first bar in five minutes
 
 1. `minnow init` creates `~/.config/minnow/init.lua` with a small bar, and next to it `AGENTS.md`, which tells AI agents how to change it.
-2. `minnow` starts it.
+2. `minnow` in a terminal starts it.
 3. Open `init.lua` in an editor and replace it with this:
 
 ```lua
@@ -54,6 +74,16 @@ ui.text { "Hello", colour = "#ffffff" }
 init.lua:1:20: error: Unknown option 'colour' for ui.text. Did you mean 'color'?
 ```
 
+## Start it with your desktop
+
+- **Seaside:** `systemctl --user enable --now minnow`. Then systemd starts it with each login, and again if it should ever crash. `journalctl --user -u minnow` shows its messages.
+- **niri:** `systemctl --user add-wants niri.service minnow.service`
+- **Hyprland:** `hl.on("hyprland.start", function() hl.exec_cmd("minnow") end)` in `~/.config/hypr/hyprland.lua`
+- **sway:** `exec minnow` in `~/.config/sway/config`
+- **labwc:** `minnow &` in `~/.config/labwc/autostart`
+
+To do something with a key, add a [`minnow.command`](docs/reference/minnow.md) to your config, and let the compositor run `minnowctl call NAME` for that key. [Keys, and starting with the session](docs/recipes.md#keys-and-starting-with-the-session) has the lines for each compositor.
+
 ## Docs
 
 - [Values that change](docs/values.md): state, functions and lists. Read this one first.
@@ -61,8 +91,8 @@ init.lua:1:20: error: Unknown option 'colour' for ui.text. Did you mean 'color'?
 - [Colors, fonts and animations](docs/styling.md).
 - [Splitting a config into files](docs/files.md).
 - [Recipes](docs/recipes.md): a calendar, a launcher, a taskbar, a power menu and more, each a whole config.
-- [Reference](docs/reference/README.md): every module, element and option. `minnow doc NAME` prints one part of it.
-- [For AI agents](share/minnow/AGENTS.md): how to work on a config, with the [whole reference in one file](share/minnow/reference.md).
+- [Reference](docs/reference/README.md): every module, element and option. `minnow doc NAME` prints one part of it, or a recipe.
+- [For AI agents](share/minnow/AGENTS.md): how to work on a config, and what to read for what. `minnow init` puts this page next to your config.
 - [How Minnow is built](docs/architecture.md) and [adding a module](docs/adding-a-module.md), for people who work on Minnow.
 
 ## Build and test

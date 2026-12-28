@@ -6,6 +6,10 @@ Read, write and watch files.
 
 Paths start with `/` or with `~/` for your home folder. What you show updates when the file changes, also if it did not exist before.
 
+A network drive that is gone does not hold up Minnow. What you show appears as soon as the drive answers. Handlers and timers wait 0.1 seconds for it, and then `read` and `list` fail with an error. For a disk of this computer it is one second, because it may be asleep: then try again a little later. Code that runs while your config loads waits like a handler, and when Minnow starts, it gives every drive one second. Changes that other computers make on a network drive go unnoticed.
+
+Lua's own `io.open`, `io.lines`, `os.remove` and `os.rename` work too. They wait just as long, and then return an error. In that case `os.remove` and `os.rename` have changed nothing, unless the message says otherwise. But if a drive goes away while a file from `io.open` is in use, Minnow stands still until it is back. So use this module for files on a network drive.
+
 ```lua
 local ui = require("minnow.ui")
 local files = require("minnow.files")
@@ -27,9 +31,9 @@ The text of a file. What reads it updates when the file changes.
 
 - `path`: string. Which file.
 
-Returns string or `nil`. The text, or nil if the file does not exist, is too large or may not be read.
+Returns string or `nil`. The text, or nil if the file does not exist, is too large or may not be read. In what you show, also nil until its drive has answered.
 
-Fails if: The path starts with something else.
+Fails if: The path starts with something else, or a handler asks a drive that does not answer in time.
 
 Handlers and timers get what is in the file at that moment.
 
@@ -46,9 +50,9 @@ The names in a folder, in alphabetical order. What reads it updates when somethi
 
 - `path`: string. Which folder.
 
-Returns list of string. The names, without those that start with a dot. Empty if there is no such folder.
+Returns list of string. The names, without those that start with a dot. Empty if there is no such folder. In what you show, also empty until its drive has answered.
 
-Fails if: The path starts with something else.
+Fails if: The path starts with something else, or a handler asks a drive that does not answer in time.
 
 ```lua
 local files = require("minnow.files")
@@ -61,17 +65,26 @@ Replaces a file, or creates it and the folders it is in.
 
 - `path`: string. Which file. **Must be there.**
 - `text`: string. What to write. **Must be there.**
-- `on_done`: `function(problem)`. Runs when it is written. `problem` says why it did not work, or is nil.
+- `on_done`: `function(problem, message)`. Runs when it is written. `problem` is `nil` if it worked. `message` explains it in English, for the log. Write your own words for each `problem`.
 
 Fails if: The path starts with something else.
 
-Other programs see the old text or the new one, never half of it. The file is written shortly after the call.
+Other programs see the old text or the new one, never half of it. The file is written shortly after the call, also if Minnow ends in that moment. Several texts for one file are written in their order. Those for different files may overtake each other if a drive is slow. If its drive does not answer for 30 seconds, `on_done` hears about a problem. The file is still written if the drive comes back before you log out.
 
 ```lua
 local files = require("minnow.files")
 files.write {
   path = "~/note.txt",
   text = "Buy bread\n",
-  on_done = function(problem) if problem then print(problem) end end,
+  on_done = function(problem, message) if problem then print(problem, message) end end,
 }
 ```
+
+## file_problem
+
+Why a file could not be written.
+
+- `"denied"`: The user may not write there.
+- `"full"`: There is no space left.
+- `"wrong_path"`: Something in the path is not what it should be, such as a file in place of a folder.
+- `"failed"`: Anything else. See the message.

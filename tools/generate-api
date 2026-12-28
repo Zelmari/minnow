@@ -4,6 +4,7 @@
   generate-api --interfaces DIR   C++ interfaces, one header for each module
   generate-api --bindings FILE    C++ code that connects them with Lua
   generate-api --examples FILE    C++ list of all Lua code in the docs, for a test
+  generate-api --defaults FILE    C++ tables with what elements do if a config says nothing
   generate-api --docs             reference docs and editor hints in this repository
   generate-api --docs --check     fails if those are out of date
 
@@ -14,25 +15,34 @@ import argparse
 from pathlib import Path
 import re
 import sys
+import tomllib
 
 sys.dont_write_bytecode = True
 
 from api import cpp, docs, examples  # noqa: E402
+from api.defaults import Defaults  # noqa: E402
 from api.model import ROOT, Api  # noqa: E402
+from api.properties import Definitions, window_options  # noqa: E402
 from api.words import Mistake  # noqa: E402
 
 
-def with_files(text):
-    """Fills in code blocks that show a file: <!-- file: PATH --> before the block."""
+def filled(text, api):
+    """Fills in code blocks that show a file, with <!-- file: PATH --> before the block, and what
+    is between <!-- defaults --> and <!-- /defaults -->."""
     def fill(match):
         return match[1] + (ROOT / match[2]).read_text().strip() + "\n```"
-    return re.sub(r"(<!-- file: (\S+) -->\n```\w*\n).*?```", fill, text, flags=re.DOTALL)
+    text = re.sub(r"(<!-- file: (\S+) -->\n```\w*\n).*?```", fill, text, flags=re.DOTALL)
+    if "<!-- defaults -->" not in text:
+        return text
+    page = next(module.interface.defaults.page() for module in api.modules if module.interface)
+    return re.sub(r"(<!-- defaults -->\n).*(<!-- /defaults -->)",
+                  lambda match: match[1] + page + match[2], text, flags=re.DOTALL)
 
 
 def generated(api):
     """All files in the repository that are generated, as (path, text)."""
     for path in sorted((ROOT / "docs").glob("*.md")):
-        yield path, with_files(path.read_text())
+        yield path, filled(path.read_text(), api)
     for path, text in docs.files(api, ROOT):
         yield ROOT / path, text
 
@@ -43,6 +53,12 @@ def pages(api):
     for path, text in generated(api):
         if path.suffix == ".md":
             yield str(path.relative_to(ROOT)), text
+
+
+def defaults():
+    with open(ROOT / "api/ui.toml", "rb") as file:
+        own = window_options(tomllib.load(file))
+    return Defaults(Definitions(), own).source()
 
 
 def write(path, text, check, stale):
@@ -65,14 +81,18 @@ def main():
     parser.add_argument("--entry-point", default="all_modules",
                         help="name of the C++ function that lists the modules")
     parser.add_argument("--examples", type=Path, metavar="FILE")
+    parser.add_argument("--defaults", type=Path, metavar="FILE")
     parser.add_argument("--docs", action="store_true",
                         help="write the docs and editor hints in this repository")
     parser.add_argument("--check", action="store_true",
                         help="with --docs: write nothing, but fail if something is out of date")
     options = parser.parse_args()
     try:
-        api = Api(options.api)
         stale = []
+        if options.defaults:
+            write(options.defaults, defaults(), False, stale)
+            return
+        api = Api(options.api)
         if options.interfaces:
             for module in api.modules:
                 write(options.interfaces / f"{module.name}.hpp", cpp.interface(module), False, stale)

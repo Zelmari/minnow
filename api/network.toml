@@ -18,32 +18,28 @@ local function status()
   return text
 end
 
-ui.bar {
-  id = "network",
-  content = function()
-    return ui.text {
-      visible = function() return network.available end,
-      tooltip = function() return table.concat(network.addresses, "\n") end,
-      status,
-    }
-  end,
-}
-
 -- A list of networks. Clicking one connects, and asks for a password if needed.
 local state = minnow.state { asks = nil, problem = "" }
+local words = {
+  password_required = "It needs a password", password_rejected = "Wrong password",
+  not_found = "Too far away", timed_out = "No answer",
+}
 
 local function connect(wifi, password)
   wifi:connect {
     password = password,
-    on_done = function(problem, message)
+    on_done = function(problem)
+      if problem == "cancelled" then return end -- a newer attempt has its own answer
       state.asks = (problem == "password_required" or problem == "password_rejected") and wifi or nil
-      state.problem = message or ""
+      state.problem = problem and (words[problem] or "That did not work") or ""
     end,
   }
 end
 
-ui.popup {
-  id = "wifi",
+local menu = ui.panel {
+  id = "wifi", position = "top_right", width = 320, margin = 8,
+  keyboard = "always", close_on_click_outside = true, -- for the password
+  background = "#202028", radius = 8, padding = 8,
   content = function()
     return ui.column {
       ui.switch {
@@ -70,10 +66,22 @@ ui.popup {
       },
       ui.entry {
         visible = function() return state.asks ~= nil end,
-        password = true,
+        password = true, autofocus = true, placeholder = "Password",
         on_submit = function(text) if state.asks then connect(state.asks, text) end end,
       },
       ui.text { function() return state.problem end },
+    }
+  end,
+}
+
+ui.bar {
+  id = "network",
+  content = function()
+    return ui.button {
+      visible = function() return network.available end,
+      tooltip = function() return table.concat(network.addresses, "\n") end,
+      status,
+      on_click = function() menu:toggle() end,
     }
   end,
 }
@@ -96,6 +104,7 @@ type = "network_kind"
 summary = "What the connection in use goes through. A VPN does not count."
 synonyms = ["type"]
 sample = "wifi"
+missing = "none"
 
 [[field]]
 name = "state"
@@ -103,6 +112,7 @@ type = "network_state"
 summary = "Whether there is a connection."
 synonyms = ["connected", "status"]
 sample = "connected"
+missing = "disconnected"
 
 [[field]]
 name = "name"
@@ -127,6 +137,7 @@ type = "internet_access"
 summary = "What can be reached."
 synonyms = ["connectivity"]
 sample = "full"
+missing = "unknown"
 
 [[field]]
 name = "addresses"
@@ -146,8 +157,9 @@ sample = []
 name = "wifi_enabled"
 type = "boolean"
 writable = true
-summary = "Whether Wi-Fi is on. Set it to turn it on or off."
+summary = "Whether Wi-Fi is on. Set it to turn it on or off. It changes when that has worked, and if not, it stays as it is."
 sample = true
+missing = false
 
 [[field]]
 name = "airplane_mode"
@@ -156,17 +168,33 @@ writable = true
 summary = "Whether all radios are off: Wi-Fi, Bluetooth and mobile. Set it to turn them off or on."
 synonyms = ["airplane", "flight_mode"]
 sample = false
+missing = false
 
 [[field]]
 name = "wifi_networks"
 type = "wifi_network[]"
-summary = "Saved Wi-Fi networks and those nearby. While something shows them, the computer keeps looking for more, which uses power."
+summary = "Saved Wi-Fi networks and those nearby. First the connected one, then those in range, the saved ones first and the strongest before weaker ones. Networks that hide their name are left out. While something shows them, the computer keeps looking for more, which uses power."
 synonyms = ["networks", "access_points"]
+
+[[field]]
+name = "scan_interval"
+type = "number"
+unit = "seconds"
+writable = true
+default = 15
+low = 5
+high = 3600
+summary = "How long to wait before looking for networks again, while something shows `wifi_networks`. Longer saves power."
+synonyms = ["scan", "rescan", "refresh"]
+example = '''
+local network = require("minnow.network")
+network.scan_interval = 60
+'''
 
 [[function]]
 name = "disconnect"
 summary = "Ends the connection in use. It stays off until someone connects again."
-parameters = [{ name = "on_done", type = "function(problem: string?)?", summary = "Runs when it is over. The problem is `nil` if it worked." }]
+parameters = [{ name = "on_done", type = "function(problem: wifi_problem?, message: string?)?", summary = "Runs when it is over. `problem` is `nil` if it worked. `message` explains it in English, for the log. Write your own words for each `problem`." }]
 example = '''
 require("minnow.network").disconnect(function(problem) print(problem or "Disconnected") end)
 '''
@@ -233,14 +261,14 @@ name = "connect"
 summary = "Connects to it, and saves it if that works. Another attempt that is still going on is cancelled."
 options = [
   { name = "password", type = "string?", summary = "Needed if the network is neither open nor saved. It also replaces a saved password." },
-  { name = "on_done", type = "function(problem: wifi_problem?, message: string?)?", summary = "Runs when it is over. The problem is `nil` if it worked. The message is for people." },
+  { name = "on_done", type = "function(problem: wifi_problem?, message: string?)?", summary = "Runs when it is over. `problem` is `nil` if it worked. `message` explains it in English, for the log. Write your own words for each `problem`." },
 ]
 
 [[object.function]]
 name = "forget"
 summary = "Deletes the saved password and settings."
 synonyms = ["remove", "delete"]
-parameters = [{ name = "on_done", type = "function(problem: string?)?", summary = "Runs when it is over." }]
+parameters = [{ name = "on_done", type = "function(problem: wifi_problem?, message: string?)?", summary = "Runs when it is over." }]
 
 [[enum]]
 name = "network_kind"
@@ -285,7 +313,7 @@ value = [
 
 [[enum]]
 name = "wifi_problem"
-summary = "Why connecting to a Wi-Fi network did not work."
+summary = "Why something with a network did not work."
 value = [
   { name = "password_required", summary = "It needs a password." },
   { name = "password_rejected", summary = "The password is wrong." },
@@ -294,5 +322,6 @@ value = [
   { name = "no_address", summary = "It gave the computer no address." },
   { name = "denied", summary = "The user may not do this." },
   { name = "cancelled", summary = "Another attempt or the user ended it." },
+  { name = "unavailable", summary = "NetworkManager is not running." },
   { name = "failed", summary = "Anything else. See the message." },
 ]

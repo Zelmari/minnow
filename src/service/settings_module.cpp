@@ -1,6 +1,6 @@
-#include "api/settings.hpp"
+#include "service/settings_module.hpp"
+
 #include "service/log_problem.hpp"
-#include "service/settings.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -83,53 +83,43 @@ std::string settings_path() {
     return folder + "/minnow/settings.json";
 }
 
-class SettingsModule final : public api::Settings {
-  public:
-    explicit SettingsModule(Loop &loop)
-        : watcher_(loop), writer_(loop), settings_(loop, writer_, watcher_, settings_path()) {
-        settings_.on_problem = log_problem;
-    }
-
-    std::vector<std::string> names() override {
-        auto names = settings_.names();
-        std::ranges::sort(names);
-        return names;
-    }
-    std::optional<Data> get(std::string_view name, const std::optional<Data> &fallback) override {
-        const auto text = settings_.get(name);
-        if (!text) {
-            return fallback;
-        }
-        const std::unique_ptr<yyjson_doc, decltype([](yyjson_doc *doc) { yyjson_doc_free(doc); })>
-            document(yyjson_read(text->data(), text->size(), 0));
-        return from_json(yyjson_doc_get_root(document.get()), 0);
-    }
-    Result<void> set(std::string_view name, const Data &value) override {
-        const std::unique_ptr<yyjson_mut_doc,
-                              decltype([](yyjson_mut_doc *doc) { yyjson_mut_doc_free(doc); })>
-            document(yyjson_mut_doc_new(nullptr));
-        const auto *root = to_json(document.get(), value);
-        std::size_t size = 0;
-        const std::unique_ptr<char, decltype([](char *data) { std::free(data); })> text(
-            yyjson_mut_val_write(root, 0, &size));
-        if (!text) {
-            return failure("Only valid text can be saved");
-        }
-        return settings_.set(name, {text.get(), size});
-    }
-    void remove(std::string_view name) override { settings_.remove(name); }
-
-  protected:
-    void start() override {}
-    void stop() noexcept override {}
-
-  private:
-    FileWatcher watcher_;
-    FileWriter writer_;
-    minnow::Settings settings_;
-};
-
 } // namespace
+
+SettingsModule::SettingsModule(Loop &loop)
+    : watcher_(loop), writer_(loop), settings_(loop, writer_, watcher_, settings_path()) {
+    settings_.on_problem = log_problem;
+}
+
+std::vector<std::string> SettingsModule::names() {
+    auto names = settings_.names();
+    std::ranges::sort(names);
+    return names;
+}
+
+std::optional<Data> SettingsModule::get(std::string_view name,
+                                        const std::optional<Data> &fallback) {
+    const auto text = settings_.get(name);
+    if (!text) {
+        return fallback;
+    }
+    const std::unique_ptr<yyjson_doc, decltype([](yyjson_doc *doc) { yyjson_doc_free(doc); })>
+        document(yyjson_read(text->data(), text->size(), 0));
+    return from_json(yyjson_doc_get_root(document.get()), 0);
+}
+
+Result<void> SettingsModule::set(std::string_view name, const Data &value) {
+    const std::unique_ptr<yyjson_mut_doc,
+                          decltype([](yyjson_mut_doc *doc) { yyjson_mut_doc_free(doc); })>
+        document(yyjson_mut_doc_new(nullptr));
+    const auto *root = to_json(document.get(), value);
+    std::size_t size = 0;
+    const std::unique_ptr<char, decltype([](char *data) { std::free(data); })> text(
+        yyjson_mut_val_write(root, 0, &size));
+    if (!text) {
+        return failure("Only valid text can be saved");
+    }
+    return settings_.set(name, {text.get(), size});
+}
 
 std::unique_ptr<api::Settings> api::Settings::create(Loop &loop) {
     return std::make_unique<SettingsModule>(loop);

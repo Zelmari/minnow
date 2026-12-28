@@ -1,12 +1,14 @@
 """Elements, their properties and windows: what is special about minnow.ui.
 
 src/ui/props.def says which properties exist, what they accept and for which elements. ui.toml
-explains them. Both must name the same ones.
+explains them. Both must name the same ones. src/ui/defaults.toml has the value of each one that a
+config does not mention.
 """
 
 from pathlib import Path
 import re
 
+from api.defaults import Defaults, shown
 from api.words import Mistake, check_keys, identifier
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -26,6 +28,7 @@ KINDS = {
     "transitions": ("table", "table"),
     "numbers": ("list of numbers", "number[]"),
     "style": ("table of options", "table"),
+    "callback": ("function that returns an element", "table"),
 }
 
 
@@ -50,21 +53,25 @@ class Definitions:
     def __init__(self):
         text = re.sub(r"//[^\n]*", "", (ROOT / "src/ui/props.def").read_text())
         text = re.sub(r"^#.*$", "", text, flags=re.MULTILINE)
-        self.choices, self.elements, self.properties = {}, [], {}
-        for match in re.finditer(r"\b(CHOICES|ELEMENT|PROPERTY)\(", text):
+        self.choices, self.identifiers = {}, {}  # with and without a trailing underscore
+        self.elements, self.windows, self.properties = [], [], {}
+        for match in re.finditer(r"\b(CHOICES|ELEMENT|WINDOW|PROPERTY)\(", text):
             depth, end = 1, match.end()
             while depth:
                 depth += {"(": 1, ")": -1}.get(text[end], 0)
                 end += 1
             parts = arguments(text[match.end():end - 1])
             if match[1] == "CHOICES":
+                self.identifiers[parts[0]] = parts[1:]
                 self.choices[parts[0]] = [without_underscore(word) for word in parts[1:]]
             elif match[1] == "ELEMENT":
                 self.elements.append(without_underscore(parts[0]))
+            elif match[1] == "WINDOW":
+                self.windows.append(parts[0])
             else:
-                name, kinds, initial, _, elements, low, high, choices = parts
+                name, kinds, _, elements, low, high, choices = parts
                 self.properties[without_underscore(name)] = {
-                    "kinds": [kind.strip() for kind in kinds.split("|")], "initial": initial,
+                    "kinds": [kind.strip() for kind in kinds.split("|")],
                     "elements": elements, "low": low, "high": high, "choices": choices}
         self.groups = {"all": set(self.elements)}
         source = (ROOT / "src/ui/props.cpp").read_text()
@@ -74,6 +81,13 @@ class Definitions:
                 self.groups[name] = self.which(value)
         for name, row in self.properties.items():
             row["elements"] = self.which(row["elements"])
+        # Those that say what one element shows or does, so they have no default.
+        source = (ROOT / "src/ui/props.cpp").read_text()
+        source = source[source.index("bool is_common("):]
+        self.single = {without_underscore(name) for name in
+                       re.findall(r"case Prop::(\w+):", source[:source.index("return false")])}
+        self.single |= {name for name, row in self.properties.items()
+                        if row["kinds"] in (["callback"], ["style"])}
 
     def which(self, expression):
         """The elements meant by "bars | of(Type::ring)"."""
@@ -106,6 +120,8 @@ class Property:
                 result += [f'`"{word}"`' for word in choices[self.row["choices"]]]
             else:
                 result.append(KINDS[kind][0])
+        if self.table.get("list"):
+            result.append(f"list of {result[-1]}s")
         return ", ".join(result)
 
     def range(self):
@@ -118,12 +134,15 @@ class Property:
             return None
         return f"{low:g} to {high:g}"
 
-    def default(self):
-        match = re.fullmatch(r"Value::(number|boolean|choice)\((?:\w+::)?([\w.]+)\)",
-                             self.row["initial"]) if self.row else None
-        if not match or match[2] in ("0", "false"):
+    def default(self, defaults):
+        """What it is without the option, such as "`4`, and `1` for `graph`"."""
+        if not self.row:
             return None
-        return f'"{match[2]}"' if match[1] == "choice" else match[2]
+        usual = defaults.tables["all"].get(self.name)
+        usual = shown(usual) if usual not in (None, 0, False, "auto", "none") else None
+        others = [f"`{value}` for " + ", ".join(f"`{name}`" for name in names)
+                  for value, names in defaults.exceptions(self.name).items()]
+        return ", ".join(([f"`{usual}`"] if usual else []) + others) or None
 
     def hint(self, choices):
         """The type for the Lua language server."""
@@ -141,6 +160,8 @@ class Property:
                 kinds += [f'"{word}"' for word in choices[self.row["choices"]]]
             else:
                 kinds.append(KINDS[kind][1])
+        if self.table.get("list"):
+            kinds.append(f"{kinds[-1]}[]")
         kinds = list(dict.fromkeys(kinds))
         if self.row["kinds"] == ["style"]:
             return "minnow.style"
@@ -167,12 +188,21 @@ class Window:
     def __init__(self, table):
         self.table, self.name = table, table["name"]
         self.options = []
+        self.only_defaults = table.get("only_defaults", False)
+
+
+def window_options(table):
+    """The names of the options that belong to each kind of window itself, from ui.toml."""
+    shared = [entry["name"] for entry in table["window_options"]["options"]]
+    return {window["name"]: [*(entry["name"] for entry in window["options"]), *shared]
+            for window in table["window"]}
 
 
 class Interface:
     def __init__(self, module):
         table, where = module.table, module.where
         self.module, self.definitions = module, Definitions()
+        self.defaults = Defaults(self.definitions, window_options(table))
         self.members, self.properties, self.windows = [], {}, []
         for element in table["element"]:
             check_keys("element", element, f"{where}: {element.get('name')}")
@@ -190,8 +220,9 @@ class Interface:
         check_keys("window_options", table["window_options"], f"{where}: window_options")
         for window in table["window"]:
             check_keys("window", window, f"{where}: {window.get('name')}")
-            self.members.append(Call(window, f"{where}: {window['name']}",
-                                     f"make_window(state, WindowKind::{window['name']})"))
+            if not window.get("only_defaults"):
+                self.members.append(Call(window, f"{where}: {window['name']}",
+                                         f"make_window(state, WindowKind::{window['name']})"))
             self.windows.append(Window(window))
         self.window_properties = table["window_options"]["properties"]
         for name in self.window_properties:
@@ -219,15 +250,21 @@ class Interface:
 
     def resolve(self, parameter):
         """parameter: the class for one option. Passed in because it needs this file."""
-        def read(entries, owner):
-            return [parameter(self.module.api, entry, f"{self.module.where}: {owner}", option=True)
-                    for entry in entries]
+        def read(entry, owner):
+            where = f"{self.module.where}: {owner}"
+            if "default" in entry:
+                raise Mistake(f"{where}: the default of '{entry['name']}' belongs into "
+                              "src/ui/defaults.toml")
+            value = self.defaults.tables[owner].get(entry["name"])
+            return parameter(self.module.api, entry if value is None else {**entry, "default": value},
+                             where, option=True)
 
         # The others are handled by hand in src/script/window.cpp.
         shared = [entry for entry in self.module.table["window_options"]["options"]
-                  if "default" in entry]
+                  if entry["name"] == "blur"]
         for window in self.windows:
-            window.options = read([*window.table["options"], *shared], window.name)
+            window.options = [read(entry, window.name)
+                              for entry in [*window.table["options"], *shared]]
 
     def synonyms(self):
         return "|".join(f"{word}={entry.name}" for entry in self.properties.values()

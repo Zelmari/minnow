@@ -461,6 +461,7 @@ int require(lua_State *state) {
             raise(state, {.message = "there is no module '" + name + "'." + suggestion.question(),
                           .suggestion = std::string(suggestion.best())});
         }
+        modules->required(*type);
         push_module(state, *type);
         return 1;
     }

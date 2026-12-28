@@ -2,6 +2,7 @@
 
 #include "paint/raster.hpp"
 #include "shell/activation.hpp"
+#include "shell/placement.hpp"
 #include "shell/scene.hpp"
 #include "wayland/clipboard.hpp"
 #include "wayland/connection.hpp"
@@ -36,6 +37,8 @@ class Screen {
     // The last click, key press or touch in one of our windows, if it was just
     // now. The compositor wants to see it before it opens a menu.
     std::optional<wayland::UserAction> user_action() const;
+    // Whether popups should leave the keyboard alone unless they need it.
+    bool popups_lose_keyboard();
     ActivationTokens &activation() noexcept { return activation_; }
     // The monitor of that window. With several monitors, this is the best guess
     // for where the user is looking. Empty if there is no monitor.
@@ -47,7 +50,8 @@ class Screen {
 
     void copy(std::string_view text);
     void paste(View &view);
-    void show_tooltip(View &view, const ui::Node *node, std::string_view text);
+    // node: the element it belongs to, or null to hide it.
+    void show_tooltip(View &view, const ui::Node *node);
     // Destroys it a little later, when nothing of it is running any more.
     void retire(std::unique_ptr<View> view);
     // Gives back memory that was only needed for a moment, once it was quiet for
@@ -59,8 +63,17 @@ class Screen {
   private:
     friend View;
     void acted(const View &view, const wayland::UserAction &action);
+    // A mouse button or finger goes down in a window, on this element or none.
+    void pressed(View &view, const ui::Node *element);
+    // It went up, and the handlers for that have run.
+    void released();
+    void keyboard_left(View &from);
+    void follow_click();
+    // Runs when the compositor has said everything it had to say until now.
+    void after_answers(std::function<void()> callback);
     bool open_clipboard();
     void read_clipboard();
+    void hide_tooltip();
     void empty();
 
     Toolkit &toolkit_;
@@ -76,6 +89,12 @@ class Screen {
     ActivationTokens activation_;
     std::unique_ptr<wayland::Clipboard> clipboard_;
     View *pasting_ = nullptr;
+    // Clicks in our windows, and those that cannot move the keyboard any more.
+    unsigned clicks_ = 0, settled_clicks_ = 0;
+    bool released_ = false;
+    std::optional<bool> popups_lose_keyboard_; // once somebody has asked
+    bool keyboard_leaving_ = false;
+    bool pointer_crossed_ = false; // into or out of a window of ours since then
     bool clipboard_known_ = false;
     std::unique_ptr<Tooltip> tooltip_;
     Loop::Hook hook_;
@@ -106,6 +125,10 @@ class View : public wayland::WindowOwner {
 
     // The name of its monitor, or empty if that is not known.
     virtual std::string monitor() const { return {}; }
+    // The side that leads away from the edge of the monitor it is at.
+    virtual Side inward() const { return Side::bottom; }
+    // The window it is a popup of, or null.
+    virtual const View *parent_view() const { return nullptr; }
     // What its content may be as large as, in logical pixels.
     wayland::Size room() const;
 
@@ -115,9 +138,18 @@ class View : public wayland::WindowOwner {
     // Tells the compositor about a new size or place. Returns whether it has to
     // answer before the next frame makes sense.
     virtual bool arrange() = 0;
+    // given: what the config says about it. before: the room it has so far.
+    wayland::Margins shadow_room(const std::optional<api::Edges> &given,
+                                 const wayland::Margins &before);
     // The user wants it to go away: with Escape, or with a click elsewhere.
     virtual void escaped() {}
+    // In another window of ours, but not in a popup of this one. The handlers of
+    // the element run later.
     virtual void clicked_outside(View & /*where*/, const ui::Node * /*element*/) {}
+    // They have run, and what they changed had its effect.
+    virtual void click_ended() {}
+    // It had the keyboard, and now another program has it. Not because of a click
+    // in another window of ours.
     virtual void keyboard_lost() {}
     // It is hidden, because it has faded out or the compositor has closed it.
     virtual void gone(bool /*by_compositor*/) {}
@@ -137,11 +169,16 @@ class View : public wayland::WindowOwner {
     void edit_text(const wayland::TextEdit &edit) final;
 
     void show_cursor(ui::Cursor cursor);
-    void show_tooltip(const ui::Node *node, std::string_view text);
+    void show_tooltip(const ui::Node *node) { screen_.show_tooltip(*this, node); }
     void show_text_input(const ui::TextInput &input);
     void faded_out();
     void left() noexcept;
+    // Whether it is this window or a popup on it.
+    bool belongs_to(const View &other) const;
+    std::shared_ptr<View *> self();
+    void hold_place(int buttons);
     void begin();
+    void fit();
     void hold();
     void describe_areas();
 
@@ -154,12 +191,18 @@ class View : public wayland::WindowOwner {
     // What the opaque and blurred areas were worked out from.
     struct Shape {
         wayland::Size size{};
+        wayland::Margins around{};
         paint::Corners corners{};
         bool opaque = false, blur = false;
         bool operator==(const Shape &) const = default;
     } shape_;
     std::shared_ptr<View *> self_; // for answers that may come too late
+    int held_ = 0;                 // buttons and fingers that are down
+    bool room_waits_ = false;      // for them, to change
     bool has_keyboard_ = false;
+    bool had_keyboard_ = false;  // for more than a moment, since it opened
+    bool left_keyboard_ = false; // just now
+    bool clicked_ = false;       // the last click was in it or in a popup of it
     bool composing_ = false;
     bool resized_ = false;
     bool holding_ = false;  // waits for the answer to a new size

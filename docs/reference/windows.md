@@ -13,7 +13,7 @@ They come from standard protocols, so a taskbar works on Seaside, Sway, labwc, n
 | `workspace`, `attention`, `move` | yes | yes | | yes | yes |
 | `sandbox` | yes | yes | | | |
 
-Titles and app names are chosen by the apps. An app can claim any name, so do not trust them. Minnow updates titles at most ten times a second.
+Titles and app names are chosen by the apps. An app can claim any name, so do not trust them. Minnow updates titles at most ten times a second. While a menu is open, there may be no `active` window. The example of `windows.active` keeps the title.
 
 ```lua
 local ui = require("minnow.ui")
@@ -44,7 +44,7 @@ ui.bar {
 
 - `available`: true or false. Whether this compositor tells about its windows.
 - `all`: list of [window](#window). All open windows, in the order in which they opened.
-- `active`: [window](#window) or `nil`. The window that has the keyboard. `nil`: No window has the keyboard, for example while a menu is open.
+- `active`: [window](#window) or `nil`. The window that has the keyboard. A title in a bar would vanish while a menu is open. To avoid that, let a `minnow.watch` copy it into a `minnow.state` whenever `active` is not `nil`. `nil`: No window has the keyboard, for example while a menu is open.
 
 `windows.available`:
 
@@ -78,9 +78,14 @@ end)
 local minnow = require("minnow")
 local windows = require("minnow.windows")
 
+-- The title stays while a menu is open.
+local shown = minnow.state { title = "Desktop" }
 minnow.watch(function()
-  local window = windows.active
-  print(window and window.title or "Desktop")
+  if windows.active then
+    shown.title = windows.active.title
+  elseif #windows.all == 0 then
+    shown.title = "Desktop"
+  end
 end)
 ```
 
@@ -138,13 +143,13 @@ end)
 
 ## window
 
-One window.
+One window. `exists` is false once it is gone.
 
 - `id`: whole number. A number that stays the same and is never used again.
 - `title`: string. Its title. It can be empty.
 - `app_id`: string. The name its app gives itself, such as `org.mozilla.firefox`. It can be empty.
 - `workspace`: [workspace](workspaces.md#workspace) or `nil`. The workspace it is on. `nil`: It is on none, such as in a scratchpad, or the compositor does not support `workspace`. For a moment also when windows look exactly the same, because Minnow does not guess.
-- `monitors`: list of string. The names of the monitors on which it can be seen. Some compositors, such as Sway, name none for a window on a hidden workspace.
+- `monitors`: list of string. The names of the monitors on which it can be seen. Some compositors, such as Sway, name none for a window on a hidden workspace. A minimized window keeps its monitor.
 - `parent`: [window](#window) or `nil`. The window it is a dialog of. `nil`: It is not a dialog.
 - `active`: true or false. Whether it has the keyboard.
 - `minimized`: true or false. Whether it is minimized. Set it to minimize the window or bring it back. **Can be set.**
@@ -193,7 +198,7 @@ end)
 
 ### `window:focus()`
 
-Gives it the keyboard, and shows its workspace.
+Gives it the keyboard, and shows its workspace. This also brings a minimized window back.
 
 Fails if: The compositor cannot do it.
 

@@ -1,9 +1,12 @@
 #pragma once
 
+#include "base/fd.hpp"
+#include "base/loop.hpp"
 #include "text/finder.hpp"
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -23,11 +26,19 @@ struct HarfBuzzDelete {
 };
 template <typename T> using HarfBuzzPointer = std::unique_ptr<T, HarfBuzzDelete>;
 
+// In milliseconds. It moves on only every few of them, but costs almost nothing.
+std::uint64_t coarse_time() noexcept;
+
 // A font file, mapped into memory. All sizes share it.
+//
+// Reading a part of the file that somebody has cut off would end the process with
+// SIGBUS, and other bytes in the same place would mislead HarfBuzz and FreeType,
+// which have checked the old ones. So check() has to come before the file is used.
 class FontFile {
   public:
-    // Nothing if the file is missing or not a font.
-    static std::shared_ptr<FontFile> open(FontSource source);
+    // Nothing if the file is missing or not a font. If it only cannot be opened right
+    // now, for example because too many files are open, passing becomes true.
+    static std::shared_ptr<FontFile> open(FontSource source, bool *passing = nullptr);
     ~FontFile();
     FontFile(const FontFile &) = delete;
     FontFile &operator=(const FontFile &) = delete;
@@ -35,8 +46,15 @@ class FontFile {
     const FontSource &source() const noexcept { return source_; }
     hb_face_t *face() const;
     std::span<const std::byte> data() const noexcept { return data_; }
+    // Whether the font has glyphs that are drawn in the color of the text.
+    bool tinted() const noexcept { return tinted_; }
     // Frees everything that can be read again from the file.
     void rest() const noexcept;
+
+    // Looks whether the file was written to since it was opened. If so, it must not
+    // be read any more, and has to be opened again.
+    bool check() noexcept;
+    bool intact() const noexcept { return intact_; } // what check() found
 
   private:
     explicit FontFile(FontSource source) : source_(std::move(source)) {}
@@ -44,6 +62,9 @@ class FontFile {
     FontSource source_;
     std::span<const std::byte> data_;
     mutable HarfBuzzPointer<hb_face_t> face_;
+    std::int64_t written_ = 0, changed_ = 0; // in nanoseconds, see check()
+    Fd fd_;
+    bool tinted_ = false, intact_ = true;
 };
 
 // In pixels. Ascent and descent are whole, so that lines start on whole pixels.
@@ -67,6 +88,7 @@ class Font {
     std::uint32_t id() const noexcept { return id_; } // never used twice
     const std::shared_ptr<FontFile> &file() const noexcept { return file_; }
     float size() const noexcept { return size_; }
+    // Without any glyphs if the file has changed.
     hb_font_t *shaper() const;
     // Frees the shaper until it is needed again.
     void rest() const noexcept { font_.reset(); }
@@ -112,7 +134,17 @@ class FontBook {
     std::shared_ptr<const Font> emoji(float size);
 
     // Ends the search for fonts for now. The next unknown character starts it again.
-    void finish_search() noexcept { finder_.close(); }
+    void finish_search() noexcept { finder_.pause(); }
+    // Has to be called before fonts are used, with the time in milliseconds. Closes
+    // those whose file was written to. The next text opens them again.
+    void check_files(std::uint64_t now) noexcept;
+    // Goes up when check_files() has closed something. That can also happen while
+    // fonts are used, after waiting for Fontconfig. Then the text has to start again.
+    std::uint32_t changes() const noexcept { return changes_; }
+    // Calls outdated from the loop when texts have to be made again, because a font
+    // has changed or can be used again, or because Fontconfig has answered late.
+    void watch(Loop &loop, std::function<void()> outdated);
+    void stop_watching() noexcept;
     // Closes fonts nobody uses, and frees most of those that no new text used
     // since the last call.
     void shrink() noexcept;
@@ -123,14 +155,24 @@ class FontBook {
     struct Slot {
         FontSource source;
         std::weak_ptr<FontFile> file;
-        bool broken = false;
+        // When a file that is not a font was changed last. It gets another chance
+        // after the next change.
+        std::optional<std::int64_t> broken;
+        bool waiting = false; // it could not be opened, but not because of the file
     };
 
     FontFamily &any_family(); // for when nothing else is found
     std::uint32_t slot(const FontSource &source);
     std::shared_ptr<FontFile> file(std::uint32_t slot);
+    bool waiting(std::uint32_t slot) const {
+        return slot != FontRange::none && slots_[slot].waiting;
+    }
     std::shared_ptr<const Font> font(std::uint32_t slot, float size);
-    std::uint32_t first_usable(const FontQuery &query, bool colored);
+    // Nothing if Fontconfig has no answer yet.
+    std::optional<std::uint32_t> first_usable(const FontQuery &query, bool colored);
+    std::optional<std::uint32_t> first_usable(const FontFamily &family);
+    void choose_primary(FontFamily &family);
+    void tell();
 
     FontFinder finder_;
     std::vector<Slot> slots_;
@@ -143,6 +185,12 @@ class FontBook {
     std::vector<Sized> fonts_;
     std::uint32_t clock_ = 0, last_shrink_ = 0;
     std::optional<std::uint32_t> emoji_font_;
+    std::vector<std::weak_ptr<FontFile>> files_; // all that are open
+    std::uint64_t checked_ = 0;
+    std::uint32_t changes_ = 0;
+    Loop *loop_ = nullptr;
+    std::shared_ptr<std::function<void()>> outdated_; // null if nobody wants to know
+    bool telling_ = false;
 };
 
 // The user's language from the environment, such as "pt-br". Empty if unknown.

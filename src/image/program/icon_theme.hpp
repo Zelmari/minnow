@@ -18,8 +18,10 @@ class IconThemes {
     // single icons that count if no theme has the icon.
     IconThemes(std::vector<std::string> folders, std::vector<std::string> loose);
     ~IconThemes();
-    // The folders from the environment.
+    // The folders from the environment, whether they exist or not.
     static IconThemes from_environment();
+    // All of them. Nothing has looked at them before the first search.
+    std::vector<std::string> places() const;
     IconThemes(IconThemes &&) noexcept;
     IconThemes &operator=(IconThemes &&) noexcept;
 
@@ -52,9 +54,11 @@ class IconThemes {
     std::optional<std::string> find_in(Theme &theme, std::string_view name, int size, int pixels,
                                        int scale);
     std::optional<std::string> find_loose(std::string_view name) const;
+    void drop_missing();
 
     std::vector<std::string> folders_;
     std::vector<std::string> loose_;
+    bool dropped_ = false;
     std::vector<std::unique_ptr<Theme>> themes_;
     // For icons that bring a folder.
     std::string extra_folder_;

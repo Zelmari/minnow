@@ -1,0 +1,301 @@
+# What Minnow does if a config says nothing. Nothing else in the code may decide
+# how something looks, where it is or how long it takes.
+#
+# A config changes all of this with ui.defaults, which has the same tables with
+# the same names. tools/generate-api makes from this file:
+#   - the values that elements and windows start with
+#   - the defaults in the reference
+#   - the table in docs/styling.md
+#
+# [all] is for every element that has the option. A table for one kind of element
+# or window comes on top of that. An option that is not here is not set.
+# [notes] explains options that are not set. Every option must be in one of them.
+
+[all]
+# Size and place
+width = "auto"
+height = "auto"
+margin = 0
+padding = 0
+grow = 0
+shrink = 1
+basis = "auto"
+position = "relative"
+translate_x = 0
+translate_y = 0
+visible = true
+# Children
+gap = 0
+align = "stretch"
+justify = "start"
+overflow = "visible"
+# Looks
+radius = 0
+border_width = 0
+opacity = 1
+transition = 0
+enter_transition = 0.2
+leave_transition = 0.2
+focus_color = "#60a0ff"
+focus_width = 2
+focus_offset = -2
+# Text
+color = "#ffffff"
+font = "sans-serif"
+size = 13
+weight = 400
+italic = false
+underline = false
+strikethrough = false
+letter_spacing = 0
+line_height = 0
+tab_width = 8
+text_align = "start"
+wrap = false
+max_lines = 0
+shorten = "end"
+shorten_text = "…"
+# Pictures
+fit = "contain"
+# Values
+value = 0
+min = 0
+max = 100
+step = 1
+key_step = "1%"
+vertical = false
+checked = false
+thickness = 4
+track_color = "#ffffff30"
+knob_color = "#ffffff"
+knob_size = 14
+knob_radius = "auto"
+start_angle = 0
+sweep_angle = 360
+round_ends = true
+# Text entry
+selection_color = "#5080d0a0"
+caret_width = 1
+password = false
+password_character = "•"
+read_only = false
+max_length = 4096
+# Scrolling
+horizontal = false
+scrollbar = true
+scrollbar_color = "#ffffff60"
+scrollbar_width = 4
+scrollbar_min_length = 24
+scrollbar_margin = 2
+scrollbar_radius = "auto"
+scrollbar_grab = 4
+scroll_speed = 1
+scroll_transition = { duration = 0.12, easing = "ease_out" }
+flick_distance = 0.25
+flick_transition = { duration = 0.6, easing = "ease_out" }
+flick_min_speed = 50
+flick_pause = 0.08
+flick_smoothing = 0.04
+page_step = "90%"
+count = 0
+row_height = 32
+row_height_varies = false
+# Behaviour
+enabled = true
+focusable = false
+autofocus = false
+tooltip_side = "bottom"
+tooltip_distance = 4
+tooltip_delay = 0.5
+long_press_time = 0.5
+double_click_time = 0.4
+drag_distance = 4
+touch_drag_distance = 8
+role = "none"
+
+# ------------------------------------------------------------------- Elements
+
+[button]
+align = "center"
+justify = "center"
+focusable = true
+role = "button"
+
+[row]
+align = "center"
+
+[list]
+role = "list"
+
+[text]
+role = "text"
+
+[icon]
+size = 16
+shrink = 0
+role = "image"
+
+[image]
+shrink = 0
+role = "image"
+
+[spacer]
+grow = 1
+
+[separator]
+shrink = 0
+align_self = "stretch"
+thickness = 1
+role = "separator"
+
+[progress]
+radius = "auto"
+natural_width = 100
+natural_height = 100
+role = "progress"
+
+[ring]
+shrink = 0
+natural_width = 32
+natural_height = 32
+role = "progress"
+
+[graph]
+thickness = 1
+natural_width = 100
+natural_height = 32
+role = "image"
+
+[slider]
+radius = "auto"
+natural_width = 100
+natural_height = 100
+page_step = "10%"
+focusable = true
+role = "slider"
+
+[switch]
+radius = "auto"
+shrink = 0
+fill_color = "#4884f0"
+knob_margin = 2
+natural_width = 36
+natural_height = 20
+focusable = true
+role = "switch"
+
+[entry]
+natural_width = 150
+focus_width = 0
+focusable = true
+role = "text_entry"
+
+# -------------------------------------------------------------------- Windows
+
+[bar]
+position = "top"
+monitor = "all"
+margin = 0
+reserve = true
+layer = "top"
+keyboard = "none"
+blur = false
+
+[panel]
+position = "center"
+monitor = "focused"
+margin = 0
+reserve = false
+layer = "top"
+keyboard = "none"
+click_through = false
+close_on_escape = true
+close_on_click_outside = false
+blur = false
+
+[popup]
+side = "auto"
+distance = 4
+keyboard = "auto"
+blur = false
+
+[window]
+title = "Minnow"
+resizable = true
+blur = false
+
+[tooltip]
+background = "#202028f0"
+color = "#f0f0f4"
+radius = 6
+padding = [4, 8]
+max_width = 416
+wrap = "word"
+
+[mistakes]
+visible = true
+position = "top_right"
+monitor = "focused"
+margin = 12
+layer = "overlay"
+timeout = 0
+check_time = 2
+title_weight = 700
+blur = false
+background = "#2a1c20"
+color = "#f4e8e8"
+border_width = 1
+border_color = "#c05058"
+radius = 8
+padding = [12, 16]
+gap = 6
+max_width = 554
+wrap = "word"
+max_lines = 12
+
+# --------------------------------------------------------------------- Values
+
+[shadow]
+x = 0
+y = 0
+blur = 0
+spread = 0
+color = "#00000080"
+inside = false
+
+[gradient]
+kind = "linear"
+angle = 180
+
+[change]
+easing = "ease"
+delay = 0
+
+[notes]
+min_width = "no limit"
+min_height = "no limit"
+max_width = "no limit"
+max_height = "no limit"
+aspect_ratio = "any"
+margin_top = "`margin`"
+margin_right = "`margin`"
+margin_bottom = "`margin`"
+margin_left = "`margin`"
+padding_top = "`padding`"
+padding_right = "`padding`"
+padding_bottom = "`padding`"
+padding_left = "`padding`"
+align_self = "`align` of what is around it. An icon, a ring or a switch does not stretch, so it is at the start then"
+top = "where the layout puts it"
+right = "where the layout puts it"
+bottom = "where the layout puts it"
+left = "where the layout puts it"
+background = "nothing is drawn"
+shadow = "nothing is drawn"
+row_gap = "`gap`"
+column_gap = "`gap`"
+border_color = "the color of the text"
+fill_color = "the color of the text"
+placeholder_color = "the color of the text, half as opaque"
+caret_color = "the color of the text"
+cursor = "a hand on what can be clicked, a text cursor in an entry"

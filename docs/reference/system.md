@@ -4,7 +4,7 @@
 
 How busy the computer is: processor, memory, disks, network and temperatures.
 
-Nothing tells when these values change, so Minnow measures them, but only those that are on screen. Load, temperatures and traffic are new every 2 seconds, memory every 5, and disks every minute. Set `interval` for another pace.
+Nothing tells when these values change, so Minnow measures them, but only those that something shows or a `minnow.watch` reads. A timer that reads one does not keep it up to date. Load, temperatures and traffic are new every 2 seconds, memory every 5, and disks every minute. Set `interval` for another pace, for example at the top of your config.
 
 ```lua
 local ui = require("minnow.ui")
@@ -43,7 +43,7 @@ ui.bar {
 
 ## Values of minnow.system
 
-- `interval`: number, 0.5 to 300, seconds. How often to measure, for everybody who reads. Disks and sensors stay slower than this if it is short. **Can be set.**
+- `interval`: number, 0 to 300, seconds. How often to measure, for everybody who reads. 0 means that each value has its own pace, as above. Anything below 0.5 counts as 0.5. Disks and sensors stay slower than this if it is short. **Can be set.** Default: `0`.
 - `cpu_percent`: number, 0 to 100 or `nil`. How busy all cores of the processor are together. `nil`: It has not been measured yet, which takes a quarter of a second.
 - `cpu_cores`: list of number, 0 to 100. How busy each core is. Empty until it has been measured.
 - `cpu_temperature`: number, °C or `nil`. The temperature of the processor. `nil`: There is no sensor that Minnow knows.

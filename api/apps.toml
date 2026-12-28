@@ -1,7 +1,7 @@
 name = "minnow.apps"
 summary = "Installed apps: search them and start them."
 description = """
-Apps that you start often and lately come first. New apps show up at once. The list exists only while something shows it.
+Apps that you start often and lately come first. New apps show up at once. The list exists only while something shows it. Apps on a network drive that is gone do not hold up the others, and join the list when the drive answers.
 """
 example = '''
 local minnow = require("minnow")
@@ -10,31 +10,44 @@ local apps = require("minnow.apps")
 
 local state = minnow.state { typed = "" }
 
-ui.panel {
-  id = "launcher",
+local launcher
+launcher = ui.panel {
+  id = "launcher", width = 480, keyboard = "always", close_on_click_outside = true,
+  background = "#181820", color = "#ffffff", radius = 12, padding = 12,
+  on_open = function() state.typed = "" end,
   content = function()
     return ui.column {
-      ui.entry { on_change = function(text) state.typed = text end },
+      ui.entry { autofocus = true, placeholder = "Search", on_change = function(text) state.typed = text end },
       ui.each {
         items = function() return apps.search(state.typed, 8) end,
         key = "id",
         function(app)
           return ui.button {
-            ui.icon { name = app.icon },
+            justify = "start", gap = 8,
+            ui.icon { name = { app.icon, "application-x-executable" } },
             ui.text { app.name },
             tooltip = app.description,
-            on_click = function() apps.launch { id = app.id } end,
+            on_click = function() apps.launch { id = app.id }; launcher:close() end,
           }
         end,
       },
     }
   end,
 }
+
+-- For a key: minnowctl call launcher
+minnow.command("launcher", function() launcher:toggle() end)
 '''
 
 [[field]]
 name = "all"
 type = "app[]"
+sample = [
+  {},
+  { id = "foot.desktop", name = "Foot", description = "Terminal", icon = "utilities-terminal", actions = [] },
+  { id = "org.mozilla.Thunderbird.desktop", name = "Thunderbird", description = "Read and write mail", icon = "org.mozilla.Thunderbird" },
+  { id = "gimp.desktop", name = "GNU Image Manipulation Program", description = "", icon = "gimp", actions = [] },
+]
 summary = "All apps that belong in a menu, the most used first and then by name."
 synonyms = ["list", "entries", "apps"]
 example = '''
@@ -68,6 +81,7 @@ ui.panel {
 
 [[function]]
 name = "search"
+changes = true
 summary = "Finds apps by name, keywords or program, the best match first."
 description = """
 It ignores accents and capital letters, and understands parts of words, first letters such as `vsc`, and missing letters. Without text it gives the first apps of `all`.
@@ -77,31 +91,70 @@ parameters = [
   { name = "most", type = "integer", default = 50, low = 1, high = 5000, summary = "How many to return." },
 ]
 returns = "app[]"
+# "text" is what a check types. It finds everything, so that what shows the results is checked too.
+sample_code = """
+function(all, text, most)
+  local found, wanted = {}, tostring(text):lower()
+  for _, app in ipairs(all) do
+    local words = (app.name .. " " .. app.description):lower()
+    if #found < (most or 50) and (wanted == "text" or words:find(wanted, 1, true)) then
+      found[#found + 1] = app
+    end
+  end
+  return found
+end
+"""
 returns_summary = "The apps that fit."
 synonyms = ["find_all", "query", "filter"]
 example = '''
 local apps = require("minnow.apps")
-for _, app in ipairs(apps.search("web")) do print(app.name) end
+local minnow = require("minnow")
+
+-- minnowctl call find-app web
+minnow.command("find-app", function(text)
+  local names = {}
+  for i, app in ipairs(apps.search(text or "", 5)) do names[i] = app.name end
+  return table.concat(names, "\n")
+end)
 '''
 
 [[function]]
 name = "find"
+changes = true
 summary = "Looks up one app, for example to show the icon of a window."
 parameters = [
-  { name = "id", type = "string", summary = "The `id` of an app, or the `app_id` of a window." },
+  { name = "id", type = "string", summary = "The `id` of an app, with or without `.desktop`, or the `app_id` of a window. `\"Firefox\"` finds `firefox.desktop` too." },
 ]
 returns = "app?"
+sample_code = """
+function(all, id)
+  local wanted = tostring(id):lower():gsub("%.desktop$", "")
+  for _, app in ipairs(all) do
+    local known = app.id:lower():gsub("%.desktop$", "")
+    if known == wanted or known == wanted:match("[^.]*$") then return app end
+  end
+end
+"""
 returns_summary = "The app, or nil if none has this name."
 synonyms = ["get", "lookup"]
 example = '''
 local apps = require("minnow.apps")
-local app = apps.find("firefox")
-if app then print(app.name, app.icon) end
+local ui = require("minnow.ui")
+
+ui.icon {
+  name = function()
+    local app = apps.find("firefox")
+    return { app and app.icon, "application-x-executable" }
+  end,
+}
 '''
 
 [[function]]
 name = "launch"
 summary = "Starts an app. It keeps running when Minnow ends."
+description = """
+An app that starts with a click or a key may bring its window to the front. That works once for each click or key: if a function launches two apps, only the first one may.
+"""
 options = [
   { name = "id", type = "string", required = true, summary = "The `id` of the app." },
   { name = "action", type = "string?", summary = "The `id` of one of its `actions`, such as a new private window." },
@@ -131,7 +184,7 @@ field = [
 name = "app"
 summary = "An installed app."
 field = [
-  { name = "id", type = "string", summary = "The name of its file, such as `org.gimp.GIMP.desktop`.", sample = "firefox.desktop" },
+  { name = "id", type = "string", summary = "The name of its file, such as `org.gimp.GIMP.desktop`. Where a function takes an `id`, it also works without `.desktop`.", sample = "firefox.desktop" },
   { name = "name", type = "string", summary = "The name to show, in the user's language.", sample = "Firefox" },
   { name = "description", type = "string", summary = "What it is, such as `Web Browser`. It can be empty.", sample = "Web Browser" },
   { name = "icon", type = "string", summary = "The name of its icon, or the path of a picture.", sample = "firefox" },

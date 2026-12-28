@@ -1,7 +1,7 @@
 #pragma once
 
 #include "base/error.hpp"
-#include "ui/props.hpp"
+#include "ui/defaults.hpp"
 
 #include <lua.hpp>
 #include <optional>
@@ -26,6 +26,11 @@ struct ValueError {
 };
 std::expected<ui::Value, ValueError> read_value(lua_State *state, int index, ui::Prop prop,
                                                 From from);
+
+// For the tables "shadow", "gradient" and "change" of ui.defaults: what these
+// values are like where a config does not say.
+std::optional<ValueError> read_parts(lua_State *state, int index, std::string_view table,
+                                     ui::Parts &parts);
 
 // "#rgb", "#rgba", "#rrggbb" or "#rrggbbaa"
 std::optional<paint::Color> parse_color(std::string_view text) noexcept;

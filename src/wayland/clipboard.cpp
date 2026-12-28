@@ -1,5 +1,6 @@
 #include "wayland/clipboard_device.hpp"
 
+#include "base/limits.hpp"
 #include "base/memory.hpp"
 #include "wayland/internal.hpp"
 #include "wayland/seat.hpp"
@@ -20,8 +21,10 @@ using namespace std::chrono_literals;
 // How long another program may leave us waiting.
 constexpr auto patience = 5s;
 constexpr std::size_t most_types = 64;
-// Each paste that nobody reads holds a file descriptor until patience is over.
-constexpr std::size_t most_pastes = 16;
+// A program may read as slowly as it likes. Beyond this, the paste that has not
+// moved for longest ends.
+constexpr std::size_t most_pastes = 256;
+constexpr std::size_t most_kept = 2 * limits::clipboard_history;
 
 // The best first.
 constexpr std::array<const char *, 5> text_types{"text/plain;charset=utf-8", "UTF8_STRING",
@@ -67,34 +70,18 @@ struct Clipboard::Reading {
     Loop::Watch watch;
 };
 
-struct Clipboard::Sending {
-    Sending(Clipboard &owner, Fd pipe)
-        : owner(owner), fd(std::move(pipe)), content(owner.content_),
-          timeout(owner.connection_.loop(), [this] { end(); }) {}
-
-    void write() {
-        const auto count = write_quietly(fd.get(), content.data.substr(sent));
-        if (count < 0 && (errno == EAGAIN || errno == EINTR)) {
-            return;
-        }
-        sent += static_cast<std::size_t>(std::max<ssize_t>(count, 0));
-        if (count < 0 || sent == content.data.size()) {
-            return end();
-        }
-        timeout.start(patience);
+void Clipboard::Paste::write() {
+    const auto count = write_quietly(fd.get(), content.data.substr(sent));
+    if (count < 0 && (errno == EAGAIN || errno == EINTR)) {
+        return;
     }
-    // Destroys this, which closes the pipe.
-    void end() {
-        std::erase_if(owner.sending_, [this](const auto &item) { return item.get() == this; });
+    sent += static_cast<std::size_t>(std::max<ssize_t>(count, 0));
+    moved = Loop::Clock::now();
+    if (count < 0 || sent == content.data.size()) {
+        // Destroys this, which closes the pipe.
+        std::erase_if(all, [this](const auto &item) { return item.get() == this; });
     }
-
-    Clipboard &owner;
-    Fd fd;
-    Content content;
-    std::size_t sent = 0;
-    Loop::Timer timeout;
-    Loop::Watch watch;
-};
+}
 
 struct Clipboard::Events {
     static void introduce(Device &device, ext_data_control_offer_v1 *offer) {
@@ -103,8 +90,11 @@ struct Clipboard::Events {
         ext_data_control_offer_v1_add_listener(offer, &Events::offer, &device);
     }
     static void type(Device &device, const char *type) {
-        if (device.introduced_types.size() < most_types &&
-            std::string_view(type).size() <= limits::name) {
+        // The hint counts wherever it stands, or a password would be kept.
+        const bool hint = std::string_view(type) == password_hint;
+        if (hint ? !std::ranges::contains(device.introduced_types, type)
+                 : device.introduced_types.size() < most_types &&
+                       std::string_view(type).size() <= limits::name) {
             device.introduced_types.emplace_back(type);
         }
     }
@@ -209,7 +199,7 @@ const std::vector<std::string> &Clipboard::types() const noexcept {
 }
 
 bool Clipboard::usable() const noexcept {
-    return device_.object != nullptr;
+    return device_.object != nullptr && connection_.internal().seat(device_.seat) != nullptr;
 }
 
 std::string_view Clipboard::text_type() const noexcept {
@@ -309,19 +299,38 @@ void Clipboard::forget_content() noexcept {
 }
 
 void Clipboard::send(Fd fd) {
-    if (source_ == nullptr || sending_.size() >= most_pastes ||
-        fcntl(fd.get(), F_SETFL, O_NONBLOCK) != 0) {
+    if (source_ == nullptr || fcntl(fd.get(), F_SETFL, O_NONBLOCK) != 0) {
         return;
     }
+    auto &all = connection_.internal().pastes;
     const int pipe = fd.get();
-    auto sending = std::make_unique<Sending>(*this, std::move(fd));
+    auto paste = std::make_unique<Paste>(all, std::move(fd), content_);
     // A file or a full device cannot be watched. Nobody pastes into those.
-    if (auto watch = connection_.loop().watch(
-            pipe, EPOLLOUT, [target = sending.get()](std::uint32_t) { target->write(); })) {
-        sending->watch = std::move(*watch);
-        sending->timeout.start(patience);
-        sending_.push_back(std::move(sending));
+    auto watch = connection_.loop().watch(
+        pipe, EPOLLOUT, [target = paste.get()](std::uint32_t) { target->write(); });
+    if (!watch) {
+        return;
     }
+    paste->watch = std::move(*watch);
+    all.push_back(std::move(paste));
+    // The new one is never dropped.
+    while (all.size() > 1 && (all.size() > most_pastes || kept_bytes(all) > most_kept)) {
+        all.erase(std::ranges::min_element(all.begin(), all.end() - 1, {},
+                                           [](const auto &item) { return item->moved; }));
+    }
+}
+
+// Pastes of the same content share it.
+std::size_t Clipboard::kept_bytes(const std::vector<std::unique_ptr<Paste>> &pastes) {
+    std::size_t bytes = 0;
+    for (auto item = pastes.begin(); item != pastes.end(); ++item) {
+        const auto *start = (*item)->content.data.data();
+        const bool counted = std::any_of(pastes.begin(), item, [start](const auto &other) {
+            return other->content.data.data() == start;
+        });
+        bytes += counted ? 0 : (*item)->content.data.size();
+    }
+    return bytes;
 }
 
 } // namespace minnow::wayland

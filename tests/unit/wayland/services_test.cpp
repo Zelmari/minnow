@@ -292,6 +292,18 @@ class ClipboardTest : public WaylandTest {
     }
     std::unique_ptr<Clipboard> clipboard;
     int changes = 0;
+    // All that another program can still read.
+    std::string rest(const Fd &pipe) {
+        std::string data;
+        fcntl(pipe.get(), F_SETFL, O_NONBLOCK);
+        until([&] {
+            std::array<char, 65536> buffer;
+            const auto length = ::read(pipe.get(), buffer.data(), buffer.size());
+            data.append(buffer.data(), static_cast<std::size_t>(std::max<ssize_t>(length, 0)));
+            return length == 0;
+        });
+        return data;
+    }
 };
 
 TEST_F(ClipboardTest, ReadsWhatOthersCopy) {
@@ -367,6 +379,48 @@ TEST_F(ClipboardTest, LargeTextIsSentAsFastAsItIsRead) {
     EXPECT_TRUE(pasted == text) << pasted.size();
 }
 
+TEST_F(ClipboardTest, ReadersMayTakeTheirTime) {
+    open();
+    clipboard->write_text(std::string(1000000, 'x'));
+    settle();
+    std::vector<Fd> pipes;
+    for (int i = 0; i < 40; ++i) {
+        pipes.push_back(compositor->paste("text/plain;charset=utf-8"));
+    }
+    settle();
+    // Another program copies something, and nobody needs the clipboard any more.
+    compositor->offer({{"text/plain", "new"}});
+    settle();
+    clipboard.reset();
+    const auto end = Loop::Clock::now() + 5500ms;
+    int turns = 0;
+    for (auto left = end - Loop::Clock::now(); left > 0ms; left = end - Loop::Clock::now()) {
+        loop->turn(left);
+        ++turns;
+    }
+    EXPECT_LE(turns, 2) << "it does not wait quietly";
+    for (const auto &pipe : pipes) {
+        EXPECT_EQ(rest(pipe).size(), 1000000U);
+    }
+}
+
+TEST_F(ClipboardTest, WhatIsKeptForSlowReadersIsLimited) {
+    open();
+    constexpr std::size_t size = std::size_t{10} << 20;
+    std::vector<Fd> pipes;
+    for (int i = 0; i < 10; ++i) {
+        clipboard->write_text(std::string(size, static_cast<char>('0' + i)));
+        settle();
+        pipes.push_back(compositor->paste("text/plain;charset=utf-8"));
+        settle();
+    }
+    // The oldest have to go, the others get all of it.
+    EXPECT_LT(rest(pipes[0]).size(), size);
+    EXPECT_LT(rest(pipes[3]).size(), size);
+    EXPECT_EQ(rest(pipes[4]), std::string(size, '4'));
+    EXPECT_EQ(rest(pipes[9]), std::string(size, '9'));
+}
+
 TEST_F(ClipboardTest, PastesThatNobodyReadsAreLimited) {
     open();
     clipboard->write_text(std::string(300000, 'x'));
@@ -376,14 +430,16 @@ TEST_F(ClipboardTest, PastesThatNobodyReadsAreLimited) {
                                      [](int fd) { return fcntl(fd, F_GETFD) >= 0; });
     };
     const auto before = open_files();
-    constexpr int count = 100;
+    constexpr int count = 300;
     std::vector<Fd> pipes;
     for (int i = 0; i < count; ++i) {
         pipes.push_back(compositor->paste("text/plain;charset=utf-8"));
         settle();
     }
     // The ends of the readers are in this process as well.
-    EXPECT_LE(open_files() - before, count + 16);
+    EXPECT_LE(open_files() - before, count + 256);
+    // The new ones still get everything.
+    EXPECT_EQ(rest(pipes.back()).size(), 300000U);
     // Once they are gone, pasting works again.
     pipes.clear();
     settle();

@@ -7,26 +7,36 @@
 ---| '"connected"' # It is.
 ---| '"disconnecting"' # Not for long.
 
+---@alias minnow.bluetooth_problem
+---| '"no_answer"' # The device did not answer. It may be off or too far away.
+---| '"off"' # Bluetooth is off.
+---| '"blocked"' # Airplane mode or a switch turns Bluetooth off.
+---| '"busy"' # Bluetooth is still busy with something else.
+---| '"not_paired"' # The device is not paired any more.
+---| '"denied"' # The user may not do this.
+---| '"unavailable"' # There is no Bluetooth.
+---| '"failed"' # Anything else. See the message.
+
 ---A paired device.
 ---@class minnow.bluetooth_device
 ---@field id string Its address.
----@field name string Its name.
+---@field name string Its name. If it has none, its address, which is the same as `id`.
 ---@field icon string The name of an icon for this kind of device, or empty.
 ---@field state minnow.bluetooth_state Whether it is connected.
----@field percent? number How full its battery is.
+---@field percent? number How full its battery is, if the device tells it over Bluetooth. `devices` of `minnow.battery` knows some more.
 ---@field exists boolean Whether it is still there.
 local bluetooth_device = {}
 
 ---Connects it. That can take a while.
----@param on_done? fun(problem: string?) Runs when it is over. The problem is `nil` if it worked.
+---@param on_done? fun(problem: minnow.bluetooth_problem?, message: string?) Runs when it is over. `problem` is `nil` if it worked. `message` explains it in English, for the log. Write your own words for each `problem`.
 function bluetooth_device:connect(on_done) end
 
 ---Disconnects it.
----@param on_done? fun(problem: string?) Runs when it is over.
+---@param on_done? fun(problem: minnow.bluetooth_problem?, message: string?) Runs when it is over.
 function bluetooth_device:disconnect(on_done) end
 
 ---Ends the pairing.
----@param on_done? fun(problem: string?) Runs when it is over.
+---@param on_done? fun(problem: minnow.bluetooth_problem?, message: string?) Runs when it is over.
 function bluetooth_device:forget(on_done) end
 
 ---The Bluetooth radio and the devices that are paired with it.

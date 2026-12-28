@@ -129,6 +129,24 @@ Tree::~Tree() {
     std::erase(context_.trees_, this);
 }
 
+void Tree::use(std::shared_ptr<const Defaults> defaults, std::optional<Surface> surface) {
+    defaults_ = std::move(defaults);
+    surface_ = surface;
+    const auto refresh = [](const auto &self, Node &node) -> void {
+        node.refresh_input();
+        for (const NodePtr &child : node.children_) {
+            self(self, *child);
+        }
+    };
+    refresh(refresh, *root_);
+    sync_everything(*root_);
+    content_known_ = false;
+    resized_ = true;
+    tooltip_stale_ = true;
+    pending_.add({0, 0, width_, height_});
+    request_frame();
+}
+
 Node *Tree::focused() const noexcept {
     return context_.find(focus_);
 }
@@ -144,13 +162,14 @@ void Tree::request_frame() {
     }
 }
 
-void Tree::resize(int width, int height, float scale) {
+void Tree::resize(int width, int height, float scale, const paint::Edges &around) {
     width = std::clamp(width, 0, 32768);
     height = std::clamp(height, 0, 32768);
     scale = std::isfinite(scale) ? std::clamp(scale, 0.25F, 16.F) : 1.F;
-    if (width == width_ && height == height_ && scale == scale_) {
+    if (width == width_ && height == height_ && scale == scale_ && around == around_) {
         return;
     }
+    around_ = around;
     if (scale != scale_) {
         scale_ = scale;
         // Every size and every font is another number of pixels now.
@@ -308,7 +327,8 @@ void Tree::invalidate(Node &node, Prop prop, const Value &before) {
         if (prop == Prop::focusable && focused() == &node && !node.get(prop).boolean()) {
             drop_focus();
         }
-        tooltip_stale_ |= prop == Prop::tooltip;
+        tooltip_stale_ |=
+            prop == Prop::tooltip || prop == Prop::tooltip_side || prop == Prop::tooltip_distance;
         hover_stale_ = true;
         request_frame();
         return;
@@ -321,6 +341,10 @@ void Tree::invalidate(Node &node, Prop prop, const Value &before) {
         if (node.has(flag::placed) && prop == Prop::shadow) {
             add_damage(
                 intersection(with_shadows(node.box_, before.shadows(), scale_), clip_around(node)));
+        } else if (prop == Prop::focus_width) {
+            damage_ring(node, before.number(), node.get(Prop::focus_offset).number());
+        } else if (prop == Prop::focus_offset) {
+            damage_ring(node, ring_width(node), before.number());
         } else if (prop == Prop::overflow) {
             // Also what is outside, and was visible until now.
             for (const NodePtr &child : node.children_) {
@@ -329,7 +353,7 @@ void Tree::invalidate(Node &node, Prop prop, const Value &before) {
             // Lists inside make the rows that can be seen now.
             mark(node, flag::moved, flag::moved_inside);
         }
-        if (prop == Prop::placeholder) {
+        if (prop == Prop::placeholder || prop == Prop::password_character) {
             node.part<EditPart>().stale = true;
         }
         break;
@@ -486,7 +510,18 @@ paint::Area Tree::clip_around(const Node &node) const noexcept {
     return clip;
 }
 
-// The box together with its shadow and the letters that stick out.
+void Tree::damage_ring(const Node &node, float width, float offset) {
+    const float reach = ring_reach(width, offset);
+    if (width > 0 && reach > 0 && node.has(flag::placed)) {
+        const int more = to_pixel(reach);
+        const paint::Area &box = node.box_;
+        add_damage(
+            intersection({box.x - more, box.y - more, box.width + 2 * more, box.height + 2 * more},
+                         clip_around(node)));
+    }
+}
+
+// The box together with its shadow, its ring and the letters that stick out.
 paint::Area Tree::drawn_area(const Node &node) const noexcept {
     const paint::Area &box = node.box_;
     paint::Area area = box;
@@ -496,7 +531,21 @@ paint::Area Tree::drawn_area(const Node &node) const noexcept {
         ink.y += box.y;
         area = bounds(area, ink);
     }
+    if (const float width = ring_width(node); width > 0) {
+        const int more =
+            std::max(to_pixel(ring_reach(width, node.get(Prop::focus_offset).number())), 0);
+        area =
+            bounds(area, {box.x - more, box.y - more, box.width + 2 * more, box.height + 2 * more});
+    }
     return bounds(area, with_shadows(box, node.get(Prop::shadow).shadows(), scale_));
+}
+
+paint::Edges Tree::shadow_reach() const noexcept {
+    // Large enough that a shadow which is smaller than the box stays inside.
+    constexpr int side = 1 << 16;
+    const auto area = with_shadows({0, 0, side, side}, root_->target(Prop::shadow).shadows(), 1);
+    return {static_cast<float>(-area.y), static_cast<float>(area.x + area.width - side),
+            static_cast<float>(area.y + area.height - side), static_cast<float>(-area.x)};
 }
 
 // The node and everything inside it.
@@ -533,7 +582,7 @@ void Tree::damage_color(const Node &node) {
         damage(node);
     }
     for (const NodePtr &child : node.children_) {
-        if (child->effective(Prop::color, child->states_ | 1U << running) == nullptr) {
+        if (child->given(Prop::color, child->states_ | 1U << running) == nullptr) {
             damage_color(*child);
         }
     }
@@ -562,7 +611,11 @@ void Tree::use_autofocus() {
         return nullptr;
     };
     if (Node *node = search(search, *root_)) {
+        const Handle handle = node->handle();
         set_focus(node, true);
+        if ((node = context_.find(handle)) != nullptr) {
+            node->scroll_into_view();
+        }
     }
 }
 

@@ -107,6 +107,18 @@ bool BusError::timed_out() const noexcept {
     return name == SD_BUS_ERROR_TIMEOUT || name == SD_BUS_ERROR_NO_REPLY;
 }
 
+bool BusError::denied() const noexcept {
+    // Services have names of their own for it, such as the one of NetworkManager.
+    return name == SD_BUS_ERROR_INTERACTIVE_AUTHORIZATION_REQUIRED ||
+           name.ends_with(".AccessDenied") || name.ends_with(".PermissionDenied") ||
+           name.ends_with(".NotAuthorized");
+}
+
+bool BusError::unavailable() const noexcept {
+    return name == SD_BUS_ERROR_SERVICE_UNKNOWN || name == SD_BUS_ERROR_NAME_HAS_NO_OWNER ||
+           name == SD_BUS_ERROR_DISCONNECTED;
+}
+
 std::string cut(std::string_view text, std::size_t limit) {
     if (text.size() > limit) {
         while (limit > 0 && (static_cast<unsigned char>(text[limit]) & 0xC0) == 0x80) {
@@ -719,6 +731,22 @@ void Bus::ready() {
     --depth_;
     clean_up();
     rearm();
+}
+
+bool Bus::wait(Loop::Clock::time_point deadline) {
+    if (!bus_) {
+        return false;
+    }
+    const auto left =
+        std::chrono::ceil<std::chrono::milliseconds>(deadline - Loop::Clock::now()).count();
+    pollfd item{.fd = fd_, .events = static_cast<short>(events_), .revents = 0};
+    if (left <= 0) {
+        return false;
+    }
+    if (poll(&item, 1, static_cast<int>(left)) > 0) {
+        ready();
+    }
+    return true;
 }
 
 void Bus::dispatch(const Message &message) {

@@ -252,6 +252,18 @@ TEST_F(Ui, StopsWhatContainsItself) {
     }
 }
 
+// Laying out what a slow computer has made until then would take much longer.
+TEST_F(Ui, ShowsNothingOfWhatContainsItselfWhenTimeRunsOut) {
+    restart_with_windows({.time_limit = std::chrono::milliseconds(50)});
+    show(R"(
+local row = ui.row {} for _ = 1, 26 do row = ui.row { row, row } end
+ui.panel { open = true, content = function() return row end })");
+    update();
+    ASSERT_EQ(problems.size(), 1U) << problem_lines();
+    EXPECT_TRUE(problems[0].message.contains("ui.row is inside of itself")) << problem_lines();
+    EXPECT_LT(context.node_count(), 100U);
+}
+
 TEST_F(Ui, FunctionsMayShowThemselvesAFewTimes) {
     show(R"(
 local function tree(depth)
@@ -397,7 +409,7 @@ TEST_F(Ui, HandlersRunAndMayRemoveTheirElement) {
     show_content("shared = minnow.state { { id = 'x' }, { id = 'y' } }", R"(ui.column {
         ui.each { items = function() return shared end, function(item)
             return ui.button { item.id, id = item.id, width = 50, height = 20, on_click = function(event)
-                print(item.id, event.button, event.clicks)
+                print(item.id, event.button, event.clicks, event.width, event.height)
                 for i, other in ipairs(shared) do
                     if other == item then table.remove(shared, i) break end
                 end
@@ -405,7 +417,7 @@ TEST_F(Ui, HandlersRunAndMayRemoveTheirElement) {
         end },
     })");
     click("x");
-    EXPECT_EQ(printed, "x\tleft\t1\n");
+    EXPECT_EQ(printed, "x\tleft\t1\t50\t20\n");
     EXPECT_EQ(content(), "column[button#y'y']");
     click("y");
     EXPECT_EQ(content(), "column");
@@ -619,6 +631,48 @@ TEST_F(Ui, OpenCanBeAFunction) {
     EXPECT_FALSE(run(globals + std::string("helper:open()"), "later.lua"));
     ASSERT_EQ(problems.size(), 1U);
     EXPECT_NE(problems[0].message.find("it alone decides"), std::string::npos);
+}
+
+TEST_F(Ui, WhatIsGoingAwayIsNotMadeAgain) {
+    show(R"(
+shared = minnow.state { song = { name = "one", width = 10 } }
+local function there() return shared.song ~= nil end
+local function parts()
+    return ui.row { ui.text { shared.song.name }, ui.text { function() return shared.song.name end } }
+end
+ui.panel { id = "song", open = there, width = function() return shared.song.width end,
+           opacity = function() return shared.song.width / 20 end, content = parts }
+ui.panel { id = "bar", open = true, content = function()
+    return ui.column {
+        ui.row { visible = there, ui.text { function() return shared.song.name end },
+                 ui.each { items = function() return { shared.song.name } end,
+                           function(name) return ui.text { name } end } },
+        ui.when { condition = there, parts },
+        ui.each { items = function() return there() and { shared.song } or {} end, parts },
+    }
+end })");
+    EXPECT_EQ(content("song"), "row[text'one' text'one']");
+    EXPECT_EQ(content("bar"), "column[row[text'one' text'one'] row[text'one' text'one'] "
+                              "row[text'one' text'one']]");
+    // It fades out with what it had, and may come back before it is gone.
+    fading_out = true;
+    then("shared.song = nil");
+    EXPECT_EQ(content("song"), "row[text'one' text'one']");
+    EXPECT_EQ(content("bar"), "column[-row[text'one' text'one']]");
+    EXPECT_FALSE(find("song")->window.is_open());
+    then("shared.song = { name = 'two', width = 12 }");
+    EXPECT_EQ(content("song"), "row[text'two' text'two']");
+    EXPECT_TRUE(content("bar").starts_with("column[row[text'two' text'two'] row"));
+    const auto &options = std::get<api::PanelOptions>(find("song")->window.options());
+    EXPECT_EQ(options.width, (api::Length{.pixels = 12}));
+    fading_out = false;
+    then("shared.song = nil");
+    EXPECT_EQ(content("song"), "closed");
+    // While it is closed, nothing follows the song.
+    then("shared.song = { name = 'three', width = 14 }");
+    EXPECT_EQ(content("song"), "row[text'three' text'three']");
+    EXPECT_EQ(options.width, (api::Length{.pixels = 14}));
+    EXPECT_EQ(all_problems(), "");
 }
 
 TEST_F(Ui, PopupsAppearAtTheElementThatOpenedThem) {

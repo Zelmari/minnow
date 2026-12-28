@@ -1,12 +1,15 @@
 #include "base/files.hpp"
 
 #include "../support/loop_fixture.hpp"
+#include "support/drives.hpp"
+#include "support/slow_folder.hpp"
 
 #include <algorithm>
 #include <cerrno>
 #include <csignal>
 #include <fcntl.h>
 #include <filesystem>
+#include <optional>
 #include <sys/file.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
@@ -22,6 +25,16 @@ using namespace std::chrono_literals;
 
 class ReadWriteTest : public testing::LoopFixture {
   protected:
+    ~ReadWriteTest() override {
+        if (runtime.empty()) {
+            unsetenv("XDG_RUNTIME_DIR");
+        } else {
+            setenv("XDG_RUNTIME_DIR", runtime.c_str(), 1);
+        }
+    }
+    const std::string runtime =
+        std::getenv("XDG_RUNTIME_DIR") ? std::getenv("XDG_RUNTIME_DIR") : "";
+
     std::vector<std::string> names() const {
         std::vector<std::string> result;
         for (const auto &entry : fs::directory_iterator(folder)) {
@@ -171,7 +184,10 @@ TEST_F(ReadWriteTest, WriterCallsBackInOrder) {
     writer.write("/proc/minnow", "x", done("bad"));
     EXPECT_EQ(order, "") << "never during write()";
     ASSERT_TRUE(until([&] { return order.contains("bad"); }));
-    EXPECT_EQ(order, "a1+ b1+ b2+ a2+ bad- ");
+    EXPECT_TRUE(
+        until([&] { return order.size() == std::string_view("a1+ b1+ b2+ a2+ bad- ").size(); }));
+    EXPECT_LT(order.find("a1+"), order.find("a2+"));
+    EXPECT_TRUE(order.contains("b1+ b2+")) << order << "the newer text replaced the older one";
     EXPECT_EQ(text_of(path("a")), "2");
     EXPECT_EQ(text_of(path("b")), "2");
 }
@@ -235,20 +251,17 @@ TEST_F(ReadWriteTest, GivesUpOnAFileThatStaysLocked) {
 TEST_F(ReadWriteTest, LeavesAFileAloneIfTheChangeFails) {
     const auto file = put("a", "old");
     FileWriter writer(*loop);
-    std::string said, given;
+    std::string said;
     writer.update(
         file,
-        [&](const Result<std::string> &old) -> Result<std::string> {
-            given = *old;
-            return failure("no");
-        },
+        [&](const Result<std::string> &old) -> Result<std::string> { return failure("no" + *old); },
         limits::file, [&](const Result<void> &result) { said = result.error().message; });
     ASSERT_TRUE(until([&] { return !said.empty(); }));
-    EXPECT_EQ(said + given, "noold");
+    EXPECT_EQ(said, "noold");
     EXPECT_EQ(read_file(file), "old");
 }
 
-TEST_F(ReadWriteTest, WriterWorksWithoutThreads) {
+TEST_F(ReadWriteTest, WriterWorksWithoutOtherProcesses) {
     rlimit before{};
     getrlimit(RLIMIT_NPROC, &before);
     const rlimit none{.rlim_cur = 0, .rlim_max = before.rlim_max};
@@ -261,6 +274,293 @@ TEST_F(ReadWriteTest, WriterWorksWithoutThreads) {
     EXPECT_FALSE(ended);
     EXPECT_TRUE(until([&] { return ended; }));
     EXPECT_EQ(text_of(path("a")), "text");
+}
+
+TEST_F(ReadWriteTest, ADeadDriveHoldsUpNoOtherWrites) {
+    testing::with_drives(folder, [&](testing::Drives &drives) {
+        std::string order;
+        {
+            FileWriter writer(*loop);
+            const auto done = [&](const char *name) {
+                return [&order, name](const Result<void> &result) {
+                    order += name;
+                    order += result ? "+ " : "- ";
+                };
+            };
+            writer.write(drives.dead + "/a", "1", done("dead"));
+            writer.write(path("b"), "1", done("b"));
+            writer.write(drives.live + "/c", "1", done("c"));
+            ASSERT_TRUE(until([&] { return order.size() == 6; }));
+            EXPECT_EQ(order, "b+ c+ ");
+            EXPECT_EQ(text_of(path("b")) + text_of(drives.live + "/c"), "11");
+            // Once the drive is gone for good, so is the text.
+            writer.write(path("d"), "2", done("d"));
+            drives.connection.reset();
+            ASSERT_TRUE(until([&] { return order.size() == 15; }));
+            EXPECT_TRUE(order.contains("dead- "));
+            EXPECT_TRUE(order.contains("d+ "));
+        }
+        EXPECT_EQ(text_of(path("d")), "2");
+    });
+}
+
+TEST_F(ReadWriteTest, EndsAlthoughADriveDoesNotAnswer) {
+    testing::with_drives(folder, [&](testing::Drives &drives) {
+        {
+            FileWriter writer(*loop);
+            writer.write(drives.dead + "/a", "1");
+            writer.write(drives.dead + "/b", "1");
+            writer.write(path("c"), "1");
+        }
+        EXPECT_EQ(text_of(path("c")), "1");
+    });
+}
+
+TEST_F(ReadWriteTest, EveryTextIsWrittenEvenIfItTakesLongerThanTheEnd) {
+    setenv("XDG_RUNTIME_DIR", folder.c_str(), 1);
+    put("a", "old");
+    {
+        FileWriter writer(*loop);
+        writer.update(
+            path("a"),
+            [&](const Result<std::string> &old) {
+                while (access(path("go").c_str(), F_OK) != 0) {
+                    std::this_thread::sleep_for(1ms);
+                }
+                return *old + "+1";
+            },
+            limits::file);
+        // Minnow ends before this one has its turn.
+        writer.update(
+            path("a"), [&](const Result<std::string> &old) { return *old + "+2"; }, limits::file);
+    }
+    EXPECT_EQ(text_of(path("a")), "old");
+    EXPECT_TRUE(still_written(path("a")));
+    EXPECT_FALSE(still_written(path("b")));
+    // The next one knows other names of the file.
+    fs::create_symlink("a", path("link"));
+    FileWriter writer(*loop);
+    bool ended = false;
+    writer.update(
+        folder + "/./link", [&](const Result<std::string> &old) { return *old + "+3"; },
+        limits::file, [&](const Result<void> &result) { ended = result.has_value(); });
+    run_for(100ms);
+    EXPECT_FALSE(ended);
+    put("go", "");
+    ASSERT_TRUE(until([&] { return ended; }));
+    EXPECT_EQ(text_of(path("a")), "old+1+2+3");
+    EXPECT_FALSE(still_written(path("a")));
+    EXPECT_TRUE(fs::is_empty(path("minnow/writing")));
+}
+
+TEST_F(ReadWriteTest, TextsStayInOrderWithoutAPlaceForLocks) {
+    testing::with_drives(folder, [&](testing::Drives &drives) {
+        unsetenv("XDG_RUNTIME_DIR");
+        fs::create_directory(path("real"));
+        {
+            testing::SlowFolder drive(drives.connection.get(), path("real"));
+            drive.hang();
+            {
+                FileWriter writer(*loop);
+                // The first one takes much longer.
+                writer.write(drives.dead + "/a", std::string(4000000, '1'));
+                ASSERT_TRUE(until([&] { return drive.waiting() > 0; }));
+                writer.write(drives.dead + "/a", "2");
+            }
+            drive.go_on();
+            // Until nobody writes any more. Between the two texts, no process may have a
+            // file open for a moment, so this looks at the processes.
+            const auto writing = [] {
+                siginfo_t info{};
+                std::ifstream list("/proc/self/task/" + std::to_string(getpid()) + "/children");
+                for (int pid = 0; list >> pid;) {
+                    info.si_pid = 0;
+                    if (waitid(P_PID, static_cast<id_t>(pid), &info, WEXITED | WNOHANG | WNOWAIT) ==
+                            0 &&
+                        info.si_pid == 0) {
+                        return true;
+                    }
+                }
+                return false;
+            };
+            ASSERT_TRUE(until([&] { return !writing(); }));
+            EXPECT_EQ(text_of(path("real/a")).substr(0, 10), "2");
+        }
+        drives.connection.reset();
+    });
+}
+
+// What a crash leaves in the folder with the turns, and two that write at once.
+TEST_F(ReadWriteTest, OldTurnsHoldUpNobody) {
+    setenv("XDG_RUNTIME_DIR", folder.c_str(), 1);
+    {
+        FileWriter writer(*loop);
+        writer.update(
+            path("a"),
+            [](const Result<std::string> &) -> Result<std::string> {
+                kill(getpid(), SIGKILL);
+                return "";
+            },
+            limits::file);
+    }
+    EXPECT_FALSE(fs::is_empty(path("minnow/writing")));
+    EXPECT_FALSE(still_written(path("a")));
+    bool ended = false;
+    FileWriter writer(*loop);
+    writer.write(path("a"), "1", [&](const Result<void> &result) { ended = result.has_value(); });
+    ASSERT_TRUE(until([&] { return ended; }));
+    EXPECT_TRUE(fs::is_empty(path("minnow/writing")));
+}
+
+TEST_F(ReadWriteTest, SeveralMinnowsTakeTurns) {
+    setenv("XDG_RUNTIME_DIR", folder.c_str(), 1);
+    put("a", "");
+    constexpr int minnows = 4, texts = 25;
+    std::vector<pid_t> processes;
+    for (int i = 0; i < minnows; ++i) {
+        processes.push_back(fork());
+        if (processes.back() == 0) {
+            alarm(60);
+            const auto own = std::move(*Loop::create());
+            for (int j = 0; j < texts; ++j) {
+                FileWriter writer(*own);
+                writer.update(
+                    path("a"),
+                    [&](const Result<std::string> &old) {
+                        // Whoever comes later has to see that this one is at work.
+                        return *old + (still_written(path("a")) ? "." : "?");
+                    },
+                    limits::file);
+            }
+            _exit(0);
+        }
+    }
+    for (const pid_t pid : processes) {
+        int status = 0;
+        ASSERT_EQ(waitpid(pid, &status, 0), pid);
+        EXPECT_EQ(status, 0);
+    }
+    ASSERT_TRUE(until([&] { return fs::is_empty(path("minnow/writing")); }));
+    EXPECT_EQ(text_of(path("a")), std::string(std::size_t{minnows} * texts, '.'));
+}
+
+TEST_F(ReadWriteTest, TheNewestTextWinsOnASlowDrive) {
+    testing::with_drives(folder, [&](testing::Drives &drives) {
+        setenv("XDG_RUNTIME_DIR", folder.c_str(), 1);
+        fs::create_directory(path("real"));
+        {
+            testing::SlowFolder drive(drives.connection.get(), path("real"));
+            std::optional<FileWriter> writer(std::in_place, *loop);
+            writer->write(drives.dead + "/a", "1");
+            ASSERT_TRUE(until([&] { return fs::exists(path("real/a")); }));
+            drive.hang();
+            writer->write(drives.dead + "/a", "2");
+            ASSERT_TRUE(until([&] { return drive.waiting() > 0; }));
+            writer->write(drives.dead + "/a", "3");
+            const auto start = Loop::Clock::now();
+            writer.emplace(*loop);
+            EXPECT_GE(Loop::Clock::now() - start, 1s);
+            bool ended = false;
+            writer->write(drives.dead + "/a", "4",
+                          [&](const Result<void> &result) { ended = result.has_value(); });
+            run_for(50ms);
+            EXPECT_FALSE(ended);
+            drive.delay = 5ms;
+            drive.go_on();
+            ASSERT_TRUE(until([&] { return ended; }));
+            EXPECT_EQ(text_of(path("real/a")), "4");
+            EXPECT_FALSE(still_written(drives.dead + "/a"));
+        }
+        drives.connection.reset();
+    });
+}
+
+// Where a path leads can change while somebody writes there, and the kernel may have
+// read a link on the way only now.
+TEST_F(ReadWriteTest, OnePathIsAlwaysOneFile) {
+    setenv("XDG_RUNTIME_DIR", folder.c_str(), 1);
+    put("one/a", "");
+    put("two/a", "");
+    fs::create_directory_symlink("one", path("link"));
+    const auto add = [&](FileWriter &writer, const std::string &text) {
+        writer.update(
+            path("link/a"),
+            [&, text](const Result<std::string> &old) {
+                std::ofstream(path("begun" + text)).flush();
+                while (text == "1" && access(path("go").c_str(), F_OK) != 0) {
+                    std::this_thread::sleep_for(1ms);
+                }
+                return *old + text;
+            },
+            limits::file);
+    };
+    std::optional<FileWriter> writer(std::in_place, *loop);
+    add(*writer, "1");
+    ASSERT_TRUE(until([&] { return fs::exists(path("begun1")); }));
+    fs::remove(path("link"));
+    fs::create_directory_symlink("two", path("link"));
+    // From then on, the first one holds up no other files.
+    run_for(1100ms);
+    add(*writer, "2");
+    run_for(200ms);
+    EXPECT_FALSE(fs::exists(path("begun2")));
+    // The next Minnow waits for both.
+    writer.emplace(*loop);
+    EXPECT_TRUE(still_written(path("link/a")));
+    add(*writer, "3");
+    run_for(200ms);
+    EXPECT_FALSE(fs::exists(path("begun3")));
+    put("go", "");
+    ASSERT_TRUE(until([&] { return text_of(path("two/a")).ends_with('3'); }));
+    EXPECT_EQ(text_of(path("two/a")), "123") << "the older text went where the link leads now";
+    ASSERT_TRUE(until([&] { return fs::is_empty(path("minnow/writing")); }));
+}
+
+TEST_F(ReadWriteTest, NobodyWaitsForADriveThatIsUnmounted) {
+    testing::with_drives(folder, [&](testing::Drives &drives) {
+        setenv("XDG_RUNTIME_DIR", folder.c_str(), 1);
+        const auto file = drives.dead + "/a";
+        std::optional<FileWriter> writer(std::in_place, *loop);
+        writer->write(file, "1");
+        writer->write(file, "2");
+        // The next Minnow has its turn after them.
+        writer.emplace(*loop);
+        std::string said;
+        writer->write(file, "3", [&](const Result<void> &result) {
+            said = result ? "written" : result.error().message;
+        });
+        run_for(50ms);
+        EXPECT_EQ(said, "");
+        EXPECT_TRUE(still_written(file));
+        drives.connection.reset();
+        ASSERT_TRUE(until([&] { return !said.empty(); }));
+        EXPECT_TRUE(said.starts_with("Could not write " + file)) << said;
+        EXPECT_FALSE(still_written(file));
+        EXPECT_TRUE(fs::is_empty(path("minnow/writing")));
+    });
+}
+
+TEST_F(ReadWriteTest, EveryCallbackHearsAboutADeadDrive) {
+    testing::with_drives(folder, [&](testing::Drives &drives) {
+        const auto usual = std::exchange(FileWriter::give_up_after, 1200ms);
+        FileWriter writer(*loop);
+        std::string order;
+        const auto write = [&](const char *text) {
+            writer.write(drives.dead + "/a", text, [&order, text](const Result<void> &result) {
+                order += text;
+                order += result ? "+ " : "- ";
+            });
+        };
+        write("1");
+        write("2");
+        ASSERT_TRUE(until([&] { return order.size() == 6; }));
+        // It joins the second one, which has already said so.
+        write("3");
+        ASSERT_TRUE(until([&] { return order.size() == 9; }));
+        EXPECT_TRUE(order.ends_with("3- ")) << order;
+        FileWriter::give_up_after = usual;
+        drives.connection.reset();
+    });
 }
 
 class WatchTest : public testing::LoopFixture {
@@ -522,6 +822,64 @@ TEST_F(WatchTest, RelativePaths) {
     fs::create_directory(path("sub"));
     put("file", "");
     EXPECT_TRUE(one_call(count));
+}
+
+TEST_F(WatchTest, ADeadDriveHoldsUpNothing) {
+    testing::with_drives(folder, [&](testing::Drives &drives) {
+        // Its own, because the other one belongs to the process that started this.
+        FileWatcher watcher(*loop);
+        int dead = 0, good = 0;
+        fs::create_symlink(drives.dead + "/a", path("link"));
+        std::vector<FileWatcher::Watch> watches;
+        for (const auto &name : {drives.dead, drives.dead + "/a/b", path("link")}) {
+            watches.push_back(*watcher.file(name, [&] { ++dead; }, settle));
+            watches.push_back(*watcher.folder(name, [&] { ++dead; }, settle));
+        }
+        watches.push_back(*watcher.file(path("a"), [&] { ++good; }, settle));
+        put("a", "1");
+        ASSERT_TRUE(until([&] { return good > 0; }));
+        // The end of a link can still change.
+        EXPECT_EQ(dead, 0);
+        fs::remove(path("link"));
+        put("link", "1");
+        ASSERT_TRUE(until([&] { return dead > 0; }));
+        watches.clear();
+        run_for(settle);
+    });
+}
+
+TEST_F(WatchTest, SeesChangesOnOtherDrives) {
+    testing::with_drives(folder, [&](testing::Drives &drives) {
+        for (const auto patience : {20000ms, 0ms}) {
+            drive_patience = patience;
+            FileWatcher watcher(*loop);
+            const auto file = drives.live + "/new/folder/a";
+            int count = 0;
+            {
+                auto watch = watcher.file(file, [&] { ++count; }, settle);
+                ASSERT_TRUE(watch);
+                if (patience == 0ms) {
+                    // Nobody knows what happened before it was watched.
+                    ASSERT_TRUE(until([&] { return count == 1; }));
+                    count = 0;
+                }
+                run_for(settle * 3);
+                EXPECT_EQ(count, 0);
+                fs::create_directories(drives.live + "/new/folder");
+                std::ofstream(file) << "1";
+                ASSERT_TRUE(until([&] { return count > 0; }));
+                run_for(500ms);
+                count = 0;
+                std::ofstream(file) << "2";
+                ASSERT_TRUE(until([&] { return count > 0; }));
+                run_for(500ms);
+                count = 0;
+                fs::remove(file);
+                ASSERT_TRUE(until([&] { return count > 0; }));
+            }
+            fs::remove_all(drives.live + "/new");
+        }
+    });
 }
 
 } // namespace

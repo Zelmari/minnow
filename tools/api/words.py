@@ -33,11 +33,14 @@ KEYS = {
                "element": False, "group": False, "window": False, "window_options": False,
                "internal": False},
     "field": {"name": True, "type": True, "summary": True, "unit": False, "absent": False,
-              "writable": False, "low": False, "high": False, "sample": False,
-              "samples": False, "synonyms": False, "example": False},
+              "writable": False, "default": False, "low": False, "high": False,
+              "sample": False, "samples": False, "missing": False, "synonyms": False,
+              "example": False},
     "function": {"name": True, "summary": True, "description": False, "parameters": False,
                  "options": False, "returns": False, "returns_summary": False,
-                 "errors": False, "sample": False, "example": False, "custom": False,
+                 "errors": False, "sample": False, "sample_code": False, "missing": False,
+                 "example": False,
+                 "custom": False, "raises": False, "changes": False,
                  "synonyms": False, "hint": False, "content": False,
                  "content_summary": False},
     "parameter": {"name": True, "type": True, "summary": True, "unit": False, "default": False,
@@ -53,9 +56,12 @@ KEYS = {
     "element": {"name": True, "summary": True, "description": False, "options": False,
                 "example": True, "synonyms": False},
     "group": {"name": True, "summary": True, "properties": True},
-    "property": {"name": True, "summary": True, "type": False, "extra": False, "synonyms": False},
+    "property": {"name": True, "summary": True, "type": False, "extra": False, "synonyms": False,
+                 # Also takes a list, of which the first that works counts.
+                 "list": False},
+    # only_defaults: Minnow makes it itself, and a config changes it with ui.defaults.
     "window": {"name": True, "summary": True, "description": False, "options": True,
-               "example": True},
+               "example": True, "only_defaults": False},
     "window_options": {"summary": True, "properties": True, "options": True},
 }
 

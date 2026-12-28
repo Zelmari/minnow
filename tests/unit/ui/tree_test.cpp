@@ -376,9 +376,10 @@ class Random : public testing::TestWithParam<std::uint32_t> {
             node.set(prop, Value::boolean(!node.get(prop).boolean()));
         }
     }
+
     void change(Window &window) {
         Node *node = pick(window);
-        switch (next(13)) {
+        switch (next(14)) {
         case 0:
             if (node->parent() != nullptr && next(2) == 0) {
                 note("remove", *node);
@@ -394,6 +395,22 @@ class Random : public testing::TestWithParam<std::uint32_t> {
                 node->append(window.context.create(type));
             }
             break;
+        case 9: {
+            const Defaults::Group group =
+                next(3) == 0   ? Defaults::Group::all()
+                : next(3) == 0 ? Defaults::Group(static_cast<Surface>(next(surface_count)))
+                               : Defaults::Group(static_cast<Type>(next(type_count)));
+            const auto prop = static_cast<Prop>(next(prop_count));
+            const auto state = next(2) == 0 ? static_cast<State>(next(state_count)) : State::normal;
+            if (prop < Prop::on_click && defaults_.set(group, prop, value(window, prop), state)) {
+                happened += "default " + std::string(info(prop).name) + " in state " +
+                            std::to_string(static_cast<int>(state)) + " for group " +
+                            std::to_string(group.number()) + "\n";
+                window.tree.use(std::make_shared<Defaults>(defaults_),
+                                static_cast<Surface>(next(surface_count)));
+            }
+            break;
+        }
         case 4:
             note("move", *node);
             node->move_to(next(4));
@@ -492,6 +509,7 @@ class Random : public testing::TestWithParam<std::uint32_t> {
 
   private:
     std::uint32_t seed_ = GetParam();
+    Defaults defaults_;
     Handle last_node_;
     Prop last_prop_ = Prop::width;
 };
@@ -527,6 +545,11 @@ TEST_P(Random, DamageIsAlwaysEnough) {
         if (step % 10 == 0) {
             const std::string dump = window.tree.dump();
             ASSERT_TRUE(Json(dump).valid()) << dump;
+        }
+        if (next(20) == 0) {
+            // Room for the shadow of the root.
+            const auto side = [&] { return static_cast<float>(next(next(2) == 0 ? 10 : 90)); };
+            window.tree.resize(120, 80, window.tree.scale(), {side(), side(), side(), side()});
         }
         if (step % 40 == 39) {
             window.hide();

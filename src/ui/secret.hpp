@@ -7,8 +7,9 @@
 namespace minnow::ui {
 
 // Holds a password. The bytes exist only here: the memory is never swapped out,
-// is left out of core dumps, and is wiped as soon as something is removed. It
-// never grows, because growing would leave a copy behind.
+// is left out of core dumps and of copies of this process, and is wiped as soon
+// as something is removed. It never grows, because growing would leave a copy
+// behind. After a fork, only the parent may use it.
 class Secret {
   public:
     static constexpr std::size_t limit = 1024; // bytes
