@@ -1,12 +1,16 @@
+#include "base/fd.hpp"
 #include "files.hpp"
 #include "image/program/disk_cache.hpp"
+#include "support/mounting.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
 #include <sys/stat.h>
+#include <sys/uio.h>
 #include <vector>
 
 namespace minnow::image {
@@ -26,7 +30,7 @@ std::vector<std::filesystem::path> list(const std::string &folder) {
     return files;
 }
 
-class DiskCacheTest : public testing::Test {
+class DiskCacheTest : public ::testing::Test {
   protected:
     TemporaryFolder files;
     std::string folder = files.path() + "/a/b";
@@ -47,6 +51,26 @@ TEST_F(DiskCacheTest, ReturnsWhatWasStored) {
     EXPECT_EQ(found->natural_height, 6);
     EXPECT_EQ(found->flags, 1);
     EXPECT_FALSE(cache.load("other"));
+}
+
+TEST_F(DiskCacheTest, FindsWhatIsInMemoryWhileOthersMountSomething) {
+    // Unlike /tmp, this is on a disk everywhere, and only disks can say what is in memory.
+    const TemporaryFolder disk("/var/tmp");
+    const Fd probe(open(disk.write("probe", "x").c_str(), O_RDONLY | O_CLOEXEC));
+    char letter = 0;
+    const iovec part{.iov_base = &letter, .iov_len = 1};
+    if (preadv2(probe.get(), &part, 1, 0, RWF_NOWAIT) != 1) {
+        GTEST_SKIP() << "This needs files that can be read from memory";
+    }
+    DiskCache cache(disk.path() + "/cache");
+    cache.store("key", picture(24, 1));
+    std::filesystem::create_directory(files.path() + "/mounted");
+    const minnow::testing::Mounting mounting(files.path() + "/mounted");
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    for (int disturbed = 0; disturbed < 500 && std::chrono::steady_clock::now() < end;) {
+        disturbed += minnow::testing::Mounting::disturbs(disk.path().c_str()) ? 1 : 0;
+        ASSERT_TRUE(cache.load("key", false)) << disturbed;
+    }
 }
 
 TEST_F(DiskCacheTest, StoringAgainReplaces) {

@@ -22,11 +22,10 @@ Fd open_if_remembered(const char *path, unsigned flags) {
 
 } // namespace
 
-Fd open_remembered(const char *path, bool follow) {
-    // The kernel also says EAGAIN if anybody mounts something during its walk, wherever
-    // that is. A walk to the root shows whether that happens now. It has to take at least
-    // as long as the walk along the path, or it often succeeds where that one fails. This
-    // many successes in a row are no accident.
+Fd try_remembered(std::size_t names, const std::function<Fd()> &open) {
+    // A walk to the root shows whether somebody mounts something now. It has to take at
+    // least as long as the other one, or it often succeeds where that one fails. This many
+    // successes in a row are no accident.
     constexpr int enough = 10;
     constexpr int most_attempts = 1000;
     // Three dots take as long as one name.
@@ -39,10 +38,9 @@ Fd open_remembered(const char *path, bool follow) {
         }
         return text;
     }();
-    const auto names = static_cast<std::size_t>(std::ranges::count(std::string_view(path), '/'));
-    const char *const root = &detour[(most_names - std::min(names + 1, most_names)) * dots * 2];
+    const char *const root = &detour[(most_names - std::min(names, most_names)) * dots * 2];
     for (int attempt = 0, calm = 0; attempt < most_attempts && calm < enough; ++attempt) {
-        Fd file = open_if_remembered(path, follow ? 0U : static_cast<unsigned>(O_NOFOLLOW));
+        Fd file = open();
         if (file || errno != EAGAIN) {
             return file;
         }
@@ -50,6 +48,13 @@ Fd open_remembered(const char *path, bool follow) {
     }
     errno = EAGAIN;
     return {};
+}
+
+Fd open_remembered(const char *path, bool follow) {
+    const auto names = std::ranges::count(std::string_view(path), '/') + 1;
+    return try_remembered(static_cast<std::size_t>(names), [&] {
+        return open_if_remembered(path, follow ? 0U : static_cast<unsigned>(O_NOFOLLOW));
+    });
 }
 
 } // namespace minnow
