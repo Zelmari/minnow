@@ -2,6 +2,7 @@
 
 #include "base/pack.hpp"
 #include "base/process.hpp"
+#include "base/remembered.hpp"
 
 #include <algorithm>
 #include <array>
@@ -100,30 +101,6 @@ Place place_of(const Fd &file) {
     return place;
 }
 
-Fd open_if_remembered(const char *path, unsigned flags) {
-    open_how how{};
-    how.flags = O_PATH | O_CLOEXEC | flags;
-    how.resolve = RESOLVE_CACHED;
-    return Fd(static_cast<int>(syscall(SYS_openat2, AT_FDCWD, path, &how, sizeof(how))));
-}
-
-// Opens a path, only to look at it, if the kernel remembers the way. Otherwise
-// errno is EAGAIN. Never waits.
-Fd open_remembered(const char *path, bool follow) {
-    // The kernel also says EAGAIN while anybody mounts something, wherever that is.
-    // Then it does not even remember the root.
-    constexpr int most_attempts = 100;
-    for (int attempt = 0, calm = 0; attempt < most_attempts && calm < 3; ++attempt) {
-        Fd file = open_if_remembered(path, follow ? 0U : static_cast<unsigned>(O_NOFOLLOW));
-        if (file || errno != EAGAIN) {
-            return file;
-        }
-        calm += open_if_remembered("/", 0) ? 1 : 0;
-    }
-    errno = EAGAIN;
-    return {};
-}
-
 // Where the kernel remembers a path to lead, or an errno value. Never waits.
 std::expected<Place, int> look_up(const char *path, bool follow) {
     const Fd file = open_remembered(path, follow);
@@ -134,8 +111,10 @@ std::expected<Place, int> look_up(const char *path, bool follow) {
 }
 
 struct Obstacle {
-    // The folder up to which the kernel knows the path.
+    // The folder up to which the kernel knows the path. It stays open, because looking
+    // for it again could lead to a drive that was mounted there in the meantime.
     std::string folder;
+    Fd file;
     Place place;
     // The first part it does not know, and what comes after that.
     std::string rest;
@@ -148,18 +127,21 @@ Obstacle find_obstacle(const std::string &path) {
             break;
         }
         auto folder = slash == 0 ? "/" : path.substr(0, slash);
-        if (auto place = look_up(folder.c_str(), true)) {
-            return {std::move(folder), std::move(*place), path.substr(slash + 1)};
+        if (Fd file = open_remembered(folder.c_str())) {
+            auto place = place_of(file);
+            return {std::move(folder), std::move(file), std::move(place), path.substr(slash + 1)};
         }
         end = slash;
     }
-    return {".", look_up(".", true).value_or(Place{}), path};
+    Fd file = open_remembered(".");
+    auto place = place_of(file);
+    return {".", std::move(file), std::move(place), path};
 }
 
 // In /proc and /sys, the kernel says that it does not know what it has to look
 // at more closely. There this is safe, as long as the path does not leave.
-Reach walk_in_memory(const Obstacle &found, bool follow) {
-    Fd folder(open(found.folder.c_str(), O_PATH | O_CLOEXEC));
+Reach walk_in_memory(Obstacle found, bool follow) {
+    Fd folder = std::move(found.file);
     std::string rest = found.rest;
     for (int links = 0; !rest.empty();) {
         const auto slash = std::min(rest.find('/'), rest.size());
@@ -236,12 +218,16 @@ Known follow(std::string path) {
 }
 
 // Whether there is certainly nothing where the kernel does not know how a path goes on.
-bool is_missing(const Fd &folder, const Obstacle &found) {
+bool is_missing(const Obstacle &found) {
     const auto name = found.rest.substr(0, found.rest.find('/'));
     if (found.place.in_memory) {
-        struct stat info{};
-        return fstatat(folder.get(), name.c_str(), &info, AT_SYMLINK_NOFOLLOW) != 0 &&
-               errno == ENOENT;
+        // A drive can be mounted there after all, and must not be asked.
+        open_how how{};
+        how.flags = O_PATH | O_CLOEXEC | O_NOFOLLOW;
+        how.resolve = RESOLVE_NO_XDEV;
+        const Fd file(static_cast<int>(
+            syscall(SYS_openat2, found.file.get(), name.c_str(), &how, sizeof(how))));
+        return !file && errno == ENOENT;
     }
     return !open_remembered((found.folder + '/' + name).c_str(), false) && errno == ENOENT;
 }
@@ -263,7 +249,7 @@ Hurdle hurdle(const std::string &path) {
         return {
             .name = known.place->device, .drive = known.place->device, .near = known.place->local};
     }
-    const auto &[folder, place, rest] = known.obstacle;
+    const auto &[folder, file, place, rest] = known.obstacle;
     return {.name = place.local || place.device.empty()
                         ? folder + '/' + rest.substr(0, rest.find('/'))
                         : place.device,
@@ -677,8 +663,8 @@ Reach reach(const std::string &path, bool follow) {
     default:
         break;
     }
-    const auto found = find_obstacle(path);
-    return found.place.in_memory ? walk_in_memory(found, follow) : Reach::away;
+    auto found = find_obstacle(path);
+    return found.place.in_memory ? walk_in_memory(std::move(found), follow) : Reach::away;
 }
 
 bool reachable(const std::string &path) {
@@ -686,20 +672,18 @@ bool reachable(const std::string &path) {
 }
 
 Destination destination(const std::string &path) {
-    auto known = follow(path);
+    const auto known = follow(path);
     const auto &start = known.place ? known.path : known.obstacle.folder;
     const auto &place = known.place ? *known.place : known.obstacle.place;
     Destination found{.path = {}, .drive = place.local ? "" : place.device, .certain = true};
-    // Asking twice for the same path can give two answers: the kernel does not follow a
-    // new link without waiting once it has to note when the link was read.
+    const auto &file = known.place ? known.file : known.obstacle.file;
     if (!known.place) {
-        known.file = open_remembered(start.c_str(), true);
-        found.certain = known.file && place.local && is_missing(known.file, known.obstacle);
+        found.certain = place.local && is_missing(known.obstacle);
     }
     auto &result = found.path;
-    if (known.file) {
+    if (file) {
         std::array<char, 4096> name;
-        const auto size = readlink(("/proc/self/fd/" + std::to_string(known.file.get())).c_str(),
+        const auto size = readlink(("/proc/self/fd/" + std::to_string(file.get())).c_str(),
                                    name.data(), name.size());
         result.assign(name.data(), static_cast<std::size_t>(std::max<ssize_t>(size, 0)));
     }
