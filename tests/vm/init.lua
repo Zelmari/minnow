@@ -197,3 +197,8 @@ minnow.command("leave", function()
   process.launch { command = { "sleep", "7003" } }
   minnow.quit()
 end)
+-- The drive does not answer, see dead_drive.cpp.
+minnow.command("save", function(text)
+  require("minnow.files").write { path = os.getenv("HOME") .. "/minnow-test/drive/note", text = text }
+  process.launch { command = { "sleep", "7005" } }
+end)

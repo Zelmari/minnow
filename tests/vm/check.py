@@ -547,6 +547,80 @@ def only_launched_programs_outlive_minnow():
     wait("Minnow for the next check", lambda: minnow_pid() != 0 and is_open("bar"))
 
 
+def scopes(pattern):
+    """The scopes of the user that are there, each with its processes."""
+    names = [line.split()[0] for line in run("systemctl", "--user", "list-units", "--plain",
+                                             "--no-legend", pattern).splitlines()]
+    return {name: processes_of(name) for name in names}
+
+
+def processes_of(unit):
+    group = run("systemctl", "--user", "show", "-P", "ControlGroup", unit).strip()
+    try:
+        return set(Path("/sys/fs/cgroup" + group, "cgroup.procs").read_text().split())
+    except FileNotFoundError:
+        return set()
+
+
+def seconds_to(verb):
+    began = time.monotonic()
+    run("systemctl", "--user", verb, "minnow")
+    return time.monotonic() - began
+
+
+def late_writes_outlive_minnow():
+    folder, place = HERE / "real", HERE / "drive"
+    folder.mkdir(exist_ok=True)
+    place.mkdir(exist_ok=True)
+    note = folder / "note"
+    times = []
+    quick = seconds_to("restart")
+    assert quick < 1, f"a restart took {quick:.1f} s without a reason"
+    drive = subprocess.Popen(["sudo", "-n", HERE / "dead-drive", folder, place], text=True,
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+
+    def tell(line):
+        drive.stdin.write(line + "\n")
+        drive.stdin.flush()
+
+    try:
+        assert drive.stdout.readline() == "ready\n"
+        # Once the writer leaves the service at the end, and once before, after a second.
+        for text, pause in (("first", 0), ("second", 2)):
+            wait("Minnow", lambda: is_open("bar"))
+            run("minnowctl", "call", "save", text)
+            time.sleep(pause)
+            times.append(seconds_to("restart"))
+            assert times[-1] < 5, f"the restart took {times[-1]:.1f} s"
+            writers = scopes("minnow-drive-*.scope")
+            assert len(writers) == 1 and all(len(all_of) == 1 for all_of in writers.values()), \
+                f"writers: {writers}"
+            launched = programs("sleep 7005")
+            assert len(launched) == 1, f"launched programs: {launched}"
+            assert list(scopes("app-minnow-sleep-*.scope").values()) == [launched]
+            wait("only Minnow in the service",
+                 lambda: processes_of("minnow.service") == {str(minnow_pid())})
+            assert not note.exists() or note.read_text() != text
+            tell("answer")
+            wait("the text", lambda: note.exists() and note.read_text() == text)
+            wait("the end of the writer", lambda: not scopes("minnow-drive-*.scope"))
+            run("kill", *launched)
+            wait("the end of the program", lambda: not scopes("app-minnow-*.scope"))
+            tell("hang")
+    finally:
+        drive.stdin.close()
+        drive.wait(timeout=10)
+        run("pkill", "-xf", "sleep 7005", check=False)
+    wait("Minnow", lambda: is_open("bar"))
+    stop = seconds_to("stop")
+    assert stop < 1, f"the end took {stop:.1f} s"
+    assert not scopes("*minnow-*.scope"), scopes("*minnow-*.scope")
+    run("systemctl", "--user", "start", "minnow")
+    wait("Minnow for the next check", lambda: minnow_pid() != 0 and is_open("bar"))
+    return f"restart {times[0]:.2f} s and {times[1]:.2f} s, without a drive {quick:.2f} s, " \
+           f"stop {stop:.2f} s"
+
+
 def minnow_ends_cleanly():
     before = set(windows())
     run("systemctl", "--user", "stop", "minnow")
@@ -573,7 +647,8 @@ CHECKS = (
     tray_click_brings_the_window_forward, clipboard_panel_slides_in_and_copies,
     volume_follows_and_changes, launcher_starts_an_app, popup_takes_the_keyboard, tooltip_appears,
     fullscreen_windows_cover_everything, blur_follows_the_setting, bars_follow_monitors,
-    nothing_wakes_up_while_idle, only_launched_programs_outlive_minnow, minnow_ends_cleanly,
+    nothing_wakes_up_while_idle, only_launched_programs_outlive_minnow,
+    late_writes_outlive_minnow, minnow_ends_cleanly,
 )
 
 
