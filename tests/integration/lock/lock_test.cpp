@@ -19,6 +19,7 @@
 #include <map>
 #include <poll.h>
 #include <set>
+#include <source_location>
 #include <stdexcept>
 #include <sys/resource.h>
 #include <sys/wait.h>
@@ -209,11 +210,13 @@ class LockTest : public ::testing::TestWithParam<const char *> {
         }
     }
 
-    void until(const std::function<bool()> &condition) {
+    void until(const std::function<bool()> &condition,
+               std::source_location caller = std::source_location::current()) {
         const auto deadline = Loop::Clock::now() + 30s;
         while (!condition()) {
             if (Loop::Clock::now() > deadline) {
-                throw std::runtime_error("nothing happened");
+                throw std::runtime_error("nothing happened in line " +
+                                         std::to_string(caller.line()));
             }
             loop->turn(20ms);
         }
