@@ -15,7 +15,8 @@ namespace {
 
 using namespace paint;
 
-constexpr std::size_t longest_source = std::size_t{64} << 10;
+// Most words are longer, and so are the lines they are in.
+constexpr double letters_per_word = 4;
 constexpr const char *refused = "The graphics driver cannot compile Minnow's shader: ";
 
 std::size_t bytes_of(const Surface &surface) noexcept {
@@ -86,7 +87,7 @@ Result<void> GlCanvas::prepare() {
 
 Result<void> GlCanvas::compile(GlShader &shader, std::string_view source,
                                std::string_view name) const {
-    if (source.size() > longest_source) {
+    if (static_cast<double>(source.size()) > shader_size_ * letters_per_word) {
         return failure(std::string(name) + " is too large for a shader");
     }
     if (source.find("#version") != std::string_view::npos) {

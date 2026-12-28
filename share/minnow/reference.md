@@ -695,7 +695,7 @@ ui.icon { name = "audio-volume-high-symbolic", size = 20 }
 
 Shows a picture from a file.
 
-`source` is a path or a `file://` address, not a web address: load such a picture with `process.run` and `curl` into a file first. A path without `/` or `~` at the beginning starts in the folder of the config.
+`source` is a path or a `file://` address, not a web address: load such a picture with `process.run` and `curl` into a file first. A path without `/` or `~` at the beginning starts in the folder of the config. `window.live_picture` from `minnow.windows` is a source as well, and shows what that window shows.
 
 Options that not all elements have: `source`, `fit`.
 
@@ -763,7 +763,7 @@ Is painted by a small program of yours that runs on the graphics card.
 
 Every `uniform float` and `uniform vec4` gets its value from `inputs`. Two have a value of their own if they are not in there: `time`, the seconds since the element appeared, and `scale`, the real pixels in a logical one. A shader that uses `time` is drawn again and again, and one that does not is only drawn when something changes.
 
-This loads the graphics driver, which takes 20 to 32 MiB. If that is not possible or the code has a mistake, the shader draws nothing, and the options in `fallback` count.
+Minnow loads the graphics driver while a shader is on the screen, which takes 20 to 32 MiB. If that is not possible or the code has a mistake, the shader draws nothing, and the options in `fallback` count. The page "How Minnow draws" has more about this.
 
 Options that not all elements have: `code`, `inputs`, `frame_rate`, `period`.
 
@@ -894,7 +894,7 @@ A gradient is a list of colors: `{ "#ff0000", "#0000ff", angle = 90 }`. An angle
 - `border_color`: color. The color of the border.
 - `shadow`: table. `{ y = 2, blur = 8, color = "#00000080" }`. It also takes `x`, `spread` and `inside = true`. A list of them draws several.
 - `opacity`: number, 0 to 1, default `1`. From 0, which cannot be seen, to 1.
-- `blur`: number, 0 to 1000. Blurs what is behind it inside of the window, as much as `blur()` in CSS. This loads the graphics driver, see `ui.shader`. To blur what is behind the window, use the option of the window.
+- `blur`: number, 0 to 1000. Blurs what is behind it inside of the window, as much as `blur()` in CSS. Minnow loads the graphics driver for this, see `ui.shader`. To blur what is behind the window, use the option of the window.
 - `transition`: number, table, 0 to 60. How long changes take. `0.2` seconds for everything, or `{ background = 0.2, width = { duration = 0.3, easing = "ease_out", delay = 0.1 } }`. Easings are `linear`, `ease`, `ease_in`, `ease_out`, `ease_in_out`, or the four numbers of a CSS `cubic-bezier`.
 - `enter_transition`: number, table, 0 to 60, default `0.2`. How long `enter` takes if `transition` says nothing about it. Written like `transition`.
 - `leave_transition`: number, table, 0 to 60, default `0.2`. The same for `leave`.

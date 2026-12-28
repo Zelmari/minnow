@@ -1,6 +1,7 @@
 // Elements that need the GPU, in windows of a config.
 #include "fixture.hpp"
 #include "unit/gpu/fake_module.hpp"
+#include "unit/script/examples.hpp"
 
 #include <dlfcn.h>
 
@@ -272,6 +273,34 @@ TEST_F(SoftwareGraphicsTest, ShowsWhereAShaderHasAMistake) {
         << shell->problems()[0].message;
     EXPECT_EQ(a().pixel(5, 5), red);
     expected = messages;
+}
+
+// They are run as they are in docs/recipes.md. Lists of windows and players are empty here.
+TEST_F(SoftwareGraphicsTest, TheRecipesWork) {
+    const auto recipe = [](std::string_view word) {
+        const auto found = std::ranges::find_if(script::examples(), [&](const auto &example) {
+            return example.place.starts_with("docs/recipes.md") && example.code.contains(word);
+        });
+        return found == script::examples().end() ? std::string() : found->code;
+    };
+    start(recipe("ui.shader"));
+    ASSERT_TRUE(loaded());
+    const auto &bar = *compositor->window();
+    const int before = bar.painted;
+    const auto left = bar.pixel(bar.pixels.width / 2 - 60, 18);
+    EXPECT_NE(left, 0xff5080d0) << "this is the fallback";
+    EXPECT_NE(left, bar.pixel(bar.pixels.width / 2 + 60, 18));
+    until([&] { return bar.painted > before + 3; });
+
+    write(recipe("blur = 12"));
+    shell->reload();
+    settle();
+    write(recipe("live_picture"));
+    shell->reload();
+    settle();
+    command("overview");
+    EXPECT_EQ(windows("minnow-overview").size(), 1U);
+    EXPECT_TRUE(shell->problems().empty());
 }
 
 } // namespace

@@ -110,7 +110,7 @@
 ---@field border_color? (string|fun(): any) The color of the border.
 ---@field shadow? (table|fun(): any) `{ y = 2, blur = 8, color = "#00000080" }`. It also takes `x`, `spread` and `inside = true`. A list of them draws several.
 ---@field opacity? (number|fun(): any) From 0, which cannot be seen, to 1.
----@field blur? (number|fun(): any) Blurs what is behind it inside of the window, as much as `blur()` in CSS. This loads the graphics driver, see `ui.shader`. To blur what is behind the window, use the option of the window.
+---@field blur? (number|fun(): any) Blurs what is behind it inside of the window, as much as `blur()` in CSS. Minnow loads the graphics driver for this, see `ui.shader`. To blur what is behind the window, use the option of the window.
 ---@field transition? (number|table|fun(): any) How long changes take. `0.2` seconds for everything, or `{ background = 0.2, width = { duration = 0.3, easing = "ease_out", delay = 0.1 } }`. Easings are `linear`, `ease`, `ease_in`, `ease_out`, `ease_in_out`, or the four numbers of a CSS `cubic-bezier`.
 ---@field enter_transition? (number|table|fun(): any) How long `enter` takes if `transition` says nothing about it. Written like `transition`.
 ---@field leave_transition? (number|table|fun(): any) The same for `leave`.

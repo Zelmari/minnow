@@ -21,6 +21,9 @@ Each recipe is a whole config. Copy it into `~/.config/minnow/init.lua`, or into
 - [A clock on the desktop](#a-clock-on-the-desktop)
 - [A to-do list on the desktop](#a-to-do-list-on-the-desktop)
 - [The output of a program](#the-output-of-a-program)
+- [A shader behind the clock](#a-shader-behind-the-clock)
+- [Frosted glass](#frosted-glass)
+- [Previews of all windows](#previews-of-all-windows)
 - [Moving from Waybar](#moving-from-waybar)
 - [Keys, and starting with the session](#keys-and-starting-with-the-session)
 
@@ -1489,6 +1492,135 @@ ui.bar {
   height = 32, padding = { x = 12 },
   content = function()
     return ui.row { ui.text { function() return state.layout end } }
+  end,
+}
+```
+
+## A shader behind the clock
+
+Light that moves slowly behind the time. This needs the graphics card, see [How Minnow draws](drawing.md). Without one, the `fallback` is a plain color. A higher `frame_rate` looks smoother and costs more, and without `time` in the shader nothing is ever drawn again.
+
+```lua
+local ui = require("minnow.ui")
+local time = require("minnow.time")
+
+local light = [[
+  uniform float time;
+  uniform vec4 left;
+  uniform vec4 right;
+  vec4 color(vec2 position) {
+    float x = position.x / size.x;
+    float wave = 0.5 + 0.5 * sin(x * 4.0 + time * 0.8);
+    return mix(left, right, wave);
+  }
+]]
+
+ui.bar {
+  height = 36, background = "#1e1e2e", color = "#ffffff", padding = 4,
+  content = function()
+    return ui.row {
+      justify = "center",
+      ui.box {
+        width = 160, height = 28, align = "center", justify = "center",
+        ui.shader {
+          position = "absolute", left = 0, top = 0, width = 160, height = 28, radius = 14,
+          code = light, frame_rate = 15,
+          inputs = { left = "#5080d0", right = "#a050c0" },
+          fallback = { background = "#5080d0" },
+        },
+        ui.text { function() return time.format("%H:%M") end, weight = 700 },
+      },
+    }
+  end,
+}
+```
+
+## Frosted glass
+
+The cover of the song, and its title on a pane of glass. `blur` is for what the same window has drawn below an element, which needs the graphics card, see [How Minnow draws](drawing.md). The `fallback` is less transparent, so the title can be read without blur too.
+
+```lua
+local ui = require("minnow.ui")
+local media = require("minnow.media")
+
+ui.panel {
+  id = "cover", position = "bottom_right", margin = 16, layer = "bottom",
+  background = "#00000000", color = "#ffffff",
+  open = function() return media.active ~= nil end,
+  content = function()
+    return ui.box {
+      width = 240, height = 240, radius = 16, overflow = "hidden", background = "#313244",
+      ui.image {
+        position = "absolute", left = 0, top = 0, width = 240, height = 240, fit = "cover",
+        source = function() return media.active and media.active.art or "" end,
+      },
+      ui.column {
+        position = "absolute", left = 12, right = 12, bottom = 12, padding = 10, radius = 10,
+        background = "#00000040", blur = 12,
+        fallback = { background = "#1e1e2ee0" },
+        ui.text { function() return media.active and media.active.title or "" end, weight = 700 },
+        ui.text { function() return media.active and media.active.artist or "" end, size = 12 },
+      },
+    }
+  end,
+}
+```
+
+## Previews of all windows
+
+An overview that shows what each window is doing. A click on one goes there. Bind `minnowctl call overview` to a key.
+
+The compositor copies the pictures, and only while the overview is open and something in a window changes. Seaside, Sway and labwc can do this. Where that is not possible, or without a graphics card, there is only the icon of the app. See [How Minnow draws](drawing.md).
+
+```lua
+local minnow = require("minnow")
+local ui = require("minnow.ui")
+local windows = require("minnow.windows")
+local apps = require("minnow.apps")
+
+local state = minnow.state { open = false }
+minnow.command("overview", function() state.open = not state.open end)
+
+local function icon_of(window)
+  local app = apps.find(window.app_id)
+  return { app and app.icon, "application-x-executable" }
+end
+
+ui.panel {
+  id = "overview", keyboard = "always", close_on_click_outside = true,
+  background = "#1e1e2ef0", color = "#cdd6f4", radius = 16, padding = 16,
+  open = function() return state.open end,
+  on_close = function() state.open = false end,
+  content = function()
+    return ui.row {
+      gap = 12, wrap = true, max_width = 1000,
+      ui.each {
+        items = function() return windows.all end,
+        key = "id",
+        function(window)
+          return ui.button {
+            padding = 8, radius = 10, transition = 0.15,
+            hover = { background = "#ffffff18" },
+            on_click = function()
+              window:focus()
+              state.open = false
+            end,
+            ui.column {
+              gap = 8, width = 224,
+              ui.image {
+                width = 224, height = 126, radius = 6, background = "#313244",
+                source = function() return window.live_picture or "" end,
+              },
+              ui.row {
+                gap = 6,
+                ui.icon { name = function() return icon_of(window) end, size = 16, shrink = 0 },
+                ui.text { function() return window.title end, shrink = 1 },
+              },
+            },
+          }
+        end,
+      },
+    }
   end,
 }
 ```

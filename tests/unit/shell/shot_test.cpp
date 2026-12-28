@@ -113,6 +113,23 @@ TEST_F(ShotTest, DrawsTheLockScreen) {
     }
 }
 
+// Every computer gives the same picture, whatever its graphics card.
+TEST_F(ShotTest, NeverUsesTheGraphicsCard) {
+    const auto shot = take(R"(
+        local ui = require("minnow.ui")
+        ui.panel { id = "main", open = true, content = function() return ui.row {
+          ui.shader { width = 20, height = 20, code = "vec4 color(vec2 p) { return vec4(1); }",
+                      fallback = { background = "#ff0000" } },
+          ui.box { width = 20, height = 20, blur = 4, fallback = { background = "#00ff00" } },
+          ui.image { width = 20, height = 20, source = "window:1", fallback = { background = "#0000ff" } },
+        } end })",
+                           {.window = "main"});
+    EXPECT_TRUE(shot.problems.empty());
+    EXPECT_EQ(at(shot, 10, 10), red);
+    EXPECT_EQ(at(shot, 30, 10), green);
+    EXPECT_EQ(at(shot, 50, 10), blue);
+}
+
 TEST_F(ShotTest, DrawsShadows) {
     constexpr const char *config = R"(
         local ui = require("minnow.ui")

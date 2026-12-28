@@ -96,7 +96,7 @@ ui.defaults {
 }
 ```
 
-Every option can be a function, so a theme can change while Minnow runs. Only the tables `shadow`, `gradient` and `change` need plain values, because they are used when another value is read. For a shadow that changes, give `shadow` of an element or its kind a function that returns the whole shadow. Call `ui.defaults` once at the top of `init.lua`. If you call it again, the new values are added.
+Every option can be a function, so a theme can change while Minnow runs. Only the tables `shadow`, `gradient`, `change` and `gpu` need plain values, because they are used when another value is read. For a shadow that changes, give `shadow` of an element or its kind a function that returns the whole shadow. Call `ui.defaults` once at the top of `init.lua`. If you call it again, the new values are added.
 
 **The nearest one counts.** Minnow looks for an option in this order and takes the first it finds:
 
@@ -632,4 +632,4 @@ All defaults of Minnow are in these tables. To change one for everything, write 
 
 ## The graphics card
 
-Minnow draws bars, menus and popups on the CPU. It loads the graphics driver only when something on screen needs it, and `minnow check` tells you which line of your config caused that.
+Minnow draws bars, menus and popups on the processor. It loads the graphics driver only for shaders, blur inside a window and live pictures of windows. [How Minnow draws](drawing.md) says what that costs, which line of your config needs it, and how to forbid it.

@@ -49,7 +49,7 @@ subdir('src')
 # What minnow doc and minnow init read, and type hints for editors. In the repository, guide is a
 # link to docs.
 install_subdir('share/minnow', install_dir: get_option('datadir'), exclude_files: 'guide')
-install_data('docs/values.md', 'docs/layout.md', 'docs/styling.md', 'docs/files.md',
+install_data('docs/values.md', 'docs/drawing.md', 'docs/layout.md', 'docs/styling.md', 'docs/files.md',
   'docs/recipes.md', install_dir: get_option('datadir') / 'minnow' / 'guide')
 configure_file(input: 'data/minnow.service.in', output: 'minnow.service',
   configuration: {'bindir': get_option('prefix') / get_option('bindir')},
