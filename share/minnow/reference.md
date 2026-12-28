@@ -1493,8 +1493,8 @@ local minnow = require("minnow")
 local ui = require("minnow.ui")
 local bluetooth = require("minnow.bluetooth")
 
-ui.popup {
-  id = "bluetooth",
+local menu = ui.popup {
+  id = "bluetooth", background = "#202028", radius = 8, padding = 8,
   content = function()
     return ui.column {
       ui.switch {
@@ -1522,7 +1522,16 @@ ui.popup {
   end,
 }
 
--- For a key: minnowctl headphones
+ui.bar {
+  content = function()
+    return ui.button {
+      ui.icon { name = "bluetooth-active-symbolic" }, label = "Bluetooth",
+      on_click = function() menu:toggle() end,
+    }
+  end,
+}
+
+-- For a key: minnowctl call headphones
 minnow.command("headphones", function()
   for _, device in ipairs(bluetooth.devices) do
     if device.id == "00:00:5E:00:53:01" then device:connect(function(problem) print(problem or "Connected") end) end
@@ -1821,6 +1830,7 @@ local ui = require("minnow.ui")
 local media = require("minnow.media")
 
 local function clock(seconds)
+  seconds = math.floor(seconds) -- %d takes only whole numbers
   return string.format("%d:%02d", seconds // 60, seconds % 60)
 end
 
@@ -1850,8 +1860,8 @@ local function player(item)
   }
 end
 
-ui.popup {
-  id = "media",
+local menu = ui.popup {
+  id = "media", background = "#202028", radius = 8, padding = 8,
   content = function()
     return ui.column {
       ui.each { items = function() return media.players end, key = "id", player },
@@ -1862,7 +1872,10 @@ ui.popup {
 ui.bar {
   id = "playing",
   content = function()
-    return ui.text { function() return media.active and media.active.name or "Nothing plays" end }
+    return ui.button {
+      function() return media.active and media.active.name or "Nothing plays" end,
+      on_click = function() menu:toggle() end,
+    }
   end,
 }
 
@@ -1893,7 +1906,7 @@ A program that plays something, such as a music player or a browser.
 - `title`: string. The title of the song or video, or empty.
 - `artist`: string. Who made it, or empty.
 - `album`: string. The album, or empty.
-- `art`: string or `nil`. The address of a picture, such as an album cover. `nil`: It has no picture.
+- `art`: string or `nil`. The address of a picture, such as an album cover, for `ui.image`. Some browsers and players give a web address, which `ui.image` cannot show: `art:match("^https?:")` finds those. `nil`: It has no picture.
 - `track`: whole number. Goes up with every new song or video, even if it has the same title.
 - `length`: number, seconds or `nil`. How long the song or video is. `nil`: It has no end, or the player does not say.
 - `position`: number, seconds or `nil`. How much has been played. While something shows the position of the active player, it updates every second. `nil`: Nothing is open.
@@ -1979,17 +1992,6 @@ local function status()
   return text
 end
 
-ui.bar {
-  id = "network",
-  content = function()
-    return ui.text {
-      visible = function() return network.available end,
-      tooltip = function() return table.concat(network.addresses, "\n") end,
-      status,
-    }
-  end,
-}
-
 -- A list of networks. Clicking one connects, and asks for a password if needed.
 local state = minnow.state { asks = nil, problem = "" }
 local words = {
@@ -2007,8 +2009,10 @@ local function connect(wifi, password)
   }
 end
 
-ui.popup {
-  id = "wifi",
+local menu = ui.panel {
+  id = "wifi", position = "top_right", width = 320, margin = 8,
+  keyboard = "always", close_on_click_outside = true, -- for the password
+  background = "#202028", radius = 8, padding = 8,
   content = function()
     return ui.column {
       ui.switch {
@@ -2035,10 +2039,22 @@ ui.popup {
       },
       ui.entry {
         visible = function() return state.asks ~= nil end,
-        password = true,
+        password = true, autofocus = true, placeholder = "Password",
         on_submit = function(text) if state.asks then connect(state.asks, text) end end,
       },
       ui.text { function() return state.problem end },
+    }
+  end,
+}
+
+ui.bar {
+  id = "network",
+  content = function()
+    return ui.button {
+      visible = function() return network.available end,
+      tooltip = function() return table.concat(network.addresses, "\n") end,
+      status,
+      on_click = function() menu:toggle() end,
     }
   end,
 }
@@ -2372,8 +2388,8 @@ local function button(name, possible, action)
   return ui.button { name, visible = possible, on_click = action }
 end
 
-ui.popup {
-  id = "power",
+local menu = ui.popup {
+  id = "power", background = "#202028", radius = 8, padding = 8,
   content = function()
     return ui.column {
       button("Suspend", function() return power.can_suspend end, function() power.suspend() end),
@@ -2397,6 +2413,10 @@ ui.popup {
       },
     }
   end,
+}
+
+ui.bar {
+  content = function() return ui.button { "Power", on_click = function() menu:toggle() end } end,
 }
 ```
 
@@ -2877,55 +2897,75 @@ local minnow = require("minnow")
 local ui = require("minnow.ui")
 local tray = require("minnow.tray")
 
--- The icon whose menu is open.
-local state = minnow.state { item = nil }
-tray.on_menu(function(item) state.item = item end)
+-- What the popup shows, and the `id` of the button it belongs to.
+local state = minnow.state { owner = nil, button = "tray" }
 
-local function icon(item)
-  return ui.button {
-    visible = function() return item.status ~= "passive" end,
-    ui.icon { name = function() return item.icon end },
-    ui.icon { name = function() return item.overlay end, width = 8, height = 8 },
-    ui.text { function() return item.label end },
-    tooltip = function() return item.tooltip or item.name end,
-    on_click = function() item:click() end,
-    on_right_click = function() item:click("right") end,
-    on_scroll = function(event) item:scroll(event.steps_y) end,
-  }
-end
-
--- Shows an open menu below the entry that opens it.
-local function entries(owner)
-  return ui.each {
-    items = function() return owner.menu end,
-    key = "id",
-    function(entry)
-      if entry.separator then return ui.box { height = 1, background = "#ffffff20" } end
-      local mark = function()
-        if entry.toggle == "none" or not entry.checked then return "" end
-        return entry.toggle == "check" and "✓ " or "• "
-      end
-      return ui.button {
-        ui.icon { name = function() return entry.icon end },
-        ui.text { function() return mark() .. entry.label .. (entry.has_menu and " ›" or "") end },
-        enabled = function() return entry.enabled end,
-        on_click = function()
-          if entry.has_menu then state.item = entry else entry:click(); state.item = nil end
+local menu
+menu = ui.popup {
+  id = "tray-menu", attach_to = function() return state.button end,
+  background = "#202028", radius = 8, padding = 6,
+  content = function()
+    return ui.column {
+      ui.each {
+        items = function() return state.owner and state.owner.menu or {} end,
+        key = "id",
+        function(entry)
+          if entry.separator then return ui.separator { margin = { y = 4 }, color = "#ffffff20" } end
+          local function mark()
+            if entry.toggle == "none" or not entry.checked then return "" end
+            return entry.toggle == "check" and "✓ " or "• "
+          end
+          return ui.button {
+            justify = "start", gap = 8, padding = { x = 8, y = 4 }, radius = 4,
+            enabled = function() return entry.enabled end,
+            hover = { background = "#ffffff20" }, disabled = { opacity = 0.4 },
+            ui.icon { name = function() return entry.icon end, visible = function() return entry.icon ~= "" end },
+            ui.text { function() return mark() .. entry.label .. (entry.has_menu and " ›" or "") end },
+            on_click = function()
+              -- An entry with a menu of its own shows that one instead.
+              if entry.has_menu then state.owner = entry else entry:click() menu:close() end
+            end,
+          }
         end,
-      }
-    end,
-  }
-end
+      },
+    }
+  end,
+}
+
+-- Some programs answer a little later, so the click has to say which button it was.
+tray.on_menu(function(item)
+  state.owner = item
+  menu:open()
+end)
 
 ui.bar {
-  id = "tray",
-  content = function()
+  content = function(monitor)
     return ui.row {
-      ui.each { items = function() return tray.items end, key = "id", icon },
+      id = "tray", gap = 4,
       ui.each {
-        items = function() return state.item and { state.item } or {} end,
+        items = function() return tray.items end,
         key = "id",
-        function(open) return ui.column { entries(open) } end,
+        function(item)
+          local id = "tray-" .. monitor.name .. item.id
+          local function click(button)
+            state.button = id
+            item:click(button)
+          end
+          return ui.button {
+            id = id, padding = 4, label = function() return item.name end,
+            visible = function() return item.status ~= "passive" end,
+            tooltip = function() return item.tooltip or item.name end,
+            ui.icon { name = function() return item.icon end },
+            ui.icon {
+              name = function() return item.overlay end, visible = function() return item.overlay ~= "" end,
+              size = 8, position = "absolute", right = 2, bottom = 2,
+            },
+            ui.text { function() return item.label end },
+            on_click = function() click("left") end,
+            on_right_click = function() click("right") end,
+            on_scroll = function(event) item:scroll(event.steps_y) end,
+          }
+        end,
       },
     }
   end,
@@ -2938,7 +2978,7 @@ ui.bar {
 
 ## `tray.on_menu(function(item) ... end)`
 
-Someone clicked an icon in a way that should open its menu. Show `item.menu` in a popup.
+Someone clicked an icon in a way that should open its menu. Show `item.menu` in a popup. This may come later than the click, so give that popup an `attach_to`, as in the example of the module.
 
 - `item`: `tray_item`. The icon.
 
