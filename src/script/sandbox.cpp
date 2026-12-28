@@ -2,6 +2,7 @@
 
 #include "base/errand.hpp"
 #include "base/fd.hpp"
+#include "base/loop.hpp"
 #include "base/pack.hpp"
 #include "base/short_text.hpp"
 #include "script/engine.hpp"
@@ -380,10 +381,19 @@ int rename_file(lua_State *state) {
 }
 
 // os.date and os.time without a given time. In a function that runs again when
-// something changes they would show an old time forever.
+// something changes they would show an old time forever. Elsewhere they get the exact
+// time: Lua's own lags behind, and at a full minute it would be the one before.
 int read_clock(lua_State *state, int time_argument, const char *message) {
-    if (lua_isnoneornil(state, time_argument) && Reactor::current()) {
-        raise(state, {.message = message});
+    if (lua_isnoneornil(state, time_argument)) {
+        if (Reactor::current()) {
+            raise(state, {.message = message});
+        }
+        if (time_argument == 1) {
+            lua_pushinteger(state, wall_time());
+            return 1;
+        }
+        lua_settop(state, time_argument - 1);
+        lua_pushinteger(state, wall_time());
     }
     lua_pushvalue(state, lua_upvalueindex(1));
     lua_insert(state, 1);
