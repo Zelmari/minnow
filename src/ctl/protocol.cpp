@@ -1,8 +1,8 @@
 #include "ctl/protocol.hpp"
 
-#include <algorithm>
+#include "base/session.hpp"
+
 #include <cstdlib>
-#include <sys/un.h>
 
 namespace minnow::ctl {
 namespace {
@@ -16,18 +16,7 @@ std::string take(char *text, std::size_t length) {
 } // namespace
 
 Result<std::string> socket_path() {
-    const char *runtime = std::getenv("XDG_RUNTIME_DIR");
-    if (!runtime || *runtime != '/') {
-        return failure("XDG_RUNTIME_DIR is not set");
-    }
-    const char *display = std::getenv("WAYLAND_DISPLAY");
-    std::string name = display && *display != '\0' ? display : "wayland-0";
-    std::ranges::replace(name, '/', '-'); // it may be a whole path
-    std::string path = std::string(runtime) + "/minnow/" + name + ".sock";
-    if (path.size() >= sizeof(sockaddr_un::sun_path)) {
-        return failure("The path " + path + " is too long for a socket");
-    }
-    return path;
+    return display_file(".sock");
 }
 
 Document parse(std::string_view text) noexcept {
