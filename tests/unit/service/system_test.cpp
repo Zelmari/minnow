@@ -1,6 +1,8 @@
 #include "service/system.hpp"
 
 #include "../support/loop_fixture.hpp"
+#include "base/errand.hpp"
+#include "support/drives.hpp"
 
 #include <cmath>
 #include <format>
@@ -311,6 +313,31 @@ TEST_F(SystemTest, ListsDisks) {
     EXPECT_GE(disks[0].total, disks[0].used);
     EXPECT_GE(disks[0].percent, 0);
     EXPECT_LE(disks[0].percent, 100);
+}
+
+TEST_F(SystemTest, KeepsTheLastValuesOfADiskThatDoesNotAnswer) {
+    testing::with_drives(folder, [&](testing::Drives &drives) {
+        std::filesystem::create_directory_symlink(folder, path("disk"));
+        put("proc/self/mountinfo", "35 2 253:1 / /dead rw - fuseblk /dev/sdb1 rw\n"
+                                   "36 2 253:2 / /disk rw - fuseblk /dev/sdc1 rw\n"
+                                   "37 2 253:3 / /live rw - ext4 /dev/sdd1 rw\n");
+        drive_patience = 200ms;
+        std::vector<Disk> disks;
+        readers.add<Watch>([&] { disks = system->disks(100ms); });
+        ASSERT_EQ(disks.size(), 2U) << "nothing is known about the dead one";
+        EXPECT_EQ(disks[0].folder, "/disk");
+        EXPECT_EQ(disks[1].folder, "/live");
+        const auto total = disks[0].total;
+        EXPECT_GT(total, 0U);
+
+        std::filesystem::remove(path("disk"));
+        std::filesystem::create_directory_symlink(drives.dead, path("disk"));
+        // Shows that it has measured again.
+        put("proc/self/mountinfo", "36 2 253:2 / /disk rw - fuseblk /dev/sdc1 rw\n");
+        ASSERT_TRUE(until([&] { return disks.size() == 1; }));
+        EXPECT_EQ(disks[0].folder, "/disk");
+        EXPECT_EQ(disks[0].total, total);
+    });
 }
 
 TEST_F(SystemTest, SurvivesNonsense) {

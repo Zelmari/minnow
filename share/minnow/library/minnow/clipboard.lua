@@ -13,7 +13,7 @@
 ---@field exists boolean Whether it is still there.
 local clipboard_entry = {}
 
----Copies it again, so that it can be pasted.
+---Copies it again, so that it can be pasted, also after your window has closed.
 function clipboard_entry:copy() end
 
 ---Forgets it. If it is what would be pasted now, the clipboard is empty after that.

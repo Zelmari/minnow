@@ -16,6 +16,9 @@ Slice=session.slice
 # A program of the config that uses up the memory ends alone. Launched apps are not in
 # here: each has a scope of its own, and stays open when Minnow stops or crashes.
 OOMPolicy=continue
+# Minnow itself needs less. Processes that wait for a drive have left by then, unless
+# Minnow crashed or the user logs out. Systemd waits for those up to four times as long.
+TimeoutStopSec=12
 
 [Install]
 WantedBy=graphical-session.target

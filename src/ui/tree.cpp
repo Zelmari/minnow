@@ -611,7 +611,11 @@ void Tree::use_autofocus() {
         return nullptr;
     };
     if (Node *node = search(search, *root_)) {
+        const Handle handle = node->handle();
         set_focus(node, true);
+        if ((node = context_.find(handle)) != nullptr) {
+            node->scroll_into_view();
+        }
     }
 }
 

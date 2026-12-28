@@ -491,11 +491,19 @@ void Tree::push_style(Node &node) {
 
     const bool in_scroll = node.parent_ != nullptr && node.parent_->type_ == Type::scroll;
     YGNodeStyleSetFlexGrow(yoga, get(Prop::grow).number());
-    // Content that scrolls is as large as it wants to be.
-    YGNodeStyleSetFlexShrink(yoga,
-                             in_scroll && own[static_cast<std::size_t>(Prop::shrink)] == nullptr
-                                 ? 0
-                                 : get(Prop::shrink).number());
+    const Value &basis = get(Prop::basis);
+    const bool only_share = basis.kind() == Kind::number && basis.number() == 0;
+    const bool shrink_given = own[static_cast<std::size_t>(Prop::shrink)] != nullptr;
+    float shrink = get(Prop::shrink).number();
+    if (in_scroll && !shrink_given) {
+        // Content that scrolls is as large as it wants to be.
+        shrink = 0;
+    } else if (only_share &&
+               (node.type_ == Type::list || (node.type_ == Type::image && !shrink_given))) {
+        // With 0, it would be at least as large as all rows or the whole photo.
+        shrink = 1;
+    }
+    YGNodeStyleSetFlexShrink(yoga, shrink);
     // These have a size of their own, which nothing around them changes.
     const bool stays =
         (node.type_ == Type::icon || node.type_ == Type::ring || node.type_ == Type::switch_) &&

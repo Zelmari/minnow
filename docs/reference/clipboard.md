@@ -6,7 +6,7 @@ What was copied: text and pictures, with a history.
 
 Minnow notices what is copied as long as something reads this module. A closed panel reads nothing, so the example has a `minnow.watch` that keeps the history going.
 
-The history is only in memory, never on the disk. It is gone when nothing reads it any more, or when Minnow ends. What a password manager marks as secret is not kept and never shown here.
+The history is only in memory, never on the disk. It stays when the config is loaded again, and is gone when nothing reads it any more or when Minnow ends. What a password manager marks as secret is not kept and never shown here.
 
 ```lua
 local minnow = require("minnow")
@@ -21,17 +21,23 @@ local history = ui.panel {
   content = function()
     return ui.column {
       padding = 12, gap = 4,
-      ui.each {
-        items = function() return clipboard.entries end,
-        key = "id",
-        function(entry)
-          return ui.button {
-            on_click = function() entry:copy() end,
-            on_right_click = function() entry:remove() end,
-            entry.picture and ui.image { source = entry.picture, height = 80, fit = "contain" }
-              or ui.text { entry.preview },
-          }
-        end,
+      ui.scroll {
+        max_height = 600,
+        ui.column {
+          gap = 4,
+          ui.each {
+            items = function() return clipboard.entries end,
+            key = "id",
+            function(entry)
+              return ui.button {
+                on_click = function() entry:copy() end,
+                on_right_click = function() entry:remove() end,
+                entry.picture and ui.image { source = entry.picture, height = 80, fit = "contain" }
+                  or ui.text { entry.preview },
+              }
+            end,
+          },
+        },
       },
       ui.button { "Remove all", on_click = function() clipboard.clear() end },
     }
@@ -146,7 +152,7 @@ end)
 
 ### `clipboard_entry:copy()`
 
-Copies it again, so that it can be pasted.
+Copies it again, so that it can be pasted, also after your window has closed.
 
 Fails if: This compositor has no clipboard for Minnow.
 

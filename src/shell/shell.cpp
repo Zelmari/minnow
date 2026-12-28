@@ -1,10 +1,12 @@
 #include "shell/shell.hpp"
 
+#include "base/errand.hpp"
 #include "desktop/clipboard.hpp"
 #include "desktop/modules.hpp"
 #include "service/apps_module.hpp"
 #include "service/notifications.hpp"
 #include "service/process_module.hpp"
+#include "service/settings_module.hpp"
 #include "service/tray.hpp"
 
 #include <algorithm>
@@ -124,6 +126,13 @@ Result<void> Shell::start() {
     modules_->provide(
         script::Process_type, [this, token] { return make_process_module(loop_, token); },
         prepare_tokens);
+    modules_->provide(script::Settings_type, [this] {
+        auto module = std::make_unique<SettingsModule>(loop_);
+        settings_ = &module->file();
+        // The config may have taken a default for something that is there.
+        settings_->on_late = [this] { reload_.start({}); };
+        return module;
+    });
     toolkit_ = std::make_unique<Toolkit>(
         loop_, *text_, options_.images,
         [this](const std::string &message) { log(Level::warning, message); });
@@ -216,6 +225,8 @@ void Shell::load() {
     config_reload_.stop(); // this is what it was for
     asked_again_ = false;
     watcher_.add_folder(options_.config.folder);
+    const auto patience = std::exchange(drive_patience, config_ ? drive_patience : disk_patience);
+    auto missed = settings_ ? settings_->start_again() : Settings::Missed();
     auto loaded = Config::load(
         *screen_, *modules_, options_.config,
         {
@@ -237,8 +248,21 @@ void Shell::load() {
             .quit = [this] { loop_.quit(); },
         },
         config_.get());
+    drive_patience = patience;
+    const auto keep_old = [&] {
+        if (settings_ && config_) {
+            settings_->go_on(std::move(missed));
+        }
+    };
+    const auto could_not_save = [&] {
+        if (settings_) {
+            settings_->failed_to_start();
+        }
+    };
     if (!loaded) {
         log(Level::error, loaded.error().message);
+        keep_old();
+        could_not_save();
         if (asked_by_user_ && !message_shown_) {
             show_problems();
         }
@@ -261,9 +285,13 @@ void Shell::load() {
         }
         config_ = std::move(next);
         own_message_ = true;
+    } else {
+        keep_old();
     }
     if (fine) {
         watcher_.complete(files);
+    } else {
+        could_not_save();
     }
     if (news) {
         show_problems();

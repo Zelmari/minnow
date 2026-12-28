@@ -22,17 +22,17 @@ local files = {}
 ---
 ---It is meant for small files, up to 1 MiB. Files in `/proc` and `/sys` do not tell when they change.
 ---@param path string Which file.
----@return string? # The text, or nil if the file does not exist, is too large or may not be read.
+---@return string? # The text, or nil if the file does not exist, is too large or may not be read. In what you show, also nil until its drive has answered.
 function files.read(path) end
 
 ---The names in a folder, in alphabetical order. What reads it updates when something is added or removed.
 ---@param path string Which folder.
----@return string[] # The names, without those that start with a dot. Empty if there is no such folder.
+---@return string[] # The names, without those that start with a dot. Empty if there is no such folder. In what you show, also empty until its drive has answered.
 function files.list(path) end
 
 ---Replaces a file, or creates it and the folders it is in.
 ---
----Other programs see the old text or the new one, never half of it. The file is written shortly after the call.
+---Other programs see the old text or the new one, never half of it. The file is written shortly after the call, also if Minnow ends in that moment. Several texts for one file are written in their order. Those for different files may overtake each other if a drive is slow. If its drive does not answer for 30 seconds, `on_done` hears about a problem. The file is still written if the drive comes back before you log out.
 ---@param options minnow.files.write_options
 function files.write(options) end
 

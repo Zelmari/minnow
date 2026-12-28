@@ -25,7 +25,7 @@ image::Fit fit_of(ui::Fit fit) {
 
 // The value of a line such as "gtk-icon-theme-name=Papirus" in a section.
 std::string setting(const std::string &path, std::string_view section, std::string_view name) {
-    const auto text = read_file(path);
+    const auto text = read_file_in_time(path);
     if (!text) {
         return {};
     }

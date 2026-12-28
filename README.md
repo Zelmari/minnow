@@ -82,7 +82,7 @@ init.lua:1:20: error: Unknown option 'colour' for ui.text. Did you mean 'color'?
 - **sway:** `exec minnow` in `~/.config/sway/config`
 - **labwc:** `minnow &` in `~/.config/labwc/autostart`
 
-To do something with a key, add a [`minnow.command`](docs/reference/minnow.md) to your config, and let the compositor run `minnowctl call NAME` for that key.
+To do something with a key, add a [`minnow.command`](docs/reference/minnow.md) to your config, and let the compositor run `minnowctl call NAME` for that key. [Keys, and starting with the session](docs/recipes.md#keys-and-starting-with-the-session) has the lines for each compositor.
 
 ## Docs
 

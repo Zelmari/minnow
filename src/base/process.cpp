@@ -1,5 +1,7 @@
 #include "base/process.hpp"
 
+#include "base/errand.hpp"
+#include "base/fd.hpp"
 #include "base/files.hpp"
 
 #include <algorithm>
@@ -8,6 +10,7 @@
 #include <charconv>
 #include <csignal>
 #include <cstdio>
+#include <cstdlib>
 #include <dirent.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -15,6 +18,7 @@
 #include <sys/epoll.h>
 #include <sys/ioctl.h>
 #include <sys/pidfd.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -181,6 +185,54 @@ void end_now(pid_t pid) noexcept {
     }
 }
 
+bool is_program(const std::string &path) {
+    struct stat info{};
+    return stat(path.c_str(), &info) == 0 && S_ISREG(info.st_mode) &&
+           access(path.c_str(), X_OK) == 0;
+}
+
+// Fails if the drive does not answer.
+Result<bool> look_for_program(const std::string &path) {
+    if (reach(path) != Reach::away) {
+        return is_program(path);
+    }
+    return Errand::ask(path,
+                       [&] {
+                           // A drive may remember what a file is, but not what is in it.
+                           const Fd file(open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK));
+                           char byte = 0;
+                           static_cast<void>(!read(file.get(), &byte, 1));
+                           return std::string(is_program(path) ? "yes" : "");
+                       })
+        .transform([](const std::string &found) { return !found.empty(); });
+}
+
+// Starting a program holds up Minnow until the new process has found it. So this
+// looks first whether the drives of the folder and the program answer.
+Result<std::string> prepare(const Command &command) {
+    const auto &program = command.arguments.front();
+    if (const auto &folder = command.folder; !folder.empty()) {
+        const auto found = Errand::find_out(folder, [&]() -> Found {
+            static_cast<void>(access(folder.c_str(), X_OK));
+            return "";
+        });
+        if (!found) {
+            return failure("Could not start " + program + " in " + folder + ": " +
+                               found.error().message,
+                           found.error().code);
+        }
+    }
+    auto found = find_program(program, command.folder);
+    if (!found && found.error().code == ENOENT && program.contains('/')) {
+        return program; // the kernel knows best what is wrong with it
+    }
+    if (!found) {
+        return failure("Could not start " + program + ": " + found.error().message,
+                       found.error().code);
+    }
+    return found;
+}
+
 Result<Spawned> spawn(const Command &command, const Streams &streams) {
     if (command.arguments.empty() || command.arguments.front().empty()) {
         return failure("Could not start a program: the command is empty", EINVAL);
@@ -223,6 +275,11 @@ Result<Spawned> spawn(const Command &command, const Streams &streams) {
     }
     environment.push_back(nullptr);
 
+    const auto file = prepare(command);
+    if (!file) {
+        return std::unexpected(file.error());
+    }
+
     posix_spawnattr_t attributes;
     posix_spawn_file_actions_t actions;
     posix_spawnattr_init(&attributes);
@@ -254,8 +311,8 @@ Result<Spawned> spawn(const Command &command, const Streams &streams) {
     }
     pid_t pid = -1;
     if (error == 0) {
-        error = posix_spawnp(&pid, program.c_str(), &actions, &attributes, arguments.data(),
-                             environment.data());
+        error = posix_spawn(&pid, file->c_str(), &actions, &attributes, arguments.data(),
+                            environment.data());
     }
     posix_spawn_file_actions_destroy(&actions);
     posix_spawnattr_destroy(&attributes);
@@ -279,6 +336,38 @@ Result<Spawned> spawn(const Command &command, const Streams &streams) {
 }
 
 } // namespace
+
+Result<std::string> find_program(const std::string &name, const std::string &folder) {
+    const auto look = [&](const std::string &path) {
+        return look_for_program(path.starts_with('/') || folder.empty() ? path
+                                                                        : folder + '/' + path);
+    };
+    Error problem{.message = "there is no such program", .code = ENOENT};
+    const char *const variable = std::getenv("PATH");
+    std::string_view folders = name.contains('/') ? "" : variable ? variable : "/bin:/usr/bin";
+    while (true) {
+        const auto end = std::min(folders.find(':'), folders.size());
+        // An empty name stands for the folder that the program runs in.
+        const auto path = name.contains('/') || end == 0
+                              ? name
+                              : std::string(folders.substr(0, end)) + '/' + name;
+        const auto found = look(path);
+        if (found && *found) {
+            return path.contains('/') ? path : "./" + path;
+        }
+        if (!found) {
+            problem = found.error();
+            if (problem.code != ETIMEDOUT) {
+                // This disk is only asleep. Another folder may have the wrong program.
+                return std::unexpected(std::move(problem));
+            }
+        }
+        if (end == folders.size()) {
+            return std::unexpected(std::move(problem));
+        }
+        folders.remove_prefix(end + 1);
+    }
+}
 
 Command Command::shell(std::string line) {
     return {.arguments = {"/bin/sh", "-c", std::move(line)}};

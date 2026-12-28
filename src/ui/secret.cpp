@@ -27,7 +27,9 @@ bool Secret::insert(std::size_t at, std::string_view text) noexcept {
         if (memory == MAP_FAILED) {
             return false;
         }
-        if (mlock(memory, size) != 0) {
+        // Other processes that Minnow starts as copies of itself get no copy of
+        // this, because there it would not be locked.
+        if (mlock(memory, size) != 0 || madvise(memory, size, MADV_DONTFORK) != 0) {
             munmap(memory, size);
             return false;
         }

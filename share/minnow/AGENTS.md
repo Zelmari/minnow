@@ -12,7 +12,7 @@ Minnow is a desktop shell for Wayland: bars, menus, launchers, notifications and
 2. **Never guess a name.** Names from CSS, GTK or other shells often differ.
 3. **Write the config.** `init.lua` may load other files of its folder: `require("theme")` loads `theme.lua`.
 4. **Run `minnow check`** until it finds nothing. It runs the config with sample values and without a window, and lists every mistake with its file, line and a suggestion. `minnow check FILE` checks another config.
-5. **Look at it.** `minnow shot picture.png` draws the open windows into a file, also without a desktop. `--window ID` draws one that is closed, such as a popup. `--scale 2` shows more detail, and `--config FILE` takes another config.
+5. **Look at it.** `minnow shot picture.png` draws the open windows into a file, also without a desktop, and warns about missing icons. `--window ID` draws one that is closed, `--click ID` clicks on something first, `--type TEXT` types, and `--samples FILE` shows other values, such as no battery or many networks. `minnow doc shot` explains them. Don't change your config only to see something.
 
 Minnow notices changed files and reloads by itself. If the new config has a mistake, the old one keeps running.
 
@@ -56,13 +56,13 @@ ui.bar {
 - **Handlers** start with `on_`. They may change state, call functions and open windows. Functions for other options may only read.
 - **Shared styles** are plain tables: `local card = { radius = 8, padding = 12 }`, then `ui.column { style = card, ... }`.
 
-**Nothing about looks is fixed.** Colors, sizes, places, times and formats are options, and `ui.defaults { text = { size = 14 }, button = { radius = 6 } }` changes what counts if an option is missing, also for tooltips, focus rings and scrollbars. `minnow doc "What Minnow does if you say nothing"` lists all of these defaults.
+**Nothing about looks is fixed.** Colors, sizes, places, times and formats are options, and `ui.defaults { text = { size = 14 }, button = { radius = 6 } }` changes what counts if an option is missing, also for tooltips, focus rings and scrollbars. `minnow doc styling` has a list of all these defaults, and `minnow doc "What Minnow does if you say nothing"` prints only that list.
 
 ## Popups, keys and monitors
 
 - **A popup** appears at the element whose handler opens it. To open it from an event, timer or `minnow.command`, give it `attach_to`. The menu of a tray icon needs this: copy the example of `minnow doc tray`.
 - **Typing** needs a `ui.panel` with `keyboard = "always"`, and `autofocus = true` in the entry. Not every compositor gives the keyboard to a popup, so use popups for what only needs the mouse. `close_on_click_outside = true` makes a panel go away like a popup.
-- **Keys of the desktop** belong to the compositor. Add `minnow.command("launcher", function() launcher:toggle() end)`, and let the compositor run `minnowctl call launcher`.
+- **Keys of the desktop** belong to the compositor. Add `minnow.command("launcher", function() launcher:toggle() end)`, and let the compositor run `minnowctl call launcher`. `minnow doc "Keys, and starting with the session"` has the lines for each compositor.
 - **Several monitors:** a bar is on all of them, and `monitor = "DP-1"` puts it on one. Sizes are logical pixels, so the scale of a monitor needs no work. An `id` that exists once for each monitor should contain `monitor.name`.
 - **The CPU draws everything:** elements, shadows, gradients, pictures and animations. Loading a graphics driver would cost more memory than the whole bar. Only shaders, blur inside a window and live previews of windows will need the GPU, and this version does not have them yet. `blur = true` on a window is done by the compositor and does not load it.
 
@@ -71,10 +71,13 @@ ui.bar {
 - Declare every variable with `local`. Reading or setting a name that does not exist is an error. A window that uses itself, as in `menu:close()`, needs `local menu` on a line before `menu = ui.popup { ... }`.
 - Fields use a dot and functions of objects a colon: `battery.percent`, `window:focus()`.
 - Times are seconds, and levels such as volume are `percent`, whole numbers from 0 to 100. Colors are `"#rrggbb"` or `"#rrggbbaa"`. Color names such as `"red"` do not work.
+- A function that cannot do its work raises an error, which ends the handler and appears as a message. To go on, use `local ok, message = pcall(window.focus, window)`. Functions that take longer tell `on_done` instead.
+- Windows, networks and other objects have `exists`, which is false once they are gone. You only need it for those you keep.
 - Things that may be missing have `available`, or are `nil`. Check that before you use them: `(battery.percent or 0) .. "%"`.
 - `string.format("%d", x)` fails if `x` has a fraction. Use `math.floor(x)`.
 - Use the modules instead of running programs again and again. They update by themselves and cost nothing while nobody looks.
 - `os.execute`, `io.popen` and C modules do not exist. `os.date()` does not update, so use `minnow.time`.
+- To read or write files, prefer `minnow.files` to `io.open`: what you show updates, and a network drive that is gone cannot hold up Minnow.
 - A file that is loaded with `require` returns a table, like any Lua module.
 <!-- /guide -->
 

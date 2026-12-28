@@ -109,7 +109,7 @@ name = "percent"
 type = "number?"
 unit = "percent"
 absent = "The device does not say."
-summary = "How full its battery is."
+summary = "How full its battery is, if the device tells it over Bluetooth. `devices` of `minnow.battery` knows some more."
 synonyms = ["battery"]
 sample = 70
 

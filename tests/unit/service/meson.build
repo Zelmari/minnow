@@ -2,7 +2,8 @@
 without_bus = ['apps', 'desktop_entry', 'markup', 'settings', 'system']
 foreach name : ['airplane', 'app_scope', 'apps', 'battery', 'bluetooth', 'brightness', 'bus', 'desktop_entry', 'markup', 'media',
     'network', 'notifications', 'power', 'settings', 'system', 'tray']
-  program = executable('test-' + name, name + '_test.cpp', dependencies: [service, systemd, gtest])
+  program = executable('test-' + name, name + '_test.cpp',
+    include_directories: test_include, dependencies: [service, systemd, gtest])
   test(name, program, suite: 'unit', timeout: 120)
   if dbus_broker.found() and name not in without_bus
     test(name + '-broker', program, suite: 'unit', timeout: 120, env: ['MINNOW_TEST_BROKER=1'])

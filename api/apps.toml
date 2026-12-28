@@ -1,7 +1,7 @@
 name = "minnow.apps"
 summary = "Installed apps: search them and start them."
 description = """
-Apps that you start often and lately come first. New apps show up at once. The list exists only while something shows it.
+Apps that you start often and lately come first. New apps show up at once. The list exists only while something shows it. Apps on a network drive that is gone do not hold up the others, and join the list when the drive answers.
 """
 example = '''
 local minnow = require("minnow")
@@ -41,6 +41,12 @@ minnow.command("launcher", function() launcher:toggle() end)
 [[field]]
 name = "all"
 type = "app[]"
+sample = [
+  {},
+  { id = "foot.desktop", name = "Foot", description = "Terminal", icon = "utilities-terminal", actions = [] },
+  { id = "org.mozilla.Thunderbird.desktop", name = "Thunderbird", description = "Read and write mail", icon = "org.mozilla.Thunderbird" },
+  { id = "gimp.desktop", name = "GNU Image Manipulation Program", description = "", icon = "gimp", actions = [] },
+]
 summary = "All apps that belong in a menu, the most used first and then by name."
 synonyms = ["list", "entries", "apps"]
 example = '''
@@ -83,6 +89,19 @@ parameters = [
   { name = "most", type = "integer", default = 50, low = 1, high = 5000, summary = "How many to return." },
 ]
 returns = "app[]"
+# "text" is what a check types. It finds everything, so that what shows the results is checked too.
+sample_code = """
+function(all, text, most)
+  local found, wanted = {}, tostring(text):lower()
+  for _, app in ipairs(all) do
+    local words = (app.name .. " " .. app.description):lower()
+    if #found < (most or 50) and (wanted == "text" or words:find(wanted, 1, true)) then
+      found[#found + 1] = app
+    end
+  end
+  return found
+end
+"""
 returns_summary = "The apps that fit."
 synonyms = ["find_all", "query", "filter"]
 example = '''
@@ -94,9 +113,18 @@ for _, app in ipairs(apps.search("web")) do print(app.name) end
 name = "find"
 summary = "Looks up one app, for example to show the icon of a window."
 parameters = [
-  { name = "id", type = "string", summary = "The `id` of an app, or the `app_id` of a window." },
+  { name = "id", type = "string", summary = "The `id` of an app, with or without `.desktop`, or the `app_id` of a window. `\"Firefox\"` finds `firefox.desktop` too." },
 ]
 returns = "app?"
+sample_code = """
+function(all, id)
+  local wanted = tostring(id):lower():gsub("%.desktop$", "")
+  for _, app in ipairs(all) do
+    local known = app.id:lower():gsub("%.desktop$", "")
+    if known == wanted or known == wanted:match("[^.]*$") then return app end
+  end
+end
+"""
 returns_summary = "The app, or nil if none has this name."
 synonyms = ["get", "lookup"]
 example = '''

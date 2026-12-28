@@ -21,6 +21,15 @@ struct ShotOptions {
     double scale = 1;
     // Behind the windows. Without it there are two shades of gray in squares.
     std::optional<paint::Color> background{};
+    // A Lua file with other sample values, see script::use_samples().
+    std::string samples{};
+    // What a user does before the picture is taken.
+    struct Action {
+        enum class Kind : std::uint8_t { click, type };
+        Kind kind;
+        std::string value; // the id of an element, or a text for the entry with the focus
+    };
+    std::vector<Action> actions{};
 };
 
 struct Shot {
