@@ -101,6 +101,7 @@ class Shell {
     // The open windows and the workspaces. Null until a config asks for them.
     std::unique_ptr<desktop::Desktop> desktop_;
     std::unique_ptr<desktop::WaylandBackend> desktop_backend_;
+    Signal<const std::string &>::Listener picture_wanted_;
     std::unique_ptr<script::Modules> modules_;
     // What configs have saved. Null until one asks for it.
     Settings *settings_ = nullptr;

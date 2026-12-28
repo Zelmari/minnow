@@ -163,6 +163,33 @@ TEST_F(DesktopModulesTest, ALivePictureNeedsAnIdentifier) {
     EXPECT_EQ(printed, "nil\n");
 }
 
+TEST_F(DesktopModulesTest, AStillPictureCanBeTakenAgain) {
+    const auto hold = model->hold(Desktop::Part::details);
+    fill();
+    auto &window = *model->windows()[0];
+    std::string wanted;
+    const auto listener =
+        model->on_picture_wanted.listen([&](const std::string &name) { wanted += name + " "; });
+    ASSERT_TRUE(run(begin + "minnow.watch(function() print(windows.all[1].picture) end)\n"
+                            "minnow.command('take', function() windows.all[1]:take_picture() end)\n"
+                            "print(windows.supports('picture'))"))
+        << all_problems();
+    EXPECT_EQ(std::exchange(printed, {}), "nil\ntrue\n");
+    // It is not known yet which one it is.
+    EXPECT_TRUE(engine->run_command("take", {}));
+    EXPECT_EQ(wanted, "");
+    model->set<&desktop::Window::identifier>(window, "abc");
+    Reactor::run_effects();
+    EXPECT_EQ(std::exchange(printed, {}), "picture:abc\n");
+    EXPECT_TRUE(engine->run_command("take", {}));
+    EXPECT_EQ(wanted, "abc ");
+    model->set_supported(Feature::picture, false);
+    Reactor::run_effects();
+    EXPECT_EQ(printed, "nil\n");
+    EXPECT_EQ(message(begin + "windows.all[1]:take_picture()"),
+              "This compositor cannot take pictures of windows");
+}
+
 TEST_F(DesktopModulesTest, ActionsReachTheCompositor) {
     const auto hold = model->hold(Desktop::Part::details);
     fill();

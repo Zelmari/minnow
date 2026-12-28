@@ -12,9 +12,9 @@ They come from standard protocols, so a taskbar works on Seaside, Sway, labwc, n
 | `maximize` | yes | | yes | yes | yes |
 | `workspace`, `attention`, `move` | yes | yes | | yes | yes |
 | `sandbox` | yes | yes | | | |
-| `live_picture` | yes | yes | yes | | |
+| `picture`, `live_picture` | yes | yes | yes | | |
 
-`live_picture` needs Sway 1.12 or labwc 0.20. On Hyprland nobody has tried it yet.
+Pictures of windows need Sway 1.12 or labwc 0.20. niri 26.04 has no way to get them, and on Hyprland nobody has tried it yet. The compositor decides what they show: it can refuse a window that it protects, and then `fallback` counts.
 
 Titles and app names are chosen by the apps. An app can claim any name, so do not trust them. Minnow updates titles at most ten times a second. While a menu is open, there may be no `active` window. The example of `windows.active` keeps the title.
 
@@ -118,7 +118,7 @@ end)
 
 Whether this compositor can do something. The answer updates what is shown.
 
-- `feature`: one of `"focus"`, `"close"`, `"minimize"`, `"maximize"`, `"fullscreen"`, `"move"`, `"workspace"`, `"attention"`, `"sandbox"`, `"live_picture"`. What it should be able to do.
+- `feature`: one of `"focus"`, `"close"`, `"minimize"`, `"maximize"`, `"fullscreen"`, `"move"`, `"workspace"`, `"attention"`, `"sandbox"`, `"picture"`, `"live_picture"`. What it should be able to do.
 
 Returns true or false. Whether it can.
 
@@ -160,6 +160,7 @@ One window. `exists` is false once it is gone.
 - `fullscreen`: true or false. Whether it covers the whole monitor. Set it to change that. **Can be set.**
 - `attention`: true or false. Whether its app wants you to look at it.
 - `sandbox`: string or `nil`. The name by which a sandbox such as Flatpak knows the app. Unlike `app_id`, the app cannot fake it. `nil`: No sandbox is known. That does not prove that there is none.
+- `picture`: string or `nil`. What it looked like when an element with this picture appeared. Use it as the `source` of `ui.image`. The processor draws it, so this loads no graphics driver, unlike `live_picture`. `nil`: The compositor cannot do it. For a moment also for a new window, or when windows look exactly the same, because Minnow does not guess.
 - `live_picture`: string or `nil`. What it shows, while it changes. Use it as the `source` of `ui.image`. Only the graphics card can draw this, so Minnow loads its driver while such a picture is on the screen. `nil`: The compositor cannot do it. For a moment also for a new window, or when windows look exactly the same, because Minnow does not guess.
 
 `window.workspace`:
@@ -200,6 +201,33 @@ minnow.watch(function()
 end)
 ```
 
+`window.picture`:
+
+```lua
+local ui = require("minnow.ui")
+local windows = require("minnow.windows")
+
+ui.panel {
+  id = "windows",
+  content = function()
+    return ui.row {
+      ui.each {
+        items = function() return windows.all end,
+        key = "id",
+        function(window)
+          return ui.image {
+            source = function() return window.picture or "" end,
+            width = 240,
+            height = 135,
+            fallback = { source = function() return "icon:" .. window.app_id end, padding = 30 },
+          }
+        end,
+      },
+    }
+  end,
+}
+```
+
 `window.live_picture`:
 
 ```lua
@@ -225,6 +253,25 @@ ui.panel {
     }
   end,
 }
+```
+
+### `window:take_picture()`
+
+Takes a new `picture` for every element that shows one of this window, also if the window is behind others. The old one stays until the new one is there.
+
+Fails if: The compositor cannot do it.
+
+If nothing shows its picture, this does nothing. To take one again and again, use `refresh_every` of `ui.image`.
+
+```lua
+local minnow = require("minnow")
+local windows = require("minnow.windows")
+
+minnow.command("new-pictures", function()
+  if windows.supports("picture") then
+    for _, window in ipairs(windows.all) do window:take_picture() end
+  end
+end)
 ```
 
 ### `window:focus()`
@@ -274,4 +321,5 @@ What a compositor may be able to do with windows.
 - `"workspace"`: `window.workspace` and `windows.on()`
 - `"attention"`: `window.attention`
 - `"sandbox"`: `window.sandbox`
+- `"picture"`: `window.picture` and `window:take_picture()`
 - `"live_picture"`: `window.live_picture`

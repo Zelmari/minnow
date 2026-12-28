@@ -292,6 +292,89 @@ TEST_P(ShellTest, ACommandDoesNotWaitForeverIfMinnowHangs) {
     until([] { return ctl({"status"}).code == 0; });
 }
 
+// Pictures of three windows of its own, also of those that nobody can see.
+TEST_P(ShellTest, ShowsPicturesOfWindows) {
+    name_sway();
+    start(R"(
+        local minnow = require("minnow")
+        local ui = require("minnow.ui")
+        local windows = require("minnow.windows")
+        local state = minnow.state { color = "#0000ff", shown = true }
+        ui.bar { id = "main", height = 40, background = "#000000", content = function()
+          return ui.row { align = "start", visible = function() return state.shown end,
+            ui.each { items = function() return { "one", "two", "three" } end, function(name)
+              local function window()
+                for _, window in ipairs(windows.all) do
+                  if window.title == name then return window end
+                end
+              end
+              return ui.image { width = 80, height = 40, fit = "fill", shrink = 0,
+                source = function() return window() and window().picture or "" end,
+                refresh_every = name == "one" and 0.2 or 0,
+                fallback = { background = "#ff0000" } }
+            end },
+          }
+        end }
+        for _, name in ipairs { "one", "two", "three" } do
+          ui.window { id = name, title = name, width = 300, height = 200, open = true,
+            background = function() return name == "one" and state.color or "#00ff00" end,
+            content = function() return ui.row {} end }
+        end
+        minnow.command("color", function(color) state.color = color end)
+        minnow.command("show", function(on) state.shown = on == "yes" end)
+        minnow.command("count", function()
+          local count = 0
+          for _, window in ipairs(windows.all) do count = count + (window.picture and 1 or 0) end
+          return tostring(count)
+        end)
+        minnow.command("hide", function(name)
+          if not windows.supports("minimize") then return "no" end
+          for _, window in ipairs(windows.all) do
+            if window.title == name then window.minimized = true end
+          end
+        end)
+        minnow.command("gone", function(name)
+          for _, window in ipairs(windows.all) do
+            if window.title == name then
+              return tostring(window.minimized or (window.workspace and not window.workspace.active))
+            end
+          end
+        end)
+        minnow.command("take", function()
+          for _, window in ipairs(windows.all) do window:take_picture() end
+        end)
+        minnow.command("close", function(name)
+          for _, window in ipairs(windows.all) do
+            if window.title == name then window:close() end
+          end
+        end)
+    )");
+    until([] { return ctl({"call", "count"}).output == "3\n"; });
+    expect_color("HEADLESS-1", 40, 20, blue);
+    expect_color("HEADLESS-1", 120, 20, green);
+    expect_color("HEADLESS-1", 200, 20, green);
+    // It follows the window, slowly.
+    EXPECT_EQ(ctl({"call", "color", "#ff00ff"}).code, 0);
+    expect_color("HEADLESS-1", 40, 20, 0xffff00ff);
+    // One that is hidden still has a picture, also a new one. Sway cannot minimize.
+    const auto hidden = ctl({"call", "hide", "two"});
+    EXPECT_EQ(hidden.code, 0) << hidden.output;
+    if (hidden.output == "no\n") {
+        ASSERT_EQ(run({"/usr/bin/env", "swaymsg", "[title=two] move to workspace second"}).code, 0);
+    }
+    until([] { return ctl({"call", "gone", "two"}).output == "true\n"; });
+    EXPECT_EQ(ctl({"call", "show", "no"}).code, 0);
+    expect_color("HEADLESS-1", 120, 20, 0xff000000);
+    EXPECT_EQ(ctl({"call", "show", "yes"}).code, 0);
+    expect_color("HEADLESS-1", 120, 20, green);
+    EXPECT_EQ(ctl({"call", "take"}).code, 0);
+    expect_color("HEADLESS-1", 120, 20, green);
+    // A closed window has no picture any more, and nothing asks for one.
+    EXPECT_EQ(ctl({"call", "close", "three"}).code, 0);
+    expect_color("HEADLESS-1", 200, 20, 0xff000000);
+    EXPECT_EQ(log(), "");
+}
+
 // Green buttons are active, blue ones are not. The workspaces come first.
 constexpr const char *taskbar = R"(
     local minnow = require("minnow")

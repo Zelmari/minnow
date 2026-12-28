@@ -11,6 +11,7 @@
 ---| '"workspace"' # `window.workspace` and `windows.on()`
 ---| '"attention"' # `window.attention`
 ---| '"sandbox"' # `window.sandbox`
+---| '"picture"' # `window.picture` and `window:take_picture()`
 ---| '"live_picture"' # `window.live_picture`
 
 ---One window.
@@ -27,9 +28,15 @@
 ---@field fullscreen boolean Whether it covers the whole monitor. Set it to change that.
 ---@field attention boolean Whether its app wants you to look at it.
 ---@field sandbox? string The name by which a sandbox such as Flatpak knows the app. Unlike `app_id`, the app cannot fake it.
+---@field picture? string What it looked like when an element with this picture appeared. Use it as the `source` of `ui.image`. The processor draws it, so this loads no graphics driver, unlike `live_picture`.
 ---@field live_picture? string What it shows, while it changes. Use it as the `source` of `ui.image`. Only the graphics card can draw this, so Minnow loads its driver while such a picture is on the screen.
 ---@field exists boolean Whether it is still there.
 local window = {}
+
+---Takes a new `picture` for every element that shows one of this window, also if the window is behind others. The old one stays until the new one is there.
+---
+---If nothing shows its picture, this does nothing. To take one again and again, use `refresh_every` of `ui.image`.
+function window:take_picture() end
 
 ---Gives it the keyboard, and shows its workspace. This also brings a minimized window back.
 function window:focus() end

@@ -163,6 +163,8 @@ desktop::Desktop &Shell::desktop() {
     if (!desktop_) {
         desktop_ = std::make_unique<desktop::Desktop>(loop_);
         desktop_backend_ = std::make_unique<desktop::WaylandBackend>(*desktop_, *connection_);
+        picture_wanted_ = desktop_->on_picture_wanted.listen(
+            [this](const std::string &window) { toolkit_->pictures.take_window(window); });
     }
     return *desktop_;
 }

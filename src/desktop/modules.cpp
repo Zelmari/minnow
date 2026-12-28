@@ -1,6 +1,7 @@
 #include "desktop/modules.hpp"
 
 #include "base/gpu_reason.hpp"
+#include "base/picture.hpp"
 
 #include <algorithm>
 #include <utility>
@@ -78,14 +79,11 @@ class WindowObject final : public api::Window {
         const auto &name = desktop_.get<&desktop::Window::sandbox>(window_);
         return name.empty() ? std::nullopt : std::optional(name);
     }
+    std::optional<std::string> picture() override { return source(Feature::picture, still_prefix); }
     std::optional<std::string> live_picture() override {
-        if (!desktop_.supports(Feature::live_picture)) {
-            return std::nullopt;
-        }
-        const auto &identifier = desktop_.get<&desktop::Window::identifier>(window_);
-        return identifier.empty() ? std::nullopt
-                                  : std::optional(std::string(gpu::live_prefix) + identifier);
+        return source(Feature::live_picture, gpu::live_prefix);
     }
+    Result<void> take_picture() override { return desktop_.take_picture(window_.id); }
     Result<void> focus() override { return desktop_.focus(window_.id); }
     Result<void> close() override { return desktop_.close(window_.id); }
     Result<void> move_to(api::Workspace *workspace) override {
@@ -93,6 +91,15 @@ class WindowObject final : public api::Window {
     }
 
   private:
+    // What ui.image knows this window by.
+    std::optional<std::string> source(Feature feature, std::string_view prefix) {
+        if (!desktop_.supports(feature)) {
+            return std::nullopt;
+        }
+        const auto &identifier = desktop_.get<&desktop::Window::identifier>(window_);
+        return identifier.empty() ? std::nullopt : std::optional(std::string(prefix) + identifier);
+    }
+
     Desktop &desktop_;
     desktop::Window &window_;
 };
@@ -142,6 +149,8 @@ class WindowsModule final : public api::Windows {
             return desktop_.supports(Feature::attention);
         case api::WindowFeature::sandbox:
             return desktop_.supports(Feature::sandbox);
+        case api::WindowFeature::picture:
+            return desktop_.supports(Feature::picture);
         case api::WindowFeature::live_picture:
             return desktop_.supports(Feature::live_picture);
         }

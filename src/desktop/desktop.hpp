@@ -4,6 +4,7 @@
 #include "base/loop.hpp"
 #include "base/object.hpp"
 #include "base/reactive.hpp"
+#include "base/signal.hpp"
 
 #include <chrono>
 #include <cstdint>
@@ -119,6 +120,7 @@ enum class Feature : std::uint8_t {
     attention,        // Window::attention
     sandbox,          // Window::sandbox
     identifier,       // Window::identifier
+    picture,          // of a window at one moment
     live_picture,     // of what a window shows
     move_window,      // to another workspace
     workspaces,       // Desktop::workspaces()
@@ -200,6 +202,10 @@ class Desktop {
     // the old and the new one are hidden.
     Result<void> move(WindowId window, WorkspaceId workspace);
     Result<void> activate(WorkspaceId workspace);
+    // Takes another picture of the window, if it is shown somewhere.
+    Result<void> take_picture(WindowId window);
+    // The one who shows windows does it. It gets Window::identifier.
+    Signal<const std::string &> on_picture_wanted;
 
     // The rest is for the backend.
 
