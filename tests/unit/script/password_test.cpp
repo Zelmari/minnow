@@ -14,6 +14,8 @@ class Safe final : public api::Shelf {
     std::vector<std::string> labels() override { return {}; }
     Data note() override { return {}; }
     Result<void> set_note(const Data & /*value*/) override { return {}; }
+    double width() override { return 80; }
+    Result<void> set_width(double /*value*/) override { return {}; }
     Result<api::Book *> add(const api::ShelfAddOptions & /*options*/) override {
         return failure("There is no room");
     }

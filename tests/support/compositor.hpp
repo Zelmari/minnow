@@ -94,7 +94,8 @@ struct Surface {
     std::vector<Area> opaque, blur;
     wl_resource *buffer = nullptr; // still in use
 
-    int commits = 0, painted = 0; // all commits, and those with a buffer
+    std::function<void()> on_commit; // after each one
+    int commits = 0, painted = 0;    // all commits, and those with a buffer
 
     // Role state.
     Layer layer;
@@ -103,6 +104,7 @@ struct Surface {
     Surface *parent = nullptr;
     std::vector<Surface *> popups;
     std::optional<std::uint32_t> grab; // the serial
+    std::optional<Area> geometry;      // the part that counts for its place
     std::string title, app_id;
     bool server_decoration = false;
     bool asked = false; // has committed without a buffer
@@ -110,6 +112,8 @@ struct Surface {
     std::vector<std::uint32_t> configures; // sent and not yet acknowledged
     Size configured, acknowledged_size;
     std::map<std::uint32_t, Size> sizes; // for each serial
+    std::map<std::uint32_t, Area> places;
+    Area acknowledged_place, place; // of a popup; the second is on the screen
     int acknowledgements = 0;
 
     // The logical size on the screen.
@@ -174,6 +178,16 @@ struct Lock {
     bool locked = false, unlocked = false, taken_back = false;
 };
 
+// A window of another program, filled with one color, that clients can capture.
+struct Program {
+    std::string identifier;
+    Size size;
+    std::uint32_t color = 0;
+    std::uint32_t format = 0x34325241;
+    enum class Fault : std::uint8_t { none, unknown, wrong_buffer } fault = Fault::none;
+    int captures = 0; // so far
+};
+
 class Compositor {
   public:
     struct Options {
@@ -196,8 +210,14 @@ class Compositor {
 
     // The client's end of a new connection.
     Fd connect();
+    // Takes the compositor's end of a connection, from a socket.
+    void accept(Fd client);
+    // Ends all connections, as after a request that is not allowed.
+    void throw_out();
     // Stops reading and writing, as if it hangs.
     void freeze(bool frozen);
+    // Reads what clients have sent so far, while nothing else runs.
+    void read_requests();
     // Ends as if it crashed.
     void die();
     std::uint32_t serial() { return wl_display_next_serial(display_); }
@@ -216,6 +236,12 @@ class Compositor {
     Surface *window(std::size_t index = 0) const;
     std::size_t window_count() const;
 
+    // Clients can only list and capture programs once there was one.
+    Program &add_program(Program program);
+    // Shows something else in it.
+    void change_program(Program &program, std::uint32_t color, Size size);
+    void remove_program(Program &program);
+
     void set_blur(bool enabled);
     void finish_frames();
 
@@ -228,8 +254,20 @@ class Compositor {
     Fd paste(const std::string &type);
 
     Release release = Release::when_replaced;
+    // What a client has sent together is done, so the monitor could show it.
+    std::function<void()> on_frame;
     // Frames end at once, or only with finish_frames().
     bool hold_frames = false;
+    // Pictures in graphics memory. Here, that is any file with rows of pixels.
+    struct {
+        std::uint64_t device = 0;
+        std::vector<std::uint64_t> modifiers{0}; // that are accepted
+        std::uint32_t missing = 0;               // bytes that the list of formats should have
+        bool refuse = false;
+        bool stall = false; // do not answer
+        int accepted = 0;
+        int alive = 0;
+    } dmabufs;
     // Whether a lock is granted.
     bool allow_lock = true;
     // Do not answer requests for clipboard data.
@@ -241,6 +279,7 @@ class Compositor {
     std::vector<std::unique_ptr<Seat>> seats;
     std::vector<std::unique_ptr<Surface>> surfaces;
     std::vector<std::unique_ptr<Idle>> idles;
+    std::vector<std::unique_ptr<Program>> programs;
     std::vector<std::string> activations; // tokens used
     std::vector<std::string> token_requests;
     std::string token = "token-1";
@@ -255,6 +294,8 @@ class Compositor {
   private:
     struct Binder;
     struct Held;
+    struct Capture;
+    struct ProgramObject;
     friend struct Surface;
     void offer_selection();
     Output *first_output() const;
@@ -268,6 +309,8 @@ class Compositor {
     std::map<std::string, wl_global *, std::less<>> globals_;
     std::vector<wl_resource *> effects_, data_devices_;
     std::vector<std::unique_ptr<Held>> held_;
+    std::vector<std::unique_ptr<Capture>> captures_;
+    std::vector<std::unique_ptr<ProgramObject>> program_objects_;
     std::vector<std::unique_ptr<Output>> removed_outputs_;
     std::vector<std::unique_ptr<Seat>> removed_seats_;
     bool dying_ = false; // objects vanish in no particular order

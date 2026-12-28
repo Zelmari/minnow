@@ -86,7 +86,7 @@ end)
 
 ## admin_prompt
 
-A program that needs a password.
+A program that needs a password. `exists` is false once it is gone.
 
 - `id`: string. Different for each prompt.
 - `message`: string. What it is about, in the user's language.

@@ -1,8 +1,10 @@
 #include "script/element.hpp"
 
+#include "base/short_text.hpp"
 #include "script/binding.hpp"
 #include "script/state.hpp"
 #include "script/suggest.hpp"
+#include "script/text_parts.hpp"
 #include "script/types.hpp"
 #include "script/value.hpp"
 #include "script/watchdog.hpp"
@@ -124,32 +126,6 @@ std::string kind_of(lua_State *state, int index) {
     return std::string("a ") + luaL_typename(state, index);
 }
 
-bool in_list(std::string_view names, std::string_view name) {
-    while (!names.empty()) {
-        const auto end = std::min(names.find('|'), names.size());
-        if (names.substr(0, end) == name) {
-            return true;
-        }
-        names.remove_prefix(std::min(end + 1, names.size()));
-    }
-    return false;
-}
-
-// Properties that a config cannot set.
-bool is_internal(Prop prop) {
-    return prop == Prop::count || prop == Prop::on_row;
-}
-
-struct StateName {
-    Prop prop;
-    ui::State state;
-};
-constexpr std::array state_names{
-    StateName{Prop::hover, ui::State::hover},     StateName{Prop::pressed, ui::State::pressed},
-    StateName{Prop::focused, ui::State::focused}, StateName{Prop::disabled, ui::State::disabled},
-    StateName{Prop::enter, ui::State::enter},     StateName{Prop::leave, ui::State::leave},
-};
-
 // Why an option cannot have another value in a state.
 std::string refusal(Prop prop, ui::State state) {
     const std::string name(ui::info(prop).name);
@@ -195,8 +171,15 @@ void complain(Engine &engine, const Place &place, std::string message, std::stri
 
 } // namespace
 
+bool accepts(Prop prop, Element type, ui::State state) noexcept {
+    return !is_internal(prop) &&
+           (state == ui::State::tooltip ? ui::for_tooltip(prop) : ui::info(prop).accepts(type));
+}
+
 std::string_view window_name(WindowKind kind) noexcept {
-    static constexpr std::array names{"ui.bar", "ui.panel", "ui.popup", "ui.window"};
+    static constexpr std::array names{"ui.bar",    "ui.panel",    "ui.popup",
+                                      "ui.window", "ui.mistakes", "ui.lock_screen"};
+    static_assert(names.size() == std::size(window_types));
     return names[static_cast<std::size_t>(kind)];
 }
 
@@ -220,6 +203,8 @@ class Handler final : public Owned {
     bool run(const ui::Event &event, std::optional<std::uint32_t> password = {}) const;
     // With made up values, to check a config.
     void rehearse(std::optional<std::uint32_t> password) const;
+    const Place &place() const noexcept { return place_; }
+    void push_function(lua_State *state) const { function_.push(state); }
 
   private:
     void retire() noexcept override { elements_.remove(std::exchange(number_, 0)); }
@@ -239,7 +224,7 @@ namespace {
 std::string key_name(ui::Key key, std::string_view text) {
     struct Name {
         std::uint32_t key;
-        const char *name;
+        ShortText<9> name;
     };
     static constexpr std::array names{
         Name{0x20, "space"},       Name{0xfe20, "tab"},     Name{0xff08, "backspace"},
@@ -256,7 +241,7 @@ std::string key_name(ui::Key key, std::string_view text) {
     const auto number = static_cast<std::uint32_t>(key);
     for (const auto &[known, name] : names) {
         if (known == number) {
-            return name;
+            return std::string(name);
         }
     }
     if (number >= 0xffbe && number <= 0xffbe + 34) {
@@ -323,9 +308,11 @@ int Handler::push_event(lua_State *state, const ui::Event &event,
     case Prop::on_submit:
         if (password) {
             push_password(state, *password);
-        } else {
-            push(state, event.text);
+            return 1;
         }
+        [[fallthrough]];
+    case Prop::on_link:
+        push(state, event.text);
         return 1;
     case Prop::on_change:
         if (place_.type == Element::entry) {
@@ -336,10 +323,15 @@ int Handler::push_event(lua_State *state, const ui::Event &event,
             push(state, static_cast<double>(event.value));
         }
         return 1;
-    default:
+    default: {
+        const auto *node = elements_.context().find(elements_.current());
+        // While a config is checked, there is no element.
+        const auto box = node ? node->box() : paint::Rect{.width = 100, .height = 20};
         push(state, api::PointerEvent{
                         .x = static_cast<double>(event.position.x),
                         .y = static_cast<double>(event.position.y),
+                        .width = static_cast<double>(box.width),
+                        .height = static_cast<double>(box.height),
                         .button = button_names[std::min<std::size_t>(
                             static_cast<std::size_t>(event.button), button_names.size() - 1)],
                         .clicks = event.clicks,
@@ -353,6 +345,7 @@ int Handler::push_event(lua_State *state, const ui::Event &event,
                         .steps_y = static_cast<double>(event.notches.y),
                         .phase = phase_names[static_cast<std::size_t>(event.phase)]});
         return 1;
+    }
     }
 }
 
@@ -376,7 +369,16 @@ bool Handler::run(const ui::Event &event, std::optional<std::uint32_t> password)
 }
 
 void Handler::rehearse(std::optional<std::uint32_t> password) const {
-    run({.handler = prop_, .key = ui::Key::enter, .text = "text", .value = 1, .checked = true},
+    if (prop_ == Prop::tooltip) {
+        const auto box = elements_.context().create(Element::column);
+        const Content content(elements_, *box, *this);
+        return;
+    }
+    run({.handler = prop_,
+         .key = ui::Key::enter,
+         .text = prop_ == Prop::on_link ? "https://example.org" : "text",
+         .value = 1,
+         .checked = true},
         password);
 }
 
@@ -419,6 +421,7 @@ bool Elements::handle(ui::Node &node, std::uint32_t callback, const ui::Event &e
     }
     const auto handle = node.handle();
     const auto previous = std::exchange(current_, handle);
+    recent_ = current_;
     if (event.handler != Prop::on_submit || !node.get(Prop::password).boolean()) {
         const bool result = found->run(event);
         current_ = previous;
@@ -472,31 +475,87 @@ api::Password Convert<api::Password>::get(lua_State *state, int index, const Exp
 
 namespace {
 
+// Whether an option takes a text with parts. The one of an entry does not.
+bool takes_parts(Prop prop, Element type) {
+    return prop == Prop::text && ui::info(Prop::on_link).accepts(type);
+}
+
+// Reads the table on top of the stack and takes it off. scope: for the handlers in it.
+std::optional<ui::Value> read_parts(Elements &elements, const Place &place, Scope &scope,
+                                    From from) {
+    auto &engine = elements.engine();
+    PartsReader reader(
+        engine, {.add_handler =
+                     [&] {
+                         const auto number =
+                             scope.add<Handler>(elements, place, Prop::on_click).number();
+                         engine.rehearse([&elements, number] { elements.rehearse(number, {}); });
+                         return number;
+                     },
+                 .complain =
+                     [&](ValueError error) {
+                         complain(engine, place, std::string(place.name()) + ": " + error.message,
+                                  std::move(error.word), std::move(error.suggestion));
+                     }});
+    return reader.read(place.origin("text"), from);
+}
+
 // Keeps one option of an element up to date.
 class PropertyEffect final : public Effect {
   public:
-    // Takes the function on top of the stack.
+    // Takes the function on top of the stack, or a table with parts of a text.
     PropertyEffect(Elements &elements, const ui::Node &node, Prop prop, ui::State state,
                    const Place &place)
         : elements_(elements), node_(node.handle()), function_(elements.engine().state()),
           place_(place), prop_(prop), state_(state) {}
-    ~PropertyEffect() override { function_.release(elements_.engine().state()); }
+    ~PropertyEffect() override {
+        drop_handlers();
+        function_.release(elements_.engine().state());
+    }
 
   private:
+    void retire() noexcept override {
+        Effect::retire();
+        drop_handlers();
+    }
+    void drop_handlers() noexcept {
+        if (std::exchange(has_handlers_, false)) {
+            elements_.part_handlers.erase(this);
+        }
+    }
+    // The table on top of the stack, which stays there.
+    void show_parts(lua_State *state) {
+        auto handlers = std::make_unique<Scope>();
+        lua_pushvalue(state, -1);
+        auto text = read_parts(elements_, place_, *handlers, From::function);
+        auto *node = elements_.context().find(node_);
+        if (text && node) {
+            node->set(prop_, std::move(*text), state_);
+            drop_handlers();
+            if (!handlers->empty()) {
+                elements_.part_handlers.emplace(this, std::move(handlers));
+                has_handlers_ = true;
+            }
+        }
+    }
     void run() override {
         auto &engine = elements_.engine();
         auto *state = engine.state();
         const Engine::ReadOnly read_only(engine);
-        const auto name = ui::info(prop_).name;
+        const std::string_view name = ui::info(prop_).name;
         lua_checkstack(state, 8);
         function_.push(state);
-        if (!engine.call(0, 1, place_.origin(name))) {
+        if (!lua_istable(state, -1) && !engine.call(0, 1, place_.origin(name))) {
             return;
         }
-        if (auto *node = elements_.context().find(node_)) {
+        auto *node = elements_.context().find(node_);
+        if (node && lua_istable(state, -1) && takes_parts(prop_, place_.type)) {
+            show_parts(state);
+        } else if (node) {
             auto value = read_value(state, -1, prop_, From::function);
             if (value) {
                 node->set(prop_, std::move(*value), state_);
+                drop_handlers();
             } else {
                 complain(engine, place_,
                          "the function for '" + std::string(name) +
@@ -513,6 +572,7 @@ class PropertyEffect final : public Effect {
     Place place_;
     Prop prop_;
     ui::State state_;
+    bool has_handlers_ = false; // in Elements::part_handlers
 };
 
 class Piece;
@@ -569,6 +629,8 @@ class Step {
     // Whether nothing else may be made, because there is too much already.
     bool over() const {
         if (!work_->stopped && work_->too_long()) {
+            // On a fast computer, this would have reached the limit for elements.
+            work_->too_many = repeats(most_repeated().second);
             stop_this("making this took too long, so Minnow stopped it. Look for work that is "
                       "repeated for each element");
         }
@@ -622,7 +684,7 @@ class Step {
     // Or stops the step that is around it again and again, which is the likely cause.
     void stop_this(const std::string &message) const {
         const auto [step, times] = most_repeated();
-        if (times < 10) {
+        if (!repeats(times)) {
             stop(message);
             return;
         }
@@ -631,6 +693,7 @@ class Step {
                    "end, such as an empty list");
     }
     bool counts() const noexcept { return kind_ < Kind::part; }
+    static bool repeats(int times) noexcept { return times >= 10; }
     bool is_at(const Place &place, std::string_view name) const noexcept {
         return place_.line == place.line && place_.file == place.file && name_ == name;
     }
@@ -674,6 +737,8 @@ class Block {
     // The position in the parent for the elements of this piece.
     virtual std::size_t index_of(const Piece &piece) const = 0;
     virtual bool is_window() const noexcept { return false; }
+    // Whether the function may return a text instead of an element.
+    virtual bool takes_text() const noexcept { return false; }
 
     ui::Handle parent() const noexcept { return parent_; }
     const Place &place() const noexcept { return place_; }
@@ -703,10 +768,11 @@ class Builder {
     using Chosen = std::array<std::int8_t, ui::prop_count>;
 
     std::vector<int> styles(int options, const Place &place);
-    void choose(int table, int layer, int own, ui::Node &node, const Place &place,
+    void choose(int table, int layer, int own, const Place &place, ui::State state,
                 std::string_view only, Chosen &chosen);
     void apply(ui::Node &node, Prop prop, ui::State state, int value, const Place &place);
-    void unknown_option(const std::string &name, const Place &place, std::string_view only);
+    void unknown_option(const std::string &name, const Place &place, ui::State state,
+                        std::string_view only);
     void inside(ui::Node &node, int options, const Place &place);
     void children(ui::Node &node, int table, const std::vector<lua_Integer> &list,
                   const Place &place, const Group *&previous, std::uint32_t &before);
@@ -841,7 +907,7 @@ class Visibility final : public Effect {
             // Looks for mistakes in what would be there, but only twice in what
             // shows itself again.
             constexpr std::string_view name = "visible";
-            if (engine.simulated() && description_ &&
+            if (engine.rehearses() && description_ &&
                 (!elements_.step || elements_.step->doubts(place_, name) < 2)) {
                 const Step step(elements_, Step::Kind::doubt, place_, name);
                 const Engine::Doubt doubt(engine);
@@ -1341,7 +1407,7 @@ class When final : public Group {
         }
         // Looks for mistakes in the other one, but only twice in what shows
         // itself again.
-        if (engine.simulated() && !shown_ && step.doubts(Block::place(), name) < 2) {
+        if (engine.rehearses() && !shown_ && step.doubts(Block::place(), name) < 2) {
             const Step other(elements_, Step::Kind::doubt, Block::place(), name);
             const Engine::Doubt doubt(engine);
             const auto count = engine.rehearsal_count();
@@ -1431,7 +1497,7 @@ class ListRows final : public Effect {
         rows_.clear();
         list->set(Prop::count, ui::Value::number(static_cast<float>(count)));
         list->refresh_rows();
-        if (engine.simulated() && count > 0) {
+        if (engine.rehearses() && count > 0) {
             sample_ = elements_.context().create(Element::column);
             fill(0, *sample_);
         }
@@ -1518,14 +1584,29 @@ void Piece::show(lua_State *state, int index, bool called) {
     auto &engine = elements_.engine();
     if (!lua_toboolean(state, index)) {
         if (called && block_.is_window() && lua_isnil(state, index)) {
-            engine.complain(block_.origin(),
+            const auto origin = block_.origin();
+            const auto call = origin.element.substr(origin.element.find('.') + 1);
+            engine.complain(origin,
                             {.message = "the function for 'content' returned nothing. Is 'return' "
                                         "missing before the element?",
-                             .word = "content"});
+                             .word = "content",
+                             .call = std::string(call)});
         }
         return;
     }
     const auto *description = description_at(state, index);
+    if (block_.takes_text() && lua_type(state, index) != LUA_TUSERDATA) {
+        auto text = read_value(state, index, Prop::text, From::function);
+        auto *parent = elements_.context().find(block_.parent());
+        if (text && parent) {
+            if (!text->text().empty()) {
+                auto node = elements_.context().create(Element::text);
+                node->set(Prop::text, std::move(*text));
+                node_ = parent->append(std::move(node))->handle();
+            }
+            return;
+        }
+    }
     if (!description) {
         std::string message = "the function must return one element, got " + kind_of(state, index);
         if (can_be_text(state, index)) {
@@ -1552,11 +1633,11 @@ void Piece::show(lua_State *state, int index, bool called) {
     auto node = Builder(elements_).element(index);
     if (auto *parent = elements_.context().find(block_.parent())) {
         node_ = node->handle();
-        if (block_.is_window() && node->get(Prop::grow).number() == 0 &&
-            node->get(Prop::height).kind() == ui::Value::Kind::automatic) {
-            node->set(Prop::grow, ui::Value::number(1)); // as large as the window
+        auto *made = parent->insert(std::move(node), block_.index_of(*this));
+        if (made && block_.is_window() && !made->is_set(Prop::grow) &&
+            made->get(Prop::height).kind() == ui::Value::Kind::automatic) {
+            made->set(Prop::grow, ui::Value::number(1)); // as large as the window
         }
-        parent->insert(std::move(node), block_.index_of(*this));
     }
 }
 
@@ -1616,12 +1697,17 @@ std::vector<int> Builder::styles(int options, const Place &place) {
     return result;
 }
 
-void Builder::unknown_option(const std::string &name, const Place &place, std::string_view only) {
+void Builder::unknown_option(const std::string &name, const Place &place, ui::State state,
+                             std::string_view only) {
     const auto accepts = [&](Prop prop) {
-        return !is_internal(prop) && ui::info(prop).accepts(place.type) &&
+        return script::accepts(prop, place.type, state) &&
                (only.empty() || in_list(only, ui::info(prop).name));
     };
-    if (const auto *prop = ui::find_prop(name); prop && !is_internal(*prop)) {
+    const auto *prop = ui::find_prop(name);
+    if (prop && !is_internal(*prop) && state == ui::State::tooltip) {
+        return complain(engine_, place, "'" + name + "' has no effect on a tooltip", name);
+    }
+    if (prop && !is_internal(*prop)) {
         std::string others;
         int count = 0;
         for (std::size_t i = 0; i < ui::type_count; ++i) {
@@ -1640,20 +1726,16 @@ void Builder::unknown_option(const std::string &name, const Place &place, std::s
             suggestion.consider(ui::info(static_cast<Prop>(i)).name);
         }
     }
-    suggestion.consider("style");
+    if (state == ui::State::normal) {
+        suggestion.consider("style");
+    }
     if (place.type == Element::list) {
         suggestion.consider("items");
     }
-    // "border_radius=radius|"
-    for (std::string_view rest = property_synonyms; !rest.empty();) {
-        const auto entry = rest.substr(0, rest.find('|'));
-        rest.remove_prefix(std::min(entry.size() + 1, rest.size()));
-        const auto equals = entry.find('=');
-        const auto *meant = ui::find_prop(entry.substr(equals + 1));
-        if (meant && accepts(*meant)) {
-            suggestion.consider(entry.substr(0, equals), entry.substr(equals + 1));
-        }
-    }
+    suggestion.consider_synonyms(property_synonyms, [&](std::string_view meant) {
+        const auto *known = ui::find_prop(meant);
+        return known && accepts(*known);
+    });
     complain(engine_, place,
              "Unknown option '" + name + "' for " + std::string(place.name()) + "." +
                  suggestion.question(),
@@ -1662,7 +1744,7 @@ void Builder::unknown_option(const std::string &name, const Place &place, std::s
 
 // Notes which layer has the last word on each option. own: the table that is not
 // a style.
-void Builder::choose(int table, int layer, int own, ui::Node &node, const Place &place,
+void Builder::choose(int table, int layer, int own, const Place &place, ui::State state,
                      std::string_view only, Chosen &chosen) {
     for (lua_pushnil(state_); lua_next(state_, table) != 0; lua_pop(state_, 1)) {
         if (lua_type(state_, -2) != LUA_TSTRING) {
@@ -1672,14 +1754,14 @@ void Builder::choose(int table, int layer, int own, ui::Node &node, const Place 
         const auto *prop = ui::find_prop(name);
         if (!only.empty() && !in_list(only, name)) {
             if (lua_rawequal(state_, table, own) == 0) {
-                unknown_option(std::string(name), place, only);
+                unknown_option(std::string(name), place, state, only);
             }
             continue; // Window has checked its own options
         }
-        if (prop && !is_internal(*prop) && ui::info(*prop).accepts(node.type())) {
+        if (prop && accepts(*prop, place.type, state)) {
             chosen[static_cast<std::size_t>(*prop)] = static_cast<std::int8_t>(layer);
-        } else if (name != "style" && !(name == "items" && node.type() == Element::list)) {
-            unknown_option(std::string(name), place, only);
+        } else if (name != "style" && !(name == "items" && place.type == Element::list)) {
+            unknown_option(std::string(name), place, state, only);
         }
     }
 }
@@ -1692,10 +1774,10 @@ void Builder::fill(ui::Node &node, int options, const Place &place, std::string_
     Chosen chosen;
     chosen.fill(-1);
     for (std::size_t i = 0; i < layers.size(); ++i) {
-        choose(layers[i], static_cast<int>(i), options, node, place, only, chosen);
+        choose(layers[i], static_cast<int>(i), options, place, ui::State::normal, only, chosen);
     }
     const auto push_chosen = [&](std::size_t prop, const std::vector<int> &tables) {
-        const auto name = ui::info(static_cast<Prop>(prop)).name;
+        const std::string_view name = ui::info(static_cast<Prop>(prop)).name;
         lua_pushlstring(state_, name.data(), name.size());
         lua_rawget(state_, tables[static_cast<std::size_t>(chosen[prop])]);
         return lua_gettop(state_);
@@ -1718,7 +1800,7 @@ void Builder::fill(ui::Node &node, int options, const Place &place, std::string_
         if (chosen[static_cast<std::size_t>(state_prop)] < 0) {
             continue;
         }
-        const auto name = ui::info(state_prop).name;
+        const std::string_view name = ui::info(state_prop).name;
         const int before = lua_gettop(state_);
         std::vector<int> tables;
         for (const int layer : layers) {
@@ -1737,7 +1819,7 @@ void Builder::fill(ui::Node &node, int options, const Place &place, std::string_
         const auto normal = chosen;
         chosen.fill(-1);
         for (std::size_t i = 0; i < tables.size(); ++i) {
-            choose(tables[i], static_cast<int>(i), options, node, place, {}, chosen);
+            choose(tables[i], static_cast<int>(i), options, place, state, {}, chosen);
         }
         for (std::size_t i = 0; i < ui::prop_count && !over(); ++i) {
             if (chosen[i] >= 0) {
@@ -1764,7 +1846,8 @@ void Builder::apply(ui::Node &node, Prop prop, ui::State state, int value, const
     if (!ui::allowed_in(prop, state)) {
         return complain(engine_, place, refusal(prop, state), name);
     }
-    if (info.accepts(ui::Value::Kind::callback)) {
+    if (info.accepts(ui::Value::Kind::callback) &&
+        (lua_isfunction(state_, value) || !info.accepts(ui::Value::Kind::text))) {
         if (!lua_isfunction(state_, value)) {
             return complain(engine_, place,
                             "'" + name + "' must be a function, got " + kind_of(state_, value),
@@ -1772,16 +1855,23 @@ void Builder::apply(ui::Node &node, Prop prop, ui::State state, int value, const
         }
         lua_pushvalue(state_, value);
         const auto &handler = engine_.scope().add<Handler>(elements_, place, prop);
-        node.set(prop, ui::Value::callback(handler.number()));
-        if (engine_.simulated()) {
-            engine_.rehearse([&elements = elements_, number = handler.number(),
-                              element = node.handle()] { elements.rehearse(number, element); });
-        }
+        node.set(prop, ui::Value::callback(handler.number()), state);
+        engine_.rehearse([&elements = elements_, number = handler.number(),
+                          element = node.handle()] { elements.rehearse(number, element); });
         return;
     }
     if (lua_isfunction(state_, value)) {
         lua_pushvalue(state_, value);
         engine_.scope().add<PropertyEffect>(elements_, node, prop, state, place);
+        return;
+    }
+    if (lua_istable(state_, value) && takes_parts(prop, place.type)) {
+        lua_pushvalue(state_, value);
+        if (parts_change(state_, value)) {
+            engine_.scope().add<PropertyEffect>(elements_, node, prop, state, place);
+        } else if (auto text = read_parts(elements_, place, engine_.scope(), From::config)) {
+            node.set(prop, std::move(*text), state);
+        }
         return;
     }
     auto read = read_value(state_, value, prop, From::config);
@@ -1829,13 +1919,24 @@ void Builder::inside(ui::Node &node, int options, const Place &place) {
         std::uint32_t before = 0;
         return children(node, options, list, place, previous, before);
     }
+    if (type == Element::text) {
+        lua_createtable(state_, static_cast<int>(std::min<std::size_t>(list.size(), 1000)), 0);
+        bool only_text = true;
+        for (const auto position : list) {
+            lua_rawgeti(state_, options, position);
+            only_text = only_text && !lua_isuserdata(state_, -1);
+            if (!only_text) {
+                lua_replace(state_, first);
+                break;
+            }
+            lua_rawseti(state_, first + 1, position);
+        }
+        if (only_text) {
+            return apply(node, Prop::text, ui::State::normal, first + 1, place);
+        }
+    }
     if (!lua_toboolean(state_, first)) {
         return;
-    }
-    if (type == Element::text && can_be_text(state_, first)) {
-        return complain(engine_, place,
-                        "ui.text shows one text, but it got " + std::to_string(list.size()) +
-                            ". Put them together with '..'");
     }
     std::string message = std::string(place.name()) + " cannot have " +
                           (type == Element::text ? kind_of(state_, first) : "anything") + " inside";
@@ -1995,7 +2096,93 @@ class WindowBlock final : public Block {
     std::function<int(lua_State *)> push_;
 };
 
+// The place in a tooltip for what the function of the option "tooltip" returns.
+class TooltipBlock final : public Block {
+  public:
+    // Takes the function on top of the stack.
+    TooltipBlock(Engine &engine, const ui::Node &box, const Place &place)
+        : Block(box.handle(), place, "tooltip"), engine_(engine), function_(engine.state()) {}
+    ~TooltipBlock() override { function_.release(engine_.state()); }
+    int push_content(lua_State *state, const Piece & /*piece*/) const override {
+        function_.push(state);
+        return 0;
+    }
+    std::size_t index_of(const Piece & /*piece*/) const override { return 0; }
+    bool takes_text() const noexcept override { return true; }
+
+  private:
+    Engine &engine_;
+    Reference function_; // its own, because the element may go first
+};
+
 } // namespace
+
+ui::Defaults &Elements::change_defaults() {
+    if (!defaults_) {
+        defaults_ = std::make_shared<ui::Defaults>();
+    }
+    return *defaults_;
+}
+
+void Elements::defaults_changed() {
+    if (!defaults_) {
+        return;
+    }
+    for (const auto *content : contents_) {
+        if (auto *root = context_.find(content->root_)) {
+            content->use_defaults(*root);
+        }
+    }
+}
+
+std::optional<Fault> Elements::set_window_default(WindowKind kind, const std::string &option) {
+    auto *state = engine_.state();
+    if (!lua_isfunction(state, -1)) {
+        if (auto fault = Window::check_option(engine_, kind, option)) {
+            lua_pop(state, 1);
+            return fault;
+        }
+    }
+    auto &table = window_defaults_[static_cast<std::size_t>(kind)];
+    if (!table) {
+        lua_newtable(state);
+        table = Reference(state);
+    }
+    table.push(state);
+    lua_insert(state, -2);
+    lua_setfield(state, -2, option.c_str());
+    lua_pop(state, 1);
+    for (auto *window : windows) {
+        if (window->kind() == kind) {
+            window->defaults_changed();
+        }
+    }
+    return std::nullopt;
+}
+
+void Elements::set_message_content(const Origin &origin) {
+    message_content_.function.release(engine_.state());
+    message_content_ = {Reference(engine_.state()), origin.file, origin.line};
+}
+
+std::unique_ptr<Content> Elements::fill_message(ui::Node &root,
+                                                std::function<int(lua_State *)> push) {
+    const auto &[function, file, line] = message_content_;
+    return function ? std::make_unique<Content>(*this, root, function,
+                                                Origin{.file = file, .line = line}, std::move(push))
+                    : nullptr;
+}
+
+std::unique_ptr<Content> Elements::fill_tooltip(std::uint32_t callback, ui::Node &box) {
+    const auto *found = handler(callback);
+    return found ? std::make_unique<Content>(*this, box, *found) : nullptr;
+}
+
+Elements::Elements(Engine &engine, ui::Context &context)
+    : engine_(engine), context_(context),
+      turn_ends_(engine.loop().on_prepare([this] { recent_ = {}; })) {
+    static_assert(std::tuple_size_v<decltype(window_defaults_)> == std::size(window_types));
+}
 
 Elements::~Elements() {
     while (!contents_.empty()) {
@@ -2007,21 +2194,26 @@ Elements::~Elements() {
     }
 }
 
-Content::Content(Elements &elements, ui::Node &root, const Reference &options,
+Content::Content(Elements &elements, const Window &window, ui::Node &root, const Reference &options,
                  std::string_view names, const Reference &content, const Origin &origin,
                  std::function<int(lua_State *)> push)
-    : elements_(&elements) {
+    : elements_(&elements), window_(&window), root_(root.handle()), surface_() {
     auto &engine = elements.engine();
     auto *state = engine.state();
     elements.contents_.push_back(this);
-    root_ = root.handle();
     const Untracked untracked;
     const Engine::InScope scope(engine, scope_);
     Place place{.line = origin.line, .file = origin.file, .type = root.type()};
-    for (std::int8_t kind = 0; kind < 4; ++kind) {
+    for (std::int8_t kind = 0; kind < std::ssize(window_types); ++kind) {
         if (window_name(static_cast<WindowKind>(kind)) == origin.element) {
             place.window = kind;
         }
+    }
+    if (const auto *surface = ui::find_surface(origin.element.substr(3))) {
+        surface_ = *surface;
+    }
+    if (elements.defaults()) {
+        use_defaults(root);
     }
     lua_checkstack(state, 10);
     options.push(state);
@@ -2029,6 +2221,36 @@ Content::Content(Elements &elements, ui::Node &root, const Reference &options,
     lua_pop(state, 1);
     block_ = std::make_unique<WindowBlock>(root, place, content, std::move(push));
     scope_.add<Piece>(elements, *block_);
+}
+
+Content::Content(Elements &elements, ui::Node &box, const Handler &tooltip)
+    : elements_(&elements), root_(box.handle()), surface_(ui::Surface::tooltip) {
+    auto &engine = elements.engine();
+    elements.contents_.push_back(this);
+    const Untracked untracked;
+    const Engine::InScope scope(engine, scope_);
+    lua_checkstack(engine.state(), 10);
+    tooltip.push_function(engine.state());
+    block_ = std::make_unique<TooltipBlock>(engine, box, tooltip.place());
+    scope_.add<Piece>(elements, *block_);
+}
+
+Content::Content(Elements &elements, ui::Node &root, const Reference &function,
+                 const Origin &origin, std::function<int(lua_State *)> push)
+    : elements_(&elements), window_(nullptr), root_(root.handle()),
+      surface_(ui::Surface::mistakes) {
+    elements.contents_.push_back(this);
+    const Untracked untracked;
+    const Engine::InScope scope(elements.engine(), scope_);
+    const Place place{.line = origin.line, .file = origin.file, .type = root.type()};
+    block_ = std::make_unique<WindowBlock>(root, place, function, std::move(push));
+    scope_.add<Piece>(elements, *block_);
+}
+
+void Content::use_defaults(ui::Node &root) const {
+    if (root.tree()) {
+        root.tree()->use(elements_->defaults(), surface_);
+    }
 }
 
 Content::~Content() {
@@ -2040,12 +2262,20 @@ Content::~Content() {
 
 void Elements::rehearse(std::uint32_t number, ui::Handle node) {
     if (const auto *found = handler(number)) {
-        const bool previous = std::exchange(rehearsing_, true);
+        const bool previous = set_rehearsing(true);
         const auto *element = context_.find(node);
         const bool password =
             element && element->type() == ui::Type::entry && element->get(Prop::password).boolean();
         found->rehearse(password ? std::optional(0U) : std::nullopt);
-        rehearsing_ = previous;
+        set_rehearsing(previous);
+    }
+}
+
+void Elements::pause(const Window &window, bool paused) {
+    for (auto *content : contents_) {
+        if (content->window_ == &window) {
+            paused ? content->scope_.pause() : content->scope_.resume();
+        }
     }
 }
 
@@ -2200,7 +2430,7 @@ int ui_find(lua_State *state) {
     check_count(state, 1);
     const auto id = argument<std::string>(state, 1, {.name = "id"});
     const auto &engine = Engine::from(state);
-    if (engine.simulated()) {
+    if (engine.rehearses()) {
         push_sample_object(state, Element_type, 0);
         return 1;
     }

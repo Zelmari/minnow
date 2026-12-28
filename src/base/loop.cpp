@@ -44,6 +44,21 @@ Result<Loop::Watch> Loop::watch(int fd, std::uint32_t events, Ready ready) {
     return Watch(*this, watches_.back().get());
 }
 
+Result<void> Loop::once(Fd fd, Callback callback) {
+    auto item = std::make_unique<Once>(std::move(fd), std::move(callback));
+    auto watch = this->watch(item->fd.get(), EPOLLIN, [this, item = item.get()](auto) {
+        const auto callback = std::move(item->callback);
+        std::erase_if(once_, [&](const auto &other) { return other.get() == item; });
+        callback();
+    });
+    if (!watch) {
+        return std::unexpected(std::move(watch.error()));
+    }
+    item->watch = std::move(*watch);
+    once_.push_back(std::move(item));
+    return {};
+}
+
 Loop::Watch::Watch(Watch &&other) noexcept
     : loop_(other.loop_), entry_(std::exchange(other.entry_, nullptr)) {}
 
@@ -170,6 +185,13 @@ std::optional<Loop::Duration> Loop::sleep_time() const noexcept {
     return std::max<Duration>(latest - Clock::now(), Duration::zero());
 }
 
+void Loop::skip(Duration time) {
+    for (auto &[due, timer] : std::exchange(timers_, {})) {
+        timer->latest_ -= time;
+        timer->place_ = timers_.emplace(due - time, timer);
+    }
+}
+
 void Loop::turn(Duration limit) {
     ++depth_;
     run_deferred();
@@ -183,13 +205,23 @@ void Loop::turn(Duration limit) {
     const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(sleep);
     const timespec timeout{.tv_sec = seconds.count(), .tv_nsec = (sleep - seconds).count()};
     std::array<epoll_event, 16> events;
+    if (on_sleep_) {
+        on_sleep_(true);
+    }
     const int count = epoll_pwait2(epoll_.get(), events.data(), events.size(),
                                    sleep == Duration::max() ? nullptr : &timeout, nullptr);
+    if (on_sleep_) {
+        on_sleep_(false);
+    }
     for (int i = 0; i < count; ++i) {
         auto *entry = static_cast<Watch::Entry *>(events[static_cast<std::size_t>(i)].data.ptr);
         if (!entry->stopped) {
             entry->ready(events[static_cast<std::size_t>(i)].events);
         }
+    }
+    if (!timers_.empty()) {
+        // A timer that one of these events started counts on what else it set off.
+        run_deferred();
     }
     run_timers();
     if (--depth_ == 0) {
@@ -204,6 +236,12 @@ int Loop::run() {
         turn();
     }
     return *exit_code_;
+}
+
+std::time_t wall_time() noexcept {
+    timespec now{};
+    clock_gettime(CLOCK_REALTIME, &now);
+    return now.tv_sec;
 }
 
 Result<std::unique_ptr<WallTimer>> WallTimer::create(Loop &loop,

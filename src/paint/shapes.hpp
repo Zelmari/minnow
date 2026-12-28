@@ -94,6 +94,16 @@ class RoundedBox final : public Shape {
     int straight_begin_ = 0, straight_end_ = 0;
 };
 
+// The inner outline of a border. Empty if nothing is left inside of it.
+RoundedBox inside_of(const RoundedBox &box, const Edges &width);
+
+// The box that casts a shadow, which is the element itself moved and resized.
+RoundedBox caster_of(const RoundedBox &box, const Shadow &shadow);
+// The standard deviation of a shadow, 0 if it has sharp edges.
+float deviation_of(const Shadow &shadow);
+// Everything the shadow of a box may touch.
+Area shadow_area(const RoundedBox &box, const RoundedBox &caster, float deviation, bool inside);
+
 // A row through a shadow, see shade.hpp. The first one stands for all rows
 // between the rounded corners.
 struct ShadowSample {

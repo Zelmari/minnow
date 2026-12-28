@@ -345,7 +345,32 @@ class Random : public testing::TestWithParam<std::uint32_t> {
         case 9: {
             const std::array<std::string_view, 6> texts{
                 "", "a", "some words", "\u05d0\u05d1\u05d2", "x\ny\nz", "\xff\xc3 broken"};
-            return Value::text(texts[next(texts.size())]);
+            const std::string_view text = texts[next(texts.size())];
+            if (next(2) == 0) {
+                return Value::text(text);
+            }
+            std::vector<StyledPart> parts;
+            for (std::uint32_t at = 0; at < 6; at += 1 + next(3)) {
+                StyledPart &part = parts.emplace_back();
+                part.begin = at;
+                part.end = at + next(4);
+                if (next(2) == 0) {
+                    part.color = color();
+                }
+                if (next(3) == 0) {
+                    part.background = color();
+                }
+                if (next(3) == 0) {
+                    part.size = number();
+                    part.underline = true;
+                }
+                if (next(3) == 0) {
+                    part.cursor = static_cast<std::uint8_t>(next(40));
+                }
+                part.link = next(3) == 0 ? "link" : "";
+                part.on_click = next(3) == 0 ? value(window, Prop::on_click).index() : 0;
+            }
+            return Value::parts(text, parts);
         }
         default:
             // Something that this property takes, to get further than its check.
@@ -376,9 +401,10 @@ class Random : public testing::TestWithParam<std::uint32_t> {
             node.set(prop, Value::boolean(!node.get(prop).boolean()));
         }
     }
+
     void change(Window &window) {
         Node *node = pick(window);
-        switch (next(13)) {
+        switch (next(14)) {
         case 0:
             if (node->parent() != nullptr && next(2) == 0) {
                 note("remove", *node);
@@ -394,6 +420,22 @@ class Random : public testing::TestWithParam<std::uint32_t> {
                 node->append(window.context.create(type));
             }
             break;
+        case 9: {
+            const Defaults::Group group =
+                next(3) == 0   ? Defaults::Group::all()
+                : next(3) == 0 ? Defaults::Group(static_cast<Surface>(next(surface_count)))
+                               : Defaults::Group(static_cast<Type>(next(type_count)));
+            const auto prop = static_cast<Prop>(next(prop_count));
+            const auto state = next(2) == 0 ? static_cast<State>(next(state_count)) : State::normal;
+            if (prop < Prop::on_click && defaults_.set(group, prop, value(window, prop), state)) {
+                happened += "default " + std::string(info(prop).name) + " in state " +
+                            std::to_string(static_cast<int>(state)) + " for group " +
+                            std::to_string(group.number()) + "\n";
+                window.tree.use(std::make_shared<Defaults>(defaults_),
+                                static_cast<Surface>(next(surface_count)));
+            }
+            break;
+        }
         case 4:
             note("move", *node);
             node->move_to(next(4));
@@ -492,6 +534,7 @@ class Random : public testing::TestWithParam<std::uint32_t> {
 
   private:
     std::uint32_t seed_ = GetParam();
+    Defaults defaults_;
     Handle last_node_;
     Prop last_prop_ = Prop::width;
 };
@@ -528,6 +571,11 @@ TEST_P(Random, DamageIsAlwaysEnough) {
             const std::string dump = window.tree.dump();
             ASSERT_TRUE(Json(dump).valid()) << dump;
         }
+        if (next(20) == 0) {
+            // Room for the shadow of the root.
+            const auto side = [&] { return static_cast<float>(next(next(2) == 0 ? 10 : 90)); };
+            window.tree.resize(120, 80, window.tree.scale(), {side(), side(), side(), side()});
+        }
         if (step % 40 == 39) {
             window.hide();
             change(window);
@@ -548,7 +596,7 @@ TEST_P(Random, DamageIsAlwaysEnough) {
 std::uint32_t seeds() {
     const char *wanted = std::getenv("MINNOW_SEEDS");
     const long count = wanted != nullptr ? std::strtol(wanted, nullptr, 10) : 0;
-    return count > 0 ? static_cast<std::uint32_t>(count) : 40;
+    return count > 0 ? static_cast<std::uint32_t>(count) : 200;
 }
 
 INSTANTIATE_TEST_SUITE_P(Seeds, Random, testing::Range(1U, seeds() + 1));

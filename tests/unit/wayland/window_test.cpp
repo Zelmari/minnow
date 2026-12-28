@@ -116,6 +116,43 @@ TEST_F(WindowTest, ResizesWithANewPicture) {
     EXPECT_EQ(owner.painted, 2);
 }
 
+TEST_F(WindowTest, RoomAroundABarDoesNotMoveIt) {
+    Owner owner;
+    auto options = bar();
+    options.margins = {.top = 10, .right = 10, .bottom = 2, .left = 10};
+    const auto window = show(owner, options);
+    EXPECT_EQ(surface().input, std::nullopt);
+    // A picture that does not belong to the size would be seen in the wrong place.
+    int commits = 0;
+    surface().on_commit = [&] {
+        ++commits;
+        EXPECT_EQ(surface().size().height, surface().layer.size.height);
+        EXPECT_EQ(surface().size().width, 1920 - surface().layer.left - surface().layer.right);
+        // Without room there is no need to say where the content is.
+        const auto content =
+            surface().input ? surface().input->at(0) : Area{0, 0, surface().size().width, 30};
+        EXPECT_EQ(content.x + surface().layer.left, 10);
+        EXPECT_EQ(content.y + surface().layer.top, 10);
+        EXPECT_EQ(content.width, 1900);
+        EXPECT_EQ(content.height, 30);
+        EXPECT_EQ(surface().layer.zone + surface().layer.top, 40);
+    };
+    for (const int room : {4, 20, 0}) {
+        SCOPED_TRACE(room);
+        options.around = {room, room, room, room};
+        EXPECT_TRUE(window->change(options));
+        settle();
+        const int inside = std::min(room, 10); // the rest would be outside of the monitor
+        EXPECT_EQ(window->around(), (Margins{inside, inside, room, inside}));
+        EXPECT_EQ(window->size(), (Size{1900 + 2 * inside, 30 + inside + room}));
+        expect_picture(surface(), owner);
+    }
+    EXPECT_GE(commits, 3);
+    surface().on_commit = {};
+    options.around = {.top = -1};
+    EXPECT_FALSE(window->change(options));
+}
+
 TEST_F(WindowTest, OnlyTheLastOfManySizesIsDrawn) {
     Owner owner;
     const auto window = show(owner, bar());
@@ -539,7 +576,7 @@ class CountingBuffers final : public Buffers {
     explicit CountingBuffers(Connection &connection, std::string &log)
         : inner_(shared_memory_buffers(connection)), log_(log) {}
     ~CountingBuffers() override { log_ += "destroy "; }
-    bool ready(Size size) const noexcept override { return !blocked && inner_->ready(size); }
+    bool ready(Size size) override { return !blocked && inner_->ready(size); }
     Result<void> begin(Frame &frame) override {
         if (fail) {
             return failure("no memory");
@@ -551,6 +588,9 @@ class CountingBuffers final : public Buffers {
     void commit(wl_surface *surface, const Damage &changed) override {
         log_ += "commit ";
         inner_->commit(surface, changed);
+        if (lose) {
+            lost();
+        }
     }
     bool has_spare() const noexcept override { return false; }
     void trim() noexcept override {}
@@ -560,6 +600,7 @@ class CountingBuffers final : public Buffers {
     }
     bool fail = false;
     bool blocked = false; // like a GPU that is still busy
+    bool lose = false;    // like a GPU that breaks
 
   private:
     std::unique_ptr<Buffers> inner_;
@@ -591,6 +632,44 @@ TEST_F(WindowTest, BuffersCanBeReplaced) {
     settle();
     EXPECT_EQ(log, "begin commit begin commit destroy ");
     expect_picture(surface(), owner);
+}
+
+TEST_F(WindowTest, PaintsEverythingAgainWhenThePictureIsLost) {
+    Owner owner;
+    std::string log;
+    const auto window = show(owner, bar());
+    auto mine = std::make_unique<CountingBuffers>(*connection, log);
+    auto *buffers = mine.get();
+    window->set_buffers(std::move(mine));
+    settle();
+    const int before = owner.painted;
+    // Nobody has to ask for a frame.
+    buffers->lost();
+    settle();
+    EXPECT_EQ(owner.painted, before + 1);
+    EXPECT_TRUE(owner.repainted.contains({0, 0, 1920, 30}));
+    // The same if it turns out while the picture is on its way.
+    buffers->lose = true;
+    owner.draw({0, 0, 1, 1}, 0xffffffff);
+    until([&] { return owner.painted == before + 2; });
+    EXPECT_TRUE(owner.repainted.contains({0, 0, 1, 1}));
+    EXPECT_FALSE(owner.repainted.contains({0, 0, 1920, 30}));
+    buffers->lose = false;
+    settle();
+    EXPECT_EQ(owner.painted, before + 3);
+    EXPECT_TRUE(owner.repainted.contains({0, 0, 1920, 30}));
+    // It does not wait for the next try after a failure either.
+    buffers->fail = true;
+    owner.draw({0, 0, 1, 1}, 0xff000000);
+    settle();
+    expected_problems = {"no memory"};
+    buffers->fail = false;
+    buffers->lost();
+    settle();
+    EXPECT_EQ(owner.painted, before + 4);
+    window->hide();
+    settle();
+    EXPECT_EQ(owner.painted, before + 4);
 }
 
 // An animation asks for the next frame whether or not this one can be painted.
@@ -910,6 +989,79 @@ TEST_F(WindowTest, AMenuOpensNextToItsButton) {
     settle();
     EXPECT_EQ(menu->x(), 365);
     EXPECT_EQ(menu_owner.painted, 2);
+    EXPECT_TRUE(surface(1).configures.empty());
+}
+
+TEST_F(WindowTest, RoomAroundAMenuDoesNotMoveIt) {
+    Owner owner, menu_owner;
+    const auto window = show(owner, bar());
+    auto options = menu();
+    const auto menu = popup(*window, menu_owner, options);
+    settle();
+    const auto place = surface(1).positioner.place();
+    EXPECT_EQ(surface(1).geometry, std::nullopt);
+    surface(1).on_commit = [&] {
+        const auto [x, y, width, height] = surface(1).geometry.value();
+        EXPECT_EQ(surface(1).size(), (Size{width + 2 * x, height + 2 * y}));
+        EXPECT_EQ((Size{width, height}), options.size);
+    };
+    for (const int room : {5, 30, 0}) {
+        SCOPED_TRACE(room);
+        options.around = {room, room, room, room};
+        EXPECT_TRUE(menu->change(options));
+        settle();
+        EXPECT_EQ(surface(1).geometry->x, room);
+        EXPECT_EQ(surface(1).positioner.place(), place);
+        expect_picture(surface(1), menu_owner);
+    }
+    surface(1).on_commit = {};
+    options.size = {50, 60};
+    options.around = {.top = 7};
+    EXPECT_TRUE(menu->change(options));
+    settle();
+    EXPECT_EQ(surface(1).size(), (Size{50, 67}));
+    EXPECT_EQ(surface(1).geometry, (Area{0, 7, 50, 60}));
+    options.around = {.left = 1 << 20};
+    EXPECT_FALSE(menu->change(options));
+}
+
+TEST_F(WindowTest, PopupsMoveTogetherWithTheContent) {
+    Owner owner, menu_owner;
+    auto options = bar();
+    options.margins = {.top = 20, .left = 20};
+    const auto window = show(owner, options);
+    EXPECT_FALSE(window->move_popups_first(options));
+    auto larger = options;
+    larger.around = {.top = 7, .left = 9};
+    EXPECT_FALSE(window->move_popups_first(larger)) << "there are none";
+    const auto menu = popup(*window, menu_owner, this->menu());
+    settle();
+    const auto before = surface(1).place;
+
+    // The window changes its mind.
+    EXPECT_TRUE(window->move_popups_first(larger));
+    settle();
+    EXPECT_EQ(surface(1).place, before) << "it waits for the window";
+    EXPECT_FALSE(window->move_popups_first(options));
+    settle();
+    EXPECT_EQ(surface(1).place, before);
+    EXPECT_TRUE(surface(1).configures.empty());
+
+    EXPECT_TRUE(window->move_popups_first(larger));
+    settle();
+    EXPECT_FALSE(window->move_popups_first(larger)) << "it has been asked already";
+    EXPECT_TRUE(window->change(larger));
+    settle();
+    EXPECT_EQ(surface(1).place, (Area{before.x + 9, before.y + 7, before.width, before.height}));
+
+    // Another change than the one it is prepared for.
+    auto other = larger;
+    other.around.top = 12;
+    EXPECT_TRUE(window->move_popups_first(other));
+    other.around.top = 10;
+    EXPECT_TRUE(window->change(other));
+    settle();
+    EXPECT_EQ(surface(1).place, (Area{before.x + 9, before.y + 10, before.width, before.height}));
     EXPECT_TRUE(surface(1).configures.empty());
 }
 

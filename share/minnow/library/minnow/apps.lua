@@ -9,7 +9,7 @@
 
 ---An installed app.
 ---@class minnow.app
----@field id string The name of its file, such as `org.gimp.GIMP.desktop`.
+---@field id string The name of its file, such as `org.gimp.GIMP.desktop`. Where a function takes an `id`, it also works without `.desktop`.
 ---@field name string The name to show, in the user's language.
 ---@field description string What it is, such as `Web Browser`. It can be empty.
 ---@field icon string The name of its icon, or the path of a picture.
@@ -34,11 +34,13 @@ local apps = {}
 function apps.search(text, most) end
 
 ---Looks up one app, for example to show the icon of a window.
----@param id string The `id` of an app, or the `app_id` of a window.
+---@param id string The `id` of an app, with or without `.desktop`, or the `app_id` of a window. `"Firefox"` finds `firefox.desktop` too.
 ---@return minnow.app? # The app, or nil if none has this name.
 function apps.find(id) end
 
 ---Starts an app. It keeps running when Minnow ends.
+---
+---An app that starts with a click or a key may bring its window to the front. That works once for each click or key: if a function launches two apps, only the first one may.
 ---@param options minnow.apps.launch_options
 function apps.launch(options) end
 

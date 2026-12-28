@@ -109,10 +109,39 @@ TEST(Markup, OnlyLinksToSafePlaces) {
     EXPECT_EQ(show("<a href=\"HTTPS://x\">x</a>"), "[:x](HTTPS://x)");
     EXPECT_EQ(show("<a href=\"mailto:a@b\">x</a>"), "[:x](mailto:a@b)");
     // Text that hides where a link leads cannot get control characters in.
-    EXPECT_EQ(show("<a href=\"https://x&#10;y\">x</a>"), "[:x](https://x y)");
+    EXPECT_EQ(show("<a href=\"https://x&#10;y\">x</a>"), "[:x](https://x%20y)");
     const auto address = "https:" + std::string(MarkedText::max_link - 6, 'x');
     EXPECT_EQ(read_markup("<a href='" + address + "'>x</a>", limit).links.size(), 1U);
     EXPECT_EQ(read_markup("<a href='" + address + "x'>x</a>", limit).links.size(), 0U);
+}
+
+TEST(Markup, ShowsWhereLinksLead) {
+    const auto link = [](const std::string &address) {
+        const auto links = read_markup("<a href=\"" + address + "\">x</a>", limit).links;
+        return links.empty() ? "none" : links[0];
+    };
+    // Shown as it is, this would read https://bank.com/login/evil.com@
+    EXPECT_EQ(link("https://\u202E@moc.live/nigol/moc.knab"),
+              "https://%E2%80%AE@moc.live/nigol/moc.knab");
+    EXPECT_EQ(link("https://x.org/&#x202E;a?\u2066b#\u200Bc\U000E0041\u061C"),
+              "https://x.org/%E2%80%AEa?%E2%81%A6b#%E2%80%8Bc%F3%A0%81%81%D8%9C");
+    // A Cyrillic letter, also after unusual slashes.
+    EXPECT_EQ(link("https://b\u0430nk.com/"), "https://b%D0%B0nk.com/");
+    EXPECT_EQ(link("https:/\\/b\u0430nk.com\\\u0430"), "https:/\\/b%D0%B0nk.com\\\u0430");
+    EXPECT_EQ(link("https:b\u0430nk.com"), "https:b%D0%B0nk.com");
+    EXPECT_EQ(link("https://bank.com   @evil.example"), "https://bank.com%20%20%20@evil.example");
+    EXPECT_EQ(link("mailto:\u0430nna@x.org?subject=\u0430"),
+              "mailto:%D0%B0nna@x.org?subject=\u0430");
+    // The rest of an address may have any letters.
+    EXPECT_EQ(link("https://x.org/stra\u00dfe/\u043c\u0438\u0440 a"),
+              "https://x.org/stra\u00dfe/\u043c\u0438\u0440 a");
+    EXPECT_EQ(link("https://"), "https://");
+    // It has to fit after that.
+    std::string longer = "https://";
+    while (longer.size() + 2 <= MarkedText::max_link) {
+        longer += "\u0430";
+    }
+    EXPECT_EQ(link(longer), "none");
 }
 
 TEST(Markup, HasLimits) {

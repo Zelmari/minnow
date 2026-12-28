@@ -5,6 +5,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <ctime>
 #include <functional>
 #include <initializer_list>
 #include <list>
@@ -90,17 +91,31 @@ class Loop {
     Loop &operator=(const Loop &) = delete;
 
     Result<Watch> watch(int fd, std::uint32_t events, Ready ready);
+    // Runs once, as soon as there is something to read. The loop keeps the
+    // descriptor until then, so it outlives whoever asked.
+    Result<void> once(Fd fd, Callback callback);
     Hook on_prepare(Callback callback);
     // Runs once, before the loop sleeps again.
     void defer(Callback callback);
+    // Hears true after everything else, right before the loop looks for something
+    // to do and perhaps sleeps, and false when it goes on. For whoever must notice
+    // that something hangs. There can be only one.
+    void on_sleep(std::function<void(bool asleep)> callback) { on_sleep_ = std::move(callback); }
 
     // Runs until quit(). Returns the exit code.
     int run();
     void quit(int code = 0) noexcept { exit_code_ = code; }
     // Handles what is ready, or waits up to the limit for something. For tests.
     void turn(Duration limit = Duration::max());
+    // Makes every timer due earlier, as if this much time had passed. For tests.
+    void skip(Duration time);
 
   private:
+    struct Once {
+        Fd fd;
+        Callback callback;
+        Watch watch{};
+    };
     explicit Loop(Fd epoll) noexcept;
     void run_deferred();
     void run_timers();
@@ -110,10 +125,16 @@ class Loop {
     std::list<std::unique_ptr<Watch::Entry>> watches_;
     std::list<std::unique_ptr<Hook::Entry>> hooks_;
     std::vector<Callback> deferred_;
+    std::function<void(bool)> on_sleep_;
     std::multimap<Clock::time_point, Timer *> timers_; // by the time they are due
     std::optional<int> exit_code_;
     int depth_ = 0;
+    std::vector<std::unique_ptr<Once>> once_; // last, because they stop watches
 };
+
+// Seconds since 1970. std::time() lags behind by some milliseconds, so what runs at a
+// full minute would still get the one before.
+std::time_t wall_time() noexcept;
 
 // Runs at a time on the wall clock, also after suspend. When someone changes
 // the clock it runs early, with changed = true.

@@ -34,11 +34,12 @@
 ---| '"no_address"' # It gave the computer no address.
 ---| '"denied"' # The user may not do this.
 ---| '"cancelled"' # Another attempt or the user ended it.
+---| '"unavailable"' # NetworkManager is not running.
 ---| '"failed"' # Anything else. See the message.
 
 ---@class minnow.network.connect_options
 ---@field password? string|userdata Needed if the network is neither open nor saved. It also replaces a saved password.
----@field on_done? fun(problem: minnow.wifi_problem?, message: string?) Runs when it is over. The problem is `nil` if it worked. The message is for people.
+---@field on_done? fun(problem: minnow.wifi_problem?, message: string?) Runs when it is over. `problem` is `nil` if it worked. `message` explains it in English, for the log. Write your own words for each `problem`.
 
 ---A Wi-Fi network.
 ---@class minnow.wifi_network
@@ -58,7 +59,7 @@ local wifi_network = {}
 function wifi_network:connect(options) end
 
 ---Deletes the saved password and settings.
----@param on_done? fun(problem: string?) Runs when it is over.
+---@param on_done? fun(problem: minnow.wifi_problem?, message: string?) Runs when it is over.
 function wifi_network:forget(on_done) end
 
 ---The connection in use, Wi-Fi networks, VPNs and airplane mode.
@@ -71,13 +72,14 @@ function wifi_network:forget(on_done) end
 ---@field internet minnow.internet_access What can be reached.
 ---@field addresses string[] The IP addresses of this computer on the connection in use.
 ---@field vpns string[] The names of the VPNs that are connected.
----@field wifi_enabled boolean Whether Wi-Fi is on. Set it to turn it on or off.
+---@field wifi_enabled boolean Whether Wi-Fi is on. Set it to turn it on or off. It changes when that has worked, and if not, it stays as it is.
 ---@field airplane_mode boolean Whether all radios are off: Wi-Fi, Bluetooth and mobile. Set it to turn them off or on.
----@field wifi_networks minnow.wifi_network[] Saved Wi-Fi networks and those nearby. While something shows them, the computer keeps looking for more, which uses power.
+---@field wifi_networks minnow.wifi_network[] Saved Wi-Fi networks and those nearby. First the connected one, then those in range, the saved ones first and the strongest before weaker ones. Networks that hide their name are left out. While something shows them, the computer keeps looking for more, which uses power.
+---@field scan_interval number How long to wait before looking for networks again, while something shows `wifi_networks`. Longer saves power.
 local network = {}
 
 ---Ends the connection in use. It stays off until someone connects again.
----@param on_done? fun(problem: string?) Runs when it is over. The problem is `nil` if it worked.
+---@param on_done? fun(problem: minnow.wifi_problem?, message: string?) Runs when it is over. `problem` is `nil` if it worked. `message` explains it in English, for the log. Write your own words for each `problem`.
 function network.disconnect(on_done) end
 
 return network

@@ -19,6 +19,7 @@
 #include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/syscall.h>
+#include <sys/time.h>
 #include <unistd.h>
 
 namespace minnow::image {
@@ -26,7 +27,10 @@ namespace {
 
 // Enough to decode the largest picture allowed, with room to resize it.
 constexpr rlim_t memory_limit = rlim_t{640} << 20;
-constexpr rlim_t cpu_seconds = 2;
+// The largest pictures take almost two seconds on a fast computer.
+constexpr rlim_t cpu_seconds = 6;
+constexpr rlim_t small_memory_limit = rlim_t{128} << 20;
+constexpr suseconds_t small_cpu_microseconds = 300'000;
 
 // Everything the decoders need. Threads are for librsvg's filters.
 constexpr std::array allowed_calls{
@@ -203,7 +207,7 @@ bool restrict_files(const std::vector<Access> &allowed) {
            syscall(__NR_landlock_restrict_self, ruleset.get(), 0) == 0;
 }
 
-void confine_decoder() {
+void confine_decoder(Share share) {
     // It must not outlive minnow-image, nor leave a copy of the file in a crash report.
     prctl(PR_SET_PDEATHSIG, SIGKILL);
     prctl(PR_SET_DUMPABLE, 0);
@@ -214,8 +218,15 @@ void confine_decoder() {
     limit(RLIMIT_NOFILE, 64, 64);
 #ifndef __SANITIZE_ADDRESS__
     // The address sanitizer reserves far more than this for itself.
-    limit(RLIMIT_DATA, memory_limit, memory_limit);
+    const rlim_t memory = share == Share::small ? small_memory_limit : memory_limit;
+    limit(RLIMIT_DATA, memory, memory);
 #endif
+    if (share == Share::small) {
+        // The limit above only knows whole seconds.
+        const itimerval timer{.it_interval = {},
+                              .it_value = {.tv_sec = 0, .tv_usec = small_cpu_microseconds}};
+        setitimer(ITIMER_PROF, &timer, nullptr);
+    }
     // Drawings may contain text, so fonts have to stay readable.
     std::vector<Access> fonts{{"/etc/fonts"},
                               {"/usr/share/fonts"},

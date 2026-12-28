@@ -16,7 +16,7 @@ namespace minnow::ui {
 // characters as a reader sees them.
 //
 // While it is secret, the text lives in a Secret, there is no history, and
-// shown() has a dot for each character.
+// shown() has the same text for each character, usually a dot.
 class EditBuffer {
   public:
     enum class Unit : std::uint8_t { character, word, all };
@@ -29,6 +29,7 @@ class EditBuffer {
     void set_secret(bool on);
     // What to draw, and how positions in it belong to positions in the text.
     std::string shown() const;
+    void set_dot(std::string_view dot);
     std::size_t to_shown(std::size_t at) const noexcept;
     std::size_t from_shown(std::size_t at) const noexcept;
 
@@ -77,6 +78,7 @@ class EditBuffer {
     std::size_t aligned(std::size_t at) const;
 
     std::string text_;
+    std::string dot_;
     std::unique_ptr<Secret> secret_;
     std::size_t caret_ = 0, anchor_ = 0;
     std::size_t limit_ = 4096;

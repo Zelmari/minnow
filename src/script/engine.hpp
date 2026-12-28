@@ -1,6 +1,7 @@
 #pragma once
 
 #include "base/error.hpp"
+#include "base/object.hpp"
 #include "base/reactive.hpp"
 #include "script/problem.hpp"
 
@@ -24,6 +25,7 @@ namespace minnow::script {
 class Elements;
 class Modules;
 class WindowHost;
+struct Type;
 
 // Where a function came from, for error messages. Costs nothing until needed.
 struct Origin {
@@ -99,8 +101,12 @@ class Engine {
         ui::Context *elements = nullptr;
         WindowHost *windows = nullptr;
         // Shows sample values instead of real ones and does nothing that has an
-        // effect outside of Minnow. For checking a config.
+        // effect outside of Minnow. For checking and drawing a config.
         bool simulate = false;
+        // Besides, tries every handler and both sides of each condition, to find
+        // their mistakes. This changes the state of the config as if somebody had
+        // used everything, so what it shows then means nothing.
+        bool rehearse = false;
         // Which sample values are nil or empty, to find what a config forgets.
         enum class Missing : std::uint8_t {
             nothing,
@@ -157,6 +163,7 @@ class Engine {
     // Null if there are no windows.
     Elements *elements() const noexcept { return elements_.get(); }
     bool simulated() const noexcept { return options_.simulate; }
+    bool rehearses() const noexcept { return options_.rehearse; }
     const Options &options() const noexcept { return options_; }
 
     // Effects and timers that the running code creates belong to this scope:
@@ -234,6 +241,14 @@ class Engine {
     const std::vector<std::string> &files() const noexcept { return files_; }
     // The place in the config that is calling a binding right now.
     std::pair<std::uint16_t, std::uint32_t> place(lua_State *state);
+    // Where the function on top of the stack was written.
+    std::pair<std::uint16_t, std::uint32_t> place_of_function(lua_State *state);
+
+    // The config has set a field that has a default.
+    void remember_setting(const Type &type, unsigned member, Source &source);
+    // After a reload: what the previous config has set, and this one has not,
+    // goes back to its default. Call it while both are there.
+    void reset_settings_of(const Engine &previous) const;
 
     // Property functions may only read, because they run at any time and as
     // often as needed. Raises an error if one is running.
@@ -251,8 +266,12 @@ class Engine {
         bool previous_;
     };
 
-    // While simulating: remembers a callback, to try it out after loading.
-    void rehearse(std::function<void()> callback) { rehearsals_.push_back(std::move(callback)); }
+    // Remembers a callback, to try it out after loading. See Options::rehearse.
+    void rehearse(std::function<void()> callback) {
+        if (options_.rehearse) {
+            rehearsals_.push_back(std::move(callback));
+        }
+    }
     std::vector<std::function<void()>> take_rehearsals() { return std::exchange(rehearsals_, {}); }
     // Runs those that were remembered after there were this many.
     void rehearse_since(std::size_t count);
@@ -294,6 +313,7 @@ class Engine {
     // The error being thrown. Its message is what Lua code can see of it.
     std::unique_ptr<Fault> fault_;
     std::string traced_message_, last_message_;
+    std::string syntax_message_; // of the last file that is no Lua, for require
     std::vector<std::string> trace_;
     struct Command {
         std::string name;
@@ -302,6 +322,16 @@ class Engine {
         std::uint32_t line;
     };
     std::vector<Command> commands_;
+    struct Setting {
+        const Type *type;
+        unsigned member;
+        Source *module;
+        // Instead of a module. It may be gone.
+        Object::Handle object;
+        Source *source() const noexcept { return module ? module : object.get(); }
+    };
+    Setting *find_setting(const Type &type, unsigned member, const Source &source) const noexcept;
+    std::vector<std::unique_ptr<Setting>> settings_;
     std::vector<std::function<void()>> rehearsals_;
     std::shared_ptr<Engine *> self_;
     std::vector<std::size_t> reported_; // hashes of problems from code that repeats

@@ -12,6 +12,7 @@
 - [minnow.brightness](brightness.md): The brightness of built-in monitors and of keyboards.
 - [minnow.clipboard](clipboard.md): What was copied: text and pictures, with a history.
 - [minnow.files](files.md): Read, write and watch files.
+- [minnow.lock_screen](lock_screen.md): What the lock screen has to say. Only for `lock.lua`.
 - [minnow.media](media.md): What music and video players are playing, and buttons to control them.
 - [minnow.network](network.md): The connection in use, Wi-Fi networks, VPNs and airplane mode.
 - [minnow.notifications](notifications.md): Receives notifications from programs, for you to show.

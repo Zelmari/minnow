@@ -4,6 +4,7 @@
 
 #include <concepts>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <type_traits>
@@ -21,6 +22,8 @@ enum class State : std::uint8_t {
     disabled,
     enter, // where it starts when it appears
     leave, // where it goes before it disappears
+    // Never counts for the element itself, but for the box of its tooltip.
+    tooltip = 8,
 };
 inline constexpr std::size_t state_count = 7;
 
@@ -51,6 +54,21 @@ struct Transition {
     bool all = true; // counts for all properties that have no transition of their own
 };
 
+// How far a shadow can be moved, blurred or spread, in logical pixels.
+inline constexpr float farthest_shadow = 1000;
+
+// A piece of a text that differs from the text around it. What is not set is as there.
+struct StyledPart {
+    std::uint32_t begin = 0, end = 0; // bytes of the whole text
+    std::uint32_t on_click = 0;       // as in Value::callback(), or 0
+    std::optional<paint::Color> color, background;
+    std::optional<float> size, letter_spacing, weight;
+    std::optional<bool> italic, underline, strikethrough;
+    std::optional<std::uint8_t> cursor; // a Cursor
+    std::string_view font, link;        // empty if there is none
+    bool operator==(const StyledPart &) const = default;
+};
+
 // A value for a property. Small, and cheap to copy: long ones are shared.
 class Value {
   public:
@@ -71,6 +89,7 @@ class Value {
         shadows,
         transitions,
         numbers,
+        parts, // a text with pieces that have a style of their own
     };
 
     constexpr Value() noexcept = default;
@@ -129,10 +148,14 @@ class Value {
     static Value corners(const paint::Corners &corners);
     // The angle is only used by linear and conic gradients.
     static Value gradient(paint::Fill::Kind kind, float angle, std::span<const paint::Stop> stops);
-    // The first one is drawn on top, as in CSS.
+    // The first one is drawn on top, as in CSS. No number in it may be beyond
+    // farthest_shadow.
     static Value shadows(std::span<const paint::Shadow> shadows);
     static Value transitions(std::span<const Transition> transitions);
     static Value numbers(std::span<const float> numbers);
+    // The parts must be in the order of the text and not overlap. Numbers move into
+    // the range of their property. Without parts, it is a plain text.
+    static Value parts(std::string_view text, std::span<const StyledPart> parts);
 
     constexpr Kind kind() const noexcept { return kind_; }
     constexpr explicit operator bool() const noexcept { return kind_ != Kind::none; }
@@ -150,6 +173,7 @@ class Value {
         return kind_ == Kind::choice || kind_ == Kind::callback ? data_.index : 0;
     }
     template <typename T> constexpr T choice() const noexcept { return static_cast<T>(index()); }
+    // All of it, also if it has parts.
     std::string_view text() const noexcept;
     // Also turn a single number into four equal ones.
     paint::Edges edges() const noexcept;
@@ -157,10 +181,12 @@ class Value {
     std::span<const paint::Shadow> shadows() const noexcept;
     std::span<const Transition> transitions() const noexcept;
     std::span<const float> numbers() const noexcept;
+    std::span<const StyledPart> parts() const noexcept;
     // A color or a gradient, ready to draw. Valid as long as this value.
     paint::Fill fill() const noexcept;
 
   private:
+    friend class Defaults;
     friend class Node;
     friend class Tree;
     struct Block;

@@ -69,7 +69,7 @@ class SharedMemory final : public Buffers {
   public:
     explicit SharedMemory(Connection &connection) noexcept : connection_(connection) {}
 
-    bool ready(Size size) const noexcept override {
+    bool ready(Size size) override {
         return size != size_ || buffers_.size() < 2 ||
                std::ranges::any_of(buffers_, [](const auto &buffer) { return !buffer->busy; });
     }

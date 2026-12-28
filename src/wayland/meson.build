@@ -9,7 +9,7 @@ wlr_protocols = dependency('wlr-protocols').get_variable('pkgdatadir')
 
 # Protocols for all parts. Code that nobody uses does not end up in a program.
 protocol_files = [
-  wayland_protocols / 'stable/tablet/tablet-v2.xml', # cursor-shape-v1 refers to it
+  wayland_protocols / 'stable/linux-dmabuf/linux-dmabuf-v1.xml',
   wayland_protocols / 'stable/viewporter/viewporter.xml',
   wayland_protocols / 'stable/xdg-shell/xdg-shell.xml',
   wayland_protocols / 'staging/cursor-shape/cursor-shape-v1.xml',
@@ -17,6 +17,8 @@ protocol_files = [
   wayland_protocols / 'staging/ext-data-control/ext-data-control-v1.xml',
   wayland_protocols / 'staging/ext-foreign-toplevel-list/ext-foreign-toplevel-list-v1.xml',
   wayland_protocols / 'staging/ext-idle-notify/ext-idle-notify-v1.xml',
+  wayland_protocols / 'staging/ext-image-capture-source/ext-image-capture-source-v1.xml',
+  wayland_protocols / 'staging/ext-image-copy-capture/ext-image-copy-capture-v1.xml',
   wayland_protocols / 'staging/ext-session-lock/ext-session-lock-v1.xml',
   wayland_protocols / 'staging/ext-workspace/ext-workspace-v1.xml',
   wayland_protocols / 'staging/fractional-scale/fractional-scale-v1.xml',
@@ -44,7 +46,7 @@ endforeach
 
 protocols = declare_dependency(
   sources: protocol_headers,
-  link_with: static_library('minnow-protocols', protocol_code, dependencies: wayland_client),
+  link_with: static_library('minnow-protocols', protocol_code, 'tablet.c', dependencies: wayland_client),
   dependencies: wayland_client,
 )
 

@@ -20,6 +20,9 @@ namespace minnow::wayland {
 // someone calls read().
 class Clipboard {
   public:
+    // Password managers offer this kind of data next to the password.
+    static constexpr const char *password_hint = "x-kde-passwordManagerHint";
+
     // changed() runs once at the start, and whenever a program copies something.
     static Result<std::unique_ptr<Clipboard>> create(Connection &connection,
                                                      std::function<void()> changed);
@@ -38,6 +41,7 @@ class Clipboard {
 
     // For the connection, which keeps them.
     struct Device;
+    struct Paste;
 
     // Runs from the loop. Fails if the other program takes too long or sends
     // more than the limit. A new read replaces one that is still
@@ -54,7 +58,7 @@ class Clipboard {
         std::shared_ptr<const void> keep; // keeps the data alive
     };
     // Offers data to other programs, until another program copies something or
-    // this object is destroyed.
+    // this object is destroyed. Those that are reading then still get all of it.
     void write(Content content);
     void write_text(std::shared_ptr<const std::string> text);
     void write_text(std::string text) {
@@ -67,7 +71,7 @@ class Clipboard {
   private:
     struct Events;
     struct Reading;
-    struct Sending;
+    static std::size_t kept_bytes(const std::vector<std::unique_ptr<Paste>> &pastes);
     Clipboard(Connection &connection, Device &device, std::function<void()> changed);
     void tell();
     void receive();
@@ -83,7 +87,6 @@ class Clipboard {
     Owned<ext_data_control_source_v1> source_;
     Content content_;
     std::unique_ptr<Reading> reading_;
-    std::vector<std::unique_ptr<Sending>> sending_;
 };
 
 } // namespace minnow::wayland

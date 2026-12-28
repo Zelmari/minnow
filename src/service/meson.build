@@ -18,6 +18,7 @@ service_library = static_library(
   'admin.cpp',
   'admin_module.cpp',
   'airplane.cpp',
+  'app_scope.cpp',
   'app_search.cpp',
   'apps.cpp',
   'apps_module.cpp',

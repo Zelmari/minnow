@@ -7,6 +7,13 @@
 namespace minnow {
 namespace {
 
+api::WifiProblem kind_of(const WifiError &error) {
+    return static_cast<api::WifiProblem>(error.problem);
+}
+api::WifiProblem kind_of_bus(const BusError &error) {
+    return static_cast<api::WifiProblem>(wifi_problem(error));
+}
+
 class NetworkItem final : public api::WifiNetwork {
   public:
     NetworkItem(WifiNetworks &wifi, minnow::WifiNetwork first)
@@ -35,19 +42,11 @@ class NetworkItem final : public api::WifiNetwork {
     void connect(const api::WifiNetworkConnectOptions &options) override {
         const auto password = options.password.value_or(api::Password()).bytes;
         wifi_.connect(value.id, std::string(password.begin(), password.end()),
-                      [on_done = options.on_done](const std::expected<void, WifiError> &result) {
-                          if (!on_done) {
-                              return;
-                          }
-                          if (result) {
-                              (*on_done)(std::nullopt, std::nullopt);
-                          } else {
-                              (*on_done)(static_cast<api::WifiProblem>(result.error().problem),
-                                         result.error().message);
-                          }
-                      });
+                      report(options.on_done, kind_of));
     }
-    void forget(Hear on_done) override { wifi_.forget(value.id, report(std::move(on_done))); }
+    void forget(Hear<api::WifiProblem> on_done) override {
+        wifi_.forget(value.id, report(std::move(on_done), kind_of_bus));
+    }
 
     minnow::WifiNetwork value;
 
@@ -59,7 +58,7 @@ class NetworkModule final : OnBus, public api::Network {
   public:
     explicit NetworkModule(Loop &loop)
         : OnBus{Bus::shared(loop, Bus::Kind::system)}, commands_(loop), airplane_(loop, commands_),
-          network_(*bus), wifi_(*bus),
+          network_(*bus), wifi_(*bus, to_duration(scan_interval_default)),
           networks_(
               [this]() -> const auto & { return wifi_.networks(); },
               [this](const auto &value) { return std::make_unique<NetworkItem>(wifi_, value); }) {}
@@ -87,16 +86,32 @@ class NetworkModule final : OnBus, public api::Network {
         airplane_.enable(value, nullptr);
         return {};
     }
+    double scan_interval() override { return scan_interval_; }
+    Result<void> set_scan_interval(double value) override {
+        if (scan_interval_ != value) {
+            scan_interval_ = value;
+            wifi_.set_scan_interval(to_duration(value));
+            changed(scan_interval_field);
+        }
+        return {};
+    }
     std::vector<api::WifiNetwork *> wifi_networks() override {
         return networks_.all<api::WifiNetwork>();
     }
-    void disconnect(Hear on_done) override { network_.disconnect(report(std::move(on_done))); }
+    void disconnect(Hear<api::WifiProblem> on_done) override {
+        network_.disconnect(report(std::move(on_done), kind_of_bus));
+    }
 
   protected:
     void start() override {}
     void stop() noexcept override {}
 
   private:
+    static Loop::Duration to_duration(double seconds) {
+        return std::chrono::duration_cast<Loop::Duration>(std::chrono::duration<double>(seconds));
+    }
+
+    double scan_interval_ = scan_interval_default;
     Commands commands_;
     Airplane airplane_;
     minnow::Network network_;

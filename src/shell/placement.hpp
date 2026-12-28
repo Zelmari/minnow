@@ -2,10 +2,12 @@
 
 #include "api/ui.hpp"
 #include "paint/canvas.hpp"
+#include "ui/tree.hpp"
 #include "wayland/window.hpp"
 
 #include <cstdint>
 #include <functional>
+#include <optional>
 
 // Where the windows of a config go, and how large they are.
 namespace minnow::shell {
@@ -18,6 +20,14 @@ wayland::LayerWindow::Options place(const api::BarOptions &bar, wayland::Size ro
                                     const Measure &measure);
 wayland::LayerWindow::Options place(const api::PanelOptions &panel, wayland::Size room,
                                     const Measure &measure);
+wayland::LayerWindow::Options place(const api::MistakesOptions &message, wayland::Size room,
+                                    const Measure &measure);
+// Rounds up to lengths that are whole real pixels, if there are such at this
+// scale. Otherwise the content could be one pixel off.
+wayland::Margins whole_pixels(const wayland::Margins &room, double scale);
+// The room for the shadow of a window: what its config says, or else as much as
+// the shadow needs.
+wayland::Margins shadow_room(const std::optional<api::Edges> &given, const ui::Tree &tree);
 // The size of a normal window when it opens.
 wayland::Size window_size(const api::WindowOptions &window, wayland::Size room,
                           const Measure &measure);

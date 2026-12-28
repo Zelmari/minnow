@@ -3,9 +3,7 @@
 #include "script/binding.hpp"
 
 namespace minnow::shell {
-namespace {
 
-// The argument of content functions.
 int push_monitor(lua_State *state, const wayland::Monitor &monitor) {
     lua_createtable(state, 0, 5);
     script::push(state, monitor.name);
@@ -21,24 +19,26 @@ int push_monitor(lua_State *state, const wayland::Monitor &monitor) {
     return 1;
 }
 
-} // namespace
-
 ConfigScene::ConfigScene(Toolkit &toolkit, script::Engine &engine, const script::Window &window,
                          const wayland::Monitor &monitor)
-    : Scene(toolkit), engine_(engine) {
+    : ConfigScene(toolkit, &engine) {
     content_ = window.fill(tree().root(),
                            [monitor](lua_State *state) { return push_monitor(state, monitor); });
 }
 
 bool ConfigScene::handle(ui::Node &node, std::uint32_t callback, const ui::Event &event) {
-    return content_ && engine_.elements()->handle(node, callback, event);
+    return content_ && engine_->elements()->handle(node, callback, event);
 }
 
 void ConfigScene::fill_row(ui::Node &list, std::uint32_t callback, std::size_t index,
                            ui::Node &row) {
     if (content_) {
-        engine_.elements()->fill_row(list, callback, index, row);
+        content_->fill_row(list, callback, index, row);
     }
+}
+
+std::shared_ptr<script::Content> ConfigScene::fill_tooltip(std::uint32_t callback, ui::Node &box) {
+    return content_ ? engine_->elements()->fill_tooltip(callback, box) : nullptr;
 }
 
 } // namespace minnow::shell

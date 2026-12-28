@@ -194,6 +194,17 @@ TEST_F(ClipboardHistoryTest, NeverKeepsSecrets) {
     EXPECT_EQ(previews().size(), 2U);
 }
 
+TEST_F(ClipboardHistoryTest, FindsTheHintBehindManyTypes) {
+    read();
+    Data data{{plain, "password"}, {hint, "secret"}};
+    for (int i = 0; i < 100; ++i) {
+        data["video/" + std::to_string(i)] = "x"; // after the text, before the hint
+    }
+    offer(data);
+    EXPECT_EQ(current(), "nothing");
+    EXPECT_EQ(previews(), Texts());
+}
+
 TEST_F(ClipboardHistoryTest, SkipsWhatIsOfNoUse) {
     read();
     offer({{plain, "a"}});
@@ -348,6 +359,52 @@ TEST_F(ClipboardHistoryTest, RemovesEntries) {
     EXPECT_TRUE(compositor->clipboard.empty());
 }
 
+TEST_F(ClipboardHistoryTest, RemovingAnOldOneLeavesTheNewOne) {
+    read();
+    offer({{plain, "old"}});
+    // Another program is slow to send what it has copied.
+    compositor->stall_clipboard = true;
+    offer({{plain, "new"}});
+    ASSERT_EQ(compositor->stalled.size(), 1U);
+    history->entries()[0]->remove();
+    EXPECT_EQ(current(), "nothing");
+    settle();
+    EXPECT_FALSE(compositor->clipboard.empty());
+    ASSERT_EQ(write(compositor->stalled.front().get(), "new", 3), 3);
+    compositor->stalled.clear();
+    until([&] { return current() == "new"; });
+    // The same while it is not clear yet whether it is a secret.
+    offer({{plain, "public"}, {hint, "no"}});
+    history->entries()[0]->remove();
+    settle();
+    EXPECT_FALSE(compositor->clipboard.empty());
+    compositor->stalled.clear();
+    compositor->stall_clipboard = false;
+    settle();
+    // And if Minnow has just copied it itself.
+    offer({{plain, "older"}});
+    ASSERT_TRUE(history->copy("own"));
+    history->entries()[0]->remove();
+    settle();
+    EXPECT_EQ(current(), "own");
+    EXPECT_EQ(paste(plain), "own");
+}
+
+TEST_F(ClipboardHistoryTest, CopyingWhatIsThereKeepsItsFormats) {
+    read();
+    offer({{plain, "first"}});
+    offer({{plain, "bold"}, {"text/html", "<b>bold</b>"}});
+    EXPECT_TRUE(history->entries()[0]->copy());
+    settle();
+    EXPECT_EQ(compositor->data_source, nullptr) << "Minnow took it over";
+    EXPECT_TRUE(compositor->clipboard.contains("text/html"));
+    // It is needed once something else is there.
+    EXPECT_TRUE(history->entries()[1]->copy());
+    EXPECT_TRUE(history->entries()[0]->copy());
+    settle();
+    EXPECT_EQ(paste(plain), "bold");
+}
+
 TEST_F(ClipboardHistoryTest, NothingComesBackAfterItWasCleared) {
     read();
     compositor->stall_clipboard = true;
@@ -478,10 +535,32 @@ TEST_P(ClipboardOffersTest, TheDeviceEndsWhileNobodyReads) {
     // Also while somebody does.
     compositor->finish_clipboard();
     settle();
-    EXPECT_FALSE(history->available());
+    EXPECT_TRUE(history->available());
+    EXPECT_EQ(compositor->clipboard_devices(), 1U);
     ASSERT_TRUE(history->copy("again"));
     settle();
     EXPECT_EQ(paste(plain), "again");
+}
+
+TEST_P(ClipboardOffersTest, AnotherInputDevice) {
+    for (const bool at_once : {true, false}) {
+        read();
+        offer({{plain, "a"}});
+        auto &old = *compositor->seats.front();
+        compositor->finish_clipboard();
+        compositor->remove_seat(old);
+        if (!at_once) {
+            settle();
+            EXPECT_FALSE(history->available());
+        }
+        compositor->add_seat(WL_SEAT_CAPABILITY_POINTER);
+        settle();
+        EXPECT_TRUE(history->available());
+        offer({{plain, "b"}});
+        EXPECT_EQ(current(), "b");
+        history->clear();
+        settle();
+    }
 }
 
 INSTANTIATE_TEST_SUITE_P(, ClipboardOffersTest,

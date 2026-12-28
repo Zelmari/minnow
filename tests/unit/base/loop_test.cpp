@@ -7,6 +7,8 @@
 #include <optional>
 #include <string>
 #include <sys/epoll.h>
+#include <sys/eventfd.h>
+#include <thread>
 #include <unistd.h>
 
 namespace minnow {
@@ -58,6 +60,24 @@ TEST_F(LoopTest, StartingAgainMovesATimer) {
     EXPECT_GE(Loop::Clock::now() - start, 40ms);
     loop->turn(5ms);
     EXPECT_EQ(runs, 1);
+}
+
+TEST_F(LoopTest, SkippedTimeCountsForEveryTimer) {
+    std::string order;
+    Loop::Timer late(*loop, [&] { order += "late "; });
+    Loop::Timer early(*loop, [&] { order += "early "; });
+    Loop::Timer never(*loop, [&] { order += "never "; });
+    late.start(2h, 1h);
+    early.start(1h);
+    never.start(1000h);
+    loop->skip(50min);
+    loop->turn(0ms);
+    EXPECT_EQ(order, "");
+    loop->skip(3h);
+    loop->turn();
+    EXPECT_EQ(order, "early late ");
+    never.stop();
+    EXPECT_FALSE(never.running());
 }
 
 TEST_F(LoopTest, SlackLetsTimersShareAWakeup) {
@@ -154,12 +174,35 @@ TEST_F(LoopTest, DeferredWorkRunsBeforeSleeping) {
     EXPECT_EQ(order, "first prepare second prepare ");
 }
 
+TEST_F(LoopTest, DeferredWorkRunsBeforeTimersOfTheSameEvent) {
+    std::string order;
+    Loop::Timer timer(*loop, [&] { order += "timer "; });
+    const Fd event(eventfd(1, EFD_CLOEXEC | EFD_NONBLOCK));
+    auto watch = loop->watch(event.get(), EPOLLIN, [&](std::uint32_t) {
+        loop->defer([&] { order += "deferred "; });
+        timer.start(0ms);
+    });
+    ASSERT_TRUE(watch);
+    loop->turn();
+    EXPECT_EQ(order, "deferred timer ");
+}
+
 TEST_F(LoopTest, TheNewestHookRunsFirst) {
     std::string order;
     const auto connection = loop->on_prepare([&] { order += "flush "; });
     const auto user = loop->on_prepare([&] { order += "draw "; });
     loop->turn(0ms);
     EXPECT_EQ(order, "draw flush ");
+}
+
+TEST_F(LoopTest, SaysWhenItSleeps) {
+    std::string order;
+    const auto hook = loop->on_prepare([&] { order += "prepare "; });
+    Loop::Timer timer(*loop, [&] { order += "timer "; });
+    loop->on_sleep([&](bool asleep) { order += asleep ? "asleep " : "awake "; });
+    timer.start(1ms);
+    loop->turn();
+    EXPECT_EQ(order, "prepare asleep awake timer ");
 }
 
 TEST_F(LoopTest, QuitEndsRunWithItsCode) {
@@ -184,6 +227,15 @@ TEST_F(LoopTest, WallTimersFollowTheClock) {
     (*timer)->stop();
     loop->turn(20ms);
     EXPECT_FALSE(result);
+}
+
+TEST(WallTime, IsNeverBehindAtAFullSecond) {
+    using std::chrono::system_clock;
+    const auto next = std::chrono::ceil<std::chrono::seconds>(system_clock::now());
+    std::this_thread::sleep_until(next - 5ms);
+    while (system_clock::now() < next) {
+    }
+    EXPECT_GE(wall_time(), system_clock::to_time_t(next));
 }
 
 TEST_F(LoopTest, SignalsArriveThroughTheLoop) {

@@ -93,4 +93,9 @@ class Windows final : public script::WindowHost, private ConfigViewOwner {
     Signal<const wayland::Monitor &>::Listener added_, changed_, removed_;
 };
 
+// The names of the monitors that a window should be on now. The empty name is the
+// one where the user works.
+std::vector<std::string> chosen_monitors(const wayland::Connection &connection,
+                                         const api::MonitorChoice &choice);
+
 } // namespace minnow::shell

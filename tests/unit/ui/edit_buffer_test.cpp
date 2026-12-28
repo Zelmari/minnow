@@ -9,6 +9,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <sys/mman.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <vector>
@@ -146,6 +147,27 @@ TEST(Secret, WipesWhatIsRemoved) {
     secret.clear();
     EXPECT_TRUE(std::ranges::all_of(std::string_view(memory, Secret::limit),
                                     [](char byte) { return byte == 0; }));
+}
+
+TEST(Secret, StaysOutOfOtherProcesses) {
+    Secret secret;
+    ASSERT_TRUE(secret.insert(0, "made-up text"));
+    const auto page = static_cast<std::uintptr_t>(sysconf(_SC_PAGESIZE));
+    const auto address = reinterpret_cast<std::uintptr_t>(secret.bytes().data()) / page * page;
+    const auto is_there = [&] {
+        unsigned char state = 0;
+        return mincore(reinterpret_cast<void *>(address), page, &state) == 0;
+    };
+    const pid_t child = fork();
+    if (child == 0) {
+        _exit(is_there() ? 1 : 0);
+    }
+    int status = 0;
+    ASSERT_EQ(waitpid(child, &status, 0), child);
+    EXPECT_TRUE(WIFEXITED(status) && WEXITSTATUS(status) == 0) << "the child has the text";
+    EXPECT_TRUE(is_there());
+    ASSERT_TRUE(secret.insert(0, "a "));
+    EXPECT_EQ(std::string_view(secret.bytes().data(), secret.bytes().size()), "a made-up text");
 }
 
 // Looks at the flags of the memory: locked, and not part of a core dump.

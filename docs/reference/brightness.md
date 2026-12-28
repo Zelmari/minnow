@@ -50,7 +50,7 @@ Fails if: There is no such monitor.
 local minnow = require("minnow")
 local brightness = require("minnow.brightness")
 
--- For keys: minnowctl brighter
+-- For keys: minnowctl call brighter
 minnow.command("brighter", function() brightness.change(5) end)
 ```
 

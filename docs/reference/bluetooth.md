@@ -11,8 +11,8 @@ local minnow = require("minnow")
 local ui = require("minnow.ui")
 local bluetooth = require("minnow.bluetooth")
 
-ui.popup {
-  id = "bluetooth",
+local menu = ui.popup {
+  id = "bluetooth", background = "#202028", radius = 8, padding = 8,
   content = function()
     return ui.column {
       ui.switch {
@@ -40,7 +40,16 @@ ui.popup {
   end,
 }
 
--- For a key: minnowctl headphones
+ui.bar {
+  content = function()
+    return ui.button {
+      ui.icon { name = "bluetooth-active-symbolic" }, label = "Bluetooth",
+      on_click = function() menu:toggle() end,
+    }
+  end,
+}
+
+-- For a key: minnowctl call headphones
 minnow.command("headphones", function()
   for _, device in ipairs(bluetooth.devices) do
     if device.id == "00:00:5E:00:53:01" then device:connect(function(problem) print(problem or "Connected") end) end
@@ -56,31 +65,31 @@ end)
 
 ## bluetooth_device
 
-A paired device.
+A paired device. `exists` is false once it is gone.
 
 - `id`: string. Its address.
-- `name`: string. Its name.
+- `name`: string. Its name. If it has none, its address, which is the same as `id`.
 - `icon`: string. The name of an icon for this kind of device, or empty.
 - `state`: one of `"disconnected"`, `"connecting"`, `"connected"`, `"disconnecting"`. Whether it is connected.
-- `percent`: number, 0 to 100 or `nil`. How full its battery is. `nil`: The device does not say.
+- `percent`: number, 0 to 100 or `nil`. How full its battery is, if the device tells it over Bluetooth. `devices` of `minnow.battery` knows some more. `nil`: The device does not say.
 
 ### `bluetooth_device:connect([on_done])`
 
 Connects it. That can take a while.
 
-- `on_done`: `function(problem)`. Runs when it is over. The problem is `nil` if it worked. Can be left out.
+- `on_done`: `function(problem, message)`. Runs when it is over. `problem` is `nil` if it worked. `message` explains it in English, for the log. Write your own words for each `problem`. Can be left out.
 
 ### `bluetooth_device:disconnect([on_done])`
 
 Disconnects it.
 
-- `on_done`: `function(problem)`. Runs when it is over. Can be left out.
+- `on_done`: `function(problem, message)`. Runs when it is over. Can be left out.
 
 ### `bluetooth_device:forget([on_done])`
 
 Ends the pairing.
 
-- `on_done`: `function(problem)`. Runs when it is over. Can be left out.
+- `on_done`: `function(problem, message)`. Runs when it is over. Can be left out.
 
 ## bluetooth_state
 
@@ -90,3 +99,16 @@ Whether a device is connected.
 - `"connecting"`: It will be soon, or not.
 - `"connected"`: It is.
 - `"disconnecting"`: Not for long.
+
+## bluetooth_problem
+
+Why something with a device did not work.
+
+- `"no_answer"`: The device did not answer. It may be off or too far away.
+- `"off"`: Bluetooth is off.
+- `"blocked"`: Airplane mode or a switch turns Bluetooth off.
+- `"busy"`: Bluetooth is still busy with something else.
+- `"not_paired"`: The device is not paired any more.
+- `"denied"`: The user may not do this.
+- `"unavailable"`: There is no Bluetooth.
+- `"failed"`: Anything else. See the message.

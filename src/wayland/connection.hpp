@@ -74,6 +74,8 @@ class Connection {
     // The connection is not ready() yet. Add listeners before the loop runs.
     static Result<std::unique_ptr<Connection>> connect(Loop &loop, const char *socket = nullptr);
     static Result<std::unique_ptr<Connection>> connect(Loop &loop, Fd socket);
+    // The socket of a new connection that nobody has used yet, for the above.
+    static Result<Fd> open_socket();
     // Destroy everything that uses the connection first. Not allowed inside a
     // callback from this part, other than on_lost.
     ~Connection();
@@ -88,6 +90,8 @@ class Connection {
     Signal<const Error &> on_lost;
     // Something is wrong but Minnow goes on, for example with a broken keymap.
     Signal<const Error &> on_problem;
+    // For parts that build on this one. on_problem runs later, from the loop.
+    void report(Error problem);
 
     // Whether something can be used. This may change while running.
     bool supports(Protocol protocol) const noexcept;
@@ -120,6 +124,9 @@ class Connection {
     Signal<const Monitor &> on_monitor_added;
     Signal<const Monitor &> on_monitor_changed;
     Signal<const Monitor &> on_monitor_removed;
+
+    bool has_keyboard() const noexcept;
+    Signal<> on_keyboard_changed;
 
     Loop &loop() const noexcept { return loop_; }
     // Null after on_lost.

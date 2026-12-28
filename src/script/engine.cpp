@@ -188,6 +188,17 @@ std::pair<std::uint16_t, std::uint32_t> Engine::place(lua_State *state) {
     return {0, 0};
 }
 
+std::pair<std::uint16_t, std::uint32_t> Engine::place_of_function(lua_State *state) {
+    lua_Debug info;
+    lua_pushvalue(state, -1);
+    lua_getinfo(state, ">S", &info);
+    if (info.linedefined <= 0) {
+        return {0, 0}; // one of Lua itself
+    }
+    return {file_number(info.source + (*info.source == '@' ? 1 : 0)),
+            static_cast<std::uint32_t>(info.linedefined)};
+}
+
 int Engine::load(lua_State *state, std::string_view text, const std::string &name) {
     file_number(name);
     if (text.starts_with("\xEF\xBB\xBF")) {
@@ -255,6 +266,7 @@ void Engine::push_file(lua_State *state, const std::string &name) {
         if (lua_rawlen(state, -1) == 0) {
             raise(state, {.message = name + " has mistakes", .silent = true});
         }
+        syntax_message_ = lua_tostring(state, -1);
         lua_error(state);
     }
 }
@@ -431,6 +443,7 @@ void Engine::finish(int status, const Origin &origin, std::string message) {
         problem.trace.push_back(std::move(place));
     }
     problem.message = std::move(message);
+    problem.raised = status == LUA_ERRRUN && !known && last_message_ != syntax_message_;
     const auto text = source(problem.file);
     if (!left_out_.empty() && !known && problem.message.contains("nil")) {
         problem.message = left_out_ + " can be nil, and then this fails: " + problem.message;
@@ -513,6 +526,34 @@ bool Engine::add_command(const std::string &name, lua_State *state) {
     return true;
 }
 
+Engine::Setting *Engine::find_setting(const Type &type, unsigned member,
+                                      const Source &source) const noexcept {
+    const auto found = std::ranges::find_if(settings_, [&](const auto &setting) {
+        return setting->type == &type && setting->member == member && setting->source() == &source;
+    });
+    return found == settings_.end() ? nullptr : found->get();
+}
+
+void Engine::remember_setting(const Type &type, unsigned member, Source &source) {
+    if (find_setting(type, member, source)) {
+        return;
+    }
+    std::erase_if(settings_, [](const auto &setting) { return !setting->source(); });
+    settings_.push_back(std::unique_ptr<Setting>(
+        type.module
+            ? new Setting{&type, member, &source, Object::Handle()}
+            : new Setting{&type, member, nullptr, Object::Handle(&static_cast<Object &>(source))}));
+}
+
+void Engine::reset_settings_of(const Engine &previous) const {
+    for (const auto &setting : previous.settings_) {
+        auto *source = setting->source();
+        if (source && !find_setting(*setting->type, setting->member, *source)) {
+            setting->type->reset(*source, setting->member);
+        }
+    }
+}
+
 std::vector<std::string> Engine::command_names() const {
     std::vector<std::string> names;
     for (const auto &command : commands_) {
@@ -557,7 +598,8 @@ std::string Engine::source(const std::string &file) const {
         }
     }
     return file.empty() ? std::string{}
-                        : read_file(options_.folder + "/" + file, file).value_or(std::string{});
+                        : read_file_in_time(options_.folder + "/" + file, max_file_size)
+                              .value_or(std::string{});
 }
 
 namespace {

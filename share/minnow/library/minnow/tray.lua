@@ -20,8 +20,11 @@
 ---@class minnow.tray_item
 ---@field id string Different for every icon. It stays the same while the program runs.
 ---@field app_id string What the program calls itself. Some programs share the same text.
----@field name string The name to show.
----@field tooltip? string Text to show while the pointer is over the icon.
+---@field name string A name that is never empty: `title`, or else `tooltip_title` or `app_id`.
+---@field title string The title that the program gives, or empty.
+---@field tooltip? string Text to show while the pointer is over the icon: `tooltip_title` and `tooltip_text`, each on its own line.
+---@field tooltip_title string The first part of the tooltip, or empty.
+---@field tooltip_text string The second part of the tooltip, or empty. It can have several lines.
 ---@field icon string The icon to show now. Use it like the name of any other icon. Empty if the program has none.
 ---@field overlay string A small icon to show in a corner of the icon, or empty.
 ---@field label string Text to show next to the icon. Few programs have one.
@@ -64,7 +67,7 @@ function menu_entry:click() end
 ---@field items minnow.tray_item[] All icons, in an order that stays the same.
 local tray = {}
 
----Someone clicked an icon in a way that should open its menu. Show `item.menu` in a popup.
+---Someone clicked an icon in a way that should open its menu. Show `item.menu` in a popup. This may come later than the click, so give that popup an `attach_to`, as in the example of the module.
 ---@param run fun(item: minnow.tray_item)
 function tray.on_menu(run) end
 

@@ -64,7 +64,7 @@ end)
 
 ## battery_device
 
-A battery, or a device with one.
+A battery, or a device with one. `exists` is false once it is gone.
 
 - `id`: string. Stays the same while the device is there.
 - `name`: string. The name of the product.

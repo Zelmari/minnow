@@ -1,5 +1,7 @@
 #include "service/settings.hpp"
 
+#include "base/pack.hpp"
+
 #include <algorithm>
 #include <cerrno>
 #include <cstdlib>
@@ -17,6 +19,8 @@ constexpr yyjson_read_flag lenient =
     YYJSON_READ_ALLOW_COMMENTS | YYJSON_READ_ALLOW_TRAILING_COMMAS | YYJSON_READ_BIGNUM_AS_RAW;
 constexpr auto delay = std::chrono::seconds(1);
 constexpr std::size_t max_values = 1000;
+// Of names that a config asked for in vain.
+constexpr std::size_t longest_missed = 1000;
 
 Result<Document> parse(std::string_view text, yyjson_read_flag flags) {
     yyjson_read_err error{};
@@ -75,7 +79,21 @@ Result<void> keep_copy(const std::string &original, std::string_view text) {
 
 Settings::Settings(Loop &loop, FileWriter &writer, FileWatcher &watcher, std::string path)
     : writer_(writer), watcher_(watcher), timer_(loop, [this] { save(); }), path_(std::move(path)),
-      self_(std::make_shared<Settings *>(this)) {}
+      self_(std::make_shared<Settings *>(this)),
+      inquiry_(
+          loop, path_,
+          [this]() -> Found {
+              // An earlier Minnow may still be busy with saving.
+              if (!read_ && still_written(path_)) {
+                  if (Errand::inside()) {
+                      wait_for_writers(path_);
+                  } else {
+                      return std::unexpected(Away{path_});
+                  }
+              }
+              return pack(read_file(path_, limits::settings));
+          },
+          [this](const std::string &found) { take_text(unpack_result(found)); }) {}
 
 Settings::~Settings() {
     save();
@@ -96,16 +114,24 @@ Settings::Entry *Settings::find(std::string_view name) noexcept {
 }
 
 std::optional<std::string_view> Settings::get(std::string_view name) {
-    load();
+    load_now();
     read(field(name));
     const auto *entry = find(name);
+    if (!read_ && !entry && !missed_.all && !std::ranges::contains(missed_.names, name)) {
+        if (missed_.names.size() < max_values && name.size() <= longest_missed) {
+            missed_.names.emplace_back(name);
+        } else {
+            missed_.all = true;
+        }
+    }
     return entry && !entry->json.empty() ? std::optional<std::string_view>(entry->json)
                                          : std::nullopt;
 }
 
 std::vector<std::string> Settings::names() {
-    load();
+    load_now();
     read(names_field);
+    missed_.all |= !read_;
     std::vector<std::string> result;
     for (const auto &entry : entries_) {
         if (!entry.json.empty()) {
@@ -116,7 +142,9 @@ std::vector<std::string> Settings::names() {
 }
 
 Result<void> Settings::set(std::string_view name, std::string_view json) {
-    load();
+    if (auto allowed = may_change(); !allowed) {
+        return allowed;
+    }
     if (quoted(name).empty()) {
         return failure("Could not save a setting: its name is not valid UTF-8", EINVAL);
     }
@@ -151,11 +179,43 @@ Result<void> Settings::set(std::string_view name, std::string_view json) {
     return {};
 }
 
-void Settings::remove(std::string_view name) {
-    load();
-    if (auto *entry = find(name); entry && !entry->json.empty()) {
-        put(*entry, {});
+Result<void> Settings::remove(std::string_view name) {
+    if (auto allowed = may_change(); !allowed) {
+        return allowed;
     }
+    auto *entry = find(name);
+    if (!entry && !read_) {
+        // The file may still turn out to have it.
+        entry = &entries_.emplace_back(std::string(name), std::string(), 0);
+    } else if (!entry || entry->json.empty()) {
+        return {};
+    }
+    put(*entry, {});
+    return {};
+}
+
+Result<void> Settings::may_change() {
+    load(false);
+    if (!read_ && (missed_.all || !missed_.names.empty())) {
+        load_now();
+    }
+    const auto refuse = [&](const std::string &why) {
+        refused_ = true;
+        return failure("Nothing was saved, because that could destroy the settings in " + path_ +
+                           ": " + why,
+                       EAGAIN);
+    };
+    if (missed_.wrong) {
+        return refuse("they were read late, and the config still uses its defaults. It has to be "
+                      "loaded again, which happens by itself unless it has a mistake. Try again "
+                      "after that");
+    }
+    if (read_ || (!missed_.all && missed_.names.empty())) {
+        // Whoever did not ask cannot be wrong about them. Saving keeps the others.
+        return {};
+    }
+    return refuse(unread_.empty() ? "their drive does not answer. Try again later"
+                                  : unread_ + ". Correct that and try again");
 }
 
 void Settings::put(Entry &entry, std::string json) {
@@ -170,33 +230,89 @@ void Settings::put(Entry &entry, std::string json) {
     }
 }
 
-void Settings::load() {
+void Settings::load(bool now) {
     if (std::exchange(loaded_, true)) {
         return;
     }
     // Watch first, so that no change is missed. Without a watch, settings still work.
-    if (auto watch = watcher_.file(path_, [this] { read_again(); })) {
+    if (auto watch = watcher_.file(path_, [this] { inquiry_.look(); })) {
         watch_ = std::move(*watch);
     }
-    read_again();
+    waited_ = now;
+    inquiry_.look(now);
 }
 
-void Settings::read_again() {
-    const auto text = read_file(path_, limits::settings);
-    if (!text && text.error().code == ENOENT) {
+void Settings::load_now() {
+    const bool now = !Reactor::current();
+    if (!loaded_) {
+        load(now);
+    } else if (read_ || !now) {
+        return;
+    } else if (!inquiry_.waiting()) {
+        // There was an error, and maybe there is none any more.
+        inquiry_.look(true);
+    } else if (!std::exchange(waited_, true)) {
+        // Only once for each answer, because a config can ask very often.
+        inquiry_.wait();
+    }
+}
+
+void Settings::go_on(Missed missed) {
+    missed_ = std::move(missed);
+    if (read_ && !missed_.wrong) {
+        compare(std::exchange(missed_, {}));
+    }
+}
+
+void Settings::failed_to_start() {
+    if (!std::exchange(refused_, false)) {
+        return;
+    }
+    if (!read_) {
+        restart_ = true;
+    } else if (on_late) {
+        on_late();
+    }
+}
+
+// Now that the file has been read: is anything there that somebody has missed?
+void Settings::compare(const Missed &missed) {
+    missed_.wrong |= std::ranges::any_of(entries_, [&](const Entry &entry) {
+        return entry.unsaved == 0 &&
+               (missed.all || std::ranges::contains(missed.names, entry.name));
+    });
+    if ((std::exchange(restart_, false) || missed_.wrong) && on_late) {
+        on_late();
+    }
+}
+
+void Settings::take_text(const Result<std::string> &text) {
+    waited_ = false;
+    if (!text && text.error().code != ENOENT) {
+        if (std::exchange(unread_, text.error().message) != text.error().message) {
+            report(text.error());
+        }
+        return;
+    }
+    unread_.clear();
+    const bool first = !std::exchange(read_, true);
+    if (!text) {
         take({});
-    } else if (!text) {
-        report(text.error());
     } else if (!blank(*text)) {
         if (auto file = entries_in(path_, *text)) {
+            reported_ = 0;
             take(std::move(*file));
-        } else {
+        } else if (const auto hash = std::hash<std::string>{}(*text);
+                   std::exchange(reported_, hash) != hash) {
             report(file.error());
         }
     } else if (!entries_.empty()) {
         report({.message = path_ + " is empty. The values from before are kept. To forget "
                                    "them, delete the file.",
                 .code = EINVAL});
+    }
+    if (first) {
+        compare(std::exchange(missed_, {}));
     }
 }
 
@@ -247,7 +363,20 @@ void Settings::add_unsaved(Entries &file, const Entries &ours) {
     }
 }
 
+// Nobody tells when a drive that was given up has written the file after all. Our
+// values must not go over later ones of somebody else then.
+void Settings::forget_saved(const Entries &file) {
+    for (auto &entry : entries_) {
+        const auto saved = std::ranges::find(file, entry.name, &Entry::name);
+        if (entry.unsaved <= given_up_ &&
+            entry.json == (saved == file.end() ? std::string() : saved->json)) {
+            entry.unsaved = 0;
+        }
+    }
+}
+
 void Settings::take(Entries file) {
+    forget_saved(file);
     add_unsaved(file, entries_);
     for (const auto &entry : entries_) {
         const auto known = std::ranges::find(file, entry.name, &Entry::name);
@@ -272,7 +401,7 @@ void Settings::save() {
     if (std::ranges::none_of(entries_, [](const Entry &entry) { return entry.unsaved != 0; })) {
         return;
     }
-    // This runs in the thread of the writer, with a copy of everything it needs.
+    // This runs in the process of the writer, with a copy of everything it needs.
     auto change = [path = path_, ours = entries_](Result<std::string> old) {
         return new_text(path, ours, std::move(old));
     };
@@ -325,6 +454,9 @@ Result<std::string> Settings::new_text(const std::string &path, const Entries &o
 void Settings::saved(std::uint32_t change, const Result<void> &result) {
     if (!result) {
         // The next change and the end of Minnow try again.
+        if (result.error().code == ETIMEDOUT) {
+            given_up_ = change;
+        }
         report(result.error());
         return;
     }
@@ -336,7 +468,7 @@ void Settings::saved(std::uint32_t change, const Result<void> &result) {
     std::erase_if(entries_,
                   [](const Entry &entry) { return entry.unsaved == 0 && entry.json.empty(); });
     if (!watch_) {
-        read_again();
+        inquiry_.look();
     }
 }
 

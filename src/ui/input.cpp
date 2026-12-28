@@ -11,14 +11,21 @@ namespace {
 
 using namespace std::chrono_literals;
 
-constexpr auto long_press_time = 500ms;
-constexpr auto double_click_time = 400ms;
-constexpr auto tooltip_delay = 500ms;
-// How often handlers may move the focus before it stays where it is.
+// A finger that rested for longer than this starts to be measured again.
+constexpr float longest_gap = 0.2F;
+// How often handlers may move the focus before it stays where it is. This keeps
+// handlers that give it to each other from running forever.
 constexpr int most_focus_moves = 8;
-// How far a pointer or finger may move and still click, in logical pixels.
-constexpr float drag_distance = 4;
-constexpr float touch_distance = 8;
+
+Clock::duration seconds(const Value &value) {
+    return std::chrono::duration_cast<Clock::duration>(
+        std::chrono::duration<float>(value.number()));
+}
+
+bool has_tooltip(const Node &node) noexcept {
+    const Value &tooltip = node.get(Prop::tooltip);
+    return tooltip.kind() == Value::Kind::callback || !tooltip.text().empty();
+}
 
 float distance(paint::Point a, paint::Point b) noexcept {
     return std::hypot(a.x - b.x, a.y - b.y);
@@ -38,6 +45,24 @@ bool inside(const paint::Area &box, const paint::Corners &corners, float x, floa
     };
     return !cut(corners.top_left, left, top) && !cut(corners.top_right, right, top) &&
            !cut(corners.bottom_right, right, bottom) && !cut(corners.bottom_left, left, bottom);
+}
+
+// Whether a click on this part does the same as one on the part that was pressed. The
+// text can change in between, and then another link must not open by accident.
+bool same_target(const Value &text, int part, const Value &before, int pressed) noexcept {
+    const StyledPart &now = text.parts()[static_cast<std::size_t>(part)];
+    const StyledPart &then = before.parts()[static_cast<std::size_t>(pressed)];
+    // Pieces with styles of their own can belong to the same link or handler.
+    if (now.on_click == then.on_click) {
+        return now.on_click != 0 || now.link == then.link;
+    }
+    // A function that returns the text makes new handlers each time. Others can have the
+    // same letters, so only the place tells which one it is.
+    const auto letters = [](const Value &value, const StyledPart &piece) {
+        return value.text().substr(piece.begin, piece.end - piece.begin);
+    };
+    return part == pressed && now.on_click != 0 && then.on_click != 0 && now.link == then.link &&
+           letters(text, now) == letters(before, then);
 }
 
 bool is_control(Type type) noexcept {
@@ -62,12 +87,17 @@ bool types_text(const KeyInput &input) noexcept {
 
 // --- Finding elements ---
 
+// Positions count from the root, so they stay right when the room around it
+// changes. Boxes count from the edge of the window.
+paint::Point Tree::to_pixels(paint::Point position) const noexcept {
+    return {position.x * scale_ + placed_around_.left, position.y * scale_ + placed_around_.top};
+}
+
 Node *Tree::hit(paint::Point position) const noexcept {
     if (!shown_ || closing_ || !std::isfinite(position.x) || !std::isfinite(position.y)) {
         return nullptr;
     }
-    const float x = position.x * scale_;
-    const float y = position.y * scale_;
+    const auto [x, y] = to_pixels(position);
     const auto search = [&](const auto &self, Node &node) -> Node * {
         if (!node.has(flag::placed) || node.has(flag::leaving | flag::hiding)) {
             return nullptr;
@@ -91,16 +121,67 @@ Node *Tree::hit(paint::Point position) const noexcept {
     return search(search, *root_);
 }
 
+// The number of the part of a text that is under the pointer, or -1. While the text
+// waits for its new layout, the one on screen has other parts.
+int Tree::part_under_pointer(Node *node) {
+    if (node == nullptr || !pointer_inside_ || !uses_text(*node) || !node->has(flag::placed) ||
+        node->has(flag::text) || node->get(Prop::text).parts().empty()) {
+        return -1;
+    }
+    const auto [layout, place] = place_text(*node);
+    const auto [x, y] = to_pixels(pointer_);
+    const int part = layout->span_at({x - place.x, y - place.y});
+    node->part<TextPart>().drop_layout(node->text());
+    return part;
+}
+
+std::optional<paint::Point> Tree::find_part(Node &node, std::size_t part) {
+    const auto &text = node.get(Prop::text);
+    if (!uses_text(node) || !node.has(flag::placed) || node.has(flag::text) ||
+        part >= text.parts().size()) {
+        return std::nullopt;
+    }
+    const auto [layout, place] = place_text(node);
+    std::optional<paint::Point> found;
+    for (const auto &rect : layout->selection(text.parts()[part].begin, text.parts()[part].end)) {
+        const paint::Point middle{rect.x + rect.width / 2, rect.y + rect.height / 2};
+        if (!found && layout->span_at(middle) == static_cast<int>(part)) {
+            found = {(place.x + middle.x) / scale_, (place.y + middle.y) / scale_};
+        }
+    }
+    node.part<TextPart>().drop_layout(node.text());
+    return found;
+}
+
+bool Tree::can_click(const Node &node, const StyledPart &part) noexcept {
+    return part.on_click != 0 || (!part.link.empty() && node.target(Prop::on_link));
+}
+
+// text: a copy, because the handler may change that of the node.
+void Tree::click_part(Node &node, const Value &text, int part, Modifiers modifiers) {
+    const StyledPart &clicked = text.parts()[static_cast<std::size_t>(part)];
+    Event event{.handler = clicked.on_click != 0 ? Prop::on_click : Prop::on_link,
+                .modifiers = modifiers,
+                .clicks = std::max(clicks_, 1),
+                .text = clicked.link};
+    emit(node, event,
+         clicked.on_click != 0 ? Value::callback(clicked.on_click) : node.target(Prop::on_link));
+}
+
 // --- Telling the host ---
 
 // Runs the handler of a node, if it has one. The node may be gone afterwards.
 bool Tree::emit(Node &node, Event &event) {
-    const Value callback = node.target(event.handler);
+    return emit(node, event, node.target(event.handler));
+}
+
+bool Tree::emit(Node &node, Event &event, const Value &callback) {
     if (!callback || !node.enabled()) {
         return false;
     }
     const paint::Rect box = node.box();
-    event.position = {pointer_.x - box.x, pointer_.y - box.y};
+    const auto [x, y] = to_pixels(pointer_);
+    event.position = {x / scale_ - box.x, y / scale_ - box.y};
     return host_.handle(node, callback.index(), event);
 }
 
@@ -180,13 +261,34 @@ void Tree::set_hover(Node *next) {
 }
 
 void Tree::refresh_cursor() {
-    Cursor cursor = Cursor::default_;
-    for (const Node *node = context_.find(hovered_); node != nullptr; node = node->parent_) {
-        if (const Value *own = node->effective(Prop::cursor, node->states_)) {
+    // Without one for all elements, some have a cursor of their own.
+    const Value *all =
+        defaults_ ? defaults_->find(Defaults::Group::all(), Prop::cursor, 1) : nullptr;
+    Cursor cursor = all != nullptr ? all->choice<Cursor>() : Cursor::default_;
+    Node *const under = context_.find(hovered_);
+    const int part = part_under_pointer(under);
+    for (const Node *node = under; node != nullptr; node = node->parent_) {
+        if (node == under && part >= 0 && node->enabled()) {
+            const StyledPart &styled =
+                node->get(Prop::text).parts()[static_cast<std::size_t>(part)];
+            const auto links = node->get(Prop::link_style).parts();
+            const auto own = styled.cursor || styled.link.empty() || links.empty()
+                                 ? styled.cursor
+                                 : links.front().cursor;
+            if (own) {
+                cursor = static_cast<Cursor>(*own);
+                break;
+            }
+            if (all == nullptr && can_click(*node, styled)) {
+                cursor = Cursor::pointer;
+                break;
+            }
+        }
+        if (const Value *own = node->special(Prop::cursor, node->states_)) {
             cursor = own->choice<Cursor>();
             break;
         }
-        if (!node->enabled()) {
+        if (all != nullptr || !node->enabled()) {
             continue;
         }
         if (node->type_ == Type::entry) {
@@ -237,7 +339,7 @@ void Tree::wake(Time now) {
     if (tooltip_ && tooltip_state_ == Tooltip::waiting && now >= tooltip_time_) {
         if (Node *node = context_.find(tooltip_)) {
             tooltip_state_ = Tooltip::shown;
-            host_.tooltip_changed(node, node->get(Prop::tooltip).text());
+            host_.tooltip_changed(node);
         } else {
             tooltip_ = {};
         }
@@ -248,7 +350,7 @@ void Tree::wake(Time now) {
 // Shows the tooltip of what is under the pointer, after a moment.
 void Tree::refresh_tooltip() {
     Node *node = context_.find(hovered_);
-    while (node != nullptr && node->get(Prop::tooltip).text().empty()) {
+    while (node != nullptr && !has_tooltip(*node)) {
         node = node->parent_;
     }
     const Handle next = node != nullptr && pointer_inside_ ? node->handle() : Handle{};
@@ -256,16 +358,16 @@ void Tree::refresh_tooltip() {
     const bool shown = tooltip_state_ == Tooltip::shown;
     if (next == tooltip_) {
         if (next && shown && stale) {
-            host_.tooltip_changed(node, node->get(Prop::tooltip).text());
+            host_.tooltip_changed(node);
         }
         return;
     }
     tooltip_state_ = Tooltip::waiting;
     tooltip_ = next;
-    tooltip_time_ = now_ + tooltip_delay;
+    tooltip_time_ = next ? now_ + seconds(node->get(Prop::tooltip_delay)) : now_;
     refresh_timer();
     if (shown) {
-        host_.tooltip_changed(nullptr, {});
+        host_.tooltip_changed(nullptr);
     }
 }
 
@@ -301,7 +403,7 @@ void Tree::pointer_button(Button button, bool pressed, Modifiers modifiers, Time
         const Tooltip before = std::exchange(tooltip_state_, Tooltip::dismissed);
         refresh_timer();
         if (before == Tooltip::shown) {
-            host_.tooltip_changed(nullptr, {});
+            host_.tooltip_changed(nullptr);
         }
     }
     if (pressed) {
@@ -335,7 +437,12 @@ void Tree::press(Button button, Modifiers modifiers, Time now) {
                         node.target(Prop::on_long_press) || node.target(Prop::on_drag));
     };
     Node *node = context_.find(hovered_);
-    while (node != nullptr && !wants(*node)) {
+    int part = left ? part_under_pointer(node) : -1;
+    if (part >= 0 &&
+        !can_click(*node, node->get(Prop::text).parts()[static_cast<std::size_t>(part)])) {
+        part = -1;
+    }
+    while (node != nullptr && part < 0 && !wants(*node)) {
         node = node->parent_;
     }
     if (left) {
@@ -346,9 +453,8 @@ void Tree::press(Button button, Modifiers modifiers, Time now) {
             }
             const paint::Rect thumb = scroll_thumb(*area);
             // A little larger than it looks.
-            const float x = pointer_.x * scale_;
-            const float y = pointer_.y * scale_;
-            const float more = 4 * scale_;
+            const auto [x, y] = to_pixels(pointer_);
+            const float more = area->get(Prop::scrollbar_grab).number() * scale_;
             if (thumb.width > 0 && x >= thumb.x - more && y >= thumb.y - more &&
                 x < thumb.x + thumb.width + more && y < thumb.y + thumb.height + more) {
                 press.node = area->handle();
@@ -368,15 +474,21 @@ void Tree::press(Button button, Modifiers modifiers, Time now) {
     press.node = handle;
     press.start = pointer_;
     press.active = true;
+    if (part >= 0) {
+        press.part = part;
+        press.text = node->get(Prop::text);
+    }
     if (left) {
-        const bool again = last_click_ == handle && now - last_click_time_ < double_click_time &&
-                           distance(last_click_position_, pointer_) <= drag_distance;
+        const bool again =
+            last_click_ == handle &&
+            now - last_click_time_ < seconds(node->get(Prop::double_click_time)) &&
+            distance(last_click_position_, pointer_) <= node->get(Prop::drag_distance).number();
         clicks_ = again ? clicks_ + 1 : 1;
         last_click_ = handle;
         last_click_time_ = now;
         last_click_position_ = pointer_;
         if (node->target(Prop::on_long_press)) {
-            press.long_press = now + long_press_time;
+            press.long_press = now + seconds(node->get(Prop::long_press_time));
             refresh_timer();
         }
         node->set_state(State::pressed, true);
@@ -385,7 +497,7 @@ void Tree::press(Button button, Modifiers modifiers, Time now) {
         }
         // Clicking a button leaves the focus where it is, so a search entry
         // keeps the keyboard.
-        const Value *focusable = node->effective(Prop::focusable, node->states_);
+        const Value *focusable = node->configured(Prop::focusable, node->states_);
         if (focusable != nullptr ? focusable->boolean() : node->type_ == Type::entry) {
             set_focus(node, false);
         }
@@ -419,11 +531,11 @@ void Tree::drag(Time now) {
         const float by = sideways ? moved.x : moved.y;
         if (finger_) {
             const double before = scroll.position;
-            set_scroll(*node, scroll.from - by, false);
+            set_scroll(*node, scroll.from - by);
             const float seconds = std::chrono::duration<float>(now - scroll.last_move).count();
             if (seconds > 0) {
                 const float speed = static_cast<float>(scroll.position - before) / seconds;
-                scroll.speed += (speed - scroll.speed) * std::fmin(seconds / 0.04F, 1.F);
+                follow_speed(*node, speed, seconds);
                 scroll.last_move = now;
             }
             return;
@@ -433,8 +545,7 @@ void Tree::drag(Time now) {
                                      : static_cast<float>(node->box_.height) - thumb.height;
         if (track > 0) {
             set_scroll(*node,
-                       scroll.from + static_cast<double>(by * scale_ / track) * scroll.limit(),
-                       false);
+                       scroll.from + static_cast<double>(by * scale_ / track) * scroll.limit());
         }
         return;
     }
@@ -443,8 +554,8 @@ void Tree::drag(Time now) {
         const bool vertical = node->get(Prop::vertical).boolean();
         const float length = vertical ? box.height : box.width;
         const float knob = std::fmin(node->get(Prop::knob_size).number() * scale_, length);
-        const float at =
-            vertical ? box.y + box.height - pointer_.y * scale_ : pointer_.x * scale_ - box.x;
+        const auto [x, y] = to_pixels(pointer_);
+        const float at = vertical ? box.y + box.height - y : x - box.x;
         const float part = length > knob ? (at - knob / 2) / (length - knob) : 0;
         const float low = node->get(Prop::min).number();
         const float high = node->get(Prop::max).number();
@@ -458,7 +569,8 @@ void Tree::drag(Time now) {
         }
         return;
     }
-    const float needed = finger_ ? touch_distance : drag_distance;
+    const float needed =
+        node->get(finger_ ? Prop::touch_drag_distance : Prop::drag_distance).number();
     if (!press.dragging && distance(press.start, pointer_) <= needed) {
         return;
     }
@@ -503,6 +615,20 @@ void Tree::drag(Time now) {
     emit(handle, {.handler = Prop::on_drag, .delta = moved, .phase = Event::Phase::move});
 }
 
+// Whether a finger that lets go now was fast enough to let the area glide on.
+bool Tree::flicks(const Node &node, Time now) const noexcept {
+    const auto &scroll = node.part<ScrollPart>();
+    return now - scroll.last_move < seconds(node.get(Prop::flick_pause)) &&
+           std::abs(scroll.speed) > node.get(Prop::flick_min_speed).number();
+}
+
+// Fingers tremble, so their speed is a mean of the last moments.
+void Tree::follow_speed(Node &node, float speed, float seconds) noexcept {
+    auto &scroll = node.part<ScrollPart>();
+    const float over = node.get(Prop::flick_smoothing).number();
+    scroll.speed += (speed - scroll.speed) * (over > seconds ? seconds / over : 1);
+}
+
 void Tree::release(Button button, Modifiers modifiers, Time now) {
     const Press press = std::exchange(presses_[static_cast<std::size_t>(button)], {});
     if (!press.active) {
@@ -512,11 +638,8 @@ void Tree::release(Button button, Modifiers modifiers, Time now) {
     hover_stale_ = true;
     if (Node *node = context_.find(press.node)) {
         if (press.scrolling) {
-            auto &scroll = node->part<ScrollPart>();
-            // Glides on for as far as the finger was fast.
-            if (finger_ && now - scroll.last_move < 80ms && std::abs(scroll.speed) > 50) {
-                set_scroll(*node, scroll.position + scroll.speed * 0.25F, true);
-                scroll.duration = 0.6F;
+            if (finger_ && flicks(*node, now)) {
+                flick(*node);
             }
             refresh_hover();
             return;
@@ -526,6 +649,11 @@ void Tree::release(Button button, Modifiers modifiers, Time now) {
         }
         const Node *under = pointer_inside_ ? hit(pointer_) : nullptr;
         const bool inside = under != nullptr && is_part_of(under, *node);
+        int part = press.part >= 0 ? part_under_pointer(node) : -1;
+        if (part >= 0 && !same_target(node->get(Prop::text), part, press.text, press.part)) {
+            part = -1;
+        }
+        const Value text = part >= 0 ? node->get(Prop::text) : Value();
         emit(press.node, {.handler = Prop::on_release,
                           .button = button,
                           .modifiers = modifiers,
@@ -547,7 +675,11 @@ void Tree::release(Button button, Modifiers modifiers, Time now) {
             emit(*node, event);
         } else if (node != nullptr && node->has(flag::placed) && !node->has(flag::hiding) &&
                    inside && !press.used && node->enabled()) {
-            if (button == Button::left) {
+            if (press.part >= 0) {
+                if (part >= 0) {
+                    click_part(*node, text, part, modifiers);
+                }
+            } else if (button == Button::left) {
                 click(*node, modifiers);
             } else if (button == Button::right || button == Button::middle) {
                 if (button == Button::middle && node->type_ == Type::entry) {
@@ -655,10 +787,8 @@ void Tree::pointer_scroll(const ScrollInput &input, Modifiers modifiers, Time no
         if (is_scroller(node->type_)) {
             auto &scroll = node->part<ScrollPart>();
             if (input.finished) {
-                if (!wheel && scroll.speed != 0 && now - scroll.last_move < 80ms &&
-                    std::abs(scroll.speed) > 50) {
-                    set_scroll(*node, scroll.position + scroll.speed * 0.25F, true);
-                    scroll.duration = 0.6F;
+                if (!wheel && flicks(*node, now)) {
+                    flick(*node);
                 }
                 scroll.speed = 0;
                 return;
@@ -668,11 +798,11 @@ void Tree::pointer_scroll(const ScrollInput &input, Modifiers modifiers, Time no
                 if (!wheel) {
                     const float seconds =
                         std::chrono::duration<float>(now - scroll.last_move).count();
-                    if (seconds > 0.2F) {
+                    if (seconds > longest_gap) {
                         scroll.speed = 0;
                     } else if (seconds > 0) {
                         const float speed = static_cast<float>(scroll.position - before) / seconds;
-                        scroll.speed += (speed - scroll.speed) * std::fmin(seconds / 0.04F, 1.F);
+                        follow_speed(*node, speed, seconds);
                     }
                     scroll.last_move = now;
                 }
@@ -764,11 +894,16 @@ bool Tree::slider_key(Node &node, Key key) {
     const float low = node.get(Prop::min).number();
     const float high = node.get(Prop::max).number();
     const float now = node.target(Prop::value).number();
+    const auto length = [&](Prop prop) {
+        const Value &value = node.get(prop);
+        return value.kind() == Value::Kind::percent ? value.number() * (high - low) / 100
+                                                    : value.number();
+    };
     float step = node.get(Prop::step).number();
     if (!(step > 0)) {
-        step = (high - low) / 100;
+        step = length(Prop::key_step);
     }
-    const float large = std::fmax((high - low) / 10, step);
+    const float large = std::fmax(length(Prop::page_step), step);
     switch (key) {
     case Key::left:
     case Key::down:
@@ -871,7 +1006,7 @@ bool Tree::focus_next(bool backwards) {
         if (!node.has(flag::placed) || node.has(flag::leaving | flag::hiding)) {
             return;
         }
-        const Value *own = node.effective(Prop::focusable, node.states_);
+        const Value *own = node.configured(Prop::focusable, node.states_);
         const bool stop = own != nullptr
                               ? own->boolean()
                               : node.get(Prop::focusable).boolean() || node.target(Prop::on_click);
@@ -977,9 +1112,15 @@ bool Tree::key_press(const KeyInput &input, Time now) {
         if (!is_scroller(node->type_)) {
             continue;
         }
-        const auto page = static_cast<float>(node->part<ScrollPart>().viewport * 0.9);
-        const float by = input.key == Key::page_down ? page : input.key == Key::page_up ? -page : 0;
-        if (by != 0 && scroll_by(*node, {by, by}, true)) {
+        const Value &step = node->get(Prop::page_step);
+        const double page =
+            step.kind() == Value::Kind::percent
+                ? node->part<ScrollPart>().viewport * static_cast<double>(step.number()) / 100
+                : static_cast<double>(step.number());
+        const double by = input.key == Key::page_down ? page
+                          : input.key == Key::page_up ? -page
+                                                      : 0;
+        if (by != 0 && scroll_far(*node, by, true)) {
             return true;
         }
     }

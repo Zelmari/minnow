@@ -1,11 +1,13 @@
 #include "paint/raster.hpp"
 
-#include "paint/shade.hpp"
+#include "paint/color.hpp"
+#include "paint/damage.hpp"
+#include "paint/gradient.hpp"
 
-#include <cstring>
+#include <algorithm>
+#include <cmath>
 #include <limits>
 #include <new>
-#include <numbers>
 
 namespace minnow::paint {
 namespace {
@@ -23,32 +25,6 @@ template <class T> std::size_t bytes(const std::vector<T> &room) {
 
 template <class T> void release(std::vector<T> &room) noexcept {
     std::vector<T>().swap(room);
-}
-
-unsigned scale(unsigned a, unsigned b) {
-    return (a * b + 127) / 255;
-}
-
-std::uint32_t premultiplied(Color color, unsigned level = 255) {
-    const unsigned alpha = scale(color.alpha, level);
-    return alpha << 24 | scale(color.red, alpha) << 16 | scale(color.green, alpha) << 8 |
-           scale(color.blue, alpha);
-}
-
-std::uint32_t faded(std::uint32_t color, unsigned level) {
-    return scale(color >> 24, level) << 24 | scale(color >> 16 & 255, level) << 16 |
-           scale(color >> 8 & 255, level) << 8 | scale(color & 255, level);
-}
-
-// Where the visible part begins and how long it is, also for huge numbers.
-std::pair<int, int> visible_part(int from, int length, int size) {
-    const std::int64_t begin = std::clamp<std::int64_t>(from, 0, size);
-    const std::int64_t end = std::clamp<std::int64_t>(std::int64_t{from} + length, begin, size);
-    return {static_cast<int>(begin), static_cast<int>(end - begin)};
-}
-
-int to_level(float value) {
-    return static_cast<int>(tame(value, 0, 1) * 255.0F + 0.5F);
 }
 
 // Masks for lines, graphs and rings are made for this many pixels at a time.
@@ -88,34 +64,11 @@ class Raster::GradientSource final : public Source {
   public:
     GradientSource(const Kernels &kernels, const Fill &fill, const Sides &sides,
                    std::vector<GradientPart> &parts)
-        : kernels_(kernels) {
-        const float width = sides.x1 - sides.x0, height = sides.y1 - sides.y0;
-        gradient_.x = sides.x0 + width / 2;
-        gradient_.y = sides.y0 + height / 2;
-        const float angle = std::isfinite(fill.angle) ? std::fmod(fill.angle, 360.0F) : 0;
-        if (fill.kind == Fill::Kind::radial) {
-            gradient_.kind = Gradient::Kind::radial;
-            gradient_.scale_x = std::numbers::sqrt2_v<float> / width;
-            gradient_.scale_y = std::numbers::sqrt2_v<float> / height;
-        } else if (fill.kind == Fill::Kind::conic) {
-            gradient_.kind = Gradient::Kind::conic;
-            gradient_.start = angle < 0 ? angle / 360 + 1 : angle / 360;
-        } else {
-            float across = std::sin(angle * std::numbers::pi_v<float> / 180);
-            float down = -std::cos(angle * std::numbers::pi_v<float> / 180);
-            // Exactly horizontal and vertical ones are much faster.
-            constexpr float tiny = 1e-6F;
-            across = std::fabs(across) < tiny ? 0 : across;
-            down = std::fabs(down) < tiny ? 0 : down;
-            const float length = std::fabs(width * across) + std::fabs(height * down);
-            gradient_.scale_x = across / length;
-            gradient_.scale_y = down / length;
-            plain_rows = across == 0;
-            same_rows = down == 0;
-        }
-        add_parts(fill.stops, parts);
-        gradient_.parts = parts.data();
-        gradient_.count = static_cast<int>(parts.size());
+        : kernels_(kernels), gradient_(gradient_of(fill, sides, parts)) {
+        plain_rows = gradient_.kind == Gradient::Kind::linear && gradient_.scale_x == 0;
+        same_rows = gradient_.kind == Gradient::Kind::linear && gradient_.scale_y == 0;
+        opaque = std::ranges::all_of(fill.stops,
+                                     [](const Stop &stop) { return stop.color.alpha == 255; });
     }
 
     const std::uint32_t *row(int x, int y, int width, std::uint32_t *room) override {
@@ -124,43 +77,6 @@ class Raster::GradientSource final : public Source {
     }
 
   private:
-    void add_parts(std::span<const Stop> stops, std::vector<GradientPart> &parts) {
-        constexpr float infinity = std::numeric_limits<float>::infinity();
-        parts.clear();
-        opaque = true;
-        GradientPart part{-infinity, 0, 0, {}, {}};
-        copy_color(stops[0].color, part.from);
-        float position = -far_away;
-        for (const Stop &stop : stops) {
-            opaque = opaque && stop.color.alpha == 255;
-            position = std::max(position, tame(stop.position, -far_away, far_away));
-            copy_color(stop.color, part.to);
-            finish(part, position, parts);
-            copy_color(stop.color, part.from);
-        }
-        copy_color(stops.back().color, part.to);
-        finish(part, infinity, parts);
-    }
-
-    static void copy_color(Color color, float (&to)[4]) {
-        const float alpha = color.alpha;
-        to[0] = static_cast<float>(color.red) * alpha / 255;
-        to[1] = static_cast<float>(color.green) * alpha / 255;
-        to[2] = static_cast<float>(color.blue) * alpha / 255;
-        to[3] = alpha;
-    }
-
-    // Ends a part at this position, where the next one begins.
-    static void finish(GradientPart &part, float end, std::vector<GradientPart> &parts) {
-        constexpr float narrow = 1e-6F; // sharper than anyone can see
-        if (end - part.begin > narrow) {
-            part.end = end;
-            part.scale = std::isfinite(end - part.begin) ? 1 / (end - part.begin) : 0;
-            parts.push_back(part);
-            part.begin = end;
-        }
-    }
-
     const Kernels &kernels_;
     Gradient gradient_;
 };
@@ -244,27 +160,7 @@ void Raster::begin(const Pixels &target, std::span<const Area> damage) {
         target.stride < target.width) {
         return;
     }
-    const Area all{0, 0, target.width, target.height};
-    constexpr std::size_t most = 64;
-    int left = all.width, top = all.height, right = 0, bottom = 0;
-    for (const Area &area : damage) {
-        const auto [x, width] = visible_part(area.x, area.width, all.width);
-        const auto [y, height] = visible_part(area.y, area.height, all.height);
-        const Area visible{x, y, width, height};
-        if (is_empty(visible)) {
-            continue;
-        }
-        left = std::min(left, visible.x);
-        top = std::min(top, visible.y);
-        right = std::max(right, visible.x + visible.width);
-        bottom = std::max(bottom, visible.y + visible.height);
-        if (damage_.size() <= most) {
-            add_damage(visible, 0);
-        }
-    }
-    if (damage_.size() > most) {
-        damage_.assign(1, {left, top, right - left, bottom - top});
-    }
+    set_damage(damage_, damage, target.width, target.height);
     if (damage_.empty()) {
         return;
     }
@@ -272,28 +168,8 @@ void Raster::begin(const Pixels &target, std::span<const Area> damage) {
     at_least(mask_, width);
     at_least(clip_mask_, width);
     at_least(scratch_.mask, width);
-    state_.bounds = all;
+    state_.bounds = {0, 0, target.width, target.height};
     state_.target = target;
-}
-
-void Raster::add_damage(const Area &area, std::size_t first) {
-    if (is_empty(area)) {
-        return;
-    }
-    for (std::size_t i = first; i < damage_.size(); i++) {
-        const Area taken = intersection(area, damage_[i]);
-        if (is_empty(taken)) {
-            continue;
-        }
-        // Add what is above, below and beside it.
-        const int bottom = taken.y + taken.height, right = taken.x + taken.width;
-        add_damage({area.x, area.y, area.width, taken.y - area.y}, i + 1);
-        add_damage({area.x, bottom, area.width, area.y + area.height - bottom}, i + 1);
-        add_damage({area.x, taken.y, taken.x - area.x, taken.height}, i + 1);
-        add_damage({right, taken.y, area.x + area.width - right, taken.height}, i + 1);
-        return;
-    }
-    damage_.push_back(area);
 }
 
 void Raster::end() {
@@ -359,15 +235,7 @@ void Raster::push_opacity(const Rect &bounds, float opacity) {
         return;
     }
     // Only as large as what will be seen of it.
-    int left = state_.bounds.x + state_.bounds.width, top = state_.bounds.y + state_.bounds.height;
-    int right = 0, bottom = 0;
-    each_part(state_.bounds, [&](const Area &part) {
-        left = std::min(left, part.x);
-        top = std::min(top, part.y);
-        right = std::max(right, part.x + part.width);
-        bottom = std::max(bottom, part.y + part.height);
-    });
-    state_.bounds = {left, top, std::max(0, right - left), std::max(0, bottom - top)};
+    state_.bounds = visible();
     if (level == 0 || is_empty(state_.bounds)) {
         state_.bounds = {};
         return;
@@ -400,6 +268,18 @@ void Raster::push_opacity(const Rect &bounds, float opacity) {
     });
 }
 
+Area Raster::visible() const {
+    int left = state_.bounds.x + state_.bounds.width, top = state_.bounds.y + state_.bounds.height;
+    int right = 0, bottom = 0;
+    each_part(state_.bounds, [&](const Area &part) {
+        left = std::min(left, part.x);
+        top = std::min(top, part.y);
+        right = std::max(right, part.x + part.width);
+        bottom = std::max(bottom, part.y + part.height);
+    });
+    return {left, top, std::max(0, right - left), std::max(0, bottom - top)};
+}
+
 void Raster::pop() {
     if (states_.empty()) {
         return;
@@ -422,7 +302,7 @@ std::uint32_t *Raster::at(int x, int y) const {
            (x - state_.x);
 }
 
-template <class Use> void Raster::each_part(const Area &area, const Use &use) {
+template <class Use> void Raster::each_part(const Area &area, const Use &use) const {
     const Area visible = intersection(area, state_.bounds);
     if (is_empty(visible)) {
         return;
@@ -573,8 +453,8 @@ void Raster::draw_mask(const Area &area, const std::uint8_t *mask, std::ptrdiff_
     }
 }
 
-template <class Add> void Raster::draw_bands(const Area &area, const Paint &paint, const Add &add) {
-    each_part(area, [&](const Area &part) {
+void Raster::draw_curve(Curve &curve, const Paint &paint) {
+    each_part(curve.pixels(), [&](const Area &part) {
         const std::ptrdiff_t stride = part.width + spare;
         const int height = std::clamp(static_cast<int>(band_size / stride), 1, part.height);
         const auto size = static_cast<std::size_t>(stride * height);
@@ -585,7 +465,7 @@ template <class Add> void Raster::draw_bands(const Area &area, const Paint &pain
         for (int y = part.y; y < part.y + part.height; y += height) {
             const Area band{part.x, y, part.width, std::min(height, part.y + part.height - y)};
             std::fill_n(mask, size, std::uint8_t{0});
-            add(mask, stride, band);
+            curve.draw(kernels_, {mask, stride, band});
             draw_mask(band, mask, stride, paint);
         }
     });
@@ -726,291 +606,24 @@ void Raster::image(const Image &image, const Rect &rect, const Corners &corners,
     draw(box, sides.pixels(), paint);
 }
 
-namespace {
-
-bool usable(Point point) {
-    return !std::isnan(point.x) && !std::isnan(point.y);
-}
-
-Point tamed(Point point) {
-    return {tame(point.x, -far_away, far_away), tame(point.y, -far_away, far_away)};
-}
-
-// Calls use(from, to) for the pieces of a line. A single point is a piece as well.
-template <class Use> void each_piece(std::span<const Point> points, const Use &use) {
-    bool any = false, drawn = false;
-    Point last;
-    for (const Point &point : points) {
-        if (!usable(point)) {
-            continue;
-        }
-        const Point now = tamed(point);
-        if (any) {
-            use(last, now);
-            drawn = true;
-        }
-        last = now;
-        any = true;
-    }
-    if (any && !drawn) {
-        use(last, last);
-    }
-}
-
-std::size_t count_usable(std::span<const Point> points) {
-    return static_cast<std::size_t>(std::count_if(points.begin(), points.end(), usable));
-}
-
-// The smallest sides around the points.
-Sides sides_of(std::span<const Point> points) {
-    constexpr float infinity = std::numeric_limits<float>::infinity();
-    Sides sides{infinity, infinity, -infinity, -infinity};
-    each_piece(points, [&](Point from, Point to) {
-        sides.x0 = std::min({sides.x0, from.x, to.x});
-        sides.y0 = std::min({sides.y0, from.y, to.y});
-        sides.x1 = std::max({sides.x1, from.x, to.x});
-        sides.y1 = std::max({sides.y1, from.y, to.y});
-    });
-    return sides;
-}
-
-// The first and last piece of a line end there, the others go on.
-Segment make_segment(Point from, Point to, float half_width, bool first = true, bool last = true) {
-    const float dx = to.x - from.x, dy = to.y - from.y;
-    const float length = std::sqrt(dx * dx + dy * dy);
-    Segment segment{from.x, from.y, 0, 0, 0, 1, 0, half_width, 0, 0, first || last};
-    if (length > 0) {
-        segment.dx = dx;
-        segment.dy = dy;
-        segment.inverse = 1 / (length * length);
-        segment.along_x = dx / length;
-        segment.along_y = dy / length;
-    }
-    // As much as a half circle covers if it is thin, all of it if it is thick.
-    const float reach =
-        half_width * std::clamp(0.785F + (half_width - 0.5F) * 0.215F, 0.785F, 1.0F);
-    segment.first = first ? -reach : -2 * far_away;
-    segment.last = last ? length + reach : 4 * far_away;
-    return segment;
-}
-
-void add_segment(const Kernels &kernels, std::uint8_t *mask, std::ptrdiff_t stride,
-                 const Area &band, const Segment &segment) {
-    const float reach = segment.half_width + 0.75F;
-    const float bottom = segment.y + segment.dy;
-    const int first = std::max(band.y, round_down(std::min(segment.y, bottom) - reach));
-    const int last = std::min(band.y + band.height, round_up(std::max(segment.y, bottom) + reach));
-    for (int y = first; y < last; y++) {
-        // Only the part of the segment that is near this row.
-        float from = 0, to = 1;
-        if (segment.dy != 0) {
-            const float middle = static_cast<float>(y) + 0.5F - segment.y;
-            const float a = (middle - reach) / segment.dy, b = (middle + reach) / segment.dy;
-            from = std::clamp(std::min(a, b), 0.0F, 1.0F);
-            to = std::clamp(std::max(a, b), 0.0F, 1.0F);
-        }
-        const float a = segment.x + from * segment.dx, b = segment.x + to * segment.dx;
-        const int left = std::max(band.x, round_down(std::min(a, b) - reach));
-        const int right = std::min(band.x + band.width, round_up(std::max(a, b) + reach));
-        if (left < right) {
-            kernels.add_segment(mask + (y - band.y) * stride + (left - band.x), left, y,
-                                right - left, segment);
-        }
-    }
-}
-
-} // namespace
-
 void Raster::line(std::span<const Point> points, float width, Color color) {
-    const float half_width = tame(width, 0, far_away) / 2;
-    Sides sides = sides_of(points);
-    if (!(half_width > 0) || !(sides.x0 <= sides.x1) || color.alpha == 0) {
-        return;
-    }
-    const float reach = half_width + 1;
-    const std::size_t pieces = std::max<std::size_t>(count_usable(points), 2) - 1;
-    sides = {sides.x0 - reach, sides.y0 - reach, sides.x1 + reach, sides.y1 + reach};
-    draw_bands(sides.pixels(), {.color = premultiplied(color)},
-               [&](std::uint8_t *mask, std::ptrdiff_t stride, const Area &band) {
-                   std::size_t piece = 0;
-                   each_piece(points, [&](Point from, Point to) {
-                       piece++;
-                       add_segment(kernels_, mask, stride, band,
-                                   make_segment(from, to, half_width, piece == 1, piece == pieces));
-                   });
-               });
-}
-
-namespace {
-
-// Coverage is added up in whole numbers. With fractions, the result could depend on
-// where the damaged area begins.
-constexpr int covered_pixel = 1 << 16;
-
-std::uint32_t whole(float value) {
-    return static_cast<std::uint32_t>(static_cast<std::int32_t>(value * covered_pixel));
-}
-
-// Adds the exact area to the right of an edge, as changes from pixel to pixel:
-// the sum of a row up to a pixel is the part of that pixel that is covered.
-// Edges that go down count positive, edges that go up negative.
-void add_edge(std::uint32_t *sums, std::ptrdiff_t stride, const Area &band, Point from, Point to) {
-    float sign = 1;
-    if (from.y > to.y) {
-        std::swap(from, to);
-        sign = -1;
-    }
-    if (!(from.y < to.y)) {
-        return;
-    }
-    const float slope = (to.x - from.x) / (to.y - from.y);
-    const auto x_at = [&](float y) {
-        return std::clamp(from.x + (y - from.y) * slope, std::min(from.x, to.x),
-                          std::max(from.x, to.x));
-    };
-    const int right = band.x + band.width;
-    const int last = std::min(band.y + band.height, round_up(to.y));
-    for (int y = std::max(band.y, round_down(from.y)); y < last; y++) {
-        const float begin = std::max(from.y, static_cast<float>(y));
-        const float end = std::min(to.y, static_cast<float>(y + 1));
-        const float height = (end - begin) * sign;
-        float a = x_at(begin), b = x_at(end);
-        if (a > b) {
-            std::swap(a, b);
-        }
-        std::uint32_t *row = sums + (y - band.y) * stride;
-        std::uint32_t before = 0;
-        // The pixels that the edge runs through, then all to the right of it.
-        const int first = std::clamp(round_down(a), band.x, right);
-        const int behind = std::clamp(round_up(b), first, right);
-        for (int x = first; x < behind; x++) {
-            const auto cell = static_cast<float>(x);
-            const float in = std::max(a, cell), out = std::min(b, cell + 1);
-            const float right_of_it = cell + 1 - (in + out) / 2;
-            const float covered =
-                b > a ? ((in - a) + (out - in) * right_of_it) / (b - a) : right_of_it;
-            const std::uint32_t now = whole(height * covered);
-            row[x - band.x] += now - before;
-            before = now;
-        }
-        if (behind < right) {
-            row[behind - band.x] += whole(height) - before;
-        }
+    if (color.alpha > 0) {
+        Line line(points, width);
+        draw_curve(line, {.color = premultiplied(color)});
     }
 }
-
-} // namespace
 
 void Raster::area_below(std::span<const Point> points, float base, const Fill &fill) {
-    Sides sides = sides_of(points);
-    if (std::isnan(base) || !(sides.x0 < sides.x1)) {
-        return;
-    }
-    base = tame(base, -far_away, far_away);
-    sides.y0 = std::min(sides.y0, base);
-    sides.y1 = std::max(sides.y1, base);
-    with_paint(fill, sides, [&](const Paint &paint) {
-        draw_bands(sides.pixels(), paint,
-                   [&](std::uint8_t *mask, std::ptrdiff_t stride, const Area &band) {
-                       const auto size = static_cast<std::size_t>(stride * band.height);
-                       std::uint32_t *sums = at_least(area_, size);
-                       std::fill_n(sums, size, 0U);
-                       bool any = false;
-                       Point first, last;
-                       each_piece(points, [&](Point from, Point to) {
-                           if (!any) {
-                               first = from;
-                               any = true;
-                           }
-                           last = to;
-                           add_edge(sums, stride, band, from, to);
-                       });
-                       add_edge(sums, stride, band, last, {last.x, base});
-                       add_edge(sums, stride, band, {first.x, base}, first);
-                       for (int y = 0; y < band.height; y++, sums += stride, mask += stride) {
-                           std::uint32_t sum = 0;
-                           for (int x = 0; x < band.width; x++) {
-                               sum += sums[x];
-                               // Below zero where the line is on the other side of the base.
-                               const std::uint32_t covered = std::min(
-                                   sum >> 31 != 0 ? 0 - sum : sum, std::uint32_t{covered_pixel});
-                               mask[x] = static_cast<std::uint8_t>(
-                                   (covered * 255 + covered_pixel / 2) / covered_pixel);
-                           }
-                       }
-                   });
-    });
+    Graph graph(points, base, area_);
+    with_paint(fill, graph.sides(), [&](const Paint &paint) { draw_curve(graph, paint); });
 }
 
 void Raster::arc(Point center, float radius, float width, float from, float sweep, bool round_ends,
                  Color color) {
-    if (!usable(center) || !std::isfinite(from) || std::isnan(sweep) || color.alpha == 0) {
-        return;
+    if (color.alpha > 0) {
+        Arc arc(center, radius, width, from, sweep, round_ends);
+        draw_curve(arc, {.color = premultiplied(color)});
     }
-    center = tamed(center);
-    radius = tame(radius, 0, far_away);
-    const float half_width = std::min(tame(width, 0, far_away) / 2, far_away);
-    if (!(radius > 0 && half_width > 0) || sweep == 0) {
-        return;
-    }
-    if (sweep < 0) {
-        from += sweep;
-        sweep = -sweep;
-        if (!std::isfinite(from)) {
-            from = 0;
-        }
-    }
-    const auto direction = [](float degrees) {
-        const float angle = std::fmod(degrees, 360.0F) * std::numbers::pi_v<float> / 180;
-        return Point{std::sin(angle), -std::cos(angle)};
-    };
-    const Point begin = direction(from), end = direction(from + std::min(sweep, 360.0F));
-    const Ring ring{.x = center.x,
-                    .y = center.y,
-                    .radius = radius,
-                    .half_width = half_width,
-                    .begin_x = begin.y,
-                    .begin_y = -begin.x,
-                    .end_x = -end.y,
-                    .end_y = end.x,
-                    .full = sweep >= 360,
-                    .large = sweep > 180};
-    const float reach = radius + half_width + 1;
-    const Sides sides{center.x - reach, center.y - reach, center.x + reach, center.y + reach};
-    draw_bands(sides.pixels(), {.color = premultiplied(color)},
-               [&](std::uint8_t *mask, std::ptrdiff_t stride, const Area &band) {
-                   for (int y = band.y; y < band.y + band.height; y++) {
-                       // The row crosses the ring once, or twice around its hole.
-                       const float away = static_cast<float>(y) + 0.5F - center.y;
-                       const auto half_chord = [&](float to) {
-                           return to > 0 && to * to > away * away ? std::sqrt(to * to - away * away)
-                                                                  : 0;
-                       };
-                       const float outer = half_chord(reach),
-                                   inner = half_chord(radius - half_width - 1);
-                       const auto add = [&](float low, float high) {
-                           const int left = std::max(band.x, round_down(low));
-                           const int right = std::min(band.x + band.width, round_up(high));
-                           if (left < right) {
-                               kernels_.add_ring(mask + (y - band.y) * stride + (left - band.x),
-                                                 left, y, right - left, ring);
-                           }
-                       };
-                       if (inner > spare) {
-                           add(center.x - outer, center.x - inner);
-                           add(center.x + inner, center.x + outer);
-                       } else {
-                           add(center.x - outer, center.x + outer);
-                       }
-                   }
-                   if (round_ends && !ring.full) {
-                       for (const Point &at : {begin, end}) {
-                           const Point middle{center.x + at.x * radius, center.y + at.y * radius};
-                           add_segment(kernels_, mask, stride, band,
-                                       make_segment(middle, middle, half_width));
-                       }
-                   }
-               });
 }
 
 } // namespace minnow::paint

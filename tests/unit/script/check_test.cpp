@@ -8,12 +8,15 @@
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <gtest/gtest.h>
 #include <memory>
 #include <span>
 #include <string>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 
 namespace minnow::script {
@@ -99,7 +102,7 @@ minnow.command("x", function() lamp.percent = 500 end))"),
               R"(6:46 error Unknown option 'colour' for ui.text. Did you mean 'color'?
 7:58 error Unknown option 'sise' for ui.text. Did you mean 'size'?
 8:69 error Unknown option 'colr' for ui.text. Did you mean 'color'?
-9:0 error attempt to index a nil value (field 'opne')
+9:0 warning attempt to index a nil value (field 'opne'). The window 'panel' was closed here. If this cannot happen while it is open, all is well
 10:83 error Unknown option 'widht' for ui.text. Did you mean 'width'?
 12:33 error lamp has no 'blnk'. Did you mean 'blink'?
 13:37 error 'percent' must be from 0 to 100, got 500
@@ -143,7 +146,29 @@ ui.bar { content = function() return ui.row {
 )");
 }
 
+TEST_F(CheckTest, WarnsAboutFunctionsWhoseResultChanges) {
+    const auto found = problems(std::string(start) + R"(
+local time = require("minnow.time")
+local windows = require("minnow.windows")
+local can = windows.supports("minimize")
+minnow.command("now", function() return time.format("%H:%M") end)
+ui.bar { content = function() return ui.row {
+  ui.text { time.format("%H:%M") },
+  ui.text { function() return time.format("%H:%M") end },
+  ui.button { "x", on_click = function() print(can, time.format("%H"), windows.supports("close")) end },
+} end })");
+    EXPECT_TRUE(found.starts_with("5:0 warning windows.supports is read only once here")) << found;
+    EXPECT_TRUE(found.contains("\n8:0 warning time.format is read while 'content' runs")) << found;
+    EXPECT_EQ(std::ranges::count(found, '\n'), 2) << found;
+}
+
 TEST_F(CheckTest, FindsMissingReturnsAndElements) {
+    // One that a handler decides later may still be wrong now.
+    EXPECT_EQ(problems(std::string(start) + R"(
+local state = minnow.state { button = "none" }
+ui.popup { attach_to = function() return state.button end,
+           content = function() return ui.text { "x" } end })"),
+              "");
     EXPECT_EQ(
         problems(std::string(start) + R"(
 ui.bar { content = function() ui.row {} end }
@@ -154,6 +179,182 @@ minnow.command("menu", function() menu:open() end))"),
 4:12 error no element has the id 'nowhere'
 6:0 error the popup 'popup-2' appears next to the element whose handler opens it. To open it from anywhere else, set 'attach_to' to the 'id' of an element
 )");
+}
+
+// Handlers set what the content of a window needs, and then open it.
+TEST_F(CheckTest, WindowsWaitUntilTheyAreOpened) {
+    EXPECT_EQ(problems(std::string(start) + R"(
+local shared = minnow.state { selected = nil, item = nil }
+ui.popup { attach_to = "button", open = function() return shared.selected ~= nil end,
+  width = function() return shared.selected.width end,
+  content = function() return ui.text { function() return shared.selected.name .. "!" end } end }
+local panel = ui.panel {
+  content = function() return ui.text { function() return shared.item.name .. "!" end } end }
+ui.bar { content = function() return ui.button { id = "button", "x", on_click = function()
+  shared.selected = { name = "x", width = 100 }
+  shared.item = shared.selected
+  panel:open()
+end, on_right_click = function()
+  shared.selected = nil
+  shared.item = nil
+  panel:close()
+end } end })"),
+              "");
+}
+
+// Nothing in the config opens these while it is checked.
+class ClosedWindowTest : public CheckTest {
+  protected:
+    // What is found in a panel with this content, without the common part.
+    std::string found(const std::string &content) {
+        auto text = problems(std::string(start) + R"(
+local shared = minnow.state { selected = nil, wide = false }
+local current
+local names = {}
+local item = minnow.computed(function() return shared.selected end)
+ui.panel { id = "panel", open = function() return shared.selected ~= nil end,
+)" + content + " }");
+        constexpr std::string_view hint = " The window 'panel' was closed here. If this cannot "
+                                          "happen while it is open, all is well\n";
+        while (text.contains(hint)) {
+            text.replace(text.find(hint), hint.size(), " (closed) ");
+        }
+        return text;
+    }
+    std::string found_in_text(const std::string &function) {
+        return found("content = function() return ui.text { " + function + " } end");
+    }
+};
+
+TEST_F(ClosedWindowTest, MayLackWhatOpensThem) {
+    for (const auto &[function, message] : std::vector<std::pair<std::string, std::string>>{
+             {"function() return shared.selected.name end",
+              "attempt to index a nil value (field 'selected')."},
+             {"function() local s = shared.selected; return s.name end",
+              "attempt to index a nil value (local 's')."},
+             {"function() return item().name end", "attempt to index a nil value."},
+             {"function() return current.name end",
+              "attempt to index a nil value (upvalue 'current')."},
+             {"function() return names[1].title end",
+              "attempt to index a nil value (field 'integer index')."},
+             {"function() return shared.wide.name end",
+              "attempt to index a boolean value (field 'wide')."},
+             {"function() return shared.count > 1 and 'a' or 'b' end",
+              "attempt to compare number with nil."},
+             {"function() return string.upper(shared.label) end",
+              "bad argument #1 to 'upper' (string expected, got nil)."},
+             {"function() for i = 1, shared.count do end return '' end",
+              "bad 'for' limit (number expected, got nil)."},
+             {"function() assert(shared.selected, 'nothing chosen') return '' end",
+              "nothing chosen."},
+             {"function() return shared.wide end",
+              "the function for 'text' returned a wrong value: it must be a string, got false."},
+         }) {
+        EXPECT_EQ(found_in_text(function), "8:0 warning " + message + " (closed) ") << function;
+    }
+    EXPECT_EQ(found("width = function() return shared.selected.width end, "
+                    "content = function() return ui.text { 'x' } end"),
+              "8:0 warning attempt to index a nil value (field 'selected'). (closed) ");
+    EXPECT_EQ(found("content = function() if item() then return ui.text { 'x' } end end"),
+              "8:1 warning the function for 'content' returned nothing. Is 'return' missing before "
+              "the element? (closed) ");
+    EXPECT_EQ(found_in_text("'x', on_click = function() names[1].go() end"),
+              "8:0 warning attempt to index a nil value (field 'integer index'). (closed) ");
+}
+
+TEST_F(ClosedWindowTest, HaveMistakesToo) {
+    for (const auto &[function, message] : std::vector<std::pair<std::string, std::string>>{
+             {"'x', colour = '#ffffff'",
+              "Unknown option 'colour' for ui.text. Did you mean 'color'?"},
+             {"'x', size = function() return 'nil' end",
+              "the function for 'size' returned a wrong value: it must be a number, got 'nil'"},
+             {"'x', size = function() return tostring(nil) end",
+              "the function for 'size' returned a wrong value: it must be a number, got 'nil'"},
+             {"function() return string.uper('b') end",
+              "there is no 'string.uper'. Did you mean 'upper'?"},
+             {"'x', on_click = function() lamp.blnk() end",
+              "lamp has no 'blnk'. Did you mean 'blink'?"},
+             {"function() return ('a')() end", "attempt to call a string value"},
+             {"function() return {} .. 'a' end", "attempt to concatenate a table value"},
+             {"function() for i = 1, 'a' do end return 'a' end",
+              "bad 'for' limit (number expected"},
+             {"function() return string.format('%y', 1) end",
+              "invalid conversion '%y' to 'format'"},
+             {"function() return (string.gsub('a', '%', '')) end", "malformed pattern"},
+             {"function() return string.find('a', '(') end", "unfinished capture"},
+             {"function() return (string.gsub('a', 'a', '%2')) end", "invalid capture index"},
+         }) {
+        // The content reads what opens the window, but that is not the reason.
+        const auto text = found("content = function() return ui.column { ui.text { function() "
+                                "return shared.selected and 'a' or 'b' end }, ui.text { " +
+                                function + " } } end");
+        EXPECT_TRUE(text.contains(" error " + message)) << function << "\n" << text;
+        EXPECT_FALSE(text.contains("(closed)")) << function << "\n" << text;
+    }
+    const std::vector<SourceFile> files{{"other.lua", "local x = = 3"}};
+    const auto result = check(std::string(start) + R"(
+ui.panel { open = function() return lamp.percent > 1000 end,
+  content = function() return require("other") end })",
+                              files);
+    ASSERT_EQ(result.problems.size(), 1U) << result.text();
+    EXPECT_TRUE(result.failed()) << result.text();
+}
+
+// The button that the popup belongs to was never made.
+TEST_F(ClosedWindowTest, MayHaveElementsForPopups) {
+    const std::string popup = R"( }
+ui.popup { attach_to = "button", content = function() return ui.text { "x" } end)";
+    EXPECT_EQ(found("content = function() return ui.button { id = 'button', current.name } "
+                    "end" +
+                    popup),
+              "8:0 warning attempt to index a nil value (upvalue 'current'). (closed) ");
+    EXPECT_TRUE(found_in_text("'x'").empty());
+    EXPECT_TRUE(found("content = function() return ui.text { 'x' } end" + popup)
+                    .contains("error no element has the id 'button'"));
+}
+
+// Without the lamp, it is never on screen.
+TEST_F(CheckTest, SkipsWindowsThatStayClosedWithoutAModule) {
+    const std::string panel = R"(
+ui.panel { open = function() return lamp.available end,
+  content = function() return ui.text { function() return lamp.percent .. "%" end } end })";
+    EXPECT_EQ(problems(std::string(start) + panel), "");
+}
+
+// The click on a tray icon can raise the event.
+TEST_F(CheckTest, TriesTheMessageAboutMistakes) {
+    EXPECT_EQ(problems(std::string(start) + R"(
+        ui.defaults { mistakes = { content = function(message)
+          return ui.text { message.mistakes[1].text }
+        end } }
+    )"),
+              "4:0 error attempt to index a nil value (field 'integer index')\n")
+        << "there are none in the one about a slow check";
+    EXPECT_EQ(problems(std::string(start) + R"(
+        ui.defaults { mistakes = { contnt = 1, timeout = -1, content = "text" } }
+    )"),
+              "3:36 error ui.defaults: 'mistakes' has no option 'contnt'. Did you mean 'content'?\n"
+              "3:48 error ui.defaults: 'timeout' must be from 0 to 86400, got -1\n"
+              "3:62 error ui.defaults: 'content' of 'mistakes' must be a function, got 'text'\n");
+}
+
+TEST_F(CheckTest, TriesTheOptionsOfTheMessageAboutMistakes) {
+    EXPECT_EQ(problems(R"(
+        local ui = require("minnow.ui")
+        ui.defaults { mistakes = {
+          visible = function() local t; return t.x end,
+          margin = function() return 5 end,
+          timeout = function() return "x" end,
+        } })"),
+              "4:0 error attempt to index a nil value (local 't')\n"
+              "6:11 error 'timeout' must be a number, got 'x'\n");
+}
+
+TEST_F(CheckTest, PopupsMayOpenInEvents) {
+    EXPECT_EQ(problems(std::string(start) + R"(
+local menu = ui.popup { content = function() return ui.text { "x" } end }
+require("minnow.tray").on_menu(function() menu:open() end))"),
+              "");
 }
 
 TEST_F(CheckTest, StopsConfigsThatNeverEnd) {
@@ -237,6 +438,34 @@ TEST_F(CheckTest, FindsMistakesInOtherFiles) {
     EXPECT_EQ(result.problems[0].file, "parts/theme.lua");
     EXPECT_EQ(result.problems[0].line, 2);
     EXPECT_EQ(result.problems[0].suggestion, "theme");
+}
+
+// minnow-lock shows it, and that program has only a few modules.
+TEST_F(CheckTest, KnowsWhatALockScreenCannotDo) {
+    const std::string lock_screen = "local ui = require('minnow.ui')\n"
+                                    "ui.lock_screen { content = function() return ui.row {} end }";
+    EXPECT_EQ(problems(lock_screen), "");
+    EXPECT_TRUE(problems(lock_screen + "\nrequire('minnow.battery')")
+                    .contains("error there is no module 'minnow.battery'"));
+    EXPECT_EQ(problems(lock_screen + "\nui.bar { content = function() return ui.row {} end }"),
+              "3:0 error the lock screen shows only ui.lock_screen\n");
+    EXPECT_EQ(
+        problems(lock_screen + "\nui.lock_screen { content = function() return ui.row {} end }"),
+        "3:0 error there is already a lock screen. It covers every monitor\n");
+
+    // The name of the file says what it should be.
+    auto folder = testing::TempDir() + "minnow-check-XXXXXX";
+    ASSERT_NE(mkdtemp(folder.data()), nullptr);
+    std::ofstream(folder + "/init.lua") << lock_screen;
+    std::ofstream(folder + "/lock.lua") << "local ui = require('minnow.ui')";
+    const auto shell = check_file(*loop, folder, "init.lua");
+    const auto lock = check_file(*loop, folder, "lock.lua");
+    std::filesystem::remove_all(folder);
+    ASSERT_EQ(shell.problems.size(), 1U);
+    EXPECT_EQ(shell.problems[0].line, 2);
+    EXPECT_TRUE(shell.problems[0].message.contains("a file of its own"));
+    ASSERT_EQ(lock.problems.size(), 1U);
+    EXPECT_TRUE(lock.problems[0].message.contains("describes no lock screen"));
 }
 
 TEST_F(CheckTest, WritesJson) {

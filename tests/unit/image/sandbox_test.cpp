@@ -111,11 +111,30 @@ TEST(Sandbox, EndlessWorkIsStopped) {
                   return 0;
               }),
               1000 + SIGXCPU);
-    EXPECT_NEAR(worked() - before, 2, 1);
+    EXPECT_NEAR(worked() - before, 6, 1);
+}
+
+TEST(Sandbox, ASmallShareEndsSooner) {
+    EXPECT_EQ(run([] {
+                  confine_decoder(Share::small);
+                  for (volatile unsigned i = 0;; i = i + 1) {
+                  }
+                  return 0;
+              }),
+              1000 + SIGPROF);
 }
 
 #ifndef __SANITIZE_ADDRESS__
 TEST(Sandbox, MemoryIsLimited) {
+    const auto allocate = [](std::size_t bytes) {
+        return mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0) !=
+               MAP_FAILED;
+    };
+    EXPECT_EQ(run([&] {
+                  confine_decoder(Share::small);
+                  return allocate(64 << 20) && !allocate(128 << 20) ? 0 : 1;
+              }),
+              0);
     EXPECT_EQ(run([] {
                   confine_decoder();
                   for (int i = 0; i < 64; ++i) {

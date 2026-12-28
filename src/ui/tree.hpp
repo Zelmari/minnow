@@ -3,6 +3,7 @@
 #include "paint/canvas.hpp"
 #include "text/text.hpp"
 #include "ui/damage.hpp"
+#include "ui/defaults.hpp"
 #include "ui/node.hpp"
 
 #include <array>
@@ -101,8 +102,8 @@ struct Event {
     Phase phase = Phase::start; // on_drag
     // on_key, on_key_release. Letters typed into a password entry never come here.
     Key key = Key::none;
-    // on_key: what it types. on_change and on_submit of an entry: its text, which
-    // is only valid until the entry changes.
+    // on_key: what it types. on_link: where it leads. on_change and on_submit of an
+    // entry: its text, which is only valid until the entry changes.
     std::string_view text{};
     bool repeat = false;
     float value = 0;       // on_change of a slider
@@ -142,8 +143,9 @@ class Host {
     virtual void fill_row(Node & /*list*/, std::uint32_t /*callback*/, std::size_t /*index*/,
                           Node & /*row*/) {}
     virtual void cursor_changed(Cursor /*cursor*/) {}
-    // Show this text next to the element, or hide the tooltip if it is null.
-    virtual void tooltip_changed(Node * /*node*/, std::string_view /*text*/) {}
+    // Show the tooltip of this element, or show it again because something about
+    // it has changed. Null: hide it.
+    virtual void tooltip_changed(Node * /*node*/) {}
     // Put this on the clipboard, or into the primary selection.
     virtual void copy(std::string_view /*text*/, bool /*primary*/) {}
     // Wants the clipboard. Answer with Tree::paste(), now or later.
@@ -171,7 +173,8 @@ class Pictures {
   public:
     struct Request {
         // The name of an icon, the path of a file, or the name of a
-        // minnow::Picture.
+        // minnow::Picture. For an icon there can be several, each on its own line,
+        // and the first that exists is shown.
         std::string_view source;
         bool icon = false;
         // Logical pixels. 0 leaves a side of a picture free.
@@ -241,17 +244,24 @@ class Tree {
 
     // A column that fills the window.
     Node &root() const noexcept { return *root_; }
+    // What counts for properties that nobody set. surface: what the root is the
+    // content of. Call it again when the defaults have changed.
+    void use(std::shared_ptr<const Defaults> defaults, std::optional<Surface> surface);
+    const std::shared_ptr<const Defaults> &defaults() const noexcept { return defaults_; }
     Node *focused() const noexcept;
 
     // --- Size and frames ---
 
     // The size of the window in real pixels, and how many there are for each
-    // logical pixel, such as 1.25.
-    void resize(int width, int height, float scale);
+    // logical pixel, such as 1.25. around: room between the edges of the window
+    // and the root in whole real pixels, for the shadow of the root.
+    void resize(int width, int height, float scale, const paint::Edges &around = {});
     float scale() const noexcept { return scale_; }
     // How large the content would like to be, in logical pixels, for windows
     // that take their size from it. 0 means no limit.
     paint::Point content_size(float max_width, float max_height);
+    // How far the shadow of the root reaches out of it, in whole logical pixels.
+    paint::Edges shadow_reach() const noexcept;
 
     // Moves animations on and arranges what changed. Returns what has to be
     // drawn again since the last call. Asks for another frame if something is
@@ -273,9 +283,12 @@ class Tree {
     // Runs what wake_at() asked for.
     void wake(Time now);
 
-    // --- Pointer and touch, in logical pixels from the top left ---
+    // --- Pointer and touch, in logical pixels from the top left of the root ---
 
     void pointer_move(paint::Point position, Time now);
+    // Where a pointer has to go to be on a part of a text. Nothing if the part cannot be
+    // seen or the text has no layout yet.
+    std::optional<paint::Point> find_part(Node &node, std::size_t part);
     void pointer_leave();
     void pointer_button(Button button, bool pressed, Modifiers modifiers, Time now);
     void pointer_scroll(const ScrollInput &input, Modifiers modifiers, Time now);
@@ -332,6 +345,9 @@ class Tree {
         Handle node;
         paint::Point start;
         Time long_press{};
+        // The part of a text that is pressed, or -1, and the text at that moment.
+        int part = -1;
+        Value text{};
         bool active = false;
         bool dragging = false;
         bool scrolling = false; // moves the content or the scrollbar of an area
@@ -340,6 +356,7 @@ class Tree {
 
     // tree.cpp
     void request_frame();
+    const Parts &parts() const noexcept { return defaults_ ? defaults_->parts : first_parts; }
     void mark(Node &node, std::uint32_t self, std::uint32_t above);
     void invalidate(Node &node, Prop prop, const Value &before);
     void forget(Node &node) noexcept;
@@ -348,6 +365,7 @@ class Tree {
     void destroy(Node &node);
     void hide_now(Node &node);
     void damage(const Node &node);
+    void damage_ring(const Node &node, float width, float offset);
     void damage_everything(const Node &node);
     void damage_color(const Node &node);
     void add_damage(const paint::Area &area) noexcept;
@@ -368,10 +386,12 @@ class Tree {
                         bool covered);
     void measure_ends();
     text::Style text_style(const Node &node) const;
+    std::vector<text::Span> text_spans(const Node &node, const text::Style &style) const;
     std::unique_ptr<text::Layout> make_layout(const Node &node, float width) const;
     TextPart &measure_text(Node &node, float width);
     void remember(TextPart &text, std::unique_ptr<text::Layout> layout, float limit) const;
     paint::Rect content_box(const Node &node) const noexcept;
+    paint::Rect text_box(const Node &node) const noexcept;
     bool uses_text(const Node &node) const noexcept;
     bool ink_stale(const Node &node) const noexcept;
     void request_picture(Node &node);
@@ -382,7 +402,12 @@ class Tree {
 
     // scroll.cpp
     bool scroll_by(Node &node, paint::Point delta, bool smooth);
-    void set_scroll(Node &node, double position, bool smooth);
+    bool scroll_far(Node &node, double by, bool smooth);
+    // glide: how it gets there. Without a duration it jumps.
+    void set_scroll(Node &node, double position, const Transition &glide = {});
+    void flick(Node &node);
+    bool flicks(const Node &node, Time now) const noexcept;
+    static void follow_speed(Node &node, float speed, float seconds) noexcept;
     double content_length(const Node &node) const noexcept;
     void limit_scroll(Node &node, double content);
     void damage_thumb(const Node &node);
@@ -396,8 +421,15 @@ class Tree {
     // paint.cpp
     void paint_node(paint::Canvas &canvas, Node &node, const paint::Area &area);
     void paint_box(paint::Canvas &canvas, const Node &node);
+    void paint_ring(paint::Canvas &canvas, const Node &node);
+    // How thick the ring around an element with the focus is, in real pixels.
+    float ring_width(const Node &node) const noexcept;
+    // How far it reaches out of the element. Negative if it does not.
+    float ring_reach(float width, float offset) const noexcept;
     void paint_content(paint::Canvas &canvas, Node &node, float opacity);
     void paint_text(paint::Canvas &canvas, Node &node, paint::Color color);
+    // The layout of a text and where it is, in real pixels.
+    std::pair<text::Layout *, paint::Point> place_text(Node &node);
     void find_ink(Node &node);
     void paint_picture(paint::Canvas &canvas, Node &node, float opacity);
     void paint_graph(paint::Canvas &canvas, const Node &node, paint::Color color);
@@ -417,7 +449,9 @@ class Tree {
     bool start_leave(Node &node);
 
     // input.cpp
+    paint::Point to_pixels(paint::Point position) const noexcept;
     bool emit(Node &node, Event &event);
+    bool emit(Node &node, Event &event, const Value &callback);
     bool emit(Handle node, Event event);
     void set_hover(Node *node);
     void refresh_hover();
@@ -427,6 +461,9 @@ class Tree {
     void release(Button button, Modifiers modifiers, Time now);
     void drag(Time now);
     void click(Node &node, Modifiers modifiers);
+    int part_under_pointer(Node *node);
+    static bool can_click(const Node &node, const StyledPart &part) noexcept;
+    void click_part(Node &node, const Value &text, int part, Modifiers modifiers);
     void cancel_press();
     void end_presses(const Node &around);
     void end_input(const Node &around);
@@ -448,10 +485,12 @@ class Tree {
     text::Layout &edit_layout(Node &node);
     float edit_left(const Node &node, const text::Layout &layout) const;
     void show_caret(Node &node);
+    float caret_width(const Node &node) const noexcept;
     void refresh_text_input();
 
     Context &context_;
     Host &host_;
+    std::shared_ptr<const Defaults> defaults_; // null if there are none
     NodePtr root_;
     std::vector<Animation> animations_;
     std::vector<Handle> scrolling_; // areas that glide
@@ -462,10 +501,12 @@ class Tree {
     bool shown_ = false;
     bool updating_ = false;
     bool frame_requested_ = false;
+    paint::Edges around_, placed_around_; // the second is from the last layout
     bool resized_ = true;
     bool autofocus_ = false;
     bool closing_ = false;
     bool content_known_ = false; // content_size_ is still right
+    std::optional<Surface> surface_;
     paint::Point content_limit_, content_size_;
 
     Time now_{}; // of the last input or frame

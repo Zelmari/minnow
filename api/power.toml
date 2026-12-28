@@ -13,8 +13,8 @@ local function button(name, possible, action)
   return ui.button { name, visible = possible, on_click = action }
 end
 
-ui.popup {
-  id = "power",
+local menu = ui.popup {
+  id = "power", background = "#202028", radius = 8, padding = 8,
   content = function()
     return ui.column {
       button("Suspend", function() return power.can_suspend end, function() power.suspend() end),
@@ -39,6 +39,10 @@ ui.popup {
     }
   end,
 }
+
+ui.bar {
+  content = function() return ui.button { "Power", on_click = function() menu:toggle() end } end,
+}
 '''
 
 [[field]]
@@ -46,6 +50,7 @@ name = "can_suspend"
 type = "boolean"
 summary = "Whether `suspend` can work."
 sample = true
+missing = false
 
 [[field]]
 name = "can_hibernate"
@@ -59,6 +64,7 @@ type = "boolean"
 summary = "Whether `restart` can work."
 synonyms = ["can_reboot"]
 sample = true
+missing = false
 
 [[field]]
 name = "can_shut_down"
@@ -66,6 +72,7 @@ type = "boolean"
 summary = "Whether `shut_down` can work."
 synonyms = ["can_poweroff"]
 sample = true
+missing = false
 
 [[field]]
 name = "lid_closed"
@@ -91,6 +98,7 @@ sample = "balanced"
 [[field]]
 name = "slowed"
 type = "string?"
+sample = false
 absent = "It is as fast as it can be."
 summary = 'Why the computer is slower than the profile allows, such as `"high-operating-temperature"`.'
 
@@ -98,16 +106,18 @@ summary = 'Why the computer is slower than the profile allows, such as `"high-op
 name = "suspend"
 summary = "Sleeps until a key is pressed or the lid is opened."
 synonyms = ["sleep"]
-parameters = [{ name = "on_done", type = "function(problem: string?)?", summary = "Runs when it is clear whether that works. The problem is `nil` if it does." }]
+parameters = [{ name = "on_done", type = "function(problem: power_problem?, message: string?)?", summary = "Runs when it is clear whether that works. `problem` is `nil` if it does. `message` explains it in English, for the log. Write your own words for each `problem`." }]
 example = '''
 local power = require("minnow.power")
-power.suspend(function(problem) if problem then print(problem) end end)
+power.suspend(function(problem)
+  if problem == "denied" then print("You may not do that") end
+end)
 '''
 
 [[function]]
 name = "hibernate"
 summary = "Saves everything to the disk and turns off."
-parameters = [{ name = "on_done", type = "function(problem: string?)?", summary = "Runs when it is clear whether that works." }]
+parameters = [{ name = "on_done", type = "function(problem: power_problem?, message: string?)?", summary = "Runs when it is clear whether that works." }]
 example = '''
 require("minnow.power").hibernate()
 '''
@@ -116,7 +126,7 @@ require("minnow.power").hibernate()
 name = "restart"
 summary = "Restarts the computer."
 synonyms = ["reboot"]
-parameters = [{ name = "on_done", type = "function(problem: string?)?", summary = "Runs when it is clear whether that works." }]
+parameters = [{ name = "on_done", type = "function(problem: power_problem?, message: string?)?", summary = "Runs when it is clear whether that works." }]
 example = '''
 require("minnow.power").restart()
 '''
@@ -125,7 +135,7 @@ require("minnow.power").restart()
 name = "shut_down"
 summary = "Turns the computer off."
 synonyms = ["poweroff", "power_off", "shutdown", "halt"]
-parameters = [{ name = "on_done", type = "function(problem: string?)?", summary = "Runs when it is clear whether that works." }]
+parameters = [{ name = "on_done", type = "function(problem: power_problem?, message: string?)?", summary = "Runs when it is clear whether that works." }]
 example = '''
 require("minnow.power").shut_down()
 '''
@@ -134,7 +144,7 @@ require("minnow.power").shut_down()
 name = "log_out"
 summary = "Ends the session with every program in it."
 synonyms = ["logout", "exit"]
-parameters = [{ name = "on_done", type = "function(problem: string?)?", summary = "Runs when it is clear whether that works." }]
+parameters = [{ name = "on_done", type = "function(problem: power_problem?, message: string?)?", summary = "Runs when it is clear whether that works." }]
 example = '''
 require("minnow.power").log_out()
 '''
@@ -153,3 +163,14 @@ example = '''
 local power = require("minnow.power")
 power.on_wake(function() if not power.lid_closed then print("good morning") end end)
 '''
+
+[[enum]]
+name = "power_problem"
+summary = "Why the computer did not do it."
+value = [
+  { name = "denied", summary = "The user may not do this, or gave no password." },
+  { name = "busy", summary = "Something else is going on, or a program does not allow it now." },
+  { name = "timed_out", summary = "There was no answer in time." },
+  { name = "unavailable", summary = "There is no program that could do it, such as logind." },
+  { name = "failed", summary = "Anything else. See the message." },
+]

@@ -58,6 +58,7 @@ class PlainLayout final : public text::Layout {
     bool shortened() const noexcept override { return false; }
     void draw(paint::Canvas & /*canvas*/, paint::Point /*top_left*/,
               paint::Color /*color*/) override {}
+    int span_at(paint::Point /*point*/) const noexcept override { return -1; }
     std::size_t offset_at(paint::Point /*point*/) const override { return 0; }
     paint::Rect caret(std::size_t /*offset*/) const override { return {0, 0, 0, height_}; }
     std::vector<paint::Rect> selection(std::size_t /*begin*/, std::size_t /*end*/) const override {
@@ -100,22 +101,56 @@ int push_sample_monitor(lua_State *state) {
     return 1;
 }
 
+// Whether an error can come from a value that is not there yet, which is nil or
+// false until then. Lua tells it by the type, and the config in its own words. What
+// Minnow or Lua say about anything else is a mistake whatever the values are.
+bool may_lack_a_value(const Problem &problem) {
+    const auto has = [&](std::string_view text) { return problem.message.contains(text); };
+    constexpr std::array signs{"nil value",    "got nil",     "got no value",    "nil with",
+                               "with nil",     "got false",   "boolean value",   "boolean with",
+                               "with boolean", " is missing", "returned nothing"};
+    constexpr std::array words_of_lua{"attempt to ",
+                                      "bad argument ",
+                                      "bad 'for' ",
+                                      "invalid capture index ",
+                                      "invalid conversion ",
+                                      "invalid pattern capture",
+                                      "invalid use of '%' ",
+                                      "malformed pattern ",
+                                      "missing '[' after '%f'",
+                                      "pattern too complex",
+                                      "unfinished capture",
+                                      "this ran for ",
+                                      "this function keeps "};
+    return std::ranges::any_of(signs, has) ||
+           (problem.raised && std::ranges::none_of(words_of_lua, [&](std::string_view text) {
+                return problem.message.starts_with(text);
+            }));
+}
+
 // Fills every window once, without a screen.
 class Rehearsal final : public WindowHost {
   public:
     using Missing = Engine::Options::Missing;
 
+    // What the config is for. A lock screen is shown by another program, which has
+    // fewer modules and no other windows.
+    enum class Use : std::uint8_t { shell, lock_screen, unknown };
+
+    // skip: windows that have been tried while they were open. If something that is
+    // missing now keeps them closed, nobody sees their content.
     Rehearsal(Modules &modules, const std::string &folder, std::span<const SourceFile> files,
-              Missing missing, std::chrono::nanoseconds end)
-        : end_(end) {
+              Missing missing, std::chrono::nanoseconds end, std::vector<std::string> skip, Use use)
+        : end_(end), skip_(std::move(skip)), use_(use) {
         auto engine = Engine::create({
             .folder = folder,
             .modules = &modules,
             .elements = &context_,
             .windows = this,
             .simulate = true,
+            .rehearse = true,
             .missing = missing,
-            .problem = [this](const Problem &problem) { result.problems.push_back(problem); },
+            .problem = [this](Problem problem) { add(std::move(problem)); },
             .log = [this](Engine::Level, std::string_view text) { print(text); },
         });
         if (!engine) {
@@ -139,18 +174,16 @@ class Rehearsal final : public WindowHost {
         if (!engine_ || !engine_->run_file(file)) {
             return;
         }
-        // Handlers may add windows, elements and more handlers.
-        constexpr int max_rounds = 4;
-        for (int round = 0; round < max_rounds && !too_long(); ++round) {
-            fill_windows();
-            const auto callbacks = engine_->take_rehearsals();
-            for (const auto &callback : callbacks) {
-                if (too_long()) {
-                    break;
-                }
-                callback();
-                Reactor::run_effects();
+        if (use_ == Use::lock_screen) {
+            Reactor::run_effects(); // adds the windows
+            if (!has_lock_screen) {
+                add({.file = file, .message = lock_screen_missing});
             }
+        }
+        run_handlers();
+        // No handler has opened these.
+        while (!closed_.empty() && !too_long()) {
+            try_closed(*closed_.front());
         }
         result.elements = static_cast<int>(context_.node_count());
         if (too_long()) {
@@ -160,19 +193,41 @@ class Rehearsal final : public WindowHost {
                  .message = "this config needs so much time that the check stopped after " +
                             std::to_string(most_time.count()) +
                             " seconds, so there may be mistakes that it did not find"});
-        } else {
-            check_popups();
+        } else if (!excused_) {
+            check_popups(); // all elements have been made
         }
     }
 
-    void added(Window &window) override { waiting_.push_back(&window); }
-    void changed(Window & /*window*/) override {}
+    void added(Window &window) override {
+        const Untracked untracked;
+        const bool lock_screen = window.kind() == WindowKind::lock_screen;
+        const bool another = std::exchange(has_lock_screen, has_lock_screen || lock_screen);
+        if (use_ == Use::lock_screen && (another || !lock_screen)) {
+            window.complain(lock_screen ? lock_screen_twice : lock_screen_only, {});
+            return;
+        }
+        if (use_ == Use::shell && lock_screen) {
+            window.complain(lock_screen_elsewhere, {});
+            return;
+        }
+        (window.is_open() ? waiting_ : closed_).push_back(&window);
+    }
+    void changed(Window &window) override {
+        const Untracked untracked;
+        if (window.is_open() && std::erase(closed_, &window) != 0) {
+            waiting_.push_back(&window);
+        }
+    }
     void removed(Window &window) noexcept override {
         std::erase(waiting_, &window);
+        std::erase(closed_, &window);
+        tried_ = tried_ == &window ? nullptr : tried_;
         std::erase_if(filled_, [&](const auto &entry) { return &entry->window == &window; });
     }
 
     Check result;
+    std::vector<std::string> opened; // the ids of windows
+    bool has_lock_screen = false;
 
   private:
     struct Filled final : ui::Host {
@@ -193,25 +248,72 @@ class Rehearsal final : public WindowHost {
     };
 
     bool too_long() const noexcept { return watchdog::processor_time() > end_; }
+    void run_handlers() {
+        // They may add windows, elements and more handlers.
+        constexpr int max_rounds = 4;
+        fill_windows();
+        for (int round = 0; round < max_rounds && !too_long(); ++round) {
+            for (const auto &callback : engine_->take_rehearsals()) {
+                if (too_long()) {
+                    break;
+                }
+                callback();
+                fill_windows();
+            }
+        }
+    }
+    // Those that are open. A handler may have opened one after it has set what the
+    // content needs, and the next handler may close it again.
     void fill_windows() {
         Reactor::run_effects();
         while (!waiting_.empty() && !too_long()) {
             auto &window = *waiting_.front();
-            if (trail) {
-                const auto [file, line] = window.place();
-                trail->note(engine_->file_name(file), static_cast<int>(line));
-            }
             waiting_.erase(waiting_.begin());
-            ++result.windows;
-            filled_.push_back(std::make_unique<Filled>(context_, window));
-            Reactor::run_effects();
+            opened.push_back(window.id());
+            fill(window);
         }
+    }
+    void fill(Window &window) {
+        if (trail) {
+            const auto [file, line] = window.place();
+            trail->note(engine_->file_name(file), static_cast<int>(line));
+        }
+        ++result.windows;
+        filled_.push_back(std::make_unique<Filled>(context_, window));
+        Reactor::run_effects();
+    }
+    void try_closed(Window &window) {
+        closed_.erase(closed_.begin());
+        if (std::ranges::contains(skip_, window.id())) {
+            return;
+        }
+        tried_ = &window;
+        window.try_options();
+        if (tried_) {
+            fill(window);
+        }
+        run_handlers();
+        tried_ = nullptr;
+    }
+    // Handlers may set what the content needs just before they open the window, and
+    // nobody knows which values that are. A config that works must not be refused.
+    void add(Problem problem) {
+        if (tried_ && problem.severity == Problem::Severity::error && may_lack_a_value(problem)) {
+            excused_ = true;
+            problem.severity = Problem::Severity::warning;
+            problem.message +=
+                (problem.message.ends_with('?') ? " The window '" : ". The window '") +
+                tried_->id() +
+                "' was closed here. If this cannot happen while it is open, all is "
+                "well";
+        }
+        result.problems.push_back(std::move(problem));
     }
     void check_popups() {
         const auto &known = engine_->elements()->seen_ids;
         for (auto *window : engine_->elements()->windows) {
             const auto *popup = std::get_if<api::PopupOptions>(&window->options());
-            if (popup && !popup->attach_to.empty() &&
+            if (popup && !popup->attach_to.empty() && !window->moves() &&
                 !std::ranges::contains(known, popup->attach_to)) {
                 window->complain("no element has the id '" + popup->attach_to + "'", "attach_to");
             }
@@ -229,20 +331,39 @@ class Rehearsal final : public WindowHost {
     PlainText text_;
     ui::Context context_{text_};
     std::unique_ptr<Engine> engine_;
-    std::vector<Window *> waiting_;
+    std::vector<Window *> waiting_; // to be filled, because they are open
+    std::vector<Window *> closed_;
+    std::vector<std::string> skip_;
+    Use use_;
+    Window *tried_ = nullptr; // although it is closed
+    bool excused_ = false;    // something failed in one of these, perhaps for no reason
     std::vector<std::unique_ptr<Filled>> filled_;
 };
 
 Check check(Loop &loop, const std::string &folder, const std::string &file,
-            std::span<const SourceFile> files, std::span<const Type *const> extra) {
-    Modules modules(loop, extra);
+            std::span<const SourceFile> files, std::span<const Type *const> extra,
+            Rehearsal::Use use) {
+    using Use = Rehearsal::Use;
+    Modules for_shell(loop, extra), for_lock_screen(loop, {.types = lock_screen_modules});
     const auto end = watchdog::processor_time() + most_time;
+    std::vector<std::string> opened;
+    bool found_lock_screen = false;
     const auto run = [&](Rehearsal::Missing missing) {
-        Rehearsal rehearsal(modules, folder, files, missing, end);
+        Rehearsal rehearsal(use == Use::lock_screen ? for_lock_screen : for_shell, folder, files,
+                            missing, end, opened, use);
         rehearsal.run(file);
+        found_lock_screen = rehearsal.has_lock_screen;
+        if (missing == Rehearsal::Missing::nothing) {
+            opened = std::move(rehearsal.opened);
+        }
         return std::move(rehearsal.result);
     };
     auto result = run(Rehearsal::Missing::nothing);
+    if (use == Use::unknown && found_lock_screen) {
+        use = Use::lock_screen; // whatever the file is called
+        opened.clear();
+        result = run(Rehearsal::Missing::nothing);
+    }
     const auto is_known = [&](const Problem &problem) {
         return std::ranges::any_of(result.problems, [&](const Problem &other) {
             return other.file == problem.file && other.line == problem.line &&
@@ -417,14 +538,18 @@ std::string Check::json() const {
 
 Check check_file(Loop &loop, const std::string &folder, const std::string &file,
                  std::span<const Type *const> extra) {
-    return check(loop, folder, file, {}, extra);
+    using Use = Rehearsal::Use;
+    const auto use = file == "init.lua"   ? Use::shell
+                     : file == "lock.lua" ? Use::lock_screen
+                                          : Use::unknown;
+    return check(loop, folder, file, {}, extra, use);
 }
 
 Check check_text(Loop &loop, const std::string &text, std::span<const SourceFile> files,
                  std::span<const Type *const> extra) {
     std::vector<SourceFile> all(files.begin(), files.end());
     all.push_back({"init.lua", text});
-    return check(loop, "/dev/null", "init.lua", all, extra);
+    return check(loop, "/dev/null", "init.lua", all, extra, Rehearsal::Use::unknown);
 }
 
 bool check_apart(const std::function<Check()> &check,

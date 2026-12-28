@@ -109,7 +109,7 @@ TEST(Shade, EllipsesHaveSmoothExactEdges) {
 
 // Blurs the exact coverage of the box with a true Gaussian, and compares it with
 // the shadow on a see-through picture.
-void check_shadow(float radius, float blur, float width, float height) {
+void check_shadow(const Corners &corners, float blur, float width, float height) {
     const double deviation = static_cast<double>(blur) / 2;
     const int margin = static_cast<int>(std::ceil(blur * 2));
     Picture box(static_cast<int>(width) + 2 * margin, static_cast<int>(height) + 2 * margin);
@@ -117,12 +117,12 @@ void check_shadow(float radius, float blur, float width, float height) {
     const Rect rect{static_cast<float>(margin), static_cast<float>(margin), width, height};
     Raster raster;
     raster.begin(view(box));
-    raster.box(rect, round(radius), solid(black));
+    raster.box(rect, corners, solid(black));
     raster.end();
     // The box itself is far away, so that nothing is cut out.
     const Rect away{rect.x + 5000, rect.y, width, height};
     raster.begin(view(shadow));
-    raster.shadow(away, round(radius), {-5000, 0, blur, 0, black});
+    raster.shadow(away, corners, {-5000, 0, blur, 0, black});
     raster.end();
 
     std::vector<double> kernel;
@@ -162,21 +162,91 @@ void check_shadow(float radius, float blur, float width, float height) {
     }
     const auto stride = static_cast<std::size_t>(box.width);
     // Half a level is lost by rounding.
-    EXPECT_LT(largest, 1.5) << "radius " << radius << ", blur " << blur << ", " << width << "x"
-                            << height << ": " << (shadow.pixels[where] >> 24) << " instead of "
-                            << exact[where] << " at "
+    EXPECT_LT(largest, 1.5) << "radius " << corners.top_left << ", blur " << blur << ", " << width
+                            << "x" << height << ": " << (shadow.pixels[where] >> 24)
+                            << " instead of " << exact[where] << " at "
                             << where % stride - static_cast<std::size_t>(margin) << ","
                             << where / stride - static_cast<std::size_t>(margin);
 }
 
 TEST(Raster, ShadowsAreGaussian) {
-    check_shadow(0, 10, 60, 40);
-    check_shadow(12, 10, 60, 40);
-    check_shadow(12, 40, 60, 40);
-    check_shadow(30, 6, 90, 60);
-    check_shadow(30, 20, 60, 60);
-    check_shadow(50, 4, 120, 110);
-    check_shadow(3, 60, 8, 8);
+    check_shadow({}, 10, 60, 40);
+    check_shadow(round(12), 10, 60, 40);
+    check_shadow(round(12), 40, 60, 40);
+    check_shadow(round(30), 6, 90, 60);
+    check_shadow(round(30), 20, 60, 60);
+    check_shadow(round(50), 4, 120, 110);
+    check_shadow(round(3), 60, 8, 8);
+}
+
+// The largest corners above and below are higher than the box together.
+TEST(Raster, ShadowsOfUnequalCornersAreGaussian) {
+    check_shadow({40, 0, 40, 0}, 10, 90, 50);
+    check_shadow({5, 45, 2, 45}, 20, 100, 50);
+    check_shadow({0, 10, 0, 50}, 6, 60, 60);
+}
+
+// Counts how many of 32x32 points in each pixel are on the border.
+void check_border(const Rect &rect, const float (&radii)[4], const Edges &edges) {
+    struct Box {
+        double x0, y0, x1, y1;
+        double rx[4], ry[4]; // in the order of Corners
+        bool contains(double x, double y) const {
+            if (x < x0 || x >= x1 || y < y0 || y >= y1) {
+                return false;
+            }
+            for (int i = 0; i < 4; i++) {
+                const bool left = i == 0 || i == 3, top = i < 2;
+                if (rx[i] <= 0 || ry[i] <= 0) {
+                    continue;
+                }
+                const double away_x = left ? x0 + rx[i] - x : x - (x1 - rx[i]);
+                const double away_y = top ? y0 + ry[i] - y : y - (y1 - ry[i]);
+                if (away_x > 0 && away_y > 0 && std::hypot(away_x / rx[i], away_y / ry[i]) > 1) {
+                    return false;
+                }
+            }
+            return true;
+        }
+    };
+    Box outer{rect.x, rect.y, rect.x + rect.width, rect.y + rect.height, {}, {}};
+    Box inner{outer.x0 + edges.left,
+              outer.y0 + edges.top,
+              outer.x1 - edges.right,
+              outer.y1 - edges.bottom,
+              {},
+              {}};
+    for (int i = 0; i < 4; i++) {
+        outer.rx[i] = outer.ry[i] = radii[i];
+        inner.rx[i] = radii[i] - (i == 0 || i == 3 ? edges.left : edges.right);
+        inner.ry[i] = radii[i] - (i < 2 ? edges.top : edges.bottom);
+    }
+    Picture picture(70, 60);
+    Raster raster;
+    raster.begin(view(picture));
+    raster.border(rect, {radii[0], radii[1], radii[2], radii[3]}, {edges, black});
+    raster.end();
+    constexpr int points = 32;
+    for (int y = 0; y < picture.height; y++) {
+        for (int x = 0; x < picture.width; x++) {
+            int inside = 0;
+            for (int i = 0; i < points * points; i++) {
+                const double at_x = x + (i % points + 0.5) / points;
+                const double at_y = y + (i / points + 0.5) / points;
+                inside += outer.contains(at_x, at_y) && !inner.contains(at_x, at_y) ? 1 : 0;
+            }
+            ASSERT_NEAR(picture.at(x, y) >> 24, 255.0 * inside / (points * points), 20)
+                << x << "," << y;
+        }
+    }
+}
+
+// Where the edges are thicker than some of the corners, the others can be as large as
+// the whole inside.
+TEST(Raster, BordersCanHaveLargeCornersInside) {
+    check_border({-21, 6.25F, 29.4F, 37.1F}, {0.7F, 22.7F, 0, 27.8F}, {8.9F, 4.3F, 2.6F, 2});
+    check_border({5, 13.75F, 60, 34}, {5, 30, 3, 28}, {6.2F, 5.9F, 0.7F, 2});
+    check_border({5.4F, 6.6F, 40, 40}, {3, 36, 2, 36}, {4, 4, 4, 4});
 }
 
 TEST(Raster, SharpAndSlightlyBlurredShadowsLookAlike) {
@@ -226,6 +296,26 @@ TEST(Raster, DrawsOnlyTheDamageAndAlwaysTheSame) {
             }
         }
     }
+}
+
+TEST(Raster, TellsWhatIsVisible) {
+    std::vector<std::uint32_t> pixels(100 * 50);
+    Raster raster;
+    EXPECT_EQ(raster.visible().width, 0);
+    const std::array<Area, 2> damage{{{10, 5, 10, 10}, {60, 20, 200, 10}}};
+    raster.begin({pixels.data(), 100, 50, 100}, damage);
+    EXPECT_EQ(raster.visible(), (Area{10, 5, 90, 25}));
+    raster.push_clip({0, 0, 30.5F, 12}, {});
+    EXPECT_EQ(raster.visible(), (Area{10, 5, 10, 7}));
+    raster.push_opacity({12, 0, 50, 50}, 0.5F);
+    EXPECT_EQ(raster.visible(), (Area{12, 5, 8, 7}));
+    raster.push_clip({30, 0, 10, 10}, {});
+    EXPECT_EQ(raster.visible().width, 0);
+    raster.pop();
+    raster.pop();
+    raster.pop();
+    EXPECT_EQ(raster.visible(), (Area{10, 5, 90, 25}));
+    raster.end();
 }
 
 TEST(Raster, DamageIsKeptWithoutOverlaps) {

@@ -9,6 +9,7 @@
 #include <cerrno>
 #include <cstdarg>
 #include <cstring>
+#include <fcntl.h>
 #include <sys/epoll.h>
 
 namespace minnow::wayland {
@@ -63,6 +64,14 @@ std::string &last_message() {
     }
     last_message() = text.data();
     std::erase(last_message(), '\n');
+}
+
+Result<wl_display *> open_display(const char *socket) {
+    auto *display = wl_display_connect(socket);
+    if (display == nullptr) {
+        return system_failure("Could not connect to a Wayland compositor", errno);
+    }
+    return display;
 }
 
 } // namespace
@@ -161,11 +170,24 @@ Connection::Internal::~Internal() {
 }
 
 Result<std::unique_ptr<Connection>> Connection::connect(Loop &loop, const char *socket) {
-    auto *display = wl_display_connect(socket);
-    if (display == nullptr) {
-        return system_failure("Could not connect to a Wayland compositor", errno);
+    const auto display = open_display(socket);
+    if (!display) {
+        return std::unexpected(display.error());
     }
-    return start(loop, display);
+    return start(loop, *display);
+}
+
+Result<Fd> Connection::open_socket() {
+    const auto display = open_display(nullptr);
+    if (!display) {
+        return std::unexpected(display.error());
+    }
+    Fd socket(fcntl(wl_display_get_fd(*display), F_DUPFD_CLOEXEC, 3));
+    wl_display_disconnect(*display);
+    if (!socket) {
+        return system_failure("Could not keep a Wayland connection", errno);
+    }
+    return socket;
 }
 
 Result<std::unique_ptr<Connection>> Connection::connect(Loop &loop, Fd socket) {
@@ -433,7 +455,11 @@ void Connection::Internal::remove_global(std::uint32_t name) {
         // While it is still in the list, so that it hears of windows that their
         // owners hide in reply.
         gone->leave();
+        const bool had_keyboard = gone->has_keyboard();
         std::erase_if(seats, [gone](const auto &item) { return item.get() == gone; });
+        if (had_keyboard) {
+            connection.on_keyboard_changed.emit();
+        }
     }
     for (std::size_t i = 0; i < managers.size(); ++i) {
         auto &manager = managers[i];
@@ -452,6 +478,11 @@ void Connection::Internal::remove_global(std::uint32_t name) {
         connection.on_support_changed.emit();
     }
     connection.on_global_removed.emit(removed);
+}
+
+bool Connection::has_keyboard() const noexcept {
+    return std::ranges::any_of(internal_->seats,
+                               [](const auto &seat) { return seat->has_keyboard(); });
 }
 
 Seat *Connection::Internal::seat(std::uint32_t name) const noexcept {
@@ -498,11 +529,20 @@ void Connection::Internal::keyboards_changed() {
 }
 
 void Connection::Internal::update_keyboards() {
+    // Not when a popup goes, because another one may take its place at once.
+    for (auto *window : windows) {
+        window->take_keyboard_back();
+    }
     const bool wanted =
         std::ranges::any_of(windows, [](const auto *window) { return window->wants_keyboard(); });
     for (const auto &seat : seats) {
         seat->want_keyboard(wanted);
+        seat->route_keys();
     }
+}
+
+bool Connection::Internal::has_keyboard(const Window &window) const noexcept {
+    return std::ranges::any_of(seats, [&](const auto &seat) { return seat->has_keyboard(window); });
 }
 
 bool Connection::supports(Protocol protocol) const noexcept {
@@ -533,6 +573,10 @@ const Monitor *Connection::monitor(const wl_output *output) const noexcept {
     const auto found =
         std::ranges::find(monitors_, output, [](const auto &item) { return item->output; });
     return found == monitors_.end() ? nullptr : found->get();
+}
+
+void Connection::report(Error problem) {
+    internal_->problem(std::move(problem));
 }
 
 void Connection::after_sync(std::function<void()> callback) {

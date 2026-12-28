@@ -14,7 +14,7 @@ These exist so Minnow can work well, but all except step 4 help any shell on Sea
 
 ## 1.1 The steps, in order
 
-**All nine steps are done and merged into Seaside's `main`.** Nothing is pushed or released yet. What is left is trying them on real hardware, together with Minnow.
+**All nine steps are done and merged into Seaside's `main`.** Nothing of it is in a release yet. What is left is trying them on real hardware, together with Minnow.
 
 | Step | Change | Size | Minnow needs it for |
 |---|---|---|---|
@@ -431,18 +431,53 @@ Starts after Part 1. **A feature is finished only when** it has a description, a
 | 10 | **Lock screen and idle** | Every lock test passes in the VM |
 | 11 | **More compositors and services:** Hyprland, niri and Sway IPC, Bluetooth pairing, admin password prompts, clipboard history, still window previews | **1.0** |
 
-**Where it stands**
-- **In `main`:** the event loop, the CPU painter, icons and pictures through `minnow-image`, the text layer, the elements with their layout, Wayland windows and input, and the Lua engine with its generated docs. Tests run on real compositors without a screen.
-- **Next:** the shell itself, which puts these together into the first real bar and completes steps 2, 3 and 4. After it the window list, the services, notifications, the GPU module and the lock screen. They are built at the same time, each on its own branch, and merged when their tests pass. Someone other than the author reviews every part, at the latest before the first release.
-- **Memory of their own:** the empty program needs about 0.2 MiB and a small Lua config without a window about 0.45 MiB.
+**Where it stands** (28 December 2026)
+- **In `main`:** steps 1 to 8, which is everything planned for 0.1, and the lock screen. The release itself has not been made. The shell runs a whole bar with workspaces, a taskbar, tray, clock, sound, network, media, clipboard history, a launcher and notifications, reloads on every save, and is tested on Seaside in a VM with every larger change.
+- **From here on one to three parts at a time,** roughly in the order below, chosen so that none waits for another. A part is finished when it is tested, reviewed by someone other than its author, and merged by a pull request. Building many parts at once was fast, but the last steps (review, fixes, merging) piled up.
+- **Every pull request is checked on GitHub** in 10 to 35 minutes, on top of the full check on the developer's computer.
+- **Memory of their own:** the empty program needs about 0.2 MiB, a small Lua config without a window about 0.45 MiB, and two bars on Seaside with a taskbar and tray 1.8 MiB. Nothing wakes up while nothing changes.
 - [`docs/architecture.md`](docs/architecture.md) says what each part of the code does and what it may use. Read it before changing Minnow.
-- **Still open:** the checks for every push are written but have never run, because nothing is pushed.
+
+**What is left, in this order**
+
+| | Part | State |
+|---|---|---|
+| | **Until 0.1** | |
+| 1 | **Seaside fixes:** menus of a bar stay open; unplugging a monitor never ends Seaside; no old pixels beside cut-off windows | **Done** |
+| 2 | **Everything configurable:** `ui.defaults`, and options for all that was fixed | **Done** |
+| 3 | **Notifications:** what the review found, such as popups that are never seen when many come at once | **Done** |
+| 4 | **Popups for volume and brightness** | **Done**, not yet tried with real media keys |
+| 5 | **Nothing from outside may freeze or end the shell:** pictures on a dead network drive, a font that is overwritten, very many emoji | **Done.** Known limits: a home folder on a dead drive delays the start by up to 10 seconds, and logging out loses a write that still waits for a drive |
+| 6 | **The shell:** come back after a lost connection, shadows of bars and panels, start tokens, programs that stay open without Minnow, typing in popups, tests on Seaside | **Done.** Known limit: on Sway, after a click in a popup with a text field, no window has the keyboard until one is chosen |
+| 7 | **Docs trial:** AI agents write configs from the docs alone, and the docs are fixed until that works | **Done:** two rounds, twelve tasks. Ten configs passed `minnow check` at the first attempt, and all twelve ran |
+| | **Until 1.0** | |
+| 8 | **Text with bold, colored and clickable parts** | **Done.** Known limits: the keyboard cannot reach links yet, and parts have no style of their own under the pointer |
+| 9 | **Less memory for modules that aren't used** | **Done** |
+| 10 | **Lock screen,** then locking and idle from Lua | Lock screen **done** and reviewed, tested on Seaside, Sway and labwc. Not tested: real suspend, fingerprint readers. Locking and idle from Lua: in work |
+| 11 | **GPU module** used from Lua: shaders, blur inside a window, live previews | Faults of the first review fixed; second review and connection to Lua in work. To be tried on a real graphics card again |
+| 12 | **Still pictures of windows** for switchers | Works, not finished |
+| 13 | **Administrator password prompts,** then Bluetooth pairing | Works with a stand-in; one serious point open |
+| 14 | **Hyprland and niri,** real computers, a long run of 24 hours | Not started |
 
 **What the reviews taught us**
 - **Test D-Bus code with dbus-broker as well as dbus-daemon.** Arch uses the broker. Bluetooth worked in every test and would never have updated on a real computer.
 - **Reading a value must not start a system service.** Showing the power profile would have stopped TLP. The one exception is UPower, on computers with a battery.
 - **A config can go wrong in more ways than errors:** a component that contains itself, or a loop inside of one of Lua's own functions. These need limits as well.
+- **A closed password prompt can count as a wrong password.** With the usual setup of Arch, three of them lock the account for 10 minutes. Start the check only when there is an answer.
+- **Lock first, then load the look.** A lock screen that reads its config first shows the desktop until that is done.
+- **Never throw away a Wayland object while the compositor may still send something new for it.** That ended the connection, and Minnow with it.
+- **Even asking for the size of a file can wait forever,** on a network drive that is gone. Only helpers may touch files that others name.
 - **Never call into a config or an owner in the middle of a change.** It may close the very window that is being changed. Tell it from the event loop.
+
+- **The disk of a test computer matters.** Containers use overlayfs, which counts as far away, because it can lie on a network drive. Tests about near files need a real disk or tmpfs.
+- **Never move an object that the event loop watches.** Moving it closed its handle while epoll went on with a copy, and Minnow used freed memory.
+- **Compositors differ in who has the keyboard after a popup.** Try every change there on Sway, niri, labwc and Seaside.
+- **A test that fails once on a slow computer deserves a look.** Two of three such failures on GitHub were real faults: texts saved in the wrong order, and a sound connection that was replaced right after it was made.
+- **Ask the system once, not twice.** Two questions about the same path can get two different answers.
+- **Stop the timer for another attempt when an attempt succeeds,** whatever started it.
+- **Nobody may be locked out either.** A lock screen needs a plain look that uses nothing from the home folder, and always enough open files to check a password.
+
+**Asked for in the docs trial, but new features:** rows that wrap, sorting names with accents, shadows and outlines for text, keeping the screen awake (idle inhibitor, comes with part 10).
 
 **Why this order**
 - Memory limits come before features, because they are very hard to win back later.
@@ -788,22 +823,39 @@ We have reported nothing. The strongest candidates are the two lock-screen reloa
 - **Supported:** Hyprland, niri, Sway, labwc
 - **Not planned:** KDE and GNOME, which lack the standard protocols
 
-## Minnow's build order
-1. Project base, with memory and wakeup limits checked from day one (**done**)
-2. One bar drawn on the CPU (**parts done: painter, text, elements, windows**)
-3. Lua and its docs together (**engine and docs done**)
-4. Config reload (**being finished with the shell**)
-5. Windows and workspaces (**taskbar works**)
-6. Battery, volume, tray, network, media
-7. Popups, launcher, text entry
-8. Notifications and volume popups (**first release, 0.1**)
-9. GPU module
-10. Lock screen and idle
-11. More compositors and services (**1.0**)
+## Minnow: what is done
+- The base with its memory limits, bars drawn on the CPU, Lua with its docs, reload
+- Windows and workspaces, and all everyday services: sound, brightness, battery, tray, network, media, clipboard, apps, system stats
+- Menus, panels, a launcher, text entry, notifications, popups for volume and brightness
+- A slow or dead drive holds up nothing
+- Programs you start stay open when Minnow restarts or crashes
+- Bold, colored and clickable parts in every text
+- A lock screen, `minnow-lock`, with its look from your `lock.lua`. Start it yourself for now, and don't rely on it for suspend yet: that is not tested on a real computer
+- Docs that AI agents can work from: ten of twelve test configs were right at the first attempt, and all twelve ran
+
+## Minnow: what is left, one to three parts at a time
+**Until 0.1: all seven are done.** What is left is the release itself
+1. **Seaside fixes:** menus of a bar stay open, unplugging a monitor never ends Seaside (**done**)
+2. **Everything configurable,** also the defaults (**done**)
+3. **Notifications:** fix what the review found (**done**)
+4. **Popups for volume and brightness** (**done**)
+5. **Nothing from outside may freeze or end the shell,** such as a picture on a dead network drive (**done**)
+6. **The shell:** comes back by itself, shadows, typing in popups, more tests on Seaside (**done**)
+7. **Docs trial:** AI agents write configs from the docs alone (**done**)
+
+**Until 1.0**
+
+8. Text with bold, colored and clickable parts (**done**)
+9. Less memory for modules that aren't used (**done**)
+10. Lock screen (**done**), then locking and idle from Lua (**in work**)
+11. GPU effects from Lua: shaders, blur, live previews of windows (**in work**)
+12. Still pictures of windows
+13. Administrator password prompts, then Bluetooth pairing (**don't use before point 13 is done: a closed prompt can lock your account for 10 minutes**)
+14. Hyprland and niri, real computers, a run of 24 hours
 
 ## Everything comes from your Lua
 - **Nothing about looks is built in.** Alignment, colors, sizes, fonts, spacing, positions, animations, timings and text formats are all options
-- **Defaults only fill the gaps** when your config says nothing. `ui.defaults` changes them for all elements at once (**being built**)
+- **Defaults only fill the gaps** when your config says nothing. `ui.defaults` changes them for all elements at once
 - This includes tooltips, scroll bars and the window that shows mistakes in a config
 
 ## Minnow: don't
@@ -828,4 +880,6 @@ We have reported nothing. The strongest candidates are the two lock-screen reloa
 ## Still open
 1. **One monitor in the VM stood still for 20 seconds once.** The cause is unknown, and it has not come back
 2. **Never tried on real hardware yet:** tearing and variable refresh rate with popups, brightness keys, Bluetooth headsets, Wi-Fi changes
-3. **Text:** Thai needs a dictionary to break lines inside of words
+3. **Typing on Sway:** after a click in a popup with a text field, no window has the keyboard until you choose one. Menus without a text field are fine, but Escape does not close them there by default
+4. **May your click in Minnow bring a program's window to the front in Seaside?** To be decided, perhaps as a setting
+5. **Text:** Thai needs a dictionary to break lines inside of words

@@ -59,6 +59,7 @@ name = "color"
 type = "lamp_color"
 summary = "The color of its light."
 sample = "warm"
+missing = "cold"
 
 [[function]]
 name = "blink"
@@ -97,8 +98,8 @@ Read [the style of the API](architecture.md#style-of-the-api) before you pick na
 | Table | What it describes | Must have | Can have |
 |---|---|---|---|
 | top level | The module | `name`, `summary`, `example` | `description`, `always_real`, `provided_by_shell` |
-| `[[field]]` | A value to read | `name`, `type`, `summary` | `unit`, `absent`, `writable`, `low`, `high`, `sample`, `synonyms` |
-| `[[function]]` | Something to call | `name`, `summary`, `example` | `description`, `parameters` or `options`, `returns`, `returns_summary`, `errors`, `sample`, `synonyms` |
+| `[[field]]` | A value to read | `name`, `type`, `summary` | `unit`, `absent`, `writable`, `default`, `low`, `high`, `sample`, `missing`, `synonyms` |
+| `[[function]]` | Something to call | `name`, `summary`, `example` | `description`, `parameters` or `options`, `returns`, `returns_summary`, `errors`, `sample`, `sample_code`, `missing`, `changes`, `raises`, `synonyms` |
 | `[[event]]` | Something to listen to. The name starts with `on_` | `name`, `summary`, `example` | `parameters`, `synonyms` |
 | `[[enum]]` | Words that a value can be | `name`, `summary`, `value` | |
 | `[[object]]` | A thing the module has many of, such as a window | `name`, `summary` | `field`, `function`, `event`, `samples`. Its functions need no example of their own |
@@ -110,7 +111,12 @@ Read [the style of the API](architecture.md#style-of-the-api) before you pick na
 - `parameters` are for one to three obvious values. For anything else use `options`, which are written as `run { command = "ls", on_exit = ... }`. An entry has `name`, `type`, `summary`, and can have `unit`, `default`, `required`, `low`, `high` and `synonyms`. Options may be left out unless they say `required = true`. Parameters may be left out if they have a `default` or their type ends with `?`.
 - `low` and `high` are checked for you. NaN and infinity never get through.
 - `synonyms` are words people may try first, such as `"brightness"`. They do not work, but the error suggests the right one.
-- `sample` is what `minnow check` and `minnow shot` show instead of the real value. Pick something typical.
+- A field with `writable = true` and a `default` is a setting: a wish of the config, not the state of something. When a reload brings a config that does not set it, Minnow calls your `set_...` with the default. The generated class has it as a constant, such as `limit_default`, to start with. A volume or a switch that the user operates has no default.
+- `sample` is what `minnow check` and `minnow shot` show instead of the real value. Pick something typical that fits the other samples: the sample window is on the sample monitor `DP-1`. `false` means `nil` for a field that is not a boolean. For objects it is their number from 0, such as `[0, 2]` for a list of them. For a list of records it is a list of tables with the fields that differ.
+- `missing` is what a field has when `available` is false. Fields that can be `nil`, lists and settings need none. A function can have it as well. `minnow check` uses it to see whether a config also works without the thing.
+- `sample_code` is for a function whose answer depends on its arguments, such as a search. It is a Lua function that gets the sample of the module's field `all`, or `nil`, and then the arguments.
+- `changes = true` is for a function whose result changes by itself, such as `time.format`. `minnow check` warns if a config calls it where the result would not stay up to date.
+- `raises` names an event of the module that a function of an object causes, such as the click on a tray icon. `minnow shot` calls its listeners, so that a click shows something.
 
 ### Types
 
@@ -122,6 +128,7 @@ Read [the style of the API](architecture.md#style-of-the-api) before you pick na
 | `exit`, a record | a table | `api::Exit` |
 | `data` | any plain value or table | `Data` from `base/data.hpp` |
 | `password` | what `on_submit` of an entry with `password = true` gets, or a string | `api::Password`. The config never sees the bytes, and they are gone once your function returns |
+| `monitor_name`, only for parameters | a monitor or its name | `std::string_view` |
 | `string[]` | a list | `std::vector<std::string>` |
 | `number?` | the value or `nil` | `std::optional<double>` |
 | `function(on: boolean)` | a function | `std::function<void(bool)>`. You may keep and call it at any time. It does nothing after its config is gone |
@@ -240,7 +247,7 @@ Windows need the Wayland connection, for example. Set `provided_by_shell = true`
 modules_->provide(script::Windows_type, [this] { return desktop::make_windows(desktop()); });
 ```
 
-This runs when a config requires the module for the first time. Create what the module needs there as well, not when Minnow starts, so that nobody pays for modules they do not use. The module then stays for the next config, and as a `Service` it only works while something reads it.
+This runs when a config uses the module for the first time, which can be as late as in a click. Create what the module needs there as well, not when Minnow starts, so that nobody pays for modules they do not use. If something has to happen earlier, give `provide()` a third function: it runs whenever a config requires the module. The module then stays for the next config, and as a `Service` it only works while something reads it.
 
 If the work is already done by a class in `src/service` or `src/desktop`, write a small adapter that implements the generated class and passes calls on. The other class can be a `Source` or `Service` of its own: reading its fields inside your functions is noticed too, so the adapter has no `changed()` calls at all.
 

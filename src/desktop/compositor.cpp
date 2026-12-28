@@ -3,9 +3,12 @@
 #include "base/limits.hpp"
 #include "base/utf8.hpp"
 #include "desktop/adapters.hpp"
+#include "wayland/connection.hpp"
 
 #include <algorithm>
+#include <sys/socket.h>
 #include <unistd.h>
+#include <wayland-client-core.h>
 
 namespace minnow::desktop {
 
@@ -37,6 +40,23 @@ std::vector<Compositor::Address> Compositor::addresses(const GetVariable &variab
         result.push_back({Kind::hyprland, runtime + "/hypr/" + instance});
     }
     return result;
+}
+
+// The variables are inherited, so a compositor that runs inside another one can
+// have those of both. The right socket belongs to the process that also has the
+// Wayland socket.
+Compositor::Address Compositor::of(const wayland::Connection &connection,
+                                   const std::vector<Address> &addresses) {
+    if (connection.display() == nullptr) {
+        return {};
+    }
+    ucred credentials{};
+    socklen_t size = sizeof(credentials);
+    if (getsockopt(wl_display_get_fd(connection.display()), SOL_SOCKET, SO_PEERCRED, &credentials,
+                   &size) != 0) {
+        credentials.pid = 0;
+    }
+    return choose(connection.loop(), addresses, credentials.pid);
 }
 
 Compositor::Address Compositor::choose(Loop &loop, const std::vector<Address> &addresses,

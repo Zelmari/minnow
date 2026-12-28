@@ -21,32 +21,28 @@ local function status()
   return text
 end
 
-ui.bar {
-  id = "network",
-  content = function()
-    return ui.text {
-      visible = function() return network.available end,
-      tooltip = function() return table.concat(network.addresses, "\n") end,
-      status,
-    }
-  end,
-}
-
 -- A list of networks. Clicking one connects, and asks for a password if needed.
 local state = minnow.state { asks = nil, problem = "" }
+local words = {
+  password_required = "It needs a password", password_rejected = "Wrong password",
+  not_found = "Too far away", timed_out = "No answer",
+}
 
 local function connect(wifi, password)
   wifi:connect {
     password = password,
-    on_done = function(problem, message)
+    on_done = function(problem)
+      if problem == "cancelled" then return end -- a newer attempt has its own answer
       state.asks = (problem == "password_required" or problem == "password_rejected") and wifi or nil
-      state.problem = message or ""
+      state.problem = problem and (words[problem] or "That did not work") or ""
     end,
   }
 end
 
-ui.popup {
-  id = "wifi",
+local menu = ui.panel {
+  id = "wifi", position = "top_right", width = 320, margin = 8,
+  keyboard = "always", close_on_click_outside = true, -- for the password
+  background = "#202028", radius = 8, padding = 8,
   content = function()
     return ui.column {
       ui.switch {
@@ -73,10 +69,22 @@ ui.popup {
       },
       ui.entry {
         visible = function() return state.asks ~= nil end,
-        password = true,
+        password = true, autofocus = true, placeholder = "Password",
         on_submit = function(password) if state.asks then connect(state.asks, password) end end,
       },
       ui.text { function() return state.problem end },
+    }
+  end,
+}
+
+ui.bar {
+  id = "network",
+  content = function()
+    return ui.button {
+      visible = function() return network.available end,
+      tooltip = function() return table.concat(network.addresses, "\n") end,
+      status,
+      on_click = function() menu:toggle() end,
     }
   end,
 }
@@ -97,15 +105,23 @@ end)
 - `internet`: one of `"unknown"`, `"none"`, `"portal"`, `"limited"`, `"full"`. What can be reached.
 - `addresses`: list of string. The IP addresses of this computer on the connection in use.
 - `vpns`: list of string. The names of the VPNs that are connected.
-- `wifi_enabled`: true or false. Whether Wi-Fi is on. Set it to turn it on or off. **Can be set.**
+- `wifi_enabled`: true or false. Whether Wi-Fi is on. Set it to turn it on or off. It changes when that has worked, and if not, it stays as it is. **Can be set.**
 - `airplane_mode`: true or false. Whether all radios are off: Wi-Fi, Bluetooth and mobile. Set it to turn them off or on. **Can be set.**
-- `wifi_networks`: list of [wifi_network](#wifi_network). Saved Wi-Fi networks and those nearby. While something shows them, the computer keeps looking for more, which uses power.
+- `wifi_networks`: list of [wifi_network](#wifi_network). Saved Wi-Fi networks and those nearby. First the connected one, then those in range, the saved ones first and the strongest before weaker ones. Networks that hide their name are left out. While something shows them, the computer keeps looking for more, which uses power.
+- `scan_interval`: number, 5 to 3600, seconds. How long to wait before looking for networks again, while something shows `wifi_networks`. Longer saves power. **Can be set.** Default: `15`.
+
+`network.scan_interval`:
+
+```lua
+local network = require("minnow.network")
+network.scan_interval = 60
+```
 
 ## `network.disconnect([on_done])`
 
 Ends the connection in use. It stays off until someone connects again.
 
-- `on_done`: `function(problem)`. Runs when it is over. The problem is `nil` if it worked. Can be left out.
+- `on_done`: `function(problem, message)`. Runs when it is over. `problem` is `nil` if it worked. `message` explains it in English, for the log. Write your own words for each `problem`. Can be left out.
 
 ```lua
 require("minnow.network").disconnect(function(problem) print(problem or "Disconnected") end)
@@ -113,7 +129,7 @@ require("minnow.network").disconnect(function(problem) print(problem or "Disconn
 
 ## wifi_network
 
-A Wi-Fi network.
+A Wi-Fi network. `exists` is false once it is gone.
 
 - `id`: string. Stays the same for a network.
 - `name`: string. Its name.
@@ -129,13 +145,13 @@ A Wi-Fi network.
 Connects to it, and saves it if that works. Another attempt that is still going on is cancelled.
 
 - `password`: a password from `ui.entry`, or a string. Needed if the network is neither open nor saved. It also replaces a saved password.
-- `on_done`: `function(problem, message)`. Runs when it is over. The problem is `nil` if it worked. The message is for people.
+- `on_done`: `function(problem, message)`. Runs when it is over. `problem` is `nil` if it worked. `message` explains it in English, for the log. Write your own words for each `problem`.
 
 ### `wifi_network:forget([on_done])`
 
 Deletes the saved password and settings.
 
-- `on_done`: `function(problem)`. Runs when it is over. Can be left out.
+- `on_done`: `function(problem, message)`. Runs when it is over. Can be left out.
 
 ## network_kind
 
@@ -176,7 +192,7 @@ What a Wi-Fi network needs.
 
 ## wifi_problem
 
-Why connecting to a Wi-Fi network did not work.
+Why something with a network did not work.
 
 - `"password_required"`: It needs a password.
 - `"password_rejected"`: The password is wrong.
@@ -185,4 +201,5 @@ Why connecting to a Wi-Fi network did not work.
 - `"no_address"`: It gave the computer no address.
 - `"denied"`: The user may not do this.
 - `"cancelled"`: Another attempt or the user ended it.
+- `"unavailable"`: NetworkManager is not running.
 - `"failed"`: Anything else. See the message.

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "paint/canvas.hpp"
+#include "paint/curves.hpp"
 #include "paint/kernels.hpp"
 #include "paint/shapes.hpp"
 
@@ -64,6 +65,7 @@ class Raster final : public Canvas {
     void push_clip(const Rect &rect, const Corners &corners) override;
     void push_opacity(const Rect &bounds, float opacity) override;
     void pop() override;
+    Area visible() const override;
 
     void clear(const Area &area, Color color) override;
     void box(const Rect &rect, const Corners &corners, const Fill &fill) override;
@@ -108,7 +110,6 @@ class Raster final : public Canvas {
     };
 
     std::uint32_t *at(int x, int y) const;
-    void add_damage(const Area &area, std::size_t first);
     // Clips that matter somewhere in this area.
     bool is_clipped(const Area &area) const;
     // Limits the span to the clips. Returns how many rows look the same.
@@ -116,7 +117,7 @@ class Raster final : public Canvas {
     int clip(const Row &row, Span &span, bool soft);
 
     // Calls use(part) for each part of the area that is damaged and visible.
-    template <class Use> void each_part(const Area &area, const Use &use);
+    template <class Use> void each_part(const Area &area, const Use &use) const;
     void draw(const Shape &shape, const Area &area, const Paint &paint, bool soft = false);
     void draw_span(const Row &row, int rows, const Span &span, const Paint &paint);
     void draw_color(const Row &row, int rows, const Span &span, std::uint32_t color);
@@ -124,8 +125,7 @@ class Raster final : public Canvas {
     // Draws a mask with one byte for each pixel of the area.
     void draw_mask(const Area &area, const std::uint8_t *mask, std::ptrdiff_t stride,
                    const Paint &paint);
-    // Lets add(mask, stride, band) fill masks for one band of the area after the other.
-    template <class Add> void draw_bands(const Area &area, const Paint &paint, const Add &add);
+    void draw_curve(Curve &curve, const Paint &paint);
     void draw_pixels(const Pixels &pixels, const RoundedBox &box, const Paint &paint);
     // Draws a shape or a set of points with a fill that spans the given sides.
     template <class Draw> void with_paint(const Fill &fill, const Sides &sides, const Draw &draw);

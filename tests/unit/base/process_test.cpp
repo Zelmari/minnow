@@ -1,12 +1,16 @@
 #include "base/process.hpp"
 
 #include "../support/loop_fixture.hpp"
+#include "base/errand.hpp"
+#include "base/files.hpp"
+#include "support/drives.hpp"
 
 #include <algorithm>
 #include <charconv>
 #include <csignal>
 #include <fcntl.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -42,9 +46,10 @@ class ProcessTest : public testing::LoopFixture {
     }
 
     static bool alive(pid_t pid) {
-        // A killed process whose parent has not looked yet is dead, too.
-        const auto stat = text_of("/proc/" + std::to_string(pid) + "/stat");
-        return !stat.empty() && !stat.contains(") Z ");
+        // A killed process whose parent has not looked yet is dead, too. And one
+        // that ends while this reads, which is an error then.
+        const auto stat = read_file("/proc/" + std::to_string(pid) + "/stat");
+        return stat && !stat->contains(") Z ");
     }
 
     static bool has_children() {
@@ -54,6 +59,77 @@ class ProcessTest : public testing::LoopFixture {
 
     Commands commands{*loop};
 };
+
+TEST_F(ProcessTest, NoDriveHoldsUpAStart) {
+    testing::with_drives(folder, [&](testing::Drives &drives) {
+        const char *const path_before = std::getenv("PATH");
+        const std::string before = path_before ? path_before : "/usr/bin";
+        const auto program = drives.live + "/hello";
+        std::ofstream(program) << "#!/bin/sh\necho hello > " << path("said") << "\n";
+        chmod(program.c_str(), 0755);
+        const auto message = [&](const Command &command) {
+            const auto result = commands.launch(command);
+            return result ? "it started" : result.error().message;
+        };
+        const std::string answer = " does not answer";
+
+        drive_patience = 20s;
+        setenv("PATH", (drives.live + ":" + before).c_str(), 1);
+        ASSERT_EQ(message({.arguments = {"hello"}, .folder = drives.live}), "it started");
+        ASSERT_TRUE(until([&] { return text_of(path("said")) == "hello\n"; }));
+
+        drive_patience = 100ms;
+        setenv("PATH", (drives.dead + "/bin:" + before).c_str(), 1);
+        EXPECT_EQ(message({.arguments = {"true"}}), "it started");
+        EXPECT_EQ(message({.arguments = {"no-such-program"}}),
+                  "Could not start no-such-program: The drive with " + drives.dead +
+                      "/bin/no-such-program" + answer);
+        EXPECT_EQ(message({.arguments = {drives.dead + "/a"}}), "Could not start " + drives.dead +
+                                                                    "/a: The drive with " +
+                                                                    drives.dead + "/a" + answer);
+        EXPECT_EQ(message({.arguments = {"true"}, .folder = drives.dead}),
+                  "Could not start true in " + drives.dead + ": The drive with " + drives.dead +
+                      answer);
+    });
+}
+
+TEST_F(ProcessTest, NeverStartsAnotherProgramThanTheUsersOwn) {
+    testing::with_drives(folder, [&](testing::Drives &) {
+        chmod(put("mine/true", "#!/bin/sh\n").c_str(), 0755);
+        // The kernel does not remember where this leads, like after a new start.
+        const auto asleep = "/proc/self/root" + path("mine");
+        const char *const before = std::getenv("PATH");
+        setenv("PATH", (asleep + ":" + (before ? before : "/usr/bin")).c_str(), 1);
+        disk_patience = drive_patience = 0ms;
+        const auto result = commands.launch({.arguments = {"true"}});
+        ASSERT_FALSE(result);
+        EXPECT_EQ(result.error().message, "Could not start true: The disk with " + asleep +
+                                              "/true takes too long to answer. Try again in a "
+                                              "moment");
+        disk_patience = 20s;
+        ASSERT_TRUE(until([&] { return find_program("true") == asleep + "/true"; }));
+    });
+}
+
+TEST_F(ProcessTest, FindsProgramsLikeAShell) {
+    const char *const path_before = std::getenv("PATH");
+    const std::string before = path_before ? path_before : "/usr/bin";
+    for (const std::string name : {"a/tool", "b/tool", "b/other", "own"}) {
+        chmod(put(name, "#!/bin/sh\n").c_str(), 0755);
+    }
+    put("a/other", "not a program");
+    std::filesystem::create_directories(path("a/folder"));
+    setenv("PATH", (path("a") + "::" + path("b")).c_str(), 1);
+    EXPECT_EQ(find_program("tool"), path("a/tool"));
+    EXPECT_EQ(find_program("other"), path("b/other"));
+    EXPECT_EQ(find_program("own", folder), "./own");
+    EXPECT_EQ(find_program("a/tool", folder), "a/tool");
+    EXPECT_EQ(find_program(path("a/tool")), path("a/tool"));
+    for (const std::string name : {"none", "folder", "own", "a/none", ""}) {
+        EXPECT_FALSE(find_program(name)) << name;
+    }
+    setenv("PATH", before.c_str(), 1);
+}
 
 TEST_F(ProcessTest, CollectsOutputErrorsAndExitCode) {
     const auto exit = run("echo out; echo err >&2; exit 3");
@@ -363,9 +439,16 @@ TEST_F(ProcessTest, KeepsSignalsAndFilesToItself) {
     sigprocmask(SIG_SETMASK, &before, nullptr);
     close(leaked);
     EXPECT_EQ(ended, 2);
+    ASSERT_GE(lines.size(), 2U);
+    // The C library keeps signals 32 and 33 for itself and lets nobody change them.
+    // They stay ignored if whoever started this test ignores them.
+    constexpr std::string_view name = "SigIgn:\t";
+    ASSERT_TRUE(lines[1].starts_with(name)) << lines[1];
+    constexpr auto reserved = 3ULL << 31U;
+    EXPECT_EQ(std::stoull(lines[1].substr(name.size()), nullptr, 16) & ~reserved, 0U) << lines[1];
+    lines.erase(lines.begin() + 1);
     // The last one is the folder that ls itself has open.
-    EXPECT_EQ(lines, (std::vector<std::string>{"SigBlk:\t0000000000000000",
-                                               "SigIgn:\t0000000000000000", "0", "1", "2", "3"}));
+    EXPECT_EQ(lines, (std::vector<std::string>{"SigBlk:\t0000000000000000", "0", "1", "2", "3"}));
 }
 
 TEST_F(ProcessTest, LaunchedProgramsSurvive) {
@@ -380,7 +463,7 @@ TEST_F(ProcessTest, LaunchedProgramsSurvive) {
     EXPECT_EQ(getsid(pid), pid);
     EXPECT_EQ(std::filesystem::read_symlink("/proc/" + std::to_string(pid) + "/fd/2"), "/dev/null");
     kill(pid, SIGKILL);
-    waitpid(pid, nullptr, 0);
+    EXPECT_TRUE(until([&] { return !has_children(); })) << "it stays as a zombie";
 }
 
 TEST_F(ProcessTest, LaunchedProgramsLeaveNoZombies) {

@@ -1,10 +1,12 @@
 #pragma once
 
 #include "base/error.hpp"
+#include "base/loop.hpp"
 #include "paint/canvas.hpp"
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <span>
 #include <string>
@@ -42,6 +44,8 @@ struct Span {
     Style style{};
     paint::Color color{};
     bool has_color = false;
+    // Behind the letters, as high as their font.
+    paint::Color background{0, 0, 0, 0};
 };
 
 // `word` breaks between words, and inside a word only if it does not fit on a line
@@ -61,14 +65,18 @@ struct Options {
     int max_lines = 0; // 0: no limit
     Wrap wrap = Wrap::none;
     Shorten shorten = Shorten::end; // when it does not fit
+    // The ellipsis, of up to 16 characters. If the font does not have all of them,
+    // it is three dots. Has to live as long as the call.
+    std::string_view ellipsis = "\u2026";
     Align align = Align::start;
     // A factor of the size. 0: from the font, and more if a character from another
     // font needs it.
     float line_height = 0;
+    float tab_width = 8; // in spaces
 };
 
 // A text that is ready to draw. It stays valid when the engine drops caches or
-// is gone.
+// is gone. Only letters can go missing, see Engine::on_outdated().
 class Layout {
   public:
     virtual ~Layout() = default;
@@ -83,6 +91,10 @@ class Layout {
     // Lines start on whole pixels, letters on quarters of a pixel. The color is for
     // text without a color of its own.
     virtual void draw(paint::Canvas &canvas, paint::Point top_left, paint::Color color) = 0;
+
+    // The number of the span whose letters are at a point, relative to the top left
+    // corner, or -1. An ellipsis belongs to the letters next to it.
+    virtual int span_at(paint::Point point) const noexcept = 0;
 
     // For text entry and selection, relative to the top left corner. Any offset
     // is accepted, and moves to the start of its character.
@@ -122,8 +134,14 @@ class Engine {
     // Frees what has not been used since the last call. Everything still works
     // afterwards. Call it when nothing has changed for a while.
     virtual void shrink() noexcept = 0;
-    // Tells it to look for fonts again, after some were installed or removed.
+    // Tells it to look for fonts again, after some were installed or removed. As in
+    // create(), the next text may have to wait for Fontconfig.
     virtual void fonts_changed() = 0;
+    // Calls changed from the loop when layouts should be made again: because the file
+    // of a font was written to and they miss letters, which only drawing or making a
+    // layout notices, or because Fontconfig answered so late that they have another
+    // font. Nothing is called after the engine is gone.
+    virtual void on_outdated(Loop & /*loop*/, std::function<void()> /*changed*/) {}
 };
 
 } // namespace minnow::text

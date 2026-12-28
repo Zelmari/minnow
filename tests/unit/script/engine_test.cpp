@@ -5,6 +5,13 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <future>
+#include <sys/wait.h>
+#include <thread>
+
+#include "base/errand.hpp"
+#include "support/drives.hpp"
+#include "support/slow_folder.hpp"
 
 namespace minnow::script {
 namespace {
@@ -347,7 +354,132 @@ TEST_F(FolderTest, OpensOnlyRegularFiles) {
                     "print(io.open('/dev/zero'))\n" +
                     "local f = io.open('/proc/self/stat') print(f ~= nil) f:close()"))
         << all_problems();
-    EXPECT_EQ(printed, "one\ntwo\nnil\t/dev/zero: it is not a regular file\ntrue\n");
+    EXPECT_EQ(printed, "one\ntwo\nnil\t/dev/zero: it is not a regular file\t22\ntrue\n");
+}
+
+TEST_F(FolderTest, RemovesAndRenamesFiles) {
+    write("a", "text");
+    EXPECT_TRUE(run("local folder = '" + folder +
+                    "/'\n"
+                    "print(os.rename(folder .. 'a', folder .. 'b'))\n"
+                    "print(os.rename(folder .. 'a', folder .. 'b'))\n"
+                    "print(os.remove(folder .. 'b'))\n"
+                    "print(select(3, os.remove(folder .. 'b')))\n"))
+        << all_problems();
+    EXPECT_EQ(printed, "true\nnil\tNo such file or directory\t2\ntrue\n2\n");
+}
+
+TEST_F(FolderTest, FilesOnDrivesThatDoNotAnswer) {
+    minnow::testing::with_drives(folder, [&](minnow::testing::Drives &drives) {
+        const auto names = "local live, dead = '" + drives.live + "', '" + drives.dead + "'\n";
+        drive_patience = std::chrono::seconds(20);
+        write("live/data.txt", "one\n");
+        EXPECT_TRUE(run(names + "for line in io.lines(live .. '/data.txt') do print(line) end\n"
+                                "print(io.open(live))\n"
+                                "print(os.rename(live .. '/data.txt', live .. '/new'))\n"
+                                "local f = io.open(live .. '/new') print(f:read()) f:close()\n"
+                                "f = io.open(live .. '/other', 'w') f:write('x') f:close()\n"
+                                "print(os.remove(live .. '/new'))\n"
+                                "print(select(3, os.remove(live .. '/new')))\n"))
+            << all_problems();
+        EXPECT_EQ(printed, "one\nnil\t" + drives.live +
+                               ": it is not a regular file\t22\ntrue\none\ntrue\n2\n");
+        EXPECT_TRUE(std::filesystem::exists(drives.live + "/other"));
+
+        printed.clear();
+        drive_patience = std::chrono::milliseconds(100);
+        std::filesystem::create_symlink(drives.dead + "/a", folder + "/link");
+        EXPECT_TRUE(run(names +
+                        "print(io.open(dead .. '/a'))\n"
+                        "print(io.open(dead .. '/a', 'w'))\n"
+                        "print(pcall(io.lines, dead .. '/a'))\n"
+                        "print(os.remove(dead .. '/a'))\n"
+                        "print(select('#', os.rename(live .. '/other', dead .. '/a')))\n"
+                        "print(os.remove('" +
+                        folder + "/link'))\n"))
+            << all_problems();
+        const auto silent = drives.dead + "/a: its drive does not answer";
+        EXPECT_EQ(printed, "nil\t" + silent + "\t110\nnil\t" + silent + "\t110\nfalse\t" + silent +
+                               "\nnil\t" + silent + "\t110\n3\ntrue\n");
+    });
+}
+
+TEST_F(FolderTest, ChangesNoFileAfterItHasGivenUp) {
+    minnow::testing::with_drives(folder, [&](minnow::testing::Drives &drives) {
+        write("a", "old");
+        std::filesystem::create_directory(folder + "/real");
+        write("real/a", "old");
+        write("real/b", "old");
+        {
+            minnow::testing::SlowFolder drive(drives.connection.get(), folder + "/real");
+            drive.hang();
+            drive_patience = std::chrono::milliseconds(50);
+            EXPECT_TRUE(run("local slow, live = '" + drives.dead + "/', '" + drives.live +
+                            "/'\n"
+                            "print(os.remove(slow .. 'a'))\n"
+                            "print(os.rename(slow .. 'b', live .. 'b'))\n"))
+                << all_problems();
+            const auto silent = ": its drive does not answer\t110\n";
+            EXPECT_EQ(printed, "nil\t" + drives.dead + "/a" + silent + "nil\t" + drives.dead +
+                                   "/b" + silent);
+            drive_patience = std::chrono::milliseconds(100);
+            drive.go_on();
+            // All processes end once the drive has answered them.
+            while (minnow::Errand::ask(drives.live, [] { return ""; }) &&
+                   waitpid(-1, nullptr, WNOHANG) == 0) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+        }
+        drives.connection.reset();
+        EXPECT_TRUE(std::filesystem::exists(folder + "/real/a"));
+        EXPECT_TRUE(std::filesystem::exists(folder + "/real/b"));
+    });
+}
+
+// The kernel may still know that there is no such file when its drive is gone.
+TEST_F(FolderTest, MakesNoFileOnADriveThatDoesNotAnswer) {
+    minnow::testing::with_drives(folder, [&](minnow::testing::Drives &drives) {
+        std::filesystem::create_directory(folder + "/real");
+        write("a", "old");
+        std::filesystem::create_symlink(drives.dead + "/new", folder + "/link");
+        {
+            minnow::testing::SlowFolder drive(drives.connection.get(), folder + "/real");
+            drive.remember_missing = true;
+            for (const char *name : {"/new", "/other"}) {
+                EXPECT_FALSE(std::filesystem::exists(drives.dead + name));
+                ASSERT_EQ(reach(drives.dead + name), Reach::nothing);
+            }
+            drive.hang();
+            drive_patience = std::chrono::milliseconds(50);
+            // Otherwise this test would wait forever.
+            std::promise<void> done;
+            std::thread rescue([&, over = done.get_future()] {
+                over.wait_for(std::chrono::seconds(10));
+                drive.go_on();
+            });
+            const auto start = std::chrono::steady_clock::now();
+            EXPECT_TRUE(run("local slow = '" + drives.dead + "/'\n" +
+                            "print(io.open(slow .. 'new'))\n"
+                            "print(io.open(slow .. 'new', 'w'))\n"
+                            "print(os.rename('" +
+                            folder +
+                            "/a', slow .. 'other'))\n"
+                            "print(select(3, io.open('" +
+                            folder + "/link', 'w')))\n"))
+                << all_problems();
+            EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(9));
+            const auto silent = ": its drive does not answer\t110\n";
+            EXPECT_EQ(printed, "nil\t" + drives.dead + "/new: No such file or directory\t2\nnil\t" +
+                                   drives.dead + "/new" + silent + "nil\t" + drives.dead +
+                                   "/other" + silent + "110\n");
+            drive_patience = std::chrono::milliseconds(100);
+            done.set_value();
+            rescue.join();
+        }
+        drives.connection.reset();
+        EXPECT_TRUE(std::filesystem::exists(folder + "/a"));
+        EXPECT_TRUE(std::filesystem::is_empty(folder + "/real"));
+    });
 }
 
 TEST_F(FolderTest, HostileFiles) {

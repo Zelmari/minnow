@@ -298,8 +298,9 @@ void Network::enable_wifi(bool enabled, Bus::Done done) {
 }
 
 void Network::disconnect(Bus::Done done) {
-    // Without a device the call is not valid, and says so.
-    bus_.run(bus_.method(nm::name, device_, nm::device, "Disconnect").may_ask(),
+    // Without a device, the answer says whether NetworkManager is there at all.
+    bus_.run(bus_.method(nm::name, device_.empty() ? nm::path : device_, nm::device, "Disconnect")
+                 .may_ask(),
              std::chrono::minutes(2), std::move(done));
 }
 

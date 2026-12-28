@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <span>
 
@@ -104,6 +105,9 @@ class Canvas {
     // Everything until the matching pop() is drawn together, then faded.
     virtual void push_opacity(const Rect &bounds, float opacity) = 0;
     virtual void pop() = 0;
+    // What is drawn outside of this has no effect, so that long texts and lists can
+    // leave it out. It is everything unless the canvas knows better.
+    virtual Area visible() const { return {-(1 << 29), -(1 << 29), 1 << 30, 1 << 30}; }
 
     // Replaces pixels instead of blending over them. For clearing.
     virtual void clear(const Area &area, Color color) = 0;
@@ -127,5 +131,13 @@ class Canvas {
     virtual void arc(Point center, float radius, float width, float from, float sweep,
                      bool round_ends, Color color) = 0;
 };
+
+// Blur needs the GPU. This says what it depends on, so that everybody can tell
+// what has to be drawn again. The largest deviation: more looks the same.
+inline constexpr float most_blur = 1000;
+// How far a blurred pixel looks around.
+inline int blur_reach(float deviation) noexcept {
+    return static_cast<int>(std::ceil(4 * std::fmin(std::fmax(deviation, 0.0F), most_blur))) + 4;
+}
 
 } // namespace minnow::paint

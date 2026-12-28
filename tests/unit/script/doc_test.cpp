@@ -9,6 +9,7 @@
 #include <gtest/gtest.h>
 #include <iterator>
 #include <string>
+#include <vector>
 
 namespace minnow::script {
 namespace {
@@ -49,6 +50,13 @@ TEST(Doc, FindsPartsByName) {
     EXPECT_TRUE(find("battery").ends_with("Stops charging.\n")) << find("battery");
 }
 
+TEST(Doc, PrefersTheSameLetters) {
+    constexpr std::string_view text = "# minnow.ui\n## Windows\nHow.\n# minnow.windows\nAll.\n";
+    EXPECT_EQ(find_in_reference(text, "windows").value(), "# minnow.windows\nAll.\n");
+    EXPECT_EQ(find_in_reference(text, "Windows").value(), "## Windows\nHow.\n");
+    EXPECT_EQ(find_in_reference(text, "WINDOWS").value(), "## Windows\nHow.\n");
+}
+
 TEST(Doc, FindsLinesAndSaysWhereTheyAre) {
     EXPECT_EQ(find("battery.percent"),
               "Minnow > minnow.battery\n- `percent`: number. How full it is.\n");
@@ -70,9 +78,58 @@ TEST(Doc, KnowsTheRealReference) {
         ASSERT_TRUE(found) << found.error().message;
         EXPECT_FALSE(found->empty());
     }
-    // One agent should be able to read it in one go.
-    EXPECT_LT(find_doc(MINNOW_DATA, "")->size(), 150'000U);
     EXPECT_FALSE(find_doc("/nowhere", "ui"));
+    EXPECT_TRUE(find_doc(MINNOW_DATA, "")->contains(MINNOW_DATA "/reference.md"));
+    EXPECT_TRUE(find_doc(MINNOW_DATA, "windows")->starts_with("# minnow.windows"));
+}
+
+TEST(Doc, ListsWhatIsInLongParts) {
+    std::string text = "# Long\nAll about it.\n\n## First\n\nThe first one.\n\n- `a`: number.\n"
+                       "- `b`: number.\n\n## `long.run(x)`\n\n```lua\nrun()\n```\n";
+    text += std::string(30'000, 'x') + "\n# Next\n- `c`: number.\n";
+    const auto found = find_in_reference(text, "long");
+    ASSERT_TRUE(found);
+    EXPECT_TRUE(found->starts_with("# Long\nAll about it.\n")) << *found;
+    EXPECT_TRUE(found->ends_with("## First\nThe first one.\n  `a`, `b`\n## long.run\n")) << *found;
+}
+
+TEST(Doc, ExplainsTheOptionsOfAnElement) {
+    constexpr std::string_view text =
+        "# minnow.ui\n## ui.icon\nShows an icon.\n\n"
+        "Options that not all elements have: `name`, `fit`.\n\n"
+        "## Options of elements\n### Icons\n- `name`: string. Which.\n"
+        "- `size`: number.\n- `fit`: string. How.\n"
+        "## element\n- `name`: another one.\n";
+    const auto found = find_in_reference(text, "ui.icon");
+    ASSERT_TRUE(found);
+    EXPECT_TRUE(found->ends_with("`fit`.\n\n- `name`: string. Which.\n- `fit`: string. How.\n"))
+        << *found;
+}
+
+// Tools of AI agents show only the beginning of a longer text.
+TEST(Doc, EveryPartFitsIntoOneRead) {
+    std::vector<std::string> names{"",
+                                   "values",
+                                   "layout",
+                                   "styling",
+                                   "recipes",
+                                   "An app launcher",
+                                   "Splitting a config into files"};
+    std::ifstream file(MINNOW_DATA "/reference.md");
+    for (std::string line; std::getline(file, line);) {
+        if (line.starts_with("# minnow") || line.starts_with("### ui.")) {
+            names.push_back(line.substr(line.find(' ') + 1));
+        }
+    }
+    EXPECT_GT(names.size(), 45U);
+    EXPECT_TRUE(find_doc(MINNOW_DATA, "values")->starts_with("# Values that change"));
+    EXPECT_TRUE(find_doc(MINNOW_DATA, "files")->starts_with("# minnow.files"));
+    for (const auto &name : names) {
+        const auto found = find_doc(MINNOW_DATA, name);
+        ASSERT_TRUE(found) << found.error().message;
+        EXPECT_GT(found->size(), 50U) << name;
+        EXPECT_LT(found->size(), 25'000U) << name;
+    }
 }
 
 class Init : public testing::Test {
@@ -96,6 +153,7 @@ TEST_F(Init, WritesAConfigThatWorks) {
     ASSERT_EQ(done->size(), 3U);
     EXPECT_EQ((*done)[0], "Wrote " + config + "/init.lua");
     EXPECT_NE(read(config + "/AGENTS.md").find("minnow check"), std::string::npos);
+    EXPECT_NE(read(config + "/AGENTS.md").find(MINNOW_DATA "/reference.md"), std::string::npos);
     EXPECT_NE(read(config + "/.luarc.json").find(MINNOW_DATA "/library"), std::string::npos);
     const auto loop = Loop::create().value();
     const Reactor reactor(*loop);

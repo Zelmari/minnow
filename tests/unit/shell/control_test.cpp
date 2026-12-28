@@ -104,6 +104,18 @@ TEST_F(ControlTest, ThereIsOneForEachDisplay) {
     EXPECT_TRUE(ask("status").contains(R"("ok":true)"));
 }
 
+TEST_F(ControlTest, TellsSizesWithoutTheRoomForShadows) {
+    start(R"(
+        local ui = require("minnow.ui")
+        ui.panel { id = "main", width = 100, height = 50, open = true, background = "#ff0000",
+                   shadow = { blur = 20, color = "#000000" },
+                   content = function() return ui.row {} end }
+    )");
+    listen();
+    EXPECT_GT(window("minnow-main").pixels.width, 100);
+    EXPECT_TRUE(ask("status").contains(R"("width":100,"height":50)")) << ask("status");
+}
+
 TEST_F(ControlTest, AnswersQuestions) {
     start(config);
     listen();
@@ -138,9 +150,12 @@ TEST_F(ControlTest, AnswersQuestions) {
 TEST_F(ControlTest, TellsWhyAReloadFailed) {
     start(config);
     listen();
+    const int before = shell->reloads();
     write("nonsense");
     const auto answer = ask("reload");
     EXPECT_TRUE(answer.contains("broken-config") && answer.contains("init.lua:1")) << answer;
+    // Minnow notices the change by itself as well, a little later.
+    until([&] { return shell->reloads() == before + 2; });
     expected = messages;
 }
 

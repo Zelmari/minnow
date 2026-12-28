@@ -86,6 +86,7 @@ name = "waiting"
 type = "integer"
 summary = "How many more prompts come after this one."
 sample = 0
+missing = 0
 
 [[field]]
 name = "available"
@@ -98,6 +99,7 @@ name = "taken"
 type = "boolean"
 summary = "Whether another program shows the prompts, so Minnow does not get any."
 sample = false
+missing = false
 
 [[object]]
 name = "admin_prompt"

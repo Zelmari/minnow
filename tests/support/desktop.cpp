@@ -1,5 +1,6 @@
 #include "support/desktop.hpp"
 
+#include "virtual-keyboard-unstable-v1-client.h"
 #include "wlr-output-management-unstable-v1-client.h"
 #include "wlr-virtual-pointer-unstable-v1-client.h"
 
@@ -11,11 +12,14 @@
 #include <cstring>
 #include <fcntl.h>
 #include <fstream>
+#include <linux/input-event-codes.h>
 #include <stdexcept>
+#include <sys/mman.h>
 #include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
 #include <wayland-client.h>
+#include <xkbcommon/xkbcommon.h>
 
 // This is only for tests, so it waits for answers and throws when something is
 // wrong.
@@ -64,6 +68,11 @@ struct Desktop::Events {
                 zwlr_virtual_pointer_manager_v1_create_virtual_pointer(pointers, nullptr);
             keep(data, self->pointer_);
             zwlr_virtual_pointer_manager_v1_destroy(pointers);
+        } else if (std::strcmp(interface, wl_seat_interface.name) == 0) {
+            self->seat_ = keep(data, static_cast<wl_seat *>(bind(wl_seat_interface)));
+        } else if (std::strcmp(interface, zwp_virtual_keyboard_manager_v1_interface.name) == 0) {
+            self->keyboards_ = keep(data, static_cast<zwp_virtual_keyboard_manager_v1 *>(
+                                              bind(zwp_virtual_keyboard_manager_v1_interface)));
         }
     }
     static void global_remove(void *, wl_registry *, std::uint32_t) {}
@@ -127,7 +136,9 @@ struct Desktop::Events {
         .succeeded = applied<1>, .failed = applied<2>, .cancelled = applied<3>};
 };
 
-std::unique_ptr<Desktop> Desktop::start(const std::string &compositor, int monitors) {
+std::unique_ptr<Desktop> Desktop::start(const std::string &compositor, int monitors,
+                                        const Desktop *outer, bool focus_follows_mouse,
+                                        bool with_card) {
     if (!installed(compositor)) {
         return nullptr;
     }
@@ -143,7 +154,9 @@ std::unique_ptr<Desktop> Desktop::start(const std::string &compositor, int monit
     std::ofstream config(self->folder_ / "config");
     config << "xwayland disable\n"
               "default_border none\n"
-              "focus_follows_mouse no\n"
+              "focus_follows_mouse "
+           << (focus_follows_mouse ? "yes" : "no")
+           << "\n"
               "swaybg_command -\n";
     for (int i = 0; i < monitors; ++i) {
         config << "output HEADLESS-" << i + 1 << " resolution 1280x720 position " << i * 1280
@@ -151,10 +164,16 @@ std::unique_ptr<Desktop> Desktop::start(const std::string &compositor, int monit
     }
     config.close();
     std::ofstream(self->folder_ / "rc.xml")
-        << "<labwc_config><desktops><popupTime>0</popupTime>"
+        << "<labwc_config><focus><followMouse>" << (focus_follows_mouse ? "yes" : "no")
+        << "</followMouse></focus><desktops><popupTime>0</popupTime>"
            "<names><name>first</name><name>second</name></names></desktops></labwc_config>\n";
 
-    self->launch(compositor, monitors);
+    std::ofstream(self->folder_ / "config.kdl")
+        << "hotkey-overlay { skip-at-startup; }\n"
+           "prefer-no-csd\n"
+        << (focus_follows_mouse ? "input { focus-follows-mouse; }\n" : "");
+
+    self->launch(compositor, monitors, outer, with_card);
 
     const auto deadline = std::chrono::steady_clock::now() + 20s;
     while (self->display_ == nullptr) {
@@ -176,7 +195,8 @@ std::unique_ptr<Desktop> Desktop::start(const std::string &compositor, int monit
     return self;
 }
 
-void Desktop::launch(const std::string &compositor, int monitors) {
+void Desktop::launch(const std::string &compositor, int monitors, const Desktop *outer,
+                     bool with_card) {
     const auto folder = folder_.string(), file = folder + "/config", log = folder + "/log";
     const auto count = std::to_string(monitors);
     int stop[2], started[2];
@@ -209,19 +229,26 @@ void Desktop::launch(const std::string &compositor, int monitors) {
                  {"XDG_RUNTIME_DIR", folder.c_str()},
                  {"HOME", folder.c_str()},
                  {"WLR_BACKENDS", "headless"},
-                 {"WLR_RENDERER", "pixman"},
+                 {"WLR_RENDERER", with_card ? "gles2" : "pixman"},
                  {"WLR_LIBINPUT_NO_DEVICES", "1"},
                  {"WLR_HEADLESS_OUTPUTS", count.c_str()}}) {
             setenv(name, value, 1);
+        }
+        if (outer != nullptr) {
+            setenv("WAYLAND_DISPLAY", outer->socket(), 1);
+            setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1);
         }
         const int output = open(log.c_str(), O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
         dup2(output, 1);
         dup2(output, 2);
         if (compositor == "sway") {
             execlp("sway", "sway", "--unsupported-gpu", "--config", file.c_str(), nullptr);
+        } else if (compositor == "niri") {
+            execlp("niri", "niri", "--config", (folder + "/config.kdl").c_str(), nullptr);
         } else {
             execlp(compositor.c_str(), compositor.c_str(), "-C", folder.c_str(), nullptr);
         }
+        std::perror(compositor.c_str());
         _exit(127);
     }
     close(stop[0]);
@@ -251,6 +278,9 @@ void Desktop::sync() const {
 }
 
 Desktop::~Desktop() {
+    xkb_state_unref(keys_);
+    xkb_keymap_unref(keymap_);
+    xkb_context_unref(xkb_);
     for (auto *object : objects_) {
         wl_proxy_destroy(object);
     }
@@ -269,7 +299,8 @@ void Desktop::signal(int number) const {
     kill(process_, number);
 }
 
-void Desktop::set_monitor(const std::string &name, bool enabled, double scale) {
+void Desktop::set_monitor(const std::string &name, bool enabled, double scale,
+                          std::int32_t transform) {
     // Another change at the same moment cancels ours, so it may take a few tries.
     for (int tries = 0; tries < 20; ++tries) {
         sync();
@@ -282,6 +313,7 @@ void Desktop::set_monitor(const std::string &name, bool enabled, double scale) {
             } else if (enabled) {
                 auto *settings = zwlr_output_configuration_v1_enable_head(change, head);
                 zwlr_output_configuration_head_v1_set_scale(settings, wl_fixed_from_double(scale));
+                zwlr_output_configuration_head_v1_set_transform(settings, transform);
                 zwlr_output_configuration_head_v1_destroy(settings);
             } else {
                 zwlr_output_configuration_v1_disable_head(change, head);
@@ -319,6 +351,94 @@ void Desktop::scroll(double distance, int clicks) {
     zwlr_virtual_pointer_v1_axis_discrete(pointer_, 0, WL_POINTER_AXIS_VERTICAL_SCROLL,
                                           wl_fixed_from_double(distance), clicks);
     zwlr_virtual_pointer_v1_frame(pointer_);
+    sync();
+}
+
+void Desktop::add_keyboard() {
+    if (keyboards_ == nullptr || seat_ == nullptr) {
+        throw std::runtime_error("the compositor takes no keyboard from a test");
+    }
+    const xkb_rule_names names{.rules = "evdev",
+                               .model = "pc105",
+                               .layout = "us,de",
+                               .variant = nullptr,
+                               .options = nullptr};
+    xkb_ = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+    keymap_ = xkb_keymap_new_from_names(xkb_, &names, XKB_KEYMAP_COMPILE_NO_FLAGS);
+    keys_ = xkb_state_new(keymap_);
+    const std::unique_ptr<char, void (*)(void *)> text(
+        xkb_keymap_get_as_string(keymap_, XKB_KEYMAP_FORMAT_TEXT_V1), std::free);
+    const auto size = std::strlen(text.get()) + 1;
+    const int file = memfd_create("keymap", MFD_CLOEXEC);
+    if (write(file, text.get(), size) != static_cast<ssize_t>(size)) {
+        throw std::runtime_error("cannot write a keymap");
+    }
+    keyboard_ = Events::keep(
+        this, zwp_virtual_keyboard_manager_v1_create_virtual_keyboard(keyboards_, seat_));
+    zwp_virtual_keyboard_v1_keymap(keyboard_, WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, file,
+                                   static_cast<std::uint32_t>(size));
+    sync();
+    close(file);
+}
+
+void Desktop::send_modifiers() {
+    zwp_virtual_keyboard_v1_modifiers(
+        keyboard_, xkb_state_serialize_mods(keys_, XKB_STATE_MODS_DEPRESSED),
+        xkb_state_serialize_mods(keys_, XKB_STATE_MODS_LATCHED),
+        xkb_state_serialize_mods(keys_, XKB_STATE_MODS_LOCKED),
+        xkb_state_serialize_layout(keys_, XKB_STATE_LAYOUT_EFFECTIVE));
+}
+
+void Desktop::key(std::uint32_t code, bool pressed) {
+    if (keyboard_ == nullptr) {
+        add_keyboard();
+    }
+    zwp_virtual_keyboard_v1_key(keyboard_, 0, code, pressed ? 1 : 0);
+    // Xkb counts from 8.
+    if (xkb_state_update_key(keys_, code + 8, pressed ? XKB_KEY_DOWN : XKB_KEY_UP) != 0) {
+        send_modifiers();
+    }
+    sync();
+}
+
+void Desktop::tap(std::uint32_t code) {
+    key(code, true);
+    key(code, false);
+}
+
+void Desktop::type(std::string_view text) {
+    for (const char letter : text) {
+        const auto wanted = xkb_utf32_to_keysym(static_cast<unsigned char>(letter));
+        bool found = false;
+        for (auto code = xkb_keymap_min_keycode(keymap_);
+             !found && code <= xkb_keymap_max_keycode(keymap_); ++code) {
+            for (xkb_level_index_t level = 0;
+                 !found && level < std::min(2U, xkb_keymap_num_levels_for_key(keymap_, code, 0));
+                 ++level) {
+                const xkb_keysym_t *symbols = nullptr;
+                found = xkb_keymap_key_get_syms_by_level(keymap_, code, 0, level, &symbols) == 1 &&
+                        *symbols == wanted;
+                if (found) {
+                    if (level == 1) {
+                        key(KEY_LEFTSHIFT, true);
+                    }
+                    tap(code - 8);
+                    if (level == 1) {
+                        key(KEY_LEFTSHIFT, false);
+                    }
+                }
+            }
+        }
+        if (!found) {
+            throw std::runtime_error("there is no key for a letter");
+        }
+    }
+}
+
+void Desktop::use_layout(std::uint32_t index) {
+    xkb_state_update_mask(keys_, 0, 0, xkb_state_serialize_mods(keys_, XKB_STATE_MODS_LOCKED), 0, 0,
+                          index);
+    send_modifiers();
     sync();
 }
 

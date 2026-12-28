@@ -45,6 +45,9 @@ Result<std::unique_ptr<SessionLock>> SessionLock::request(Connection &connection
     std::unique_ptr<SessionLock> result(new SessionLock(connection, std::move(callbacks)));
     result->lock_ = ext_session_lock_manager_v1_lock(manager);
     ext_session_lock_v1_add_listener(result->lock_, &Events::lock, result.get());
+    // Now, because what the caller does next may take a while, and until the
+    // compositor hears of this everybody can see the desktop.
+    wl_display_flush(connection.display());
     return result;
 }
 

@@ -64,7 +64,7 @@ context.objects = [
 class AudioTest : public testing::LoopFixture {
   protected:
     void SetUp() override {
-        for (const char *program : {"pipewire", "wireplumber", "wpctl"}) {
+        for (const char *program : {"pipewire", "wireplumber", "wpctl", "pw-cat"}) {
             if (std::system((std::string("command -v ") + program + " >/dev/null").c_str()) != 0) {
                 GTEST_SKIP() << program << " is not installed";
             }
@@ -320,6 +320,20 @@ TEST_F(AudioTest, SurvivesARestart) {
     ASSERT_TRUE(audio->set_volume(output, 25));
     EXPECT_TRUE(
         until([&] { return run("wpctl get-volume @DEFAULT_AUDIO_SINK@") == "Volume: 0.25\n"; }));
+}
+
+TEST_F(AudioTest, KeepsTheConnectionAfterARestart) {
+    read_all();
+    ASSERT_TRUE(until([&] { return all_ready(); }));
+    stop_server();
+    ASSERT_TRUE(until([&] { return !ready; }));
+    start_server();
+    ASSERT_TRUE(until([&] { return all_ready(); }));
+    // Longer than the wait before another attempt, which is not needed any more.
+    int lost = 0;
+    const auto hook = loop->on_prepare([&] { lost += audio->get(output) ? 0 : 1; });
+    run_for(500ms);
+    EXPECT_EQ(lost, 0);
 }
 
 TEST_F(AudioTest, WaitsForPipeWire) {

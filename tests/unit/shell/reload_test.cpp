@@ -1,6 +1,8 @@
 #include "fixture.hpp"
 #include "support/runaway.hpp"
+#include "unit/service/notifying_app.hpp"
 
+#include <algorithm>
 #include <malloc.h>
 
 namespace minnow::shell {
@@ -68,6 +70,91 @@ TEST_P(RunawayTest, DoesNotStopMinnow) {
     EXPECT_EQ(window("minnow-main").pixel(5, 5), green);
 }
 
+TEST_F(ReloadTest, RemovedSettingsGoBackToTheirDefault) {
+    const test::Daemon daemon;
+    setenv("DBUS_SESSION_BUS_ADDRESS", daemon.address().c_str(), 1);
+    setenv("DBUS_SYSTEM_BUS_ADDRESS", daemon.address().c_str(), 1);
+    const auto config = [](std::string_view settings) {
+        return R"(
+            local minnow = require("minnow")
+            local n = require("minnow.notifications")
+            local system = require("minnow.system")
+            local clipboard = require("minnow.clipboard")
+            local network = require("minnow.network")
+            minnow.command("settings", function()
+              return table.concat({ n.timeout, n.resume_timeout, n.popup_limit, n.history_limit,
+                n.image_size, tostring(n.paused), tostring(n.shows_links),
+                tostring(n.takes_replies), tostring(n.plays_sounds), tostring(n.do_not_disturb),
+                system.interval, clipboard.limit, network.scan_interval }, " ")
+            end)
+        )" + std::string(settings);
+    };
+    start(config(""));
+    const auto usual = command("settings");
+    EXPECT_TRUE(usual.starts_with("6")) << usual;
+    write(config(R"(
+        n.timeout = 3 n.resume_timeout = 4 n.popup_limit = 5 n.history_limit = 7 n.image_size = 32
+        n.paused = true n.shows_links = true n.takes_replies = true n.plays_sounds = true
+        n.do_not_disturb = true system.interval = 9 clipboard.limit = 11
+        network.scan_interval = 60
+    )"));
+    EXPECT_TRUE(reload());
+    const auto changed = command("settings");
+    EXPECT_TRUE(changed.contains(" 5 7 32 true true true true true 9")) << changed;
+    // One stays, the others go.
+    write(config("n.popup_limit = 5"));
+    EXPECT_TRUE(reload());
+    auto expected_now = usual;
+    expected_now.replace(expected_now.find(" 100 "), 5, " 5 ");
+    // This one belongs to the user, who switches it with a button.
+    expected_now.replace(expected_now.rfind("false"), 5, "true");
+    EXPECT_EQ(command("settings"), expected_now);
+}
+
+TEST_F(ReloadTest, APopupBelowThePointerDoesNotStayForever) {
+    const test::Daemon daemon;
+    setenv("DBUS_SESSION_BUS_ADDRESS", daemon.address().c_str(), 1);
+    test::App app(*loop, daemon.address());
+    const auto config = [](std::string_view more) {
+        return R"(
+            local minnow = require("minnow")
+            local ui = require("minnow.ui")
+            local n = require("minnow.notifications")
+            n.resume_timeout = 0
+            ui.bar { id = "main", height = 30, content = function()
+              return ui.row { ui.each { items = function() return n.popups end, key = "id",
+                function(item)
+                  return ui.button { width = 50, height = 30, text = item.title,
+                                     on_enter = function() item.paused = true end,
+                                     on_leave = function() item.paused = false end }
+                end } }
+            end }
+            minnow.command("state", function()
+              return #n.popups .. " " .. tostring(n.all[1] and n.all[1].paused)
+            end)
+            minnow.command("ready", function() return tostring(n.available) end)
+        )" + std::string(more);
+    };
+    start(config(""));
+    until([&] { return command("ready") == "true"; });
+    app.send_note({.title = "mail", .timeout = 1000});
+    until([&] { return command("state") == "1 false"; });
+    seat().enter(window("minnow-main"), 10, 10);
+    until([&] { return command("state") == "1 true"; });
+    // The pointer is still there, and the new config notices it too.
+    EXPECT_TRUE(reload());
+    until([&] { return command("state") == "1 true"; });
+    // This one has no place for it that could tell.
+    write(R"(
+        local minnow = require("minnow")
+        local n = require("minnow.notifications")
+        minnow.command("state", function() return #n.popups .. " " .. tostring(n.all[1].paused) end)
+        minnow.watch(function() return n.popups end)
+    )");
+    EXPECT_TRUE(reload());
+    until([&] { return command("state") == "0 false"; });
+}
+
 TEST_F(ReloadTest, WindowsComeAndGo) {
     start(bar("#ff0000", R"(
         ui.bar { id = "old", height = 20, content = function() return ui.row {} end }
@@ -91,6 +178,20 @@ TEST_F(ReloadTest, WindowsComeAndGo) {
     EXPECT_EQ(&window("minnow-main"), &before);
     EXPECT_EQ(before.pixels.height, 50);
     EXPECT_EQ(before.pixel(5, 45), blue);
+}
+
+TEST_F(ReloadTest, AnotherKindOfWindowIsANewOne) {
+    const auto config = [](const std::string &kind) {
+        return bar("#ff0000",
+                   "ui." + kind + R"( { id = "side", open = true, width = 50, height = 50,
+                                 content = function() return ui.row {} end })");
+    };
+    start(config("panel"));
+    EXPECT_EQ(windows("minnow-side").size(), 1U);
+    write(config("window"));
+    EXPECT_TRUE(reload());
+    EXPECT_EQ(windows("minnow-side").size(), 0U);
+    EXPECT_EQ(compositor->window_count(), 2U) << "the bar and a normal window";
 }
 
 TEST_F(ReloadTest, KeepsWhatTheUserHasOpened) {
@@ -130,6 +231,8 @@ TEST_F(ReloadTest, ABrokenConfigChangesNothing) {
              )"),
              std::string("while true do end"),
              std::string("error('stop')"),
+             std::string("local ui = require('minnow.ui')\n"
+                         "ui.lock_screen { content = function() return ui.row {} end }"),
          }) {
         change(broken);
         EXPECT_EQ(&window("minnow-main"), &before) << broken;
@@ -144,6 +247,30 @@ TEST_F(ReloadTest, ABrokenConfigChangesNothing) {
     // An empty file is not broken.
     change("");
     EXPECT_EQ(compositor->window_count(), 0U);
+}
+
+// The check tries the panel, although it is closed and has nothing to show.
+TEST_F(ReloadTest, ClosedWindowsMayWaitForTheirValues) {
+    start(bar("#ff0000"));
+    seen = shell->reloads();
+    write(bar("#00ff00", R"(
+        local shared = minnow.state { selected = nil }
+        local current
+        ui.panel { open = function() return shared.selected ~= nil end,
+          content = function() return ui.column {
+            ui.text { function() local s = shared.selected; return s.name end },
+            ui.text { function() return current.name end },
+          } end }
+        minnow.command("choose", function(name)
+          if name == "lamp" then
+            current = { name = name }
+            shared.selected = current
+          end
+        end)
+    )"));
+    EXPECT_TRUE(reload());
+    EXPECT_EQ(window("minnow-main").pixel(5, 5), green);
+    EXPECT_EQ(windows("minnow-message").size(), 0U);
 }
 
 // A program that takes the place of "minnow check".
@@ -234,6 +361,27 @@ TEST_F(ReloadTest, FollowsAllFilesOfTheConfig) {
     EXPECT_EQ(window("minnow-main").pixel(5, 5), blue);
 }
 
+TEST_F(ReloadTest, ForgetsFilesThatAreNoLongerUsed) {
+    write("return '#00ff00'", "colors.lua");
+    const std::string config = R"(
+        local ui = require("minnow.ui")
+        ui.bar { id = "main", height = 30, background = require("colors"),
+                 content = function() return ui.row {} end }
+    )";
+    start(config);
+    seen = shell->reloads();
+    change(bar("#ff0000"));
+    // Neither the old file nor one that was never used matters now.
+    write("return '#0000ff'", "colors.lua");
+    write("return 1", "notes.lua");
+    for (const auto end = Loop::Clock::now() + 1s; Loop::Clock::now() < end;) {
+        loop->turn(50ms);
+    }
+    EXPECT_EQ(shell->reloads(), seen);
+    change(config);
+    EXPECT_EQ(window("minnow-main").pixel(5, 5), blue);
+}
+
 TEST_F(ReloadTest, NoticesChangesWhileItReads) {
     // The config itself changes a file that it has just read.
     write("return '#ff0000'", "colors.lua");
@@ -292,6 +440,49 @@ TEST_F(ReloadTest, MistakesWhileRunningAreShown) {
     const auto lines = take_messages();
     ASSERT_EQ(lines.size(), 1U);
     EXPECT_TRUE(lines.front().contains("oh no")) << lines.front();
+}
+
+TEST_F(ReloadTest, InputGoesOnWithoutNewEvents) {
+    // The compositor doesn't know about reloads, so it doesn't say again where
+    // the pointer and the keyboard are.
+    const auto config = [](const std::string &name) {
+        return bar("#ff0000", R"(
+            local state = minnow.state { said = "", clicks = 0 }
+            ui.panel { id = "side", width = 100, height = 60, open = true, keyboard = "on_click",
+              content = function()
+                return ui.column {
+                  ui.entry { height = 30, autofocus = true, color = "#00ff00",
+                             on_change = function(text) state.said = ")" +
+                                  name + R"( " .. text end },
+                  ui.button { height = 30, width = 100, hover = { background = "#0000ff" },
+                              on_click = function() state.clicks = state.clicks + 1 end },
+                }
+              end }
+            minnow.command("said", function() return state.said end)
+            minnow.command("clicks", function() return tostring(state.clicks) end)
+        )");
+    };
+    start(config("old"));
+    auto &side = window("minnow-side");
+    seat().focus(side);
+    settle();
+    const auto has_caret = [&] { return std::ranges::contains(side.content, green); };
+    EXPECT_TRUE(has_caret());
+    tap_key(KEY_A);
+    EXPECT_EQ(command("said"), "old a");
+    seat().enter(side, 50, 45);
+    settle();
+    EXPECT_EQ(side.pixel(50, 45), blue);
+
+    write(config("new"));
+    EXPECT_TRUE(reload());
+    EXPECT_EQ(&window("minnow-side"), &side);
+    EXPECT_TRUE(has_caret());
+    tap_key(KEY_B);
+    EXPECT_EQ(command("said"), "new b");
+    EXPECT_EQ(side.pixel(50, 45), blue) << "the pointer is still there";
+    press();
+    EXPECT_EQ(command("clicks"), "1");
 }
 
 TEST_F(ReloadTest, TooltipsBelongToTheirElement) {

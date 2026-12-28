@@ -11,55 +11,87 @@ local minnow = require("minnow")
 local ui = require("minnow.ui")
 local tray = require("minnow.tray")
 
--- The icon whose menu is open.
-local state = minnow.state { item = nil }
-tray.on_menu(function(item) state.item = item end)
+-- What the popup shows, and the `id` of the button it belongs to.
+-- `above` is the way back from menus inside of menus.
+local state = minnow.state { owner = nil, above = {}, button = "tray" }
 
-local function icon(item)
-  return ui.button {
-    visible = function() return item.status ~= "passive" end,
-    ui.icon { name = function() return item.icon end },
-    ui.icon { name = function() return item.overlay end, width = 8, height = 8 },
-    ui.text { function() return item.label end },
-    tooltip = function() return item.tooltip or item.name end,
-    on_click = function() item:click() end,
-    on_right_click = function() item:click("right") end,
-    on_scroll = function(event) item:scroll(event.steps_y) end,
-  }
-end
-
--- Shows an open menu below the entry that opens it.
-local function entries(owner)
-  return ui.each {
-    items = function() return owner.menu end,
-    key = "id",
-    function(entry)
-      if entry.separator then return ui.box { height = 1, background = "#ffffff20" } end
-      local mark = function()
-        if entry.toggle == "none" or not entry.checked then return "" end
-        return entry.toggle == "check" and "✓ " or "• "
-      end
-      return ui.button {
-        ui.icon { name = function() return entry.icon end },
-        ui.text { function() return mark() .. entry.label .. (entry.has_menu and " ›" or "") end },
-        enabled = function() return entry.enabled end,
-        on_click = function()
-          if entry.has_menu then state.item = entry else entry:click(); state.item = nil end
+local menu
+menu = ui.popup {
+  id = "tray-menu", attach_to = function() return state.button end,
+  background = "#202028", radius = 8, padding = 6,
+  content = function()
+    return ui.column {
+      ui.button {
+        "‹ Back", visible = function() return #state.above > 0 end,
+        justify = "start", padding = { x = 8, y = 4 }, radius = 4, hover = { background = "#ffffff20" },
+        on_click = function() state.owner = table.remove(state.above) end,
+      },
+      ui.each {
+        items = function() return state.owner and state.owner.menu or {} end,
+        key = "id",
+        function(entry)
+          if entry.separator then return ui.separator { margin = { y = 4 }, color = "#ffffff20" } end
+          local function mark()
+            if entry.toggle == "none" or not entry.checked then return "" end
+            return entry.toggle == "check" and "✓ " or "• "
+          end
+          return ui.button {
+            justify = "start", gap = 8, padding = { x = 8, y = 4 }, radius = 4,
+            enabled = function() return entry.enabled end,
+            hover = { background = "#ffffff20" }, disabled = { opacity = 0.4 },
+            ui.icon { name = function() return entry.icon end, visible = function() return entry.icon ~= "" end },
+            ui.text { function() return mark() .. entry.label .. (entry.has_menu and " ›" or "") end },
+            on_click = function()
+              -- An entry with a menu of its own shows that one instead.
+              if entry.has_menu then
+                table.insert(state.above, state.owner)
+                state.owner = entry
+              else
+                entry:click()
+                menu:close()
+              end
+            end,
+          }
         end,
-      }
-    end,
-  }
-end
+      },
+    }
+  end,
+}
+
+-- Some programs answer a little later, so the click has to say which button it was.
+tray.on_menu(function(item)
+  state.owner, state.above = item, {}
+  menu:open()
+end)
 
 ui.bar {
-  id = "tray",
-  content = function()
+  content = function(monitor)
     return ui.row {
-      ui.each { items = function() return tray.items end, key = "id", icon },
+      id = "tray", gap = 4,
       ui.each {
-        items = function() return state.item and { state.item } or {} end,
+        items = function() return tray.items end,
         key = "id",
-        function(open) return ui.column { entries(open) } end,
+        function(item)
+          local id = "tray-" .. monitor.name .. item.id
+          local function click(button)
+            state.button = id
+            item:click(button)
+          end
+          return ui.button {
+            id = id, padding = 4, label = function() return item.name end,
+            visible = function() return item.status ~= "passive" end,
+            tooltip = function() return item.tooltip or item.name end,
+            ui.icon { name = function() return item.icon end },
+            ui.icon {
+              name = function() return item.overlay end, visible = function() return item.overlay ~= "" end,
+              size = 8, position = "absolute", right = 2, bottom = 2,
+            },
+            ui.text { function() return item.label end },
+            on_click = function() click("left") end,
+            on_right_click = function() click("right") end,
+            on_scroll = function(event) item:scroll(event.steps_y) end,
+          }
+        end,
       },
     }
   end,
@@ -72,7 +104,7 @@ ui.bar {
 
 ## `tray.on_menu(function(item) ... end)`
 
-Someone clicked an icon in a way that should open its menu. Show `item.menu` in a popup.
+Someone clicked an icon in a way that should open its menu. Show `item.menu` in a popup. This may come later than the click, so give that popup an `attach_to`, as in the example of the module.
 
 - `item`: [tray_item](#tray_item). The icon.
 
@@ -83,18 +115,56 @@ tray.on_menu(function(item) print(item.name, item.id, "wants to show its menu") 
 
 ## tray_item
 
-The icon of a program.
+The icon of a program. `exists` is false once it is gone.
 
 - `id`: string. Different for every icon. It stays the same while the program runs.
 - `app_id`: string. What the program calls itself. Some programs share the same text.
-- `name`: string. The name to show.
-- `tooltip`: string or `nil`. Text to show while the pointer is over the icon. `nil`: The program has no tooltip.
+- `name`: string. A name that is never empty: `title`, or else `tooltip_title` or `app_id`.
+- `title`: string. The title that the program gives, or empty.
+- `tooltip`: string or `nil`. Text to show while the pointer is over the icon: `tooltip_title` and `tooltip_text`, each on its own line. `nil`: The program has no tooltip.
+- `tooltip_title`: string. The first part of the tooltip, or empty.
+- `tooltip_text`: string. The second part of the tooltip, or empty. It can have several lines.
 - `icon`: string. The icon to show now. Use it like the name of any other icon. Empty if the program has none.
 - `overlay`: string. A small icon to show in a corner of the icon, or empty.
 - `label`: string. Text to show next to the icon. Few programs have one.
 - `status`: one of `"passive"`, `"active"`, `"attention"`. How much attention the program wants.
 - `has_menu`: true or false. Whether `menu` can be shown.
 - `menu`: list of [menu_entry](#menu_entry). The entries of the menu. They are loaded when something first shows them, so the list is empty for a moment.
+
+`tray_item.tooltip_text`:
+
+```lua
+local ui = require("minnow.ui")
+local tray = require("minnow.tray")
+
+-- A tooltip in your own way.
+local function about(item)
+  return ui.column {
+    gap = 4,
+    ui.text { item.title ~= "" and item.title or item.app_id, weight = 700 },
+    ui.text { item.tooltip_title },
+    ui.text { item.tooltip_text, opacity = 0.7 },
+  }
+end
+
+ui.bar {
+  id = "icons",
+  content = function()
+    return ui.row {
+      ui.each {
+        items = function() return tray.items end,
+        key = "id",
+        function(item)
+          return ui.icon {
+            name = function() return item.icon end,
+            tooltip = function() return about(item) end,
+          }
+        end,
+      },
+    }
+  end,
+}
+```
 
 ### `tray_item:click([button], [x], [y])`
 
@@ -131,7 +201,7 @@ end)
 
 ## menu_entry
 
-A line in the menu of a tray icon.
+A line in the menu of a tray icon. `exists` is false once it is gone.
 
 - `id`: string. Different for every entry of a menu.
 - `separator`: true or false. Whether this is a line between other entries. Then it has no text.

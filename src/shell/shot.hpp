@@ -4,6 +4,7 @@
 #include "shell/config.hpp"
 
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -18,6 +19,19 @@ struct ShotOptions {
     std::string window{};
     wayland::Size monitor{1280, 720};
     double scale = 1;
+    // Behind the windows. Without it there are two shades of gray in squares.
+    std::optional<paint::Color> background{};
+    // A Lua file with other sample values, see script::use_samples().
+    std::string samples{};
+    // What a user does before the picture is taken.
+    struct Action {
+        enum class Kind : std::uint8_t { click, right_click, hover, type, key };
+        Kind kind;
+        // The id of an element or "ID:TEXT" for a part of its text, a text for the entry with the
+        // focus, or a key such as "enter".
+        std::string value;
+    };
+    std::vector<Action> actions{};
 };
 
 struct Shot {
@@ -26,6 +40,7 @@ struct Shot {
     std::vector<script::Problem> problems;
     // Windows that are not in the picture, because they are closed.
     std::vector<std::string> closed;
+    std::string output; // what print() and minnow.log() wrote
 };
 
 // Draws a config with sample values, without a compositor: "minnow shot".
