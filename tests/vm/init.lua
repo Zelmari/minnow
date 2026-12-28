@@ -9,6 +9,7 @@ local tray = require("minnow.tray")
 local clipboard = require("minnow.clipboard")
 local audio = require("minnow.audio")
 local apps = require("minnow.apps")
+local process = require("minnow.process")
 
 local colors = { back = "#1e1e2e99", text = "#e0e4f4", faint = "#ffffff18", accent = "#89b4fa" }
 local state = minnow.state { item = nil, typed = "", entered = "", app = "" }
@@ -186,3 +187,9 @@ ui.bar {
 minnow.command("typed", function() return state.typed .. "|" .. state.entered end)
 -- Opens the panel without a click, for the test with a fullscreen window.
 minnow.command("history", function() history:toggle() end)
+
+-- Two that belong to Minnow, and two that do not.
+minnow.command("programs", function()
+  process.run { shell = "sleep 7001 & exec sleep 7002" }
+  process.launch { shell = "sleep 7003 & exec foot -T kept sleep 7004" }
+end)

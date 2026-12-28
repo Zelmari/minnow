@@ -493,6 +493,52 @@ def nothing_wakes_up_while_idle():
     return f"{numbers['minnow']['private_kib']} KiB"
 
 
+def programs(pattern):
+    return set(run("pgrep", "-xf", pattern, check=False).split())
+
+
+def only_launched_programs_outlive_minnow():
+    own, launched = "sleep 700[12]", "sleep 7003|foot -T kept sleep 7004|sleep 7004"
+    scopes = "app-minnow-sh-*.scope"
+
+    def begin():
+        run("minnowctl", "call", "programs")
+        wait("programs of the config", lambda: len(programs(own)) == 2)
+
+    begin()
+    wait("launched programs", lambda: len(programs(launched)) == 3 and "kept" in windows())
+    kept = programs(launched)
+    unit = wait("their scope", lambda: run("systemctl", "--user", "list-units", "--plain",
+                                           "--no-legend", scopes)).split()[0]
+    group = run("systemctl", "--user", "show", "-P", "ControlGroup", unit).strip()
+    members = Path("/sys/fs/cgroup" + group, "cgroup.procs").read_text().split()
+    assert set(members) == kept, f"{members} are in the scope, not {kept}"
+
+    def ends(how, *command):
+        before = minnow_pid()
+        run(*command)
+        wait(f"the end of the programs after a {how}", lambda: not programs(own))
+        assert programs(launched) == kept, f"a {how} ended launched programs"
+        return before
+
+    crashed = ends("crash", "kill", "-SEGV", str(minnow_pid()))
+    wait("a new Minnow", lambda: minnow_pid() not in (0, crashed) and is_open("bar"))
+    begin()
+    wait("more launched programs", lambda: len(programs(launched)) == 6)
+    kept = programs(launched)
+    ends("restart", "systemctl", "--user", "restart", "minnow")
+    wait("Minnow again", lambda: minnow_pid() != 0 and is_open("bar"))
+    begin()
+    wait("even more launched programs", lambda: len(programs(launched)) == 9)
+    kept = programs(launched)
+    ends("stop", "systemctl", "--user", "stop", "minnow")
+    run("kill", *kept)
+    wait("the end of the scopes", lambda: not run(
+        "systemctl", "--user", "list-units", "--all", "--plain", "--no-legend", scopes))
+    run("systemctl", "--user", "start", "minnow")
+    wait("Minnow for the last check", lambda: minnow_pid() != 0 and is_open("bar"))
+
+
 def minnow_ends_cleanly():
     before = set(windows())
     run("systemctl", "--user", "stop", "minnow")
@@ -519,7 +565,7 @@ CHECKS = (
     tray_click_brings_the_window_forward, clipboard_panel_slides_in_and_copies,
     volume_follows_and_changes, launcher_starts_an_app, popup_takes_the_keyboard, tooltip_appears,
     fullscreen_windows_cover_everything, blur_follows_the_setting, bars_follow_monitors,
-    nothing_wakes_up_while_idle, minnow_ends_cleanly,
+    nothing_wakes_up_while_idle, only_launched_programs_outlive_minnow, minnow_ends_cleanly,
 )
 
 
@@ -541,7 +587,7 @@ def main():
         pointer.stdin.close()
         for child in children:
             child.terminate()
-        run("pkill", "-xf", "foot -T launched", check=False)
+        run("pkill", "-xf", "foot -T (launched|kept sleep 7004)", check=False)
         run("pw-cli", "destroy", "minnow-test", check=False)
         APP.unlink(missing_ok=True)
         print(run("journalctl", "--user", "-u", "minnow", "-b", "-o", "cat", "--since",
