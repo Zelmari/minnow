@@ -19,7 +19,8 @@ KeepAwake::KeepAwake(Connection &connection)
                                         .anchors = {.top = true, .left = true},
                                         .size = {1, 1},
                                         .reserve = -1}),
-      retry_(connection.loop(), [this] { show(); }) {
+      retry_(connection.loop(), [this] { show(); }),
+      inhibit_(connection.loop(), [this] { inhibit(); }) {
     window_.set_input_area(std::vector<Area>());
     monitor_added_ = connection.on_monitor_added.listen([this](const Monitor &) {
         if (!retry_.running()) {
@@ -47,13 +48,23 @@ void KeepAwake::show() {
     if (inhibitor_ || manager == nullptr || connection_.monitors().empty()) {
         return;
     }
-    if (window_.show()) {
+    (void)window_.show();
+}
+
+// Sway looks only once, when it is made, whether the window of an inhibitor can be seen.
+// So it comes after the first frame, which the window commits after prepare().
+void KeepAwake::inhibit() {
+    auto *manager = connection_.internal().manager<zwp_idle_inhibit_manager_v1>();
+    if (!inhibitor_ && manager != nullptr && window_.visible()) {
         inhibitor_.reset(zwp_idle_inhibit_manager_v1_create_inhibitor(manager, window_.surface()));
     }
 }
 
 void KeepAwake::prepare(Changes &changes) {
     changes.solid = 0;
+    if (!inhibitor_) {
+        inhibit_.start({});
+    }
 }
 
 // Only for compositors without buffers of a single color.
@@ -65,6 +76,7 @@ void KeepAwake::paint(const Frame &frame) {
 
 void KeepAwake::closed() {
     inhibitor_.reset();
+    inhibit_.stop();
     retry_.start(pause);
 }
 

@@ -285,7 +285,7 @@ class Compositor {
     std::vector<std::unique_ptr<Seat>> seats;
     std::vector<std::unique_ptr<Surface>> surfaces;
     std::vector<std::unique_ptr<Idle>> idles;
-    std::vector<Surface *> inhibitors; // windows that keep the computer awake
+    std::vector<Surface *> inhibitors; // windows that keep the computer awake, once mapped
     std::vector<std::unique_ptr<Power>> powers;
     std::map<std::string, bool> asleep; // each monitor that was told
     int power_requests = 0;

@@ -24,6 +24,7 @@ class KeepAwake final : WindowOwner {
   private:
     explicit KeepAwake(Connection &connection);
     void show();
+    void inhibit();
     void prepare(Changes &changes) override;
     void paint(const Frame &frame) override;
     void closed() override;
@@ -31,7 +32,7 @@ class KeepAwake final : WindowOwner {
     Connection &connection_;
     LayerWindow window_;
     Owned<zwp_idle_inhibitor_v1> inhibitor_;
-    Loop::Timer retry_;
+    Loop::Timer retry_, inhibit_;
     Signal<const Monitor &>::Listener monitor_added_;
 };
 

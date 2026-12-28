@@ -1563,15 +1563,23 @@ struct Compositor::Binder {
                     struct Item {
                         Compositor &compositor;
                         Surface *surface;
+                        bool counted;
                     };
                     auto *self = data_of<Compositor>(manager);
-                    auto *item = new Item(*self, data_of<Surface>(surface));
-                    self->inhibitors.push_back(item->surface);
+                    // Like Sway, which looks only once whether the window can be seen.
+                    auto *item = new Item(*self, data_of<Surface>(surface),
+                                          data_of<Surface>(surface)->mapped);
+                    if (item->counted) {
+                        self->inhibitors.push_back(item->surface);
+                    }
                     auto *resource =
                         wl_resource_create(client, &zwp_idle_inhibitor_v1_interface, 1, id);
                     wl_resource_set_implementation(
                         resource, &inhibitor, item, [](wl_resource *resource) {
                             const std::unique_ptr<Item> gone(data_of<Item>(resource));
+                            if (!gone->counted) {
+                                return;
+                            }
                             auto &all = gone->compositor.inhibitors;
                             if (const auto found = std::ranges::find(all, gone->surface);
                                 found != all.end()) {
