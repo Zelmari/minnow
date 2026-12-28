@@ -9,6 +9,7 @@
 #include <cerrno>
 #include <cstdarg>
 #include <cstring>
+#include <fcntl.h>
 #include <sys/epoll.h>
 
 namespace minnow::wayland {
@@ -63,6 +64,14 @@ std::string &last_message() {
     }
     last_message() = text.data();
     std::erase(last_message(), '\n');
+}
+
+Result<wl_display *> open_display(const char *socket) {
+    auto *display = wl_display_connect(socket);
+    if (display == nullptr) {
+        return system_failure("Could not connect to a Wayland compositor", errno);
+    }
+    return display;
 }
 
 } // namespace
@@ -161,11 +170,24 @@ Connection::Internal::~Internal() {
 }
 
 Result<std::unique_ptr<Connection>> Connection::connect(Loop &loop, const char *socket) {
-    auto *display = wl_display_connect(socket);
-    if (display == nullptr) {
-        return system_failure("Could not connect to a Wayland compositor", errno);
+    const auto display = open_display(socket);
+    if (!display) {
+        return std::unexpected(display.error());
     }
-    return start(loop, display);
+    return start(loop, *display);
+}
+
+Result<Fd> Connection::open_socket() {
+    const auto display = open_display(nullptr);
+    if (!display) {
+        return std::unexpected(display.error());
+    }
+    Fd socket(fcntl(wl_display_get_fd(*display), F_DUPFD_CLOEXEC, 3));
+    wl_display_disconnect(*display);
+    if (!socket) {
+        return system_failure("Could not keep a Wayland connection", errno);
+    }
+    return socket;
 }
 
 Result<std::unique_ptr<Connection>> Connection::connect(Loop &loop, Fd socket) {

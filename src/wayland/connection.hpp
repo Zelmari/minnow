@@ -74,6 +74,8 @@ class Connection {
     // The connection is not ready() yet. Add listeners before the loop runs.
     static Result<std::unique_ptr<Connection>> connect(Loop &loop, const char *socket = nullptr);
     static Result<std::unique_ptr<Connection>> connect(Loop &loop, Fd socket);
+    // The socket of a new connection that nobody has used yet, for the above.
+    static Result<Fd> open_socket();
     // Destroy everything that uses the connection first. Not allowed inside a
     // callback from this part, other than on_lost.
     ~Connection();
