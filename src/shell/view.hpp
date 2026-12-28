@@ -84,6 +84,7 @@ class Screen {
     void hide_tooltip();
     void empty();
     Graphics &use_graphics();
+    bool gpu_works() const noexcept { return !graphics_ || graphics_->problem().empty(); }
 
     Toolkit &toolkit_;
     wayland::Connection &connection_;

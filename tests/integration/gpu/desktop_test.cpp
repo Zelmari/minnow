@@ -1,5 +1,6 @@
-// The GPU module in real compositors. They and the module draw on the CPU, so windows
-// get copies. With MINNOW_TEST_GPU=1, both use the graphics card and share pictures.
+// The GPU module in real compositors, all with software renderers. Windows get copies, or
+// share pictures in the compositors called "shared". With MINNOW_TEST_GPU=1, the others use
+// the graphics card.
 
 #include "ext-foreign-toplevel-list-v1-client.h"
 #include "gpu/live_window.hpp"
@@ -62,15 +63,30 @@ class Owner final : public wayland::Owner {
 
 class GpuDesktopTest : public wayland::DesktopTest {
   protected:
+    using Drawing = test::Desktop::Drawing;
+
     GpuDesktopTest() {
-        with_card = std::getenv("MINNOW_TEST_GPU") != nullptr; // NOLINT(concurrency-mt-unsafe)
+        if (std::string_view(GetParam()).ends_with("_shared")) {
+            drawing = Drawing::shared;
+        } else if (std::getenv("MINNOW_TEST_GPU") != nullptr) { // NOLINT(concurrency-mt-unsafe)
+            drawing = Drawing::card;
+        }
+    }
+    std::string compositor() const override {
+        const std::string name = GetParam();
+        return name.substr(0, name.find('_'));
     }
     void SetUp() override {
+        if (drawing == Drawing::shared && !test::Desktop::can_share()) {
+            GTEST_SKIP() << "This needs /dev/udmabuf, and the headers of wlroots at build time";
+        }
         DesktopTest::SetUp();
         if (connection != nullptr) {
-            gpu.emplace(*loop, Gpu::Options{.module = MINNOW_BUILT_GPU_MODULE,
-                                            .quiet = 0ms,
-                                            .device = {.software = !with_card}});
+            gpu.emplace(*loop,
+                        Gpu::Options{.module = drawing == Drawing::shared ? MINNOW_SOFTWARE_GPU
+                                                                          : MINNOW_BUILT_GPU_MODULE,
+                                     .quiet = 0ms,
+                                     .device = {.software = drawing != Drawing::card}});
             sharing.emplace(*connection, *gpu);
         }
     }
@@ -110,7 +126,7 @@ TEST_P(GpuDesktopTest, ShowsWhatTheGpuDraws) {
     Owner owner;
     const auto window = show(owner);
     EXPECT_TRUE(gpu->loaded());
-    EXPECT_EQ(sharing->modifiers().empty(), !with_card);
+    EXPECT_EQ(sharing->modifiers().empty(), drawing == Drawing::cpu);
     expect_bar(owner);
     EXPECT_NE(desktop->screenshot("HEADLESS-1").at(5, 31), blue);
     for (int i = 0; i < 20; ++i) {
@@ -224,13 +240,13 @@ TEST_P(GpuDesktopTest, ShowsAnotherWindowLive) {
         owner.window->request_frame();
     });
     owner.live = &live;
-    if (!with_card) {
+    if (drawing == Drawing::cpu) {
         expected_problem = "Minnow leaves out a live picture of a window (test): The compositor "
                            "has no pictures of windows for the GPU";
     }
     const auto window = show(owner);
     const int x = Owner::other.x + 20;
-    if (!with_card) {
+    if (drawing == Drawing::cpu) {
         expect_color("HEADLESS-1", x, 15, blue);
         return;
     }
@@ -249,7 +265,8 @@ TEST_P(GpuDesktopTest, ShowsAnotherWindowLive) {
     expect_color("HEADLESS-1", x, 15, blue);
 }
 
-INSTANTIATE_TEST_SUITE_P(Compositor, GpuDesktopTest, testing::Values("sway", "labwc"),
+INSTANTIATE_TEST_SUITE_P(Compositor, GpuDesktopTest,
+                         testing::Values("sway", "labwc", "sway_shared", "labwc_shared"),
                          [](const auto &info) { return info.param; });
 
 } // namespace

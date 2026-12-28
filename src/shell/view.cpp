@@ -90,8 +90,12 @@ Graphics &Screen::use_graphics() {
 
 void Screen::retry_gpu() {
     if (graphics_) {
+        const bool failed = !graphics_->problem().empty();
         graphics_->start_over();
-        for (const auto *view : views_) {
+        for (auto *view : views_) {
+            if (failed) {
+                view->effects_.reset(); // it has given up until its window is hidden
+            }
             view->window_->request_frame();
         }
     }
@@ -416,6 +420,7 @@ Result<void> View::show() {
         monitor = screen_.connection_.monitor(screen_.likely_monitor());
     }
     scene_->tree().resize(0, 0, static_cast<float>(monitor ? monitor->scale : 1));
+    scene_->tree().set_gpu(screen_.gpu_works());
     arrange();
     if (auto shown = window_->show(); !shown) {
         return shown;
@@ -505,6 +510,7 @@ void View::prepare(wayland::Changes &changes) {
     if (holding_) {
         return;
     }
+    scene_->tree().set_gpu(screen_.gpu_works());
     if (arrange() && !fresh) {
         hold();
         return;
@@ -517,7 +523,6 @@ void View::prepare(wayland::Changes &changes) {
     if (jump) {
         elements.set_reduced_motion(true);
     }
-    tree.set_gpu(!screen_.graphics_ || screen_.graphics_->problem().empty());
     const auto &damage = tree.update(Loop::Clock::now());
     if (jump) {
         elements.set_reduced_motion(false);

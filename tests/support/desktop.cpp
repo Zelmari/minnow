@@ -136,9 +136,13 @@ struct Desktop::Events {
         .succeeded = applied<1>, .failed = applied<2>, .cancelled = applied<3>};
 };
 
+bool Desktop::can_share() {
+    return *PRETEND_CARD != 0 && access("/dev/udmabuf", R_OK | W_OK) == 0;
+}
+
 std::unique_ptr<Desktop> Desktop::start(const std::string &compositor, int monitors,
                                         const Desktop *outer, bool focus_follows_mouse,
-                                        bool with_card) {
+                                        Drawing drawing) {
     if (!installed(compositor)) {
         return nullptr;
     }
@@ -173,7 +177,7 @@ std::unique_ptr<Desktop> Desktop::start(const std::string &compositor, int monit
            "prefer-no-csd\n"
         << (focus_follows_mouse ? "input { focus-follows-mouse; }\n" : "");
 
-    self->launch(compositor, monitors, outer, with_card);
+    self->launch(compositor, monitors, outer, drawing);
 
     const auto deadline = std::chrono::steady_clock::now() + 20s;
     while (self->display_ == nullptr) {
@@ -196,7 +200,7 @@ std::unique_ptr<Desktop> Desktop::start(const std::string &compositor, int monit
 }
 
 void Desktop::launch(const std::string &compositor, int monitors, const Desktop *outer,
-                     bool with_card) {
+                     Drawing drawing) {
     const auto folder = folder_.string(), file = folder + "/config", log = folder + "/log";
     const auto count = std::to_string(monitors);
     int stop[2], started[2];
@@ -229,10 +233,14 @@ void Desktop::launch(const std::string &compositor, int monitors, const Desktop 
                  {"XDG_RUNTIME_DIR", folder.c_str()},
                  {"HOME", folder.c_str()},
                  {"WLR_BACKENDS", "headless"},
-                 {"WLR_RENDERER", with_card ? "gles2" : "pixman"},
+                 {"WLR_RENDERER", drawing == Drawing::cpu ? "pixman" : "gles2"},
                  {"WLR_LIBINPUT_NO_DEVICES", "1"},
                  {"WLR_HEADLESS_OUTPUTS", count.c_str()}}) {
             setenv(name, value, 1);
+        }
+        if (drawing == Drawing::shared) {
+            setenv("WLR_RENDERER_FORCE_SOFTWARE", "1", 1);
+            setenv("LD_PRELOAD", PRETEND_CARD, 1);
         }
         if (outer != nullptr) {
             setenv("WAYLAND_DISPLAY", outer->socket(), 1);

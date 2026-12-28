@@ -478,7 +478,9 @@ class Tree {
 
     // effects.cpp
     std::optional<gpu::Feature> need(const Node &node) const noexcept;
-    void refresh_fallback();
+    bool possible(const Node &node, gpu::Feature feature) const noexcept;
+    // Returns whether that changed anything.
+    bool refresh_fallback();
     void refresh_effects(Time now);
     static bool visible(const Node &node) noexcept;
     paint::Area blurred_area(const Node &node) const noexcept;

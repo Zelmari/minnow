@@ -13,6 +13,7 @@
 #include <string>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <unistd.h>
 #include <vector>
 
 namespace minnow::gpu {
@@ -174,9 +175,18 @@ TEST_P(DeviceTest, SaysWhenItCannotShare) {
     EXPECT_EQ(device->objects(), 0);
 }
 
-// Only drivers of graphics cards can do that.
+// Only drivers of graphics cards can do that by themselves.
 class SharedPictureTest : public DeviceTest {
   protected:
+    void SetUp() override {
+        if (GetParam()) {
+            if (access("/dev/udmabuf", R_OK | W_OK) != 0) {
+                GTEST_SKIP() << "There is no /dev/udmabuf that may be used";
+            }
+            module = MINNOW_SOFTWARE_GPU;
+        }
+        DeviceTest::SetUp();
+    }
     std::unique_ptr<gpu::Picture> create(std::vector<std::uint64_t> modifiers) {
         auto created = device->create(width, height, argb8888, modifiers);
         EXPECT_TRUE(created) << created.error().message;
@@ -339,7 +349,7 @@ TEST_P(DeviceTest, ManyLoadsLeaveNothingBehind) {
 
 MINNOW_ON_EVERY_DEVICE(DeviceTest);
 MINNOW_ON_EVERY_DEVICE(SmallDeviceTest);
-INSTANTIATE_TEST_SUITE_P(Card, SharedPictureTest, testing::Values(false));
+MINNOW_ON_EVERY_DEVICE(SharedPictureTest);
 
 } // namespace
 } // namespace minnow::gpu

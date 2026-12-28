@@ -35,14 +35,22 @@ struct Screenshot {
 // the session that the tests run in.
 class Desktop {
   public:
+    // How it draws. All but the last leave the graphics card alone.
+    enum class Drawing : std::uint8_t {
+        cpu,    // and takes pictures from programs only in shared memory
+        shared, // with a software renderer that also takes them as a graphics card would
+        card,
+    };
     // Null if the compositor is not installed. Monitors are called HEADLESS-1 and
     // so on, are 1280x720, and stand next to each other. niri needs another
     // desktop with one monitor, which it fills. The keyboard goes to the window
     // that was clicked, or to the one under the pointer.
-    // It draws on the CPU, or with the graphics card.
     static std::unique_ptr<Desktop> start(const std::string &compositor, int monitors,
                                           const Desktop *outer = nullptr,
-                                          bool focus_follows_mouse = false, bool with_card = false);
+                                          bool focus_follows_mouse = false,
+                                          Drawing drawing = Drawing::cpu);
+    // Whether this computer has what Drawing::shared needs.
+    static bool can_share();
     ~Desktop();
     Desktop(const Desktop &) = delete;
     Desktop &operator=(const Desktop &) = delete;
@@ -74,7 +82,7 @@ class Desktop {
   private:
     struct Events;
     Desktop() = default;
-    void launch(const std::string &compositor, int monitors, const Desktop *outer, bool with_card);
+    void launch(const std::string &compositor, int monitors, const Desktop *outer, Drawing drawing);
     void connect();
     void sync() const;
     void send_modifiers();

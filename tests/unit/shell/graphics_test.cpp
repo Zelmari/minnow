@@ -126,6 +126,21 @@ TEST_F(GraphicsTest, NoWrongFrameIsShownWithoutTheGpu) {
     EXPECT_EQ(a().commits, b().commits);
 }
 
+// The first size a window asks for is already that of the fallback.
+TEST_F(GraphicsTest, AWindowOpensWithTheSizeOfItsFallback) {
+    gpu.module = "/there/is/no/such/module.so";
+    start(bars(shader, "ui.text { 'b' }", R"(
+local panel = ui.panel { id = "p", open = false, content = function()
+  return ui.shader { code = "yellow", width = 50, height = 20, fallback = { width = 90 } }
+end }
+minnow.command("open", function() panel:toggle() end))"));
+    expected = messages;
+    EXPECT_EQ(messages.size(), 1U);
+    command("open");
+    EXPECT_EQ(window("minnow-p").size(), (wayland::Size{90, 20}));
+    EXPECT_EQ(window("minnow-p").acknowledgements, 1);
+}
+
 TEST_F(GraphicsTest, AConfigCanForbidIt) {
     start(bars(shader, "ui.box { blur = 5, width = 50, height = 20 }",
                "ui.defaults { gpu = { enabled = false } }"));
@@ -164,6 +179,36 @@ TEST_F(GraphicsTest, AResetIsHardlyNoticed) {
     // Perhaps the new config is better.
     shell->reload();
     until([&] { return shows(yellow, blue); });
+}
+
+// The window shows no frame between the failure and the new config.
+TEST_F(GraphicsTest, AReloadTriesAgainAlsoInAWindowThatWaits) {
+    start(bars(R"(ui.row { ui.box { width = 50, height = 20,
+        background = function() return state.color end }, )" +
+               std::string(shader) + " }"));
+    EXPECT_EQ(a().pixel(60, 5), yellow);
+    compositor->hold_frames = true;
+    fake().cannot_draw = true;
+    command("color", "#00ff00");
+    EXPECT_EQ(a().pixel(5, 5), green);
+    EXPECT_NE(a().pixel(60, 5), yellow);
+    ASSERT_EQ(messages.size(), 1U);
+    expected = messages;
+    shell->reload();
+    until([&] { return shell->screen().graphics()->problem().empty(); });
+    compositor->hold_frames = false;
+    compositor->finish_frames();
+    until([&] { return a().pixel(5, 5) == blue; });
+    settle();
+    EXPECT_EQ(a().pixel(60, 5), yellow);
+}
+
+TEST_F(GraphicsTest, NothingIsLoadedForRowsOfAListIfItIsForbidden) {
+    start(bars(R"(ui.list { width = 50, height = 20, items = { 1, 2 }, row_height = 20,
+        function() return ui.box { height = 20, blur = 4, fallback = { background = "#ff0000" } } end })",
+               "ui.text { 'b' }", "ui.defaults { gpu = { enabled = false } }"));
+    EXPECT_EQ(shell->screen().graphics(), nullptr);
+    EXPECT_EQ(a().pixel(5, 5), red);
 }
 
 TEST_F(GraphicsTest, AShaderWithAMistakeIsAProblemOfTheConfig) {
