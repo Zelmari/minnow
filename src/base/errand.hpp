@@ -105,7 +105,8 @@ class Errand {
     // fails with ETIMEDOUT if the drive does not answer in time. For a disk of
     // this computer that is EAGAIN: it is only asleep or busy, so go on without
     // the answer only if that does no harm. An errand can use this too, and only
-    // starts another process for drives that have not answered it before.
+    // starts another process for drives that have not answered it before. The shell
+    // learns of that process, so that not more and more of them wait for a dead drive.
     static Result<std::string> ask(const std::string &path,
                                    const std::function<std::string()> &work);
     // The same, but it does the work here if nobody has to wait for that.

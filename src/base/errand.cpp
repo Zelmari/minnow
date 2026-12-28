@@ -1,5 +1,6 @@
 #include "base/errand.hpp"
 
+#include "base/pack.hpp"
 #include "base/process.hpp"
 
 #include <algorithm>
@@ -261,9 +262,12 @@ struct Child {
     bool overdue = false;
     // An errand looks after it.
     bool owned = true;
+    // It was started by an errand, which has told us about it.
+    bool adopted = false;
     // It has left the service that Minnow runs in, or never has to.
     bool apart = false;
-    // Only for one that nobody looks after, while others wait for it to end.
+    // For one that is adopted, and for one that nobody looks after while others wait
+    // for it to end.
     Fd handle{};
     Loop::Watch end{};
 };
@@ -272,6 +276,8 @@ std::vector<Child> children;
 
 // Whether this is the process of an errand.
 bool in_errand = false;
+// Leads to whoever has started this errand.
+int way_back = -1;
 // Drives that have answered this errand.
 std::vector<std::string> answered;
 
@@ -279,6 +285,10 @@ void forget_ended() {
     std::erase_if(children, [](const Child &child) {
         if (child.owned) {
             return false;
+        }
+        if (child.adopted && !in_errand) {
+            pollfd item{.fd = child.handle.get(), .events = POLLIN, .revents = 0};
+            return poll(&item, 1, 0) > 0;
         }
         const auto ended = waitpid(child.pid, nullptr, WNOHANG);
         // An errand also knows about those of the shell.
@@ -324,9 +334,47 @@ bool write_all(int fd, std::string_view data) {
     return true;
 }
 
+// Set in the size of a message that is about a process: its number and what it asks for.
+constexpr std::uint32_t about_process = std::uint32_t{1} << 31;
+
+// An errand may end before the processes that it has started, because these cannot
+// always be stopped. So each of them tells the shell about itself before it touches a
+// drive, or the shell would start more and more.
+bool introduce(pid_t pid, const std::string &path) {
+    const auto text = Packer().add(pid).add(path).take();
+    // In one piece, because the errand writes there too.
+    return write_all(way_back,
+                     Packer().add(static_cast<std::uint32_t>(text.size()) | about_process).take() +
+                         text);
+}
+
+void adopt(std::string_view text, bool overdue) {
+    Unpacker from(text);
+    const auto pid = from.number<pid_t>();
+    auto path = from.text();
+    if (in_errand) {
+        introduce(pid, path);
+    }
+    Fd handle(pidfd_open(pid, 0));
+    if (!handle || std::ranges::contains(children, pid, &Child::pid)) {
+        return;
+    }
+    auto obstacle = hurdle(path);
+    children.push_back({.pid = pid,
+                        .path = std::move(path),
+                        .hurdle = std::move(obstacle),
+                        .overdue = overdue,
+                        .owned = false,
+                        .adopted = true,
+                        .handle = std::move(handle)});
+}
+
 [[noreturn]] void run_child(int pipe, const Errand::Options &options, pid_t parent) noexcept {
-    in_errand = true;
     std::signal(SIGPIPE, SIG_IGN);
+    if (std::exchange(in_errand, true) && !introduce(getpid(), options.path)) {
+        _exit(0);
+    }
+    way_back = pipe;
     std::signal(SIGALRM, SIG_DFL);
     for (const int signal : {SIGTERM, SIGINT, SIGHUP}) {
         std::signal(signal, options.must_finish ? SIG_IGN : SIG_DFL);
@@ -355,6 +403,13 @@ bool write_all(int fd, std::string_view data) {
         close_range(static_cast<unsigned>(low) + 1, static_cast<unsigned>(high) - 1, 0);
     }
     close_range(static_cast<unsigned>(high) + 1, ~0U, 0);
+    // The shell looks after these. Their descriptors are closed here, and must not be
+    // closed again when something else has their numbers.
+    for (auto &child : children) {
+        child.owned = false;
+        child.end = {};
+        child.handle.reset();
+    }
     try {
         options.work([&](std::string_view message) {
             const auto size = static_cast<std::uint32_t>(message.size());
@@ -430,16 +485,24 @@ bool read_some(int fd, std::string &into) {
     }
 }
 
-std::vector<std::string> take_messages(std::string &data) {
+// overdue: whether somebody has waited in vain for the processes of the errand that
+// have not ended yet.
+std::vector<std::string> take_messages(std::string &data, bool overdue) {
     std::vector<std::string> messages;
     std::size_t at = 0;
     std::uint32_t size = 0;
     while (data.size() - at >= sizeof(size)) {
         std::memcpy(&size, data.data() + at, sizeof(size));
+        const bool about = (size & about_process) != 0;
+        size &= ~about_process;
         if (data.size() - at - sizeof(size) < size) {
             break;
         }
-        messages.emplace_back(data, at + sizeof(size), size);
+        if (about) {
+            adopt(std::string_view(data).substr(at + sizeof(size), size), overdue);
+        } else {
+            messages.emplace_back(data, at + sizeof(size), size);
+        }
         at += sizeof(size) + size;
     }
     data.erase(0, at);
@@ -666,8 +729,9 @@ struct Errand::State : std::enable_shared_from_this<State> {
     void deliver() {
         const auto self = shared_from_this();
         ended = true;
+        auto messages = take_messages(data, true);
         if (const auto answer = options.answer) {
-            answer(take_messages(data));
+            answer(std::move(messages));
         }
         begin_waiting();
     }
@@ -680,6 +744,8 @@ struct Errand::State : std::enable_shared_from_this<State> {
             if (by_force) {
                 kill(pid, SIGKILL);
             }
+            read_some(pipe.get(), data);
+            take_messages(data, false);
             pipe.reset();
             let_go(std::exchange(pid, -1));
         }
@@ -702,9 +768,13 @@ struct Errand::State : std::enable_shared_from_this<State> {
         for (auto &child : children) {
             if (waiting.empty()) {
                 child.end = {};
-                child.handle.reset();
-            } else if (!child.owned && !child.handle) {
-                child.handle.reset(pidfd_open(child.pid, 0));
+                if (!child.adopted) {
+                    child.handle.reset();
+                }
+            } else if (!child.owned && !child.end) {
+                if (!child.adopted) {
+                    child.handle.reset(pidfd_open(child.pid, 0));
+                }
                 if (auto end = waiting.front()->loop.watch(child.handle.get(), EPOLLIN,
                                                            [](auto) { begin_waiting(); })) {
                     child.end = std::move(*end);
@@ -807,6 +877,15 @@ Result<std::string> Errand::ask(const std::string &path, const std::function<std
                               EAGAIN)
                     : failure("The drive with " + path + " does not answer", ETIMEDOUT);
     };
+    // Whoever began this errand may give up at any time, but its processes stay. In the
+    // shell, one that got no answer is enough to know about a drive.
+    for (const auto end = Clock::now() + errand_patience;
+         in_errand && !known_to_hang(what) && !has_room(what);) {
+        if (Clock::now() >= end) {
+            return no_answer(what.near);
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
     if (known_to_hang(what)) {
         return no_answer(what.near);
     }
@@ -823,6 +902,7 @@ Result<std::string> Errand::ask(const std::string &path, const std::function<std
         if (!wait_for_answer(child->pid, child->pipe.get(), until, until_near)) {
             // It stays, so that everybody knows about this drive until it answers.
             const bool near = child_of(child->pid).hurdle.near;
+            take_messages(data, false);
             let_go(child->pid);
             return no_answer(near);
         }
@@ -835,7 +915,7 @@ Result<std::string> Errand::ask(const std::string &path, const std::function<std
     }
     child->pipe.reset();
     reap(child->pid);
-    auto messages = take_messages(data);
+    auto messages = take_messages(data, true);
     if (messages.empty()) {
         return failure("Could not ask for " + path + ": it was stopped", EIO);
     }

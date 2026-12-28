@@ -330,6 +330,105 @@ TEST_F(ErrandTest, AsksEachDriveOnlyOnceInsideAnErrand) {
     });
 }
 
+// Such as looking for the programs of all apps, with a dead drive in PATH, whenever a
+// launcher opens.
+TEST_F(ErrandTest, AsksADeadDriveInsideErrandsOnlyAFewTimes) {
+    testing::with_drives(folder, [&](testing::Drives &drives) {
+        std::filesystem::create_directory(path("real"));
+        const auto usual = std::exchange(errand_patience, 50ms);
+        {
+            testing::SlowFolder drive(drives.connection.get(), path("real"));
+            drive.hang();
+            std::filesystem::create_directory(path("asked"));
+            // The processes that are still there.
+            const auto stuck = [&] {
+                const std::filesystem::directory_iterator asked(path("asked"));
+                return std::ranges::count_if(asked, [](const auto &entry) {
+                    return kill(std::stoi(entry.path().filename()), 0) == 0;
+                });
+            };
+            const auto look = [&](std::string_view name, std::string &said) {
+                return Errand(*loop, {.path = folder,
+                                      .work =
+                                          [this, file = drives.dead + '/' + std::string(name)](
+                                              const Errand::Send &send) {
+                                              const auto found = Errand::ask(file, [&] {
+                                                  static_cast<void>(
+                                                      put("asked/" + std::to_string(getpid()), ""));
+                                                  static_cast<void>(access(file.c_str(), F_OK));
+                                                  return "found";
+                                              });
+                                              send(found ? *found : "no answer");
+                                          },
+                                      .answer =
+                                          [&said](const std::vector<std::string> &messages) {
+                                              said = messages.empty() ? "none" : messages[0];
+                                          }});
+            };
+            // The launcher closes before there is an answer.
+            for (std::size_t i = 0; i < 20; ++i) {
+                std::string said;
+                const auto errand = look("early" + std::to_string(i), said);
+                const auto before = stuck();
+                const auto end = Loop::Clock::now() + 40ms;
+                while (stuck() == before && Loop::Clock::now() < end) {
+                    loop->turn(1ms);
+                }
+            }
+            EXPECT_GT(stuck(), 0);
+            EXPECT_LE(stuck(), 8);
+            // It stays open.
+            for (std::size_t i = 0; i < 20; ++i) {
+                std::string said;
+                const auto errand = look("late" + std::to_string(i), said);
+                ASSERT_TRUE(until([&] { return !said.empty(); }));
+                EXPECT_EQ(said, "no answer");
+            }
+            EXPECT_LE(stuck(), 9);
+            drive.go_on();
+            // Nothing is remembered about it once they have ended.
+            std::string said;
+            ASSERT_TRUE(until([&] {
+                said.clear();
+                const auto errand = look("again", said);
+                return until([&] { return !said.empty(); }) && said == "found";
+            }));
+        }
+        errand_patience = usual;
+        drives.connection.reset();
+    });
+}
+
+TEST_F(ErrandTest, AsksInsideAnErrandOnceOthersHaveEnded) {
+    testing::with_drives(folder, [&](testing::Drives &drives) {
+        const auto usual = std::exchange(errand_patience, 10s);
+        std::vector<Errand> others;
+        for (int i = 0; i < 8; ++i) {
+            others.emplace_back(
+                *loop,
+                Errand::Options{.path = drives.live + "/a", .work = [&](const Errand::Send &) {
+                                    while (access(path("go").c_str(), F_OK) != 0) {
+                                        std::this_thread::sleep_for(1ms);
+                                    }
+                                }});
+        }
+        const Errand errand(*loop, {.path = folder,
+                                    .work =
+                                        [&](const Errand::Send &send) {
+                                            const auto found = Errand::ask(drives.live + "/b",
+                                                                           [] { return "found"; });
+                                            send(found ? *found : "no answer");
+                                        },
+                                    .answer = collect()});
+        run_for(50ms);
+        EXPECT_EQ(got, "") << "there is no room";
+        put("go", "");
+        ASSERT_TRUE(until([&] { return !got.empty(); }));
+        EXPECT_EQ(got, "found.");
+        errand_patience = usual;
+    });
+}
+
 TEST_F(ErrandTest, LooksAgainAfterASlowAnswer) {
     testing::with_drives(folder, [&](testing::Drives &drives) {
         const auto file = drives.live + "/a";
