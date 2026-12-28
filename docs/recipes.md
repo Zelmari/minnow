@@ -166,9 +166,9 @@ ui.bar {
   height = 36, background = "#1e1e2e", color = "#cdd6f4", padding = { x = 8 },
   content = function(monitor)
     return ui.row {
-      ui.row { grow = 1, basis = 0, workspace_buttons(monitor) },
+      ui.row { grow = 1, basis = 0, shrink = 0, workspace_buttons(monitor) },
       ui.text { function() return time.format("%H:%M") end, weight = 700 },
-      ui.row { grow = 1, basis = 0, gap = 8, justify = "end", volume(), battery_level() },
+      ui.row { grow = 1, basis = 0, shrink = 0, gap = 8, justify = "end", volume(), battery_level() },
     }
   end,
 }
