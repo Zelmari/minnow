@@ -331,6 +331,22 @@ TEST_F(GpuWindowTest, WaitsForTheCompositor) {
     expect_picture(surface(), owner);
 }
 
+// The last frame was some seconds ago, and the compositor is slow to answer.
+TEST_F(GpuWindowTest, IsNotQuietWhileItWaitsForAPicture) {
+    Owner owner;
+    const auto window = show(owner);
+    compositor->freeze(true);
+    owner.draw({0, 5, 9, 9}, 0xffffffff);
+    loop->turn(10ms);
+    for (int i = 0; i < 15; ++i) {
+        loop->skip(1s);
+        loop->turn(1ms);
+    }
+    compositor->freeze(false);
+    settle();
+    expect_picture(surface(), owner);
+}
+
 TEST_F(GpuWindowTest, CopiesIfTheCompositorHasNoGpu) {
     for (const bool old : {false, true}) {
         sharing.reset();

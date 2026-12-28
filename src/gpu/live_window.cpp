@@ -161,6 +161,10 @@ template <class Which> void LiveWindow::drop_buffers(const Which &which) {
 // Both programs still have the memory of the pictures, and the compositor can go on
 // writing into it.
 void LiveWindow::rest() {
+    if (std::ranges::any_of(buffers_,
+                            [](const auto &buffer) { return buffer->object == nullptr; })) {
+        return; // The answer of the compositor goes on from here.
+    }
     resting_ = true;
     if (!use_.active()) {
         return;
@@ -320,6 +324,9 @@ void LiveWindow::add(Device &device) {
             }
             to.object = std::move(object);
             capture();
+            if (!quiet_.running()) {
+                quiet_.start(sharing_.rest_after, sharing_.rest_after);
+            }
         });
     if (!offered) {
         end(offered.error().message.c_str());
