@@ -42,6 +42,16 @@ Value note_link(Window &window) {
     });
 }
 
+// The number of a handler that notes this name.
+std::uint32_t note_name(Window &window, const char *name) {
+    return window
+        .on([&window, name](Node &, const Event &) {
+            window.log.emplace_back(name);
+            return true;
+        })
+        .index();
+}
+
 TEST(Parts, ValueKeepsThemInItsOwnMemory) {
     std::string text = "one two";
     std::string word = "Some Font";
@@ -235,6 +245,64 @@ TEST(Parts, AClickEndsWhereItBegan) {
     window.frame();
     window.click(5, 10);
     EXPECT_EQ(window.take_log(), "");
+}
+
+TEST(Parts, PartsWithTheSameLettersAreNotTheSame) {
+    Window window;
+    std::array parts{piece(0, 1), piece(2, 3)};
+    for (const char *name : {"first", "second"}) {
+        parts[name == std::string_view("second") ? 1 : 0].on_click = note_name(window, name);
+    }
+    add_text(window, Value::parts("x x", parts));
+    window.frame();
+    window.move(5, 10);
+    window.button(true);
+    window.move(25, 10);
+    window.button(false);
+    EXPECT_EQ(window.take_log(), "");
+    window.click(25, 10);
+    EXPECT_EQ(window.take_log(), "second");
+}
+
+TEST(Parts, ALinkWithABoldWordIsOneLink) {
+    Window window;
+    std::array parts{link(0, 2, "there"), link(2, 4, "there")};
+    parts[1].weight = 700;
+    Node *text = add_text(window, Value::parts("abcd", parts));
+    text->set(Prop::on_link, note_link(window));
+    window.frame();
+    window.move(15, 10);
+    window.button(true);
+    window.move(25, 10);
+    window.button(false);
+    EXPECT_EQ(window.take_log(), "on_link there");
+    // So are the pieces of a part with a handler.
+    parts[0].link = parts[1].link = {};
+    parts[0].on_click = parts[1].on_click = note_name(window, "clicked");
+    text->set(Prop::text, Value::parts("abcd", parts));
+    window.frame();
+    window.move(15, 10);
+    window.button(true);
+    window.move(25, 10);
+    window.button(false);
+    EXPECT_EQ(window.take_log(), "clicked");
+}
+
+TEST(Parts, HandlersMayBeReplacedDuringAClick) {
+    Window window;
+    auto part = piece(0, 2);
+    const auto replace = [&](Node &node, const char *name) {
+        part.on_click = note_name(window, name);
+        node.set(Prop::text, Value::parts("ab", {&part, 1}));
+    };
+    Node *text = add_text(window, {});
+    replace(*text, "old");
+    window.frame();
+    window.move(5, 10);
+    window.button(true);
+    replace(*text, "new");
+    window.button(false);
+    EXPECT_EQ(window.take_log(), "new");
 }
 
 TEST(Parts, TheTextMayChangeDuringAClick) {

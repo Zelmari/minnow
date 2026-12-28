@@ -47,15 +47,21 @@ bool inside(const paint::Area &box, const paint::Corners &corners, float x, floa
            !cut(corners.bottom_right, right, bottom) && !cut(corners.bottom_left, left, bottom);
 }
 
-// What a click on this part would do, compared with the part that was pressed. The text
-// can change in between, and then another link must not open by accident.
+// Whether a click on this part does the same as one on the part that was pressed. The
+// text can change in between, and then another link must not open by accident.
 bool same_target(const Value &text, int part, const Value &before, int pressed) noexcept {
     const StyledPart &now = text.parts()[static_cast<std::size_t>(part)];
     const StyledPart &then = before.parts()[static_cast<std::size_t>(pressed)];
+    // Pieces with styles of their own can belong to the same link or handler.
+    if (now.on_click == then.on_click) {
+        return now.on_click != 0 || now.link == then.link;
+    }
+    // A function that returns the text makes new handlers each time. Others can have the
+    // same letters, so only the place tells which one it is.
     const auto letters = [](const Value &value, const StyledPart &piece) {
         return value.text().substr(piece.begin, piece.end - piece.begin);
     };
-    return now.link == then.link && (now.on_click != 0) == (then.on_click != 0) &&
+    return part == pressed && now.on_click != 0 && then.on_click != 0 && now.link == then.link &&
            letters(text, now) == letters(before, then);
 }
 
