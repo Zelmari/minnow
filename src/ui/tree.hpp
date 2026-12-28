@@ -286,6 +286,9 @@ class Tree {
     // --- Pointer and touch, in logical pixels from the top left of the root ---
 
     void pointer_move(paint::Point position, Time now);
+    // Where a pointer has to go to be on a part of a text. Nothing if the part cannot be
+    // seen or the text has no layout yet.
+    std::optional<paint::Point> find_part(Node &node, std::size_t part);
     void pointer_leave();
     void pointer_button(Button button, bool pressed, Modifiers modifiers, Time now);
     void pointer_scroll(const ScrollInput &input, Modifiers modifiers, Time now);

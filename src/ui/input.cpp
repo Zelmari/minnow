@@ -129,6 +129,24 @@ int Tree::part_under_pointer(Node *node) {
     return part;
 }
 
+std::optional<paint::Point> Tree::find_part(Node &node, std::size_t part) {
+    const auto &text = node.get(Prop::text);
+    if (!uses_text(node) || !node.has(flag::placed) || node.has(flag::text) ||
+        part >= text.parts().size()) {
+        return std::nullopt;
+    }
+    const auto [layout, place] = place_text(node);
+    std::optional<paint::Point> found;
+    for (const auto &rect : layout->selection(text.parts()[part].begin, text.parts()[part].end)) {
+        const paint::Point middle{rect.x + rect.width / 2, rect.y + rect.height / 2};
+        if (!found && layout->span_at(middle) == static_cast<int>(part)) {
+            found = {(place.x + middle.x) / scale_, (place.y + middle.y) / scale_};
+        }
+    }
+    node.part<TextPart>().drop_layout(node.text());
+    return found;
+}
+
 bool Tree::can_click(const Node &node, const StyledPart &part) noexcept {
     return part.on_click != 0 || (!part.link.empty() && node.target(Prop::on_link));
 }
@@ -140,8 +158,8 @@ void Tree::click_part(Node &node, const Value &text, int part, Modifiers modifie
                 .modifiers = modifiers,
                 .clicks = std::max(clicks_, 1),
                 .text = clicked.link};
-    emit(node, event, clicked.on_click != 0 ? Value::callback(clicked.on_click)
-                                            : node.target(Prop::on_link));
+    emit(node, event,
+         clicked.on_click != 0 ? Value::callback(clicked.on_click) : node.target(Prop::on_link));
 }
 
 // --- Telling the host ---

@@ -27,7 +27,7 @@ struct ShotOptions {
     struct Action {
         enum class Kind : std::uint8_t { click, right_click, hover, type, key };
         Kind kind;
-        // The id of an element, a text for the entry with the focus, or a key such as
+        // The id of an element or "ID:TEXT" for a part of its text, a text for the entry with the focus, or a key such as
         // "enter".
         std::string value;
     };
