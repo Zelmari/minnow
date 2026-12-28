@@ -46,6 +46,10 @@ class AppScopes {
 
     void start(Job &job, const std::vector<pid_t> &processes);
     void started(pid_t program, const Bus::Reply &reply);
+    void failed(Job &job, const BusError &error);
+    // With another scope. The program may have ended before it was in the first one, or
+    // was alone in there and has taken it along, but what it started still runs.
+    void start_again(Job &job);
     // Takes along what the program started before it was moved.
     void collect(Job &job);
     void remove(pid_t program);

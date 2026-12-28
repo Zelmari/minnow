@@ -76,19 +76,24 @@ void AppScopes::add(pid_t program, std::string_view name) {
     }
     if (!finished_) {
         // systemd tells whoever asked for something when it is done.
-        finished_ =
-            bus_->match({.path = path, .interface = interface, .member = "JobRemoved"},
-                        [this](const Message &message) {
-                            auto reader = message.read();
-                            std::string_view unit;
-                            if (reader.skip() && reader.skip() && reader.read(unit)) {
-                                const auto job = std::ranges::find_if(
-                                    jobs_, [&](const auto &it) { return it->unit == unit; });
-                                if (job != jobs_.end()) {
-                                    collect(**job);
-                                }
-                            }
-                        });
+        finished_ = bus_->match(
+            {.path = path, .interface = interface, .member = "JobRemoved"},
+            [this](const Message &message) {
+                auto reader = message.read();
+                std::string_view unit, result;
+                if (reader.skip() && reader.skip() && reader.read(unit) && reader.read(result)) {
+                    const auto job = std::ranges::find_if(
+                        jobs_, [&](const auto &it) { return it->unit == unit; });
+                    if (job == jobs_.end()) {
+                        return;
+                    }
+                    if (result == "done") {
+                        collect(**job);
+                    } else {
+                        start_again(**job);
+                    }
+                }
+            });
     }
     jobs_.push_back(std::make_unique<Job>(Job{.program = program, .name = std::string(name)}));
     limit_.start(Bus::patient, 1s);
@@ -114,20 +119,28 @@ void AppScopes::start(Job &job, const std::vector<pid_t> &processes) {
 }
 
 void AppScopes::started(pid_t program, const Bus::Reply &reply) {
-    auto *job = find(program);
-    if (reply || !job) {
-        return; // the rest happens when the scope is there
+    // If it worked, the rest happens when the scope is there.
+    if (auto *job = find(program); job && !reply) {
+        failed(*job, reply.error());
     }
-    // One reason is that the program has ended, but not what it started.
-    const auto &error = reply.error();
-    const bool hopeless = error.unavailable() || error.timed_out() || error.denied();
-    const auto processes = hopeless ? std::vector<pid_t>{} : launched_processes(program);
-    if (processes.empty() || job->round == most_rounds) {
-        remove(program);
+}
+
+void AppScopes::failed(Job &job, const BusError &error) {
+    if (error.unavailable() || error.timed_out() || error.denied()) {
+        remove(job.program);
+    } else {
+        start_again(job);
+    }
+}
+
+void AppScopes::start_again(Job &job) {
+    const auto processes = launched_processes(job.program);
+    if (processes.empty() || job.round >= most_rounds) {
+        remove(job.program);
         return;
     }
-    ++job->round;
-    start(*job, processes);
+    ++job.round;
+    start(job, processes);
 }
 
 void AppScopes::collect(Job &job) {
@@ -140,9 +153,12 @@ void AppScopes::collect(Job &job) {
     message.add("ss", job.unit.c_str(), "");
     add_processes(message, processes);
     job.call = bus_->call(std::move(message), Bus::patient,
-                          [this, program = job.program](const Bus::Reply &) {
-                              if (auto *job = find(program)) {
+                          [this, program = job.program](const Bus::Reply &reply) {
+                              auto *job = find(program);
+                              if (job && reply) {
                                   collect(*job);
+                              } else if (job) {
+                                  failed(*job, reply.error());
                               }
                           });
 }

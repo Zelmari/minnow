@@ -60,7 +60,7 @@ class AppScopeTest : public BusTest {
         };
     }
     // What the real one does, but it moves nothing.
-    bool do_it(const Message &call) {
+    bool do_it(const Message &call, const char *result = "done") {
         if (call.member() == "AttachProcessesToUnit" && !wishes.front().delegated) {
             manager->refuse(call, "org.freedesktop.DBus.Error.InvalidArgs",
                             "Process migration not available on non-delegated units.");
@@ -81,7 +81,7 @@ class AppScopeTest : public BusTest {
                       0);
             auto signal = Message::adopt(raw);
             signal.add("uoss", 7U, "/org/freedesktop/systemd1/job/7", wishes.back().unit.c_str(),
-                       "done");
+                       result);
             // Only to whoever has asked, as systemd does.
             EXPECT_GE(sd_bus_message_set_destination(raw, std::string(call.sender()).c_str()), 0);
             manager->send(signal);
@@ -214,6 +214,47 @@ TEST_F(AppScopeTest, FollowsAProgramThatHasEnded) {
     EXPECT_EQ(wishes[1].method, "StartTransientUnit");
     EXPECT_EQ(wishes[1].unit, AppScopes::unit_name("app", program, 2));
     EXPECT_EQ(wishes[1].processes, std::vector<pid_t>{child});
+    EXPECT_EQ(wishes[2].processes, std::vector<pid_t>{child});
+}
+
+// It ended after systemd had said yes, so its scope never began.
+TEST_F(AppScopeTest, FollowsAProgramThatEndsBeforeItsScope) {
+    start_manager();
+    answer = [&](const Message &call) {
+        return do_it(call, wishes.size() == 1 ? "failed" : "done");
+    };
+    const auto program = launch("sleep 1000 & echo $! > " + runtime + "/child");
+    const auto child = number_in("child");
+    until([&] { return !std::ranges::contains(launched_processes(program), program); });
+    AppScopes scopes(*loop);
+    scopes.add(program, "app");
+    until([&] { return wishes.size() == 3; });
+    EXPECT_EQ(wishes[1].method, "StartTransientUnit");
+    EXPECT_EQ(wishes[1].unit, AppScopes::unit_name("app", program, 2));
+    EXPECT_EQ(wishes[1].processes, std::vector<pid_t>{child});
+    EXPECT_EQ(wishes[2].method, "AttachProcessesToUnit");
+    EXPECT_EQ(wishes[2].unit, wishes[1].unit);
+}
+
+// It was alone in its scope, and systemd removes empty ones.
+TEST_F(AppScopeTest, FollowsAProgramThatEndsInItsScope) {
+    start_manager();
+    answer = [&](const Message &call) {
+        if (call.member() == "AttachProcessesToUnit") {
+            manager->refuse(call, "org.freedesktop.systemd1.NoSuchUnit");
+            return true;
+        }
+        return do_it(call);
+    };
+    const auto program = launch("sleep 1000 & echo $! > " + runtime + "/child");
+    const auto child = number_in("child");
+    until([&] { return !std::ranges::contains(launched_processes(program), program); });
+    AppScopes scopes(*loop);
+    scopes.add(program, "app");
+    until([&] { return wishes.size() == 3; });
+    EXPECT_EQ(wishes[1].method, "AttachProcessesToUnit");
+    EXPECT_EQ(wishes[2].method, "StartTransientUnit");
+    EXPECT_NE(wishes[2].unit, wishes[0].unit);
     EXPECT_EQ(wishes[2].processes, std::vector<pid_t>{child});
 }
 
