@@ -40,12 +40,12 @@ constexpr std::uint32_t bars = of(Type::progress, Type::slider);
 constexpr std::uint32_t meters = bars | of(Type::ring);
 } // namespace elements
 
-consteval ShortText<20> table_name(std::string_view name) {
-    return ShortText<20>(name.ends_with('_') ? name.substr(0, name.size() - 1) : name);
-}
-
 constexpr std::string_view without_underscore(std::string_view name) {
     return name.ends_with('_') ? name.substr(0, name.size() - 1) : name;
+}
+
+consteval ShortText<20> table_name(std::string_view name) {
+    return ShortText<20>(without_underscore(name));
 }
 
 constexpr PropInfo table[] = {
