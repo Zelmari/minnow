@@ -104,6 +104,7 @@ type = "network_kind"
 summary = "What the connection in use goes through. A VPN does not count."
 synonyms = ["type"]
 sample = "wifi"
+missing = "none"
 
 [[field]]
 name = "state"
@@ -111,6 +112,7 @@ type = "network_state"
 summary = "Whether there is a connection."
 synonyms = ["connected", "status"]
 sample = "connected"
+missing = "disconnected"
 
 [[field]]
 name = "name"
@@ -135,6 +137,7 @@ type = "internet_access"
 summary = "What can be reached."
 synonyms = ["connectivity"]
 sample = "full"
+missing = "unknown"
 
 [[field]]
 name = "addresses"
@@ -156,6 +159,7 @@ type = "boolean"
 writable = true
 summary = "Whether Wi-Fi is on. Set it to turn it on or off. It changes when that has worked, and if not, it stays as it is."
 sample = true
+missing = false
 
 [[field]]
 name = "airplane_mode"
@@ -164,6 +168,7 @@ writable = true
 summary = "Whether all radios are off: Wi-Fi, Bluetooth and mobile. Set it to turn them off or on."
 synonyms = ["airplane", "flight_mode"]
 sample = false
+missing = false
 
 [[field]]
 name = "wifi_networks"

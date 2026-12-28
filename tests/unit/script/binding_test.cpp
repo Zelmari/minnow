@@ -95,7 +95,7 @@ TEST_F(BindingTest, CallbacksOutliveNothing) {
 }
 
 TEST_F(BindingTest, SimulatesWithSampleValues) {
-    restart({.simulate = true});
+    restart({.simulate = true, .rehearse = true});
     ASSERT_TRUE(run(lamp + "print(lamp.available, lamp.percent, lamp.color)\n"
                            "lamp.percent = 20\n"
                            "lamp.blink(3)\n"

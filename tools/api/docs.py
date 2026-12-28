@@ -173,7 +173,10 @@ class Writer:
             body = f"{mark}# Values of {module.full}\n\n" + body
         text += body
         for owner in module.objects:
-            text += f"{mark}# {owner.name}\n\n{sentence(owner.table['summary'])}\n\n"
+            text += f"{mark}# {owner.name}\n\n{sentence(owner.table['summary'])}"
+            if module.full != "minnow":  # a timer has "running"
+                text += " `exists` is false once it is gone."
+            text += "\n\n"
             text += self.members(owner, module, owner.name + ":", level + 2)
         for record in module.table.get("record", []):
             text += f"{mark}# {record['name']}\n\n{sentence(record['summary'])}\n\n"

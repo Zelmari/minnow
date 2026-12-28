@@ -173,7 +173,8 @@ class Pictures {
   public:
     struct Request {
         // The name of an icon, the path of a file, or the name of a
-        // minnow::Picture.
+        // minnow::Picture. For an icon there can be several, each on its own line,
+        // and the first that exists is shown.
         std::string_view source;
         bool icon = false;
         // Logical pixels. 0 leaves a side of a picture free.

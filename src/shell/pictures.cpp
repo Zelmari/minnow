@@ -67,6 +67,9 @@ class Pictures::Shown final : public ui::Picture {
                 static_cast<float>(handle.natural_height())};
     }
     bool single_color() const noexcept override { return handle.symbolic(); }
+    bool lost() const noexcept {
+        return handle.state() == image::State::missing || handle.state() == image::State::failed;
+    }
 
     image::Handle handle;
 
@@ -84,7 +87,41 @@ Pictures::Pictures(Loop &loop, image::CacheOptions options,
     : cache_(loop, std::move(options)), problem_(std::move(problem)) {}
 
 std::unique_ptr<ui::Picture> Pictures::request(const Request &request, ui::Handle element) {
-    std::string source(request.source);
+    auto shown = std::make_unique<Shown>(shown_);
+    load(*shown, request, request.source, element);
+    return shown;
+}
+
+void Pictures::load(Shown &shown, const Request &request, std::string_view names,
+                    ui::Handle element) {
+    while (!names.empty()) {
+        const auto end = request.icon ? names.find('\n') : std::string_view::npos;
+        const auto name = names.substr(0, end);
+        names.remove_prefix(end == std::string_view::npos ? names.size() : end + 1);
+        if (names.empty()) {
+            // Usually there is only one name, and nothing else has to be kept.
+            ask(shown, request, name,
+                [this, element, source = std::string(name), icon = request.icon, &shown] {
+                    complain(source, shown, icon);
+                    elements_->picture_changed(element);
+                });
+            return complain(name, shown, request.icon);
+        }
+        ask(shown, request, name, [this, element, request, rest = std::string(names), &shown] {
+            if (shown.lost()) {
+                load(shown, request, rest, element);
+            }
+            elements_->picture_changed(element);
+        });
+        if (!shown.lost()) {
+            return;
+        }
+    }
+}
+
+void Pictures::ask(Shown &shown, const Request &request, std::string_view name,
+                   std::function<void()> changed) {
+    std::string source(name);
     if (source.starts_with("~/")) {
         source.replace(0, 1, home());
     } else if (!request.icon && !source.starts_with('/') && !source.starts_with("file:") &&
@@ -92,9 +129,8 @@ std::unique_ptr<ui::Picture> Pictures::request(const Request &request, ui::Handl
         source.insert(0, folder_ + "/");
     }
     const bool own_size = !request.icon && request.fit == ui::Fit::none;
-    auto shown = std::make_unique<Shown>(shown_);
     // The handle goes with the picture, and its callback goes with the handle.
-    shown->handle = cache_.request(
+    shown.handle = cache_.request(
         {
             .source = source,
             .width = own_size ? 0 : request.width,
@@ -103,19 +139,14 @@ std::unique_ptr<ui::Picture> Pictures::request(const Request &request, ui::Handl
             .fit = request.icon ? image::Fit::icon : fit_of(request.fit),
             .color = request.icon ? std::optional(request.color) : std::nullopt,
         },
-        [this, element, source, icon = request.icon, picture = shown.get()] {
-            complain(source, *picture, icon);
-            elements_->picture_changed(element);
-        });
-    complain(source, *shown, request.icon);
-    return shown;
+        std::move(changed));
 }
 
 void Pictures::complain(std::string_view source, const Shown &shown, bool icon) {
-    const auto state = shown.handle.state();
-    if (state != image::State::missing && state != image::State::failed) {
+    if (!shown.lost()) {
         return;
     }
+    const auto state = shown.handle.state();
     // Its program may be gone, which is no mistake in the config.
     if (state == image::State::missing && source.starts_with(from_programs)) {
         return;

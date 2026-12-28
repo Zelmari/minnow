@@ -236,7 +236,7 @@ Result<void> make_folders(const std::string &path) {
 
 // For the Lua language server, so that editors know all names.
 std::string editor_settings(const std::string &data) {
-    return "{\n  \"runtime.version\": \"Lua 5.4\",\n  \"workspace.checkThirdParty\": false,\n"
+    return "{\n  \"runtime.version\": \"Lua 5.5\",\n  \"workspace.checkThirdParty\": false,\n"
            "  \"workspace.library\": [\"" +
            data + "/library\"]\n}\n";
 }

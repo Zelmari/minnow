@@ -65,18 +65,24 @@ end)
 
 [[function]]
 name = "on"
+changes = true
 summary = "The workspaces of one monitor, in their order and without hidden ones."
 parameters = [
   { name = "monitor", type = "monitor_name", summary = "What `content` of a window gets." },
 ]
 returns = "workspace[]"
+sample_code = "function(all) return all end"
 returns_summary = "Empty if there is no such monitor."
 synonyms = ["on_monitor", "of", "for_monitor"]
 example = '''
 local workspaces = require("minnow.workspaces")
-for _, workspace in ipairs(workspaces.on("DP-1")) do
-  print(workspace.name, workspace.active)
-end
+local minnow = require("minnow")
+
+minnow.watch(function()
+  for _, workspace in ipairs(workspaces.on("DP-1")) do
+    print(workspace.name, workspace.active)
+  end
+end)
 '''
 
 [[object]]

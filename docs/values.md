@@ -7,13 +7,28 @@ A shell shows things that change: the time, the volume, an open menu. In Minnow 
 **Give a function instead of a value, and it stays up to date.**
 
 ```lua
-ui.row {
-  ui.text { time.format("%H:%M") },                         -- the time at the start, forever
-  ui.text { function() return time.format("%H:%M") end },   -- always the right time
-}
+ui.text { function() return time.format("%H:%M") end }
 ```
 
 Minnow runs the function once and remembers what it read. When one of these values changes, it runs the function again and updates this one option. Nothing else on screen is touched, and nothing runs while nothing changes.
+
+Without the function, the value is read in the wrong place:
+
+<!-- wrong -->
+```lua
+local now = time.format("%H:%M")  -- read once, while the config loads: this never changes
+
+ui.bar {
+  content = function()
+    return ui.row {
+      ui.text { now },
+      ui.text { time.format("%H:%M") },  -- read by "content": everything in the bar is made again each minute
+    }
+  end,
+}
+```
+
+`minnow check` warns about both.
 
 This works for every option except handlers, `id` and tables such as `hover`:
 

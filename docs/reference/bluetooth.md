@@ -65,7 +65,7 @@ end)
 
 ## bluetooth_device
 
-A paired device.
+A paired device. `exists` is false once it is gone.
 
 - `id`: string. Its address.
 - `name`: string. Its name. If it has none, its address, which is the same as `id`.

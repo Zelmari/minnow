@@ -156,7 +156,7 @@ name = "position"
 type = "number?"
 unit = "seconds"
 absent = "Nothing is open."
-summary = "How much has been played. While something shows the position of the active player, it updates every second."
+summary = "How much has been played. While something shows the position of the active player, it updates every second. For other players, it is only right when you read it."
 synonyms = ["elapsed", "time"]
 samples = [61, 300]
 

@@ -229,6 +229,7 @@ summary = "The entries of the menu. They are loaded when something first shows t
 [[object.function]]
 name = "click"
 summary = "Passes a click to the program, or raises `on_menu`."
+raises = "on_menu"
 parameters = [
   { name = "button", type = "mouse_button", default = "left", summary = "Which button was used." },
   { name = "x", type = "integer", default = 0, summary = "Where on the screen. Only programs that draw their own menu use it." },

@@ -17,7 +17,7 @@ local sound = {}
 
 ---Makes it louder, or quieter with a negative number.
 ---@param percent number How much to add.
----@param most? number Where to stop.
+---@param most? number Where to stop. Say 150 to go above 100.
 function sound:change(percent, most) end
 
 ---Uses this device from now on, also after a restart.

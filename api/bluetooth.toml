@@ -67,6 +67,7 @@ writable = true
 summary = "Whether the radio is on. Set it to turn it on or off."
 synonyms = ["powered", "on"]
 sample = true
+missing = false
 
 [[field]]
 name = "devices"
