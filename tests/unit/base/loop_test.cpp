@@ -8,6 +8,7 @@
 #include <string>
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
+#include <thread>
 #include <unistd.h>
 
 namespace minnow {
@@ -226,6 +227,15 @@ TEST_F(LoopTest, WallTimersFollowTheClock) {
     (*timer)->stop();
     loop->turn(20ms);
     EXPECT_FALSE(result);
+}
+
+TEST(WallTime, IsNeverBehindAtAFullSecond) {
+    using std::chrono::system_clock;
+    const auto next = std::chrono::ceil<std::chrono::seconds>(system_clock::now());
+    std::this_thread::sleep_until(next - 5ms);
+    while (system_clock::now() < next) {
+    }
+    EXPECT_GE(wall_time(), system_clock::to_time_t(next));
 }
 
 TEST_F(LoopTest, SignalsArriveThroughTheLoop) {

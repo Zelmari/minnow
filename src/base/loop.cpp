@@ -238,6 +238,12 @@ int Loop::run() {
     return *exit_code_;
 }
 
+std::time_t wall_time() noexcept {
+    timespec now{};
+    clock_gettime(CLOCK_REALTIME, &now);
+    return now.tv_sec;
+}
+
 Result<std::unique_ptr<WallTimer>> WallTimer::create(Loop &loop,
                                                      std::function<void(bool)> callback) {
     Fd fd(timerfd_create(CLOCK_REALTIME, TFD_NONBLOCK | TFD_CLOEXEC));

@@ -432,9 +432,9 @@ Starts after Part 1. **A feature is finished only when** it has a description, a
 | 11 | **More compositors and services:** Hyprland, niri and Sway IPC, Bluetooth pairing, admin password prompts, clipboard history, still window previews | **1.0** |
 
 **Where it stands** (28 December 2026)
-- **In `main`:** steps 1 to 8, which is everything planned for 0.1. The release itself has not been made. The shell runs a whole bar with workspaces, a taskbar, tray, clock, sound, network, media, clipboard history, a launcher and notifications, reloads on every save, and is tested on Seaside in a VM with every larger change.
+- **In `main`:** steps 1 to 8, which is everything planned for 0.1, and the lock screen. The release itself has not been made. The shell runs a whole bar with workspaces, a taskbar, tray, clock, sound, network, media, clipboard history, a launcher and notifications, reloads on every save, and is tested on Seaside in a VM with every larger change.
 - **From here on one to three parts at a time,** roughly in the order below, chosen so that none waits for another. A part is finished when it is tested, reviewed by someone other than its author, and merged by a pull request. Building many parts at once was fast, but the last steps (review, fixes, merging) piled up.
-- **Every pull request is checked on GitHub** in about 10 minutes, on top of the full check on the developer's computer.
+- **Every pull request is checked on GitHub** in 10 to 35 minutes, on top of the full check on the developer's computer.
 - **Memory of their own:** the empty program needs about 0.2 MiB, a small Lua config without a window about 0.45 MiB, and two bars on Seaside with a taskbar and tray 1.8 MiB. Nothing wakes up while nothing changes.
 - [`docs/architecture.md`](docs/architecture.md) says what each part of the code does and what it may use. Read it before changing Minnow.
 
@@ -451,10 +451,10 @@ Starts after Part 1. **A feature is finished only when** it has a description, a
 | 6 | **The shell:** come back after a lost connection, shadows of bars and panels, start tokens, programs that stay open without Minnow, typing in popups, tests on Seaside | **Done.** Known limit: on Sway, after a click in a popup with a text field, no window has the keyboard until one is chosen |
 | 7 | **Docs trial:** AI agents write configs from the docs alone, and the docs are fixed until that works | **Done:** two rounds, twelve tasks. Ten configs passed `minnow check` at the first attempt, and all twelve ran |
 | | **Until 1.0** | |
-| 8 | **Text with bold, colored and clickable parts** | Form decided, base written |
-| 9 | **Less memory for modules that aren't used** | Measured, not started |
-| 10 | **Lock screen,** then locking and idle from Lua | Works on Seaside, Sway and labwc; 7 review points open, one of them serious |
-| 11 | **GPU module** used from Lua: shaders, blur inside a window, live previews | Module works; review half done, connection to Lua half done |
+| 8 | **Text with bold, colored and clickable parts** | **Done.** Known limits: the keyboard cannot reach links yet, and parts have no style of their own under the pointer |
+| 9 | **Less memory for modules that aren't used** | **Done** |
+| 10 | **Lock screen,** then locking and idle from Lua | Lock screen **done** and reviewed, tested on Seaside, Sway and labwc. Not tested: real suspend, fingerprint readers. Locking and idle from Lua: in work |
+| 11 | **GPU module** used from Lua: shaders, blur inside a window, live previews | Faults of the first review fixed; second review and connection to Lua in work. To be tried on a real graphics card again |
 | 12 | **Still pictures of windows** for switchers | Works, not finished |
 | 13 | **Administrator password prompts,** then Bluetooth pairing | Works with a stand-in; one serious point open |
 | 14 | **Hyprland and niri,** real computers, a long run of 24 hours | Not started |
@@ -472,6 +472,10 @@ Starts after Part 1. **A feature is finished only when** it has a description, a
 - **The disk of a test computer matters.** Containers use overlayfs, which counts as far away, because it can lie on a network drive. Tests about near files need a real disk or tmpfs.
 - **Never move an object that the event loop watches.** Moving it closed its handle while epoll went on with a copy, and Minnow used freed memory.
 - **Compositors differ in who has the keyboard after a popup.** Try every change there on Sway, niri, labwc and Seaside.
+- **A test that fails once on a slow computer deserves a look.** Two of three such failures on GitHub were real faults: texts saved in the wrong order, and a sound connection that was replaced right after it was made.
+- **Ask the system once, not twice.** Two questions about the same path can get two different answers.
+- **Stop the timer for another attempt when an attempt succeeds,** whatever started it.
+- **Nobody may be locked out either.** A lock screen needs a plain look that uses nothing from the home folder, and always enough open files to check a password.
 
 **Asked for in the docs trial, but new features:** rows that wrap, sorting names with accents, shadows and outlines for text, keeping the screen awake (idle inhibitor, comes with part 10).
 
@@ -825,6 +829,8 @@ We have reported nothing. The strongest candidates are the two lock-screen reloa
 - Menus, panels, a launcher, text entry, notifications, popups for volume and brightness
 - A slow or dead drive holds up nothing
 - Programs you start stay open when Minnow restarts or crashes
+- Bold, colored and clickable parts in every text
+- A lock screen, `minnow-lock`, with its look from your `lock.lua`. Start it yourself for now, and don't rely on it for suspend yet: that is not tested on a real computer
 - Docs that AI agents can work from: ten of twelve test configs were right at the first attempt, and all twelve ran
 
 ## Minnow: what is left, one to three parts at a time
@@ -839,10 +845,10 @@ We have reported nothing. The strongest candidates are the two lock-screen reloa
 
 **Until 1.0**
 
-8. Text with bold, colored and clickable parts
-9. Less memory for modules that aren't used
-10. Lock screen, then locking and idle from Lua (**works, 7 review points open**)
-11. GPU effects from Lua (**module works, not connected yet**)
+8. Text with bold, colored and clickable parts (**done**)
+9. Less memory for modules that aren't used (**done**)
+10. Lock screen (**done**), then locking and idle from Lua (**in work**)
+11. GPU effects from Lua: shaders, blur, live previews of windows (**in work**)
 12. Still pictures of windows
 13. Administrator password prompts, then Bluetooth pairing (**don't use before point 13 is done: a closed prompt can lock your account for 10 minutes**)
 14. Hyprland and niri, real computers, a run of 24 hours
