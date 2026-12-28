@@ -72,17 +72,19 @@ TEST_P(RunawayTest, DoesNotStopMinnow) {
 TEST_F(ReloadTest, RemovedSettingsGoBackToTheirDefault) {
     const test::Daemon daemon;
     setenv("DBUS_SESSION_BUS_ADDRESS", daemon.address().c_str(), 1);
+    setenv("DBUS_SYSTEM_BUS_ADDRESS", daemon.address().c_str(), 1);
     const auto config = [](std::string_view settings) {
         return R"(
             local minnow = require("minnow")
             local n = require("minnow.notifications")
             local system = require("minnow.system")
             local clipboard = require("minnow.clipboard")
+            local network = require("minnow.network")
             minnow.command("settings", function()
               return table.concat({ n.timeout, n.resume_timeout, n.popup_limit, n.history_limit,
                 n.image_size, tostring(n.paused), tostring(n.shows_links),
                 tostring(n.takes_replies), tostring(n.plays_sounds), tostring(n.do_not_disturb),
-                system.interval, clipboard.limit }, " ")
+                system.interval, clipboard.limit, network.scan_interval }, " ")
             end)
         )" + std::string(settings);
     };
@@ -93,6 +95,7 @@ TEST_F(ReloadTest, RemovedSettingsGoBackToTheirDefault) {
         n.timeout = 3 n.resume_timeout = 4 n.popup_limit = 5 n.history_limit = 7 n.image_size = 32
         n.paused = true n.shows_links = true n.takes_replies = true n.plays_sounds = true
         n.do_not_disturb = true system.interval = 9 clipboard.limit = 11
+        network.scan_interval = 60
     )"));
     EXPECT_TRUE(reload());
     const auto changed = command("settings");

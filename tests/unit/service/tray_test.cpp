@@ -356,6 +356,9 @@ TEST_F(TrayTest, ShowsWhatProgramsSay) {
     auto *item = find("one");
     EXPECT_EQ(item->name(), "one title");
     EXPECT_EQ(item->tooltip(), "Title\n3 new & \nunread");
+    EXPECT_EQ(item->title(), "one title");
+    EXPECT_EQ(item->tooltip_title(), "Title");
+    EXPECT_EQ(item->tooltip_text(), "3 new & \nunread");
     EXPECT_EQ(item->label(), "12%");
     EXPECT_EQ(item->status(), api::TrayStatus::active);
     EXPECT_EQ(item->icon(), "one-icon");
@@ -387,6 +390,8 @@ TEST_F(TrayTest, ShowsWhatProgramsSay) {
     app->announce("NewToolTip");
     until([&] { return !item->tooltip(); });
     EXPECT_EQ(item->name(), "one");
+    EXPECT_EQ(item->title(), "");
+    EXPECT_EQ(item->tooltip_title() + item->tooltip_text(), "");
     properties["Status"] = value("s", "Passive");
     app->announce("NewStatus");
     until([&] { return item->status() == api::TrayStatus::passive; });

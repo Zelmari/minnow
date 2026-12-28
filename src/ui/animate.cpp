@@ -13,9 +13,6 @@ namespace {
 
 using Kind = Value::Kind;
 
-// For elements that say how to appear or disappear, but not how long it takes.
-constexpr float usual_duration = 0.2F;
-
 float mix(float from, float to, float t) noexcept {
     return from + (to - from) * t;
 }
@@ -122,11 +119,20 @@ Value mix(const Value &from, const Value &to, float t) {
                          mix(a.left, b.left, t)});
 }
 
-// The transition for a property. One that names it wins over one for all.
-std::optional<Transition> transition_of(const Value &value, Prop prop) {
+Clock::duration seconds(float value) {
+    return std::chrono::duration_cast<Clock::duration>(
+        std::chrono::duration<float>(std::clamp(value, 0.F, 60.F)));
+}
+
+} // namespace
+
+// One that names the property wins over one for all.
+std::optional<Transition> transition_of(const Value &value, Prop prop, const Parts &parts) {
     if (value.kind() == Kind::number) {
         Transition all;
         all.duration = value.number();
+        all.delay = parts.delay;
+        all.easing = parts.easing;
         return all.duration > 0 ? std::optional(all) : std::nullopt;
     }
     std::optional<Transition> found;
@@ -141,13 +147,6 @@ std::optional<Transition> transition_of(const Value &value, Prop prop) {
     return found;
 }
 
-Clock::duration seconds(float value) {
-    return std::chrono::duration_cast<Clock::duration>(
-        std::chrono::duration<float>(std::clamp(value, 0.F, 60.F)));
-}
-
-} // namespace
-
 // Starts a transition, or says no if the value should just change. A running
 // one goes on from where it is.
 bool Tree::animate(Node &node, Prop prop, const Value &from, const Value &to, bool always) {
@@ -158,10 +157,12 @@ bool Tree::animate(Node &node, Prop prop, const Value &from, const Value &to, bo
     std::optional<Transition> transition;
     if (shown_ && (always || node.has(flag::placed)) && !context_.reduced_motion_ &&
         animatable(prop)) {
-        transition = transition_of(node.target(Prop::transition), prop);
+        transition = transition_of(node.target(Prop::transition), prop, parts());
         if (!transition && always) {
-            transition.emplace();
-            transition->duration = usual_duration;
+            transition =
+                transition_of(node.target(node.has_state(State::leave) ? Prop::leave_transition
+                                                                       : Prop::enter_transition),
+                              prop, parts());
         }
     }
     const bool sizes = prop == Prop::width || prop == Prop::height;
@@ -306,11 +307,13 @@ void Tree::stop_animations(Node &node, bool below) {
 void Tree::start_enter(Node &node) {
     node.flags_ |= flag::entered;
     std::vector<Value> starts;
-    for (const Value &value : node.values_) {
-        if (value.state_ == static_cast<std::uint8_t>(State::enter)) {
+    node.each_value([&](const Value &value) {
+        if (value.state_ == static_cast<std::uint8_t>(State::enter) &&
+            info(value.prop_).accepts(node.type_)) {
+            std::erase_if(starts, [&](const Value &other) { return other.prop_ == value.prop_; });
             starts.push_back(value);
         }
-    }
+    });
     for (const Value &start : starts) {
         const Value end = node.target(start.prop_);
         animate(node, start.prop_, start, end, true);
@@ -322,9 +325,7 @@ bool Tree::start_leave(Node &node) {
     if (context_.reduced_motion_ || !shown_ || !node.has(flag::placed)) {
         return false;
     }
-    if (std::ranges::none_of(node.values_, [](const Value &value) {
-            return value.state_ == static_cast<std::uint8_t>(State::leave);
-        })) {
+    if (!node.has_values_for(State::leave)) {
         return false;
     }
     node.set_state(State::leave, true);

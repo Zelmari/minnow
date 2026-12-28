@@ -58,7 +58,7 @@ Other programs see the old text or the new one, never half of it. The file is wr
 options = [
   { name = "path", type = "string", required = true, summary = "Which file." },
   { name = "text", type = "string", required = true, summary = "What to write.", synonyms = ["content", "data"] },
-  { name = "on_done", type = "function(problem: string?)?", summary = "Runs when it is written. `problem` says why it did not work, or is nil." },
+  { name = "on_done", type = "function(problem: file_problem?, message: string?)?", summary = "Runs when it is written. `problem` is `nil` if it worked. `message` explains it in English, for the log. Write your own words for each `problem`." },
 ]
 errors = "The path starts with something else."
 synonyms = ["save"]
@@ -67,6 +67,16 @@ local files = require("minnow.files")
 files.write {
   path = "~/note.txt",
   text = "Buy bread\n",
-  on_done = function(problem) if problem then print(problem) end end,
+  on_done = function(problem, message) if problem then print(problem, message) end end,
 }
 '''
+
+[[enum]]
+name = "file_problem"
+summary = "Why a file could not be written."
+value = [
+  { name = "denied", summary = "The user may not write there." },
+  { name = "full", summary = "There is no space left." },
+  { name = "wrong_path", summary = "Something in the path is not what it should be, such as a file in place of a folder." },
+  { name = "failed", summary = "Anything else. See the message." },
+]

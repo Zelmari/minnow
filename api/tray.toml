@@ -98,16 +98,65 @@ samples = ["nm-applet", "steam", "discord"]
 [[object.field]]
 name = "name"
 type = "string"
-summary = "The name to show."
-synonyms = ["title"]
+summary = "A name that is never empty: `title`, or else `tooltip_title` or `app_id`."
 samples = ["Network", "Steam", "Discord"]
+
+[[object.field]]
+name = "title"
+type = "string"
+summary = "The title that the program gives, or empty."
+samples = ["Network", "Steam", ""]
 
 [[object.field]]
 name = "tooltip"
 type = "string?"
 absent = "The program has no tooltip."
-summary = "Text to show while the pointer is over the icon."
+summary = "Text to show while the pointer is over the icon: `tooltip_title` and `tooltip_text`, each on its own line."
 samples = ["Connected", "Steam", "3 new messages"]
+
+[[object.field]]
+name = "tooltip_title"
+type = "string"
+summary = "The first part of the tooltip, or empty."
+samples = ["Connected", "Steam", ""]
+
+[[object.field]]
+name = "tooltip_text"
+type = "string"
+summary = "The second part of the tooltip, or empty. It can have several lines."
+samples = ["", "", "3 new messages"]
+example = '''
+local ui = require("minnow.ui")
+local tray = require("minnow.tray")
+
+-- A tooltip in your own way.
+local function about(item)
+  return ui.column {
+    gap = 4,
+    ui.text { item.title ~= "" and item.title or item.app_id, weight = 700 },
+    ui.text { item.tooltip_title },
+    ui.text { item.tooltip_text, opacity = 0.7 },
+  }
+end
+
+ui.bar {
+  id = "icons",
+  content = function()
+    return ui.row {
+      ui.each {
+        items = function() return tray.items end,
+        key = "id",
+        function(item)
+          return ui.icon {
+            name = function() return item.icon end,
+            tooltip = function() return about(item) end,
+          }
+        end,
+      },
+    }
+  end,
+}
+'''
 
 [[object.field]]
 name = "icon"

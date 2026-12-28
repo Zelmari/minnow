@@ -112,7 +112,7 @@ Three things may look odd. The first two save memory:
 | `view` | A window that shows a scene: passes on input, draws, and lets the user close it |
 | `config_view` | Views for bars and panels, popups and normal windows |
 | `placement` | The size and place of each kind of window, for `config_view` and `shot` |
-| `notice` | The message about a broken config. It uses no Lua, so it always works |
+| `notice` | The message about a broken config. It looks as the last config that worked wants it. If there is none, or if its content fails, it uses no Lua |
 | `control` | The socket for `minnowctl` |
 | `ending` | SIGTERM ends Minnow, by force if something hangs |
 | `activation` | Tokens that let a program bring its window to the front after a click |
@@ -162,7 +162,7 @@ Installing or changing icons goes unnoticed until somebody calls `refresh()`, be
 
 `ui::Node` in `src/ui/node.hpp` is one element, and `ui::Tree` in `src/ui/tree.hpp` holds the elements of one window. They know nothing about Lua or Wayland: a `Host` asks for frames, passes on input and gets the events. `ui::Handle` remembers an element without keeping it alive.
 
-**Properties** are all in one table, `src/ui/props.def`: name, kinds of value, range, first value, which elements have it, and what a change affects. The script part reads the same table for its checks. Setting a property only marks what has to be done. Nothing is measured, arranged or painted until the window is about to draw a frame, and a hidden tree does nothing at all.
+**Properties** are all in one table, `src/ui/props.def`: name, kinds of value, range, which elements have it, and what a change affects. The script part reads the same table for its checks. What counts if a config says nothing is in `src/ui/defaults.toml` and nowhere else. `ui::Defaults` holds what a config changes with `ui.defaults`. Setting a property only marks what has to be done. Nothing is measured, arranged or painted until the window is about to draw a frame, and a hidden tree does nothing at all.
 
 **States** such as `hover` and `pressed` are partial sets of properties. If several apply, the last in this list wins: normal, `hover`, `focused`, `pressed`, `disabled`, `enter`, `leave`. Handlers and properties that change how an element reacts, such as `focusable`, have no states, and only `disabled` can change `visible`. Otherwise an element could switch itself on and off forever.
 
@@ -230,6 +230,7 @@ A description without an implementation, or an implementation without a descript
 
 ### Style of the API
 
+- **The Lua of the user decides everything** about looks, layout, times and formats. The code never fixes a color, size, position, delay or text format. It is an option with its default in `src/ui/defaults.toml`, and `ui.defaults` can change it. Services give plain values such as numbers and states, and never finished text for people: a text comes from a format or a function in the config.
 - One word for one idea, everywhere. A monitor is never also a screen, output or display.
 - `snake_case` names. No abbreviations except `id`, `cpu` and `url`.
 - Sizes are logical pixels. Durations are seconds, as in Lua's own `os.time`. Levels such as volume, brightness and charge are `percent`, from 0 to 100. `opacity` is 0 to 1 as in CSS. Angles are degrees.
@@ -313,6 +314,24 @@ A C++ function that loops as often as a config says must have a limit too, becau
 - `WindowHost` is implemented by the shell. It hears about every window that the config describes, and about changes once per loop turn. `Window::fill()` puts the content into a tree and keeps it up to date until the returned `Content` is destroyed.
 
 `script::check_file()` is `minnow check`. It runs the config with the sample values from `api/`, fills every window, and tries both sides of each condition and every handler. Nothing outside of Minnow changes. Then it does the same as if there was no battery, no network and so on, and warns about what fails then. All of this takes three seconds of processor time at most. The program runs it with `script::check_apart()`, in a process of its own: if a config still crashes that process or keeps it busy, the answer is an error with the line that was running. `script::find_doc()` and `script::init_config()` are `minnow doc` and `minnow init`.
+
+### What a config cannot change
+
+Looks, layout, times that can be seen and formats belong to the config: `src/ui/defaults.toml` has the fallbacks, and nothing else in C++ may hold one. What is left are limits that protect the computer or the user, and work that nobody sees:
+
+| Fixed | Why |
+| --- | --- |
+| The limits above, those in `base/limits.hpp` and the sizes of caches | No program and no config can use up the memory |
+| A click counts for 1 second as the reason to open a menu | Later, a menu could take the keyboard while the user types elsewhere |
+| 5 attempts, 1 second apart, to show a window that the compositor closed. They count anew after 60 seconds | Minnow and the compositor must not fight |
+| 1 to 64 seconds before a reload that the config asks for by itself, while something is wrong with it. The time doubles while new mistakes come up, and handlers, commands and changed files do not wait | The message about mistakes is made by the config too. If it asked for a reload, that would never end |
+| 8 moves of the focus by handlers that answer each other | They would never end |
+| A shortened text ends in at most 16 characters of `shorten_text` | It is made again for each text that does not fit |
+| At most 32 bytes of `password_character` | They are repeated for each letter of a password |
+| In the order of the apps, a start counts half as much after 14 days | It only decides which app comes first |
+| How long a program may take to answer: 2 to 90 seconds | One that hangs must not hold up the others. `on_done` gets `"timed_out"`, `"no_answer"` or `"unavailable"` |
+| Changes of other programs are collected for 10 to 150 milliseconds | One that changes something all the time must not keep the processor busy |
+| A list keeps 4 rows out of sight, and letters are made 64 pixels before they are seen | It saves work and does not change the picture |
 
 ## Tests
 
