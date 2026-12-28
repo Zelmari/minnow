@@ -513,6 +513,7 @@ TEST_F(ShotTest, ModulesCanBeMissing) {
     std::ofstream(samples) << R"(return {
         audio = { available = false }, battery = { available = false }, media = { available = false },
         network = { available = false }, notifications = { available = false, waiting = 1 },
+        workspaces = { available = false },
     })";
     EXPECT_EQ(problems_of(take(asserting(R"(
         assert(not all.audio.available and all.audio.output.percent == nil)
@@ -521,6 +522,7 @@ TEST_F(ShotTest, ModulesCanBeMissing) {
         assert(all.media.active == nil and #all.media.players == 0)
         assert(all.network.kind == "none" and all.network.state == "disconnected")
         assert(not all.network.wifi_enabled and all.network.scan_interval == 15)
+        assert(#all.workspaces.all == 0 and #all.workspaces.on("DP-1") == 0)
         assert(all.notifications.waiting == 1 and not all.notifications.do_not_disturb)
     )"),
                                {.samples = samples})),
