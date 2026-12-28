@@ -13,7 +13,7 @@ They come from standard protocols, so a taskbar works on Seaside, Sway, labwc, n
 | `workspace`, `attention`, `move` | yes | yes | | yes | yes |
 | `sandbox` | yes | yes | | | |
 
-Titles and app names are chosen by the apps. An app can claim any name, so do not trust them. Minnow updates titles at most ten times a second.
+Titles and app names are chosen by the apps. An app can claim any name, so do not trust them. Minnow updates titles at most ten times a second. While a menu is open, there may be no `active` window. The example of `windows.active` keeps the title.
 
 ```lua
 local ui = require("minnow.ui")
@@ -149,7 +149,7 @@ One window.
 - `title`: string. Its title. It can be empty.
 - `app_id`: string. The name its app gives itself, such as `org.mozilla.firefox`. It can be empty.
 - `workspace`: [workspace](workspaces.md#workspace) or `nil`. The workspace it is on. `nil`: It is on none, such as in a scratchpad, or the compositor does not support `workspace`. For a moment also when windows look exactly the same, because Minnow does not guess.
-- `monitors`: list of string. The names of the monitors on which it can be seen. Some compositors, such as Sway, name none for a window on a hidden workspace.
+- `monitors`: list of string. The names of the monitors on which it can be seen. Some compositors, such as Sway, name none for a window on a hidden workspace. A minimized window keeps its monitor.
 - `parent`: [window](#window) or `nil`. The window it is a dialog of. `nil`: It is not a dialog.
 - `active`: true or false. Whether it has the keyboard.
 - `minimized`: true or false. Whether it is minimized. Set it to minimize the window or bring it back. **Can be set.**
@@ -198,7 +198,7 @@ end)
 
 ### `window:focus()`
 
-Gives it the keyboard, and shows its workspace.
+Gives it the keyboard, and shows its workspace. This also brings a minimized window back.
 
 Fails if: The compositor cannot do it.
 

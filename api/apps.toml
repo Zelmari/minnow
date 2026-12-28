@@ -113,7 +113,7 @@ for _, app in ipairs(apps.search("web")) do print(app.name) end
 name = "find"
 summary = "Looks up one app, for example to show the icon of a window."
 parameters = [
-  { name = "id", type = "string", summary = "The `id` of an app, or the `app_id` of a window." },
+  { name = "id", type = "string", summary = "The `id` of an app, with or without `.desktop`, or the `app_id` of a window. `\"Firefox\"` finds `firefox.desktop` too." },
 ]
 returns = "app?"
 sample_code = """

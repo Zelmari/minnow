@@ -29,6 +29,7 @@ local function connect(wifi, password)
   wifi:connect {
     password = password,
     on_done = function(problem)
+      if problem == "cancelled" then return end -- a newer attempt has its own answer
       state.asks = (problem == "password_required" or problem == "password_rejected") and wifi or nil
       state.problem = problem and (words[problem] or "That did not work") or ""
     end,
@@ -153,7 +154,7 @@ sample = []
 name = "wifi_enabled"
 type = "boolean"
 writable = true
-summary = "Whether Wi-Fi is on. Set it to turn it on or off."
+summary = "Whether Wi-Fi is on. Set it to turn it on or off. It changes when that has worked, and if not, it stays as it is."
 sample = true
 
 [[field]]
@@ -167,7 +168,7 @@ sample = false
 [[field]]
 name = "wifi_networks"
 type = "wifi_network[]"
-summary = "Saved Wi-Fi networks and those nearby. While something shows them, the computer keeps looking for more, which uses power."
+summary = "Saved Wi-Fi networks and those nearby. First the connected one, then those in range, the saved ones first and the strongest before weaker ones. Networks that hide their name are left out. While something shows them, the computer keeps looking for more, which uses power."
 synonyms = ["networks", "access_points"]
 
 [[field]]

@@ -10,7 +10,7 @@ They come from standard protocols, so a taskbar works on Seaside, Sway, labwc, n
 | `workspace`, `attention`, `move` | yes | yes | | yes | yes |
 | `sandbox` | yes | yes | | | |
 
-Titles and app names are chosen by the apps. An app can claim any name, so do not trust them. Minnow updates titles at most ten times a second.
+Titles and app names are chosen by the apps. An app can claim any name, so do not trust them. Minnow updates titles at most ten times a second. While a menu is open, there may be no `active` window. The example of `windows.active` keeps the title.
 """
 provided_by_shell = true
 example = '''
@@ -210,7 +210,7 @@ end)
 name = "monitors"
 type = "string[]"
 sample = ["DP-1"]
-summary = "The names of the monitors on which it can be seen. Some compositors, such as Sway, name none for a window on a hidden workspace."
+summary = "The names of the monitors on which it can be seen. Some compositors, such as Sway, name none for a window on a hidden workspace. A minimized window keeps its monitor."
 synonyms = ["monitor", "output", "outputs", "screen"]
 
 [[object.field]]
@@ -283,7 +283,7 @@ end)
 
 [[object.function]]
 name = "focus"
-summary = "Gives it the keyboard, and shows its workspace."
+summary = "Gives it the keyboard, and shows its workspace. This also brings a minimized window back."
 errors = "The compositor cannot do it."
 synonyms = ["activate", "raise", "show"]
 
