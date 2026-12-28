@@ -44,7 +44,8 @@ class RandomTest : public WaylandTest {
                     Popup::Options{.size = {roll(200) + 1, roll(100) + 1},
                                    .anchor = {0, 0, 10, 10},
                                    .grab = roll(2) == 0 ? std::nullopt
-                                                        : std::optional(UserAction{1, 1})});
+                                                        : std::optional(UserAction{1, 1}),
+                                   .keyboard = roll(2) == 0});
                 break;
             }
             [[fallthrough]];
@@ -127,6 +128,8 @@ class RandomTest : public WaylandTest {
                 } else if (auto *popup = dynamic_cast<Popup *>(item.window.get())) {
                     auto options = popup->options();
                     options.around = {roll(9), roll(9), roll(9), roll(9)};
+                    options.keyboard = roll(2) == 0;
+                    options.anchor.x = roll(2);
                     options.size.width = roll(3) == 0 ? roll(200) + 1 : options.size.width;
                     EXPECT_TRUE(popup->change(options) || !popup->visible());
                 }

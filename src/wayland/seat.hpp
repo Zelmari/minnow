@@ -28,6 +28,10 @@ class Seat {
 
     // A keyboard is only asked for while a window can use it.
     void want_keyboard(bool wanted);
+    // Popups that take the keys of other windows have come or gone.
+    void route_keys();
+    // Whether the compositor sends keys to it or to one of its popups.
+    bool has_keyboard(const Window &window) const noexcept;
     // The window is being hidden.
     void forget(const Window &window) noexcept;
     // The seat was removed. Its windows get to know.
@@ -52,6 +56,8 @@ class Seat {
     void keymap(std::uint32_t format, Fd fd, std::uint32_t size);
     void load_keymap();
     void focus(Window *window);
+    void keyboard_left();
+    void route_text();
     void key(std::uint32_t serial, std::uint32_t time, std::uint32_t key, bool pressed);
     void repeat();
     void tell_key(KeyEvent &event);
@@ -78,7 +84,9 @@ class Seat {
     PointerEvent scroll_; // collected until the end of the pointer frame
 
     Owned<wl_keyboard> keyboard_;
-    Window *keyboard_window_ = nullptr;
+    Window *keyboard_surface_ = nullptr; // where the compositor sends keys
+    Window *left_surface_ = nullptr;     // where it did before that
+    Window *keyboard_window_ = nullptr;  // that or a popup of it, which gets them
     Fd keymap_;
     std::uint32_t keymap_size_ = 0;
     std::unique_ptr<Keyboard> keys_; // only with the focus
@@ -95,6 +103,7 @@ class Seat {
     std::vector<Finger> fingers_;
 
     Owned<zwp_text_input_v3> text_input_;
+    Window *text_surface_ = nullptr; // the same two for input methods
     Window *text_window_ = nullptr;
     std::uint32_t text_commits_ = 0;
     bool text_enabled_ = false;

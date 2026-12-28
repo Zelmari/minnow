@@ -194,6 +194,25 @@ void Window::monitor_removed(wl_output *output) {
     }
 }
 
+Window &Window::key_target() noexcept {
+    auto *target = this;
+    while (true) {
+        const auto newest = std::ranges::find_last_if(target->popups_, [](const auto *popup) {
+            return popup->visible() && popup->takes_keys_of_parent();
+        });
+        if (newest.empty()) {
+            return *target;
+        }
+        target = newest.front();
+    }
+}
+
+bool Window::popups_need_keyboard() const noexcept {
+    return std::ranges::any_of(popups_, [](const auto *popup) {
+        return (popup->visible() && popup->takes_keys_of_parent()) || popup->popups_need_keyboard();
+    });
+}
+
 Size Window::pixel_size() const noexcept {
     const auto scaled = [this](int side) {
         return static_cast<int>((std::int64_t{side} * scale_ + 60) / 120);
@@ -314,6 +333,10 @@ void Window::update() {
         (resized_ || (frame_wanted_ && frame_callback_ == nullptr))) {
         draw();
     }
+    send_changes();
+}
+
+void Window::send_changes() {
     // Before the first frame there is only the request for a size to send.
     if (visible() && commit_wanted_ && !around_resized_ &&
         (mapped_ || (!configured_ && asks_first()))) {

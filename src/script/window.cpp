@@ -346,6 +346,8 @@ Result<void> Window::set_open(bool open) {
                            "' appears next to the element whose handler opens it. To open it from "
                            "anywhere else, set 'attach_to' to the 'id' of an element");
         }
+    }
+    if (open) {
         opened_at_ = elements_.current();
     }
     if (std::exchange(open_, open) != open) {
@@ -405,6 +407,10 @@ ui::Node *Window::anchor() const {
     return elements_.context().find(opened_at_);
 }
 
+ui::Node *Window::opener() const {
+    return elements_.context().find(opened_at_);
+}
+
 void Window::notify(const Reference &handler, std::string_view name) const {
     if (!handler) {
         return;
@@ -453,6 +459,9 @@ void Window::update() {
     }
     auto &host = *engine.options().windows;
     const bool was_open = std::exchange(shown_, open);
+    if (open_function_ && open && !was_open) {
+        opened_at_ = elements_.recent();
+    }
     if (was_open != open) {
         // The host closes it later, and it may fade out for a while.
         elements_.pause(*this, !open);

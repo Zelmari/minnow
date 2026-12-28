@@ -91,6 +91,7 @@ Result<void> LayerWindow::create_role() {
 }
 
 void LayerWindow::destroy_role() noexcept {
+    lent_ = returning_ = false;
     role_.reset();
 }
 
@@ -100,6 +101,46 @@ void LayerWindow::acknowledge(std::uint32_t serial) {
 
 bool LayerWindow::wants_keyboard() const noexcept {
     return options_.keyboard != KeyboardMode::none;
+}
+
+void LayerWindow::send_keyboard() {
+    auto mode = lent_ ? KeyboardMode::exclusive : options_.keyboard;
+    // Older compositors would let it take the keyboard from everything else.
+    if (mode == KeyboardMode::on_demand &&
+        zwlr_layer_surface_v1_get_version(role_.get()) <
+            ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND_SINCE_VERSION) {
+        mode = KeyboardMode::none;
+    }
+    zwlr_layer_surface_v1_set_keyboard_interactivity(role_.get(), static_cast<std::uint32_t>(mode));
+}
+
+bool LayerWindow::lend_keyboard() {
+    // If the keyboard is here to stay, asking could only lose it afterwards.
+    if (role_ == nullptr || options_.keyboard == KeyboardMode::exclusive ||
+        (!returning_ && connection().internal().has_keyboard(*this))) {
+        return false;
+    }
+    returning_ = false;
+    if (!std::exchange(lent_, true)) {
+        send_keyboard(); // exclusive, because on_demand would need another click
+        changed();
+        send_changes();
+    }
+    return true;
+}
+
+void LayerWindow::take_keyboard_back() {
+    if (!lent_ && !returning_) {
+        return;
+    }
+    const bool here = connection().internal().has_keyboard(*this);
+    returning_ = returning_ && here;
+    if (lent_ && !popups_need_keyboard()) {
+        lent_ = false;
+        returning_ = here; // until the compositor has heard of it
+        send_keyboard();
+        changed();
+    }
 }
 
 Margins LayerWindow::around() const noexcept {
@@ -169,13 +210,7 @@ void LayerWindow::send_options(const Options *previous) {
         zwlr_layer_surface_v1_set_exclusive_zone(role, now.reserve);
     }
     if (previous == nullptr || now.keyboard != previous->keyboard) {
-        auto mode = now.keyboard;
-        // Older compositors would let it take the keyboard from everything else.
-        if (mode == KeyboardMode::on_demand &&
-            version < ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND_SINCE_VERSION) {
-            mode = KeyboardMode::none;
-        }
-        zwlr_layer_surface_v1_set_keyboard_interactivity(role, static_cast<std::uint32_t>(mode));
+        send_keyboard();
     }
     if (previous != nullptr && now.layer != previous->layer &&
         version >= ZWLR_LAYER_SURFACE_V1_SET_LAYER_SINCE_VERSION) {

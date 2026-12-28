@@ -376,6 +376,7 @@ bool Elements::handle(ui::Node &node, std::uint32_t callback, const ui::Event &e
         return false;
     }
     const auto previous = std::exchange(current_, node.handle());
+    recent_ = current_;
     const bool result = found->run(event);
     current_ = previous;
     return result;
@@ -2012,6 +2013,10 @@ std::unique_ptr<Content> Elements::fill_tooltip(std::uint32_t callback, ui::Node
     const auto *found = handler(callback);
     return found ? std::make_unique<Content>(*this, box, *found) : nullptr;
 }
+
+Elements::Elements(Engine &engine, ui::Context &context)
+    : engine_(engine), context_(context),
+      turn_ends_(engine.loop().on_prepare([this] { recent_ = {}; })) {}
 
 Elements::~Elements() {
     while (!contents_.empty()) {

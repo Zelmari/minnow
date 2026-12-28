@@ -91,17 +91,19 @@ minnow.command("launcher", function() launcher:toggle() end)
 - `keyboard`: one of `"none"`, `"on_click"`, `"always"`. When it gets the keyboard. Default: `"none"`.
 - `click_through`: true or false. Clicks go to what is behind it. Default: `false`.
 - `close_on_escape`: true or false. Whether Escape closes it. Without `keyboard`, it never gets that key. Default: `true`.
-- `close_on_click_outside`: true or false. Whether it closes when the user clicks somewhere else. It needs `keyboard`. The whole window counts as inside, also where it is transparent. Default: `false`.
+- `close_on_click_outside`: true or false. Whether it closes when the user clicks somewhere else. A click on the button that opened it is left to that button. It needs `keyboard`. The whole window counts as inside, also where it is transparent. Default: `false`.
 
 ### ui.popup
 
-A menu or small window next to an element, such as a button. The user closes it with a click elsewhere, or with Escape if it has the keyboard.
+A menu or small window next to an element, such as a button. The user closes it with Escape or a click elsewhere.
 
 Open it in a handler, and it appears at the element of that handler. To open it from anywhere else, such as `minnow.command` or an event of a module, set `attach_to`.
 
 With `menu:toggle()`, a second click on the button closes it. Several buttons can share one popup: a click on another button closes it there and opens it here. 
 
-**The keyboard:** on Seaside, a popup that a click opened gets the keyboard at once. On Sway, no popup ever gets it, so nobody can type in one or close it with Escape. For something to type into, use a `ui.panel` with `keyboard = "always"` and `close_on_click_outside = true`, for example with `position = "top_right"`. That works everywhere, also if a command opens it.
+**The keyboard:** a popup that a click or key opened gets the keyboard at once, so an entry with `autofocus` is ready to type in, and Escape closes it. If a command or an event opens it, it needs `keyboard = "always"` for that. While it is open, the bar it belongs to takes the keyboard for it, also if `keyboard` of the bar is `"none"`. On Sway and niri, that needs a bar whose `layer` is `"top"` or `"overlay"`.
+
+**On Sway**, a popup only gets the keyboard if it has a `ui.entry` when it opens. Escape does not close other menus there, but a click elsewhere does. The reason is a fault of Sway: after a click in a popup with the keyboard, no window gets keys until the user clicks one. That still happens with popups that have an entry. `keyboard = "on_click"` turns the keyboard on for a menu anyway, and `ui.defaults { popup = { keyboard = "on_click" } }` for all of them. Minnow notices Sway by the variable `SWAYSOCK`, which Sway sets for the programs it starts. A systemd service needs `systemctl --user import-environment SWAYSOCK`.
 
 Functions inside of the table that use the popup itself, such as `menu:close()`, need a `local menu` on a line before it.
 
@@ -121,6 +123,7 @@ ui.bar {
 - `attach_to`: string. The `id` of the element it belongs to. If a bar is on several monitors, put `monitor.name` into the `id`, and remember in a state which one was clicked.
 - `side`: one of `"auto"`, `"top"`, `"bottom"`, `"left"`, `"right"`. On which side of the element it appears. `"auto"` is away from the edge the bar is at. Default: `"auto"`.
 - `distance`: number, -1000 to 1000. Space between it and the element. Default: `4`.
+- `keyboard`: one of `"auto"`, `"none"`, `"on_click"`, `"always"`. When it gets the keyboard. `"auto"` is like `"on_click"`, but on Sway only for popups with an entry. `"on_click"` is when a click or a key in a window of Minnow opened it, and `"always"` also when a command did. With `"none"`, Minnow never asks for it, but some compositors give it to a popup that a click opened. Default: `"auto"`.
 - `shadow_room`: number, `{ 4, 8 }` or `{ x = 8 }`. Room around it in which its `shadow` can be seen. Without this, as much as the shadow needs. The room costs memory, but it takes no clicks and no place from other windows.
 - `width`: number, 1 to 16384. Its width. Without it, as wide as its content.
 - `height`: number, 1 to 16384. Its height. Without it, as high as its content.
@@ -419,7 +422,7 @@ return ui.switch {
 
 A line of text that the user can edit.
 
-The window needs the keyboard: set `keyboard` of a `ui.panel` or `ui.bar` to `"always"` or `"on_click"`. A `ui.popup` does not get it on every compositor.
+The window needs the keyboard: set `keyboard` of a `ui.panel` or `ui.bar` to `"always"` or `"on_click"`. A `ui.popup` that a click opened has it already.
 
 It is empty again each time the window opens. After Enter it keeps its text, also a password: `ui.find(id):clear()` empties it.
 
@@ -962,6 +965,15 @@ What a window is in front of.
 - `"bottom"`: In front of the wallpaper, behind windows.
 - `"top"`: In front of windows, behind fullscreen ones.
 - `"overlay"`: In front of everything, if the compositor allows it.
+
+## popup_keyboard
+
+When a popup gets the keyboard.
+
+- `"auto"`: When a click or key opened it. On Sway, only if it also has an entry.
+- `"none"`: Never.
+- `"on_click"`: When a click or key opened it.
+- `"always"`: Always when it opens.
 
 ## keyboard_mode
 

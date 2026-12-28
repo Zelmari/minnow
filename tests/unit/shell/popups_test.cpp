@@ -18,6 +18,14 @@ class PopupTest : public ShellTest {
         return found;
     }
     std::vector<Surface *> popups() const { return with_role(Role::popup); }
+    // Slowly enough for everything that follows from the first half.
+    void slow_click(Surface &surface, double x, double y) {
+        seat().enter(surface, x, y);
+        seat().button(BTN_LEFT, true);
+        settle();
+        seat().button(BTN_LEFT, false);
+        settle();
+    }
 };
 
 // A bar with a button that opens a menu, which has a button that opens another.
@@ -268,6 +276,53 @@ TEST_F(PopupTest, HearsTheKeyboard) {
     EXPECT_EQ(command("closed"), "1");
 }
 
+// Some compositors leave the keyboard with the bar.
+TEST_F(PopupTest, HearsTheKeyboardOfItsBar) {
+    start(menu());
+    auto &bar = window("minnow-main");
+    click(bar, 120, 10);
+    EXPECT_EQ(bar.layer.keyboard, 1U) << "the bar asks for it";
+    seat().focus(bar);
+    settle();
+    tap_key(KEY_H);
+    tap_key(KEY_I);
+    EXPECT_EQ(command("text"), "hi");
+    click(*popups().at(0), 50, 10);
+    ASSERT_EQ(popups().size(), 2U);
+    tap_key(KEY_ESC);
+    EXPECT_EQ(popups().size(), 1U) << "Escape closes one at a time";
+    tap_key(KEY_BACKSPACE);
+    EXPECT_EQ(command("text"), "h");
+    tap_key(KEY_ESC);
+    EXPECT_EQ(popups().size(), 0U);
+    EXPECT_EQ(bar.layer.keyboard, 0U);
+    tap_key(KEY_H);
+    EXPECT_EQ(command("closed"), "1");
+}
+
+struct Wish {
+    std::string_view option;
+    unsigned clicked, commanded; // what the bar asks for
+};
+class KeyboardWish : public PopupTest, public testing::WithParamInterface<Wish> {};
+
+TEST_P(KeyboardWish, IsUpToTheConfig) {
+    const auto &[option, clicked, commanded] = GetParam();
+    start(menu("top", option));
+    auto &bar = window("minnow-main");
+    command("toggle");
+    EXPECT_EQ(popups().size(), 1U);
+    EXPECT_EQ(bar.layer.keyboard, commanded);
+    command("toggle");
+    EXPECT_EQ(bar.layer.keyboard, 0U);
+    click(bar, 120, 10);
+    EXPECT_EQ(popups().size(), 1U);
+    EXPECT_EQ(bar.layer.keyboard, clicked);
+}
+INSTANTIATE_TEST_SUITE_P(Popup, KeyboardWish,
+                         testing::Values(Wish{"", 1, 0}, Wish{R"(keyboard = "always",)", 1, 1},
+                                         Wish{R"(keyboard = "none",)", 0, 0}));
+
 TEST_F(PopupTest, AClickOnlyCountsForAMoment) {
     start(menu());
     // The other button, which does not open anything.
@@ -418,6 +473,275 @@ TEST_F(PopupTest, PanelsCloseLikeMenus) {
     EXPECT_EQ(windows("minnow-launcher").size(), 1U);
     click(window("minnow-pinned"), 5, 5);
     EXPECT_EQ(windows("minnow-launcher").size(), 0U);
+}
+
+// A bar with two buttons for one panel, which closes with a click elsewhere.
+std::string toggles(std::string_view click, std::string_view options = "") {
+    return R"(
+        local minnow = require("minnow")
+        local ui = require("minnow.ui")
+        local state = minnow.state { open = false, log = "" }
+        local function log(word) state.log = state.log .. word .. " " end
+        local panel
+        panel = ui.panel { id = "panel", width = 100, height = 100, keyboard = "on_click",
+          close_on_click_outside = true, )" +
+           std::string(options) + R"(
+          on_open = function() log("open") end,
+          on_close = function() state.open = false; log("close") end,
+          content = function() return ui.button { id = "inside", width = 50, height = 50,
+            on_click = function() log("inside") end } end }
+        local function press() end
+        local function click() end
+        )" +
+           std::string(click) +
+           R"(
+        ui.bar { id = "main", height = 30, content = function()
+          return ui.row { gap = 0,
+            ui.button { width = 100, height = 30, on_press = press, on_click = click },
+            ui.button { width = 100, height = 30, on_click = click },
+          }
+        end }
+        minnow.command("open", function() state.open = true; panel:open() end)
+        minnow.command("open_state", function() state.open = true end)
+        minnow.command("log", function() local log = state.log; state.log = ""; return log end)
+    )";
+}
+
+struct Way {
+    std::string_view click, options{};
+};
+class ToggleTest : public PopupTest, public testing::WithParamInterface<Way> {};
+
+TEST_P(ToggleTest, ASecondClickOnTheButtonClosesAPanel) {
+    const auto &[handler, options] = GetParam();
+    start(toggles(handler, options));
+    auto &bar = window("minnow-main");
+    for (int i = 0; i < 4; ++i) {
+        if (i == 3) { // something else has opened it
+            command(options.empty() ? "open" : "open_state");
+        } else {
+            slow_click(bar, 50, 10);
+        }
+        EXPECT_EQ(command("log"), "open ");
+        seat().focus(window("minnow-panel"));
+        settle();
+        if (i == 1) {
+            click(bar, 50, 10);
+        } else {
+            slow_click(bar, 50, 10);
+        }
+        EXPECT_EQ(windows("minnow-panel").size(), 0U);
+        EXPECT_EQ(command("log"), "close ");
+    }
+}
+constexpr std::string_view by_state = "open = function() return state.open end,";
+INSTANTIATE_TEST_SUITE_P(
+    Panel, ToggleTest,
+    testing::Values(
+        Way{"click = function() panel:toggle() end"}, Way{"press = function() panel:toggle() end"},
+        Way{"click = function() if panel.is_open then panel:close() else panel:open() end end"},
+        Way{"click = function() state.open = not state.open end", by_state},
+        Way{"click = function() state.open = not panel.is_open end", by_state},
+        Way{"press = function() state.open = not state.open end", by_state},
+        Way{"minnow.watch(function() return state.open end, function(open) if open then "
+            "panel:open() else panel:close() end end) "
+            "click = function() state.open = not state.open end"}));
+
+TEST_F(PopupTest, AnyOtherClickClosesAPanelToo) {
+    start(toggles("click = function() panel:toggle() end"));
+    auto &bar = window("minnow-main");
+    slow_click(bar, 50, 10);
+    slow_click(window("minnow-panel"), 10, 10);
+    EXPECT_EQ(command("log"), "open inside ");
+    // Another button for the same panel opens it again, for example with
+    // something else in it.
+    slow_click(bar, 150, 10);
+    EXPECT_EQ(command("log"), "close open ");
+    slow_click(bar, 500, 10);
+    EXPECT_EQ(windows("minnow-panel").size(), 0U);
+    EXPECT_EQ(command("log"), "close ");
+    command("open");
+    slow_click(bar, 500, 10);
+    EXPECT_EQ(windows("minnow-panel").size(), 0U);
+    EXPECT_EQ(command("log"), "open close ");
+}
+
+TEST_F(PopupTest, AButtonThatOnlyOpensAPanelLeavesItOpen) {
+    start(toggles("click = function() panel:open() end"));
+    auto &bar = window("minnow-main");
+    command("open");
+    for (int i = 0; i < 2; ++i) {
+        slow_click(bar, 50, 10);
+        EXPECT_EQ(windows("minnow-panel").size(), 1U);
+    }
+    EXPECT_EQ(command("log"), "open ");
+}
+
+class MonitorTest : public ToggleTest {};
+TEST_P(MonitorTest, TheButtonOnAnotherOneMovesAPanelOrClosesIt) {
+    compositor->add_output({.compositor = *compositor, .name = "NEXT"});
+    const auto &[handler, options] = GetParam();
+    start(toggles(handler, options));
+    slow_click(*windows("minnow-main").at(0), 50, 10);
+    EXPECT_EQ(command("log"), "open ");
+    slow_click(*windows("minnow-main").at(1), 50, 10);
+    EXPECT_EQ(command("log"), options.empty() ? "close open " : "close ");
+}
+INSTANTIATE_TEST_SUITE_P(Panel, MonitorTest,
+                         testing::Values(Way{"click = function() panel:toggle() end"},
+                                         Way{"click = function() panel:toggle() end",
+                                             R"(monitor = "NEXT",)"}));
+
+TEST_F(PopupTest, AButtonOnAnotherMonitorMovesAMenuThatNamesItsButton) {
+    compositor->add_output({.compositor = *compositor, .name = "NEXT"});
+    start(R"(
+        local minnow = require("minnow")
+        local ui = require("minnow.ui")
+        local state = minnow.state { at = "", log = "" }
+        local menu = ui.popup { id = "menu",
+          attach_to = function() return "button-" .. state.at end,
+          on_open = function() state.log = state.log .. "open " end,
+          on_close = function() state.log = state.log .. "close " end,
+          content = function() return ui.text { "Hello" } end }
+        ui.bar { id = "main", height = 30, content = function(monitor)
+          return ui.button { id = "button-" .. monitor.name, width = 100, height = 30,
+            on_click = function() state.at = monitor.name; menu:toggle() end }
+        end }
+        minnow.command("log", function() local log = state.log; state.log = ""; return log end)
+    )");
+    slow_click(*windows("minnow-main").at(0), 50, 10);
+    EXPECT_EQ(command("log"), "open ");
+    slow_click(*windows("minnow-main").at(1), 50, 10);
+    EXPECT_EQ(command("log"), "close open ");
+}
+
+// The compositor may tell about the keyboard before or after the click.
+TEST_F(PopupTest, AClickOnTheButtonMayTakeTheKeyboardAway) {
+    start(toggles("click = function() panel:toggle() end"));
+    auto &bar = window("minnow-main");
+    for (const bool before : {true, false}) {
+        click(bar, 50, 10);
+        auto &panel = window("minnow-panel");
+        seat().focus(panel);
+        settle();
+        if (before) {
+            seat().unfocus(panel);
+        }
+        seat().button(BTN_LEFT, true);
+        if (!before) {
+            seat().unfocus(panel);
+        }
+        settle();
+        EXPECT_EQ(windows("minnow-panel").size(), 1U);
+        seat().button(BTN_LEFT, false);
+        settle();
+        EXPECT_EQ(windows("minnow-panel").size(), 0U);
+        EXPECT_EQ(command("log"), "open close ");
+    }
+    // Later it was a click in another program, even if the pointer is still here.
+    click(bar, 50, 10);
+    seat().focus(window("minnow-panel"));
+    settle();
+    seat().unfocus(window("minnow-panel"));
+    settle();
+    EXPECT_EQ(windows("minnow-panel").size(), 0U);
+    // Sway takes it only for a moment if the panel always wants it.
+    click(bar, 50, 10);
+    seat().focus(window("minnow-panel"));
+    settle();
+    seat().unfocus(window("minnow-panel"));
+    seat().focus(window("minnow-panel"));
+    settle();
+    EXPECT_EQ(windows("minnow-panel").size(), 0U);
+    // The bar had it in between.
+    click(bar, 50, 10);
+    seat().focus(window("minnow-panel"));
+    settle();
+    seat().unfocus(window("minnow-panel"));
+    seat().focus(bar);
+    settle();
+    EXPECT_EQ(windows("minnow-panel").size(), 1U);
+    seat().unfocus(bar);
+    settle();
+    EXPECT_EQ(windows("minnow-panel").size(), 0U);
+}
+
+// Sway does it like this if the focus follows the mouse.
+TEST_F(PopupTest, APanelStaysOpenIfThePointerTakesTheKeyboardForAMoment) {
+    start(toggles("click = function() panel:toggle() end"));
+    auto &bar = window("minnow-main");
+    click(bar, 50, 10);
+    auto &panel = window("minnow-panel");
+    seat().focus(panel);
+    settle();
+    seat().unfocus(panel);
+    seat().focus(panel);
+    seat().enter(panel, 10, 10);
+    settle();
+    EXPECT_EQ(windows("minnow-panel").size(), 1U);
+    // Then a click in another program, right after the pointer has left.
+    seat().unfocus(panel);
+    seat().focus(panel);
+    seat().enter(bar, 200, 10);
+    seat().unfocus(panel);
+    seat().focus(panel);
+    settle();
+    EXPECT_EQ(windows("minnow-panel").size(), 0U);
+}
+
+// A list of windows, for example, whose rows bring them to the front.
+TEST_F(PopupTest, APanelClosesIfAClickInItGivesTheKeyboardAway) {
+    start(toggles("click = function() panel:toggle() end"));
+    click(window("minnow-main"), 50, 10);
+    auto &panel = window("minnow-panel");
+    seat().focus(panel);
+    settle();
+    seat().enter(panel, 10, 10);
+    seat().button(BTN_LEFT, true);
+    settle();
+    seat().button(BTN_LEFT, false);
+    seat().unfocus(panel);
+    settle();
+    EXPECT_EQ(command("log"), "open inside close ");
+    EXPECT_EQ(windows("minnow-panel").size(), 0U);
+}
+
+// As Sway does with keyboard = "on_click".
+TEST_F(PopupTest, APanelMayLoseTheKeyboardWhileItOpens) {
+    start(toggles("click = function() panel:toggle() end"));
+    click(window("minnow-main"), 50, 10);
+    auto &panel = window("minnow-panel");
+    seat().focus(panel);
+    seat().unfocus(panel);
+    settle();
+    EXPECT_EQ(windows("minnow-panel").size(), 1U);
+}
+
+TEST_F(PopupTest, APanelStaysOpenBehindItsOwnMenu) {
+    start(R"(
+        local minnow = require("minnow")
+        local ui = require("minnow.ui")
+        local menu = ui.popup { id = "menu", width = 50, height = 50,
+                                content = function() return ui.row {} end }
+        ui.panel { id = "panel", width = 100, height = 100, keyboard = "always", open = true,
+          close_on_click_outside = true, content = function()
+            return ui.button { width = 100, height = 100, on_click = function() menu:toggle() end }
+          end }
+    )");
+    auto &panel = window("minnow-panel");
+    seat().focus(panel);
+    settle();
+    click(panel, 50, 50);
+    ASSERT_EQ(popups().size(), 1U);
+    seat().unfocus(panel);
+    seat().focus(*popups().at(0));
+    settle();
+    click(*popups().at(0), 10, 10);
+    EXPECT_EQ(popups().size(), 1U);
+    EXPECT_EQ(windows("minnow-panel").size(), 1U);
+    seat().unfocus(*popups().at(0));
+    settle();
+    EXPECT_EQ(windows("minnow-panel").size(), 0U);
 }
 
 TEST_F(PopupTest, NormalWindowsBelongToTheUser) {

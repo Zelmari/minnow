@@ -528,6 +528,7 @@ All defaults of Minnow are in these tables. To change one for everything, write 
 | --- | --- |
 | `side` | `"auto"` |
 | `distance` | `4` |
+| `keyboard` | `"auto"` |
 | `blur` | `false` |
 
 #### `ui.window`: `window`

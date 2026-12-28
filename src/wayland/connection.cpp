@@ -498,11 +498,20 @@ void Connection::Internal::keyboards_changed() {
 }
 
 void Connection::Internal::update_keyboards() {
+    // Not when a popup goes, because another one may take its place at once.
+    for (auto *window : windows) {
+        window->take_keyboard_back();
+    }
     const bool wanted =
         std::ranges::any_of(windows, [](const auto *window) { return window->wants_keyboard(); });
     for (const auto &seat : seats) {
         seat->want_keyboard(wanted);
+        seat->route_keys();
     }
+}
+
+bool Connection::Internal::has_keyboard(const Window &window) const noexcept {
+    return std::ranges::any_of(seats, [&](const auto &seat) { return seat->has_keyboard(window); });
 }
 
 bool Connection::supports(Protocol protocol) const noexcept {

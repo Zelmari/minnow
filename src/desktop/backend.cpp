@@ -7,7 +7,6 @@
 
 #include <algorithm>
 #include <cstdlib>
-#include <sys/socket.h>
 #include <utility>
 
 namespace minnow::desktop {
@@ -111,21 +110,11 @@ void WaylandBackend::begin() {
     }
 }
 
-// The variables are inherited, so a compositor that runs inside another one can
-// have those of both. The right socket belongs to the process that also has the
-// Wayland socket.
 void WaylandBackend::find_compositor() {
-    if (std::exchange(checked_, true)) {
-        return;
+    if (!std::exchange(checked_, true)) {
+        compositor_ = Compositor::of(connection_, addresses_);
+        show_features();
     }
-    ucred credentials{};
-    socklen_t size = sizeof(credentials);
-    if (getsockopt(wl_display_get_fd(connection_.display()), SOL_SOCKET, SO_PEERCRED, &credentials,
-                   &size) != 0) {
-        credentials.pid = 0;
-    }
-    compositor_ = Compositor::choose(connection_.loop(), addresses_, credentials.pid);
-    show_features();
 }
 
 void WaylandBackend::show_features() {

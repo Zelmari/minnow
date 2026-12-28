@@ -1,5 +1,6 @@
 #include "support/desktop.hpp"
 
+#include "virtual-keyboard-unstable-v1-client.h"
 #include "wlr-output-management-unstable-v1-client.h"
 #include "wlr-virtual-pointer-unstable-v1-client.h"
 
@@ -12,10 +13,12 @@
 #include <fcntl.h>
 #include <fstream>
 #include <stdexcept>
+#include <sys/mman.h>
 #include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
 #include <wayland-client.h>
+#include <xkbcommon/xkbcommon.h>
 
 // This is only for tests, so it waits for answers and throws when something is
 // wrong.
@@ -64,6 +67,11 @@ struct Desktop::Events {
                 zwlr_virtual_pointer_manager_v1_create_virtual_pointer(pointers, nullptr);
             keep(data, self->pointer_);
             zwlr_virtual_pointer_manager_v1_destroy(pointers);
+        } else if (std::strcmp(interface, wl_seat_interface.name) == 0) {
+            self->seat_ = keep(data, static_cast<wl_seat *>(bind(wl_seat_interface)));
+        } else if (std::strcmp(interface, zwp_virtual_keyboard_manager_v1_interface.name) == 0) {
+            self->keyboards_ = keep(data, static_cast<zwp_virtual_keyboard_manager_v1 *>(
+                                              bind(zwp_virtual_keyboard_manager_v1_interface)));
         }
     }
     static void global_remove(void *, wl_registry *, std::uint32_t) {}
@@ -127,7 +135,8 @@ struct Desktop::Events {
         .succeeded = applied<1>, .failed = applied<2>, .cancelled = applied<3>};
 };
 
-std::unique_ptr<Desktop> Desktop::start(const std::string &compositor, int monitors) {
+std::unique_ptr<Desktop> Desktop::start(const std::string &compositor, int monitors,
+                                        const Desktop *outer, bool focus_follows_mouse) {
     if (!installed(compositor)) {
         return nullptr;
     }
@@ -143,7 +152,9 @@ std::unique_ptr<Desktop> Desktop::start(const std::string &compositor, int monit
     std::ofstream config(self->folder_ / "config");
     config << "xwayland disable\n"
               "default_border none\n"
-              "focus_follows_mouse no\n"
+              "focus_follows_mouse "
+           << (focus_follows_mouse ? "yes" : "no")
+           << "\n"
               "swaybg_command -\n";
     for (int i = 0; i < monitors; ++i) {
         config << "output HEADLESS-" << i + 1 << " resolution 1280x720 position " << i * 1280
@@ -151,10 +162,16 @@ std::unique_ptr<Desktop> Desktop::start(const std::string &compositor, int monit
     }
     config.close();
     std::ofstream(self->folder_ / "rc.xml")
-        << "<labwc_config><desktops><popupTime>0</popupTime>"
+        << "<labwc_config><focus><followMouse>" << (focus_follows_mouse ? "yes" : "no")
+        << "</followMouse></focus><desktops><popupTime>0</popupTime>"
            "<names><name>first</name><name>second</name></names></desktops></labwc_config>\n";
 
-    self->launch(compositor, monitors);
+    std::ofstream(self->folder_ / "config.kdl")
+        << "hotkey-overlay { skip-at-startup; }\n"
+           "prefer-no-csd\n"
+        << (focus_follows_mouse ? "input { focus-follows-mouse; }\n" : "");
+
+    self->launch(compositor, monitors, outer);
 
     const auto deadline = std::chrono::steady_clock::now() + 20s;
     while (self->display_ == nullptr) {
@@ -176,7 +193,7 @@ std::unique_ptr<Desktop> Desktop::start(const std::string &compositor, int monit
     return self;
 }
 
-void Desktop::launch(const std::string &compositor, int monitors) {
+void Desktop::launch(const std::string &compositor, int monitors, const Desktop *outer) {
     const auto folder = folder_.string(), file = folder + "/config", log = folder + "/log";
     const auto count = std::to_string(monitors);
     int stop[2], started[2];
@@ -214,11 +231,17 @@ void Desktop::launch(const std::string &compositor, int monitors) {
                  {"WLR_HEADLESS_OUTPUTS", count.c_str()}}) {
             setenv(name, value, 1);
         }
+        if (outer != nullptr) {
+            setenv("WAYLAND_DISPLAY", outer->socket(), 1);
+            setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1);
+        }
         const int output = open(log.c_str(), O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
         dup2(output, 1);
         dup2(output, 2);
         if (compositor == "sway") {
             execlp("sway", "sway", "--unsupported-gpu", "--config", file.c_str(), nullptr);
+        } else if (compositor == "niri") {
+            execlp("niri", "niri", "--config", (folder + "/config.kdl").c_str(), nullptr);
         } else {
             execlp(compositor.c_str(), compositor.c_str(), "-C", folder.c_str(), nullptr);
         }
@@ -321,6 +344,42 @@ void Desktop::scroll(double distance, int clicks) {
                                           wl_fixed_from_double(distance), clicks);
     zwlr_virtual_pointer_v1_frame(pointer_);
     sync();
+}
+
+void Desktop::add_keyboard() {
+    if (seat_ == nullptr || keyboards_ == nullptr) {
+        throw std::runtime_error("the compositor has no virtual keyboards");
+    }
+    auto *context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+    const xkb_rule_names names{
+        .rules = nullptr, .model = nullptr, .layout = "us", .variant = nullptr, .options = nullptr};
+    auto *layout = xkb_keymap_new_from_names(context, &names, XKB_KEYMAP_COMPILE_NO_FLAGS);
+    char *text = xkb_keymap_get_as_string(layout, XKB_KEYMAP_FORMAT_TEXT_V1);
+    const auto size = std::strlen(text) + 1;
+    const int file = memfd_create("keymap", MFD_CLOEXEC);
+    const bool written = write(file, text, size) == static_cast<ssize_t>(size);
+    std::free(text);
+    xkb_keymap_unref(layout);
+    xkb_context_unref(context);
+    if (!written) {
+        throw std::runtime_error("cannot write a keyboard layout");
+    }
+    keyboard_ = Events::keep(
+        this, zwp_virtual_keyboard_manager_v1_create_virtual_keyboard(keyboards_, seat_));
+    zwp_virtual_keyboard_v1_keymap(keyboard_, WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, file,
+                                   static_cast<std::uint32_t>(size));
+    sync();
+    close(file);
+}
+
+void Desktop::type(std::uint32_t key) {
+    if (keyboard_ == nullptr) {
+        add_keyboard();
+    }
+    for (const std::uint32_t pressed : {1U, 0U}) {
+        zwp_virtual_keyboard_v1_key(keyboard_, 0, key, pressed);
+        sync();
+    }
 }
 
 Screenshot Desktop::screenshot(const std::string &monitor) const {

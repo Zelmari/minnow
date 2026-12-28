@@ -81,7 +81,8 @@ class WindowOwner {
     // There is no leave when the window is hidden with the pointer in it.
     virtual void pointer(const PointerEvent &) {}
     virtual void touch(const TouchEvent &) {}
-    // Whether keys go to this window.
+    // Whether keys go to this window. The compositor may send them to a window it
+    // is a popup of, see Popup::Options::keyboard.
     virtual void keyboard_focus(bool) {}
     virtual void key(const KeyEvent &) {}
     virtual void edit_text(const TextEdit &) {}
@@ -155,6 +156,14 @@ class Window {
     virtual void acknowledge(std::uint32_t serial) = 0;
     virtual bool wants_keyboard() const noexcept = 0;
     virtual bool can_have_popups() const noexcept { return true; }
+    // Whether keys for the window it belongs to are for this one.
+    virtual bool takes_keys_of_parent() const noexcept { return false; }
+    // A popup needs keys, and may only get those sent to this window. Returns
+    // whether the compositor has to hear about it before the popup appears.
+    virtual bool lend_keyboard() { return false; }
+    // Takes it back if no popup needs it any more.
+    virtual void take_keyboard_back() {}
+    bool popups_need_keyboard() const noexcept;
     // Whether to ask for a size with a commit before the first frame.
     virtual bool asks_first() const noexcept { return true; }
     // Whether it may take the size and place it was given last.
@@ -167,6 +176,9 @@ class Window {
     void set_size(Size size);
     // Something other than the picture changed and has to be sent.
     void changed();
+    // Sends it now, before anything that follows. If it has to wait for the next
+    // picture, it still does.
+    void send_changes();
     void around_changed();
     // Also if only that has changed, and not the size of the content.
     void resize_around(const Margins &before);
@@ -196,6 +208,8 @@ class Window {
     void set_scale(std::uint32_t scale);
     void guess_scale();
     void monitor_removed(wl_output *output);
+    // The innermost popup that takes the keys sent to this window, or itself.
+    Window &key_target() noexcept;
 
     Connection &connection_;
     WindowOwner &owner_;
@@ -295,12 +309,17 @@ class LayerWindow final : public Window {
     void acknowledge(std::uint32_t serial) override;
     bool wants_keyboard() const noexcept override;
     zwlr_layer_surface_v1 *layer_surface() const noexcept override { return role_.get(); }
+    bool lend_keyboard() override;
+    void take_keyboard_back() override;
+    void send_keyboard();
     // What the compositor is told, which knows nothing about the room around.
     Options sent_options() const noexcept;
     static Margins room_around(const Options &options) noexcept;
     void send_options(const Options *previous);
 
     Options options_;
+    bool lent_ = false;      // has the keyboard for a popup
+    bool returning_ = false; // still has it, but the compositor will take it back
     Owned<zwlr_layer_surface_v1> role_;
     bool popups_asked_ = false; // move_popups_first() waits for the answer
 };
@@ -337,10 +356,13 @@ class Popup final : public Window {
         int offset_x = 0, offset_y = 0;
         // What the compositor may do if it does not fit on the monitor.
         bool flip = true, slide = true, resize = false;
-        // Set for menus: keys go to the popup, and a click outside closes it.
-        // Use the action of the click or key press that opened it. The
+        // Set for menus: a click outside closes it, and some compositors send it
+        // the keys. Use the action of the click or key press that opened it. The
         // compositor may refuse, and then closes it at once.
         std::optional<UserAction> grab{};
+        // Other compositors send the keys to the bar or panel it belongs to. With
+        // this they come here, and the bar asks for the keyboard if it has none.
+        bool keyboard = false;
         bool operator==(const Options &) const = default;
     };
 
@@ -355,6 +377,8 @@ class Popup final : public Window {
     // Relative to the parent, once the compositor has decided.
     int x() const noexcept { return place_.x; }
     int y() const noexcept { return place_.y; }
+    // Null after it was destroyed.
+    const Window *parent() const noexcept { return parent_; }
 
   private:
     struct Events;
@@ -365,11 +389,15 @@ class Popup final : public Window {
     void acknowledge(std::uint32_t serial) override;
     void send_geometry(); // which part is the content
     bool wants_keyboard() const noexcept override;
+    bool takes_keys_of_parent() const noexcept override { return options_.keyboard; }
+    // Returns whether the compositor has to hear about it first.
+    bool borrow_keyboard();
     bool asks_first() const noexcept override;
     bool may_confirm() const noexcept override { return !waits_for_parent_; }
     xdg_surface *shell_surface() const noexcept override { return shell_surface_.get(); }
     Owned<xdg_positioner> make_positioner() const;
     void attach_to_parent();
+    void create_popup();
     void reposition();
     // The content of the parent is about to move this far inside of its window.
     // Returns false if this popup cannot get ready for that.
@@ -380,6 +408,8 @@ class Popup final : public Window {
     Window *parent_; // null after it was destroyed
     Options options_;
     Area place_;
+    bool attached_ = false;
+    std::shared_ptr<bool> waiting_; // for the keyboard, before it appears
     bool waits_for_parent_ = false;
     int expected_x_ = 0, expected_y_ = 0;
     bool has_geometry_ = false; // the compositor knows which part is the content
