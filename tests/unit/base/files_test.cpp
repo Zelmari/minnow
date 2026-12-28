@@ -352,6 +352,86 @@ TEST_F(ReadWriteTest, EveryTextIsWrittenEvenIfItTakesLongerThanTheEnd) {
     EXPECT_TRUE(fs::is_empty(path("minnow/writing")));
 }
 
+TEST_F(ReadWriteTest, TextsStayInOrderWithoutAPlaceForLocks) {
+    testing::with_drives(folder, [&](testing::Drives &drives) {
+        unsetenv("XDG_RUNTIME_DIR");
+        fs::create_directory(path("real"));
+        {
+            testing::SlowFolder drive(drives.connection.get(), path("real"));
+            drive.hang();
+            {
+                FileWriter writer(*loop);
+                // The first one takes much longer.
+                writer.write(drives.dead + "/a", std::string(4000000, '1'));
+                ASSERT_TRUE(until([&] { return drive.waiting() > 0; }));
+                writer.write(drives.dead + "/a", "2");
+            }
+            drive.go_on();
+            // Until nobody writes any more.
+            ASSERT_TRUE(until([&] {
+                const auto entries = fs::directory_iterator(path("real"));
+                return fs::exists(path("real/a")) && std::distance(begin(entries), {}) == 1;
+            }));
+            EXPECT_EQ(text_of(path("real/a")).substr(0, 10), "2");
+        }
+        drives.connection.reset();
+    });
+}
+
+// What a crash leaves in the folder with the turns, and two that write at once.
+TEST_F(ReadWriteTest, OldTurnsHoldUpNobody) {
+    setenv("XDG_RUNTIME_DIR", folder.c_str(), 1);
+    {
+        FileWriter writer(*loop);
+        writer.update(
+            path("a"),
+            [](const Result<std::string> &) -> Result<std::string> {
+                kill(getpid(), SIGKILL);
+                return "";
+            },
+            limits::file);
+    }
+    EXPECT_FALSE(fs::is_empty(path("minnow/writing")));
+    EXPECT_FALSE(still_written(path("a")));
+    bool ended = false;
+    FileWriter writer(*loop);
+    writer.write(path("a"), "1", [&](const Result<void> &result) { ended = result.has_value(); });
+    ASSERT_TRUE(until([&] { return ended; }));
+    EXPECT_TRUE(fs::is_empty(path("minnow/writing")));
+}
+
+TEST_F(ReadWriteTest, SeveralMinnowsTakeTurns) {
+    setenv("XDG_RUNTIME_DIR", folder.c_str(), 1);
+    put("a", "");
+    constexpr int minnows = 4, texts = 25;
+    std::vector<pid_t> processes;
+    for (int i = 0; i < minnows; ++i) {
+        processes.push_back(fork());
+        if (processes.back() == 0) {
+            alarm(60);
+            const auto own = std::move(*Loop::create());
+            for (int j = 0; j < texts; ++j) {
+                FileWriter writer(*own);
+                writer.update(
+                    path("a"),
+                    [&](const Result<std::string> &old) {
+                        // Whoever comes later has to see that this one is at work.
+                        return *old + (still_written(path("a")) ? "." : "?");
+                    },
+                    limits::file);
+            }
+            _exit(0);
+        }
+    }
+    for (const pid_t pid : processes) {
+        int status = 0;
+        ASSERT_EQ(waitpid(pid, &status, 0), pid);
+        EXPECT_EQ(status, 0);
+    }
+    ASSERT_TRUE(until([&] { return fs::is_empty(path("minnow/writing")); }));
+    EXPECT_EQ(text_of(path("a")), std::string(std::size_t{minnows} * texts, '.'));
+}
+
 TEST_F(ReadWriteTest, TheNewestTextWinsOnASlowDrive) {
     testing::with_drives(folder, [&](testing::Drives &drives) {
         setenv("XDG_RUNTIME_DIR", folder.c_str(), 1);

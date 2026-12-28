@@ -1,7 +1,5 @@
 #include "base/errand.hpp"
 
-#include "base/fd.hpp"
-
 #include <algorithm>
 #include <array>
 #include <cerrno>
@@ -663,6 +661,10 @@ Errand::~Errand() {
 
 bool Errand::running() const noexcept {
     return state_ && !state_->ended;
+}
+
+Fd Errand::process() const noexcept {
+    return Fd(running() && state_->pid > 0 ? pidfd_open(state_->pid, 0) : -1);
 }
 
 void Errand::wait(Clock::time_point until, Clock::time_point until_near) {

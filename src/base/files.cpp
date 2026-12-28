@@ -16,6 +16,7 @@
 #include <fcntl.h>
 #include <memory>
 #include <optional>
+#include <poll.h>
 #include <sys/epoll.h>
 #include <sys/file.h>
 #include <sys/inotify.h>
@@ -252,7 +253,8 @@ namespace {
 // Several processes can be about to write the same file, also one that an earlier
 // Minnow has left behind. They take turns in the order in which they were started,
 // so that the newest text wins. Each has a file here with a lock on it, and waits
-// for those before it. The lock is gone when its process is, whatever happens.
+// for those before it. The lock is gone when its process is, whatever happens. Then
+// the file means nothing any more, and the next one that waits removes it.
 class Turn {
   public:
     explicit Turn(const std::string &path) {
@@ -261,26 +263,29 @@ class Turn {
             return;
         }
         folder_ = runtime + std::string("/minnow/writing");
-        std::array<char, 40> text;
+        std::array<char, 64> text;
         // The clock is the same for all processes and never goes back.
         timespec now{};
         clock_gettime(CLOCK_BOOTTIME, &now);
         static std::uint64_t last = 0;
         last = std::max(last + 1, static_cast<std::uint64_t>(now.tv_sec) * 1'000'000'000U +
                                       static_cast<std::uint64_t>(now.tv_nsec));
-        std::snprintf(text.data(), text.size(), "%016zx-%020llu", std::hash<std::string>{}(path),
-                      static_cast<unsigned long long>(last));
+        std::snprintf(text.data(), text.size(), "%016zx-%020llu-%d", std::hash<std::string>{}(path),
+                      static_cast<unsigned long long>(last), getpid());
         name_ = text.data();
     }
 
     // Only one with this has a place that others respect.
     void take() {
-        const auto file = folder_ + '/' + name_;
         if (name_.empty() || make_folders(folder_) != 0) {
             return;
         }
-        lock_.reset(open(file.c_str(), O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600));
-        if (lock_ && flock(lock_.get(), LOCK_EX | LOCK_NB) != 0) {
+        // It gets its name once it is locked, or another Minnow could take it for
+        // one that is left over.
+        lock_.reset(open(folder_.c_str(), O_RDWR | O_TMPFILE | O_CLOEXEC, 0600));
+        if (lock_ && (flock(lock_.get(), LOCK_EX | LOCK_NB) != 0 ||
+                      linkat(AT_FDCWD, ("/proc/self/fd/" + std::to_string(lock_.get())).c_str(),
+                             AT_FDCWD, (folder_ + '/' + name_).c_str(), AT_SYMLINK_FOLLOW) != 0)) {
             lock_.reset();
         }
     }
@@ -431,14 +436,28 @@ void FileWriter::start(Job &job) {
     job.slow.start(overtaken_after);
     Turn turn(job.file);
     turn.take();
+    // Without a place for locks, those of this Minnow still take turns. When it ends,
+    // one can start while the one before it is at work.
+    Fd before;
+    if (turn.lock() < 0) {
+        const auto other = std::ranges::find_if(jobs_, [&](const Job &one) {
+            return &one != &job && one.started && one.file == job.file;
+        });
+        if (other != jobs_.end()) {
+            before = other->errand.process();
+        }
+    }
     job.errand = Errand(
         loop_,
         {.path = job.path,
          .work =
-             [&job, &turn, shell = getpid()](const Errand::Send &send) {
+             [&job, &turn, &before, shell = getpid()](const Errand::Send &send) {
                  // If the shell has to do this itself, it must not wait.
                  if (getpid() != shell) {
                      turn.wait();
+                     pollfd end{.fd = before.get(), .events = POLLIN, .revents = 0};
+                     while (before && poll(&end, 1, -1) < 0 && errno == EINTR) {
+                     }
                  }
                  const auto result = job.work(job.path);
                  turn.done();
@@ -451,7 +470,7 @@ void FileWriter::start(Job &job) {
                               ? failure("Could not write " + job.path + ": it was stopped")
                               : unpack_result(messages.front()).transform([](const auto &) {}));
              },
-         .keep = turn.lock(),
+         .keep = before ? before.get() : turn.lock(),
          .must_finish = true});
     turn.pass_on();
 }

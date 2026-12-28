@@ -1,6 +1,7 @@
 #pragma once
 
 #include "base/error.hpp"
+#include "base/fd.hpp"
 #include "base/loop.hpp"
 
 #include <cstdint>
@@ -90,6 +91,9 @@ class Errand {
     ~Errand();
 
     bool running() const noexcept;
+    // Can be read once its process has ended, also in other errands. Empty if it has
+    // none.
+    Fd process() const noexcept;
     // Waits for the end, but not after this moment. If the drive is known not to
     // answer, it waits only for work that must finish.
     void wait(Loop::Clock::time_point until) { wait(until, until); }
