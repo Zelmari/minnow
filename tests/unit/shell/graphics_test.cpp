@@ -244,6 +244,22 @@ TEST_F(GraphicsTest, AShaderWithAMistakeIsAProblemOfTheConfig) {
     EXPECT_EQ(messages.size(), 1U);
 }
 
+// Other code in another state is another try.
+TEST_F(GraphicsTest, AnotherShaderInAnotherStateMayWork) {
+    start(bars(R"(ui.shader { code = "blue", width = 50, height = 20, hover = { code = "yellow" },
+        fallback = { background = "#ff0000" } })"));
+    settle();
+    EXPECT_EQ(a().pixel(5, 5), red);
+    seat().enter(a(), 10, 10);
+    settle();
+    EXPECT_EQ(a().pixel(5, 5), yellow);
+    seat().leave(a());
+    settle();
+    EXPECT_EQ(a().pixel(5, 5), red);
+    expected = messages;
+    EXPECT_EQ(messages.size(), 1U);
+}
+
 TEST_F(GraphicsTest, ShowsAnotherWindowWhileItIsThere) {
     auto &mail = compositor->add_program({.identifier = "mail", .size = {64, 32}, .color = blue});
     start(bars(R"(ui.image { source = "window:mail", width = 40, height = 20,
