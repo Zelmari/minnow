@@ -17,9 +17,14 @@ constexpr int refused = 3;
 
 ScreenLock::ScreenLock(Loop &loop, Options options)
     : loop_(loop), options_(std::move(options)), commands_(loop), scopes_(loop),
-      patience_(loop, [this] {
-          fail(Failure::Kind::timed_out, "minnow-lock has not locked the screen in time");
-      }),
+      patience_(loop,
+                [this] {
+                    // Ours says that only once, but may have had to lock again.
+                    if (find_lock()) {
+                        return finish({});
+                    }
+                    fail(Failure::Kind::timed_out, "minnow-lock has not locked the screen in time");
+                }),
       again_(loop, [this] { look(); }) {}
 
 bool ScreenLock::locked() {

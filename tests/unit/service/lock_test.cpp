@@ -179,6 +179,22 @@ TEST_F(LockTest, LocksAgainRightAfterTheEnd) {
     EXPECT_EQ(starts(), 2);
 }
 
+// The compositor can end a lock, and then minnow-lock locks again.
+TEST_F(LockTest, HearsOfALockThatCameBack) {
+    options.patience = 200ms;
+    create();
+    press();
+    answered(1);
+    write("linger", "");
+    write("end", "");
+    until([] { return !find_lock(); });
+    press();
+    const auto back = announce_lock();
+    answered(2);
+    EXPECT_FALSE(answers[1]) << texts[1];
+    std::filesystem::remove(folder + "/linger");
+}
+
 TEST_F(LockTest, SeesALockOfSomebodyElse) {
     int runs = 0;
     bool locked = false;
