@@ -139,16 +139,20 @@ void Screen::follow_click() {
 // or after the click itself.
 void Screen::keyboard_left(View &from) {
     from.left_keyboard_ = true;
+    pointer_crossed_ = false;
     if (std::exchange(keyboard_leaving_, true)) {
         return;
     }
     after_answers([this, clicks = settled_clicks_] {
         keyboard_leaving_ = false;
         // Sway takes it from a window with keyboard = "always" for a click
-        // elsewhere, and gives it back at once.
+        // elsewhere, and gives it back at once. If the focus follows the mouse,
+        // it does so when the pointer enters a window too, and then tells about
+        // the pointer afterwards.
         std::vector<const View *> returned;
         for (auto *view : views_) {
-            if (std::exchange(view->left_keyboard_, false) && view->has_keyboard_) {
+            if (std::exchange(view->left_keyboard_, false) && view->has_keyboard_ &&
+                !pointer_crossed_) {
                 returned.push_back(view);
             }
         }
@@ -525,6 +529,7 @@ void View::pointer(const wayland::PointerEvent &event) {
     const auto position = to_point(event.x, event.y);
     switch (event.kind) {
     case Kind::enter:
+        screen_.pointer_crossed_ = true;
         hold_place(-held_);
         [[fallthrough]];
     case Kind::move:
@@ -532,6 +537,7 @@ void View::pointer(const wayland::PointerEvent &event) {
         tree.pointer_move(position, now);
         break;
     case Kind::leave:
+        screen_.pointer_crossed_ = true;
         hold_place(-held_);
         pointer_.reset();
         tree.pointer_leave();

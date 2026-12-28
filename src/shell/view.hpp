@@ -94,6 +94,7 @@ class Screen {
     bool released_ = false;
     std::optional<bool> popups_lose_keyboard_; // once somebody has asked
     bool keyboard_leaving_ = false;
+    bool pointer_crossed_ = false; // into or out of a window of ours since then
     bool clipboard_known_ = false;
     std::unique_ptr<Tooltip> tooltip_;
     Loop::Hook hook_;
