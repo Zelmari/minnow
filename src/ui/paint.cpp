@@ -392,7 +392,7 @@ void Tree::paint_text(paint::Canvas &canvas, Node &node, paint::Color color) {
     if (!uses_text(node) || color.alpha == 0 || node.text().empty()) {
         return;
     }
-    const paint::Rect box = content_box(node);
+    const paint::Rect box = text_box(node);
     // The layout measured it before anything was moved to whole pixels. Rounded
     // up, there is never less room than it counted on.
     const float width = std::ceil(box.width - 1.F / 64);
@@ -581,7 +581,9 @@ Tree::Bar Tree::bar(const Node &node) const noexcept {
                            : 0;
     const float thick =
         std::fmin(std::fmax(std::round(node.get(Prop::thickness).number() * scale_), 1.F), room);
-    const float along = std::round(std::fmax(length - knob, 0.F) * fraction(node));
+    // Rounding up must not move the end out of a length with half a pixel.
+    const float most = std::fmax(length - knob, 0.F);
+    const float along = std::fmin(std::round(most * fraction(node)), std::floor(most));
     const float filled = along + std::round(knob / 2);
     const float side = std::round((room - thick) / 2);
     const float knob_side = std::round((room - knob) / 2);

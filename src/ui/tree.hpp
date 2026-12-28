@@ -384,6 +384,7 @@ class Tree {
     TextPart &measure_text(Node &node, float width);
     void remember(TextPart &text, std::unique_ptr<text::Layout> layout, float limit) const;
     paint::Rect content_box(const Node &node) const noexcept;
+    paint::Rect text_box(const Node &node) const noexcept;
     bool uses_text(const Node &node) const noexcept;
     bool ink_stale(const Node &node) const noexcept;
     void request_picture(Node &node);

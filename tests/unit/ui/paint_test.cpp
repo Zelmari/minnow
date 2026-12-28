@@ -503,6 +503,35 @@ class RealWindow final : public Host {
     std::vector<std::uint32_t> pixels_;
 };
 
+// Rounded to whole pixels, content must still end where its element does.
+TEST(Damage, MetersStayInsideWithHalfPixelsOfPadding) {
+    FakeText text;
+    for (const Prop side :
+         {Prop::padding_top, Prop::padding_right, Prop::padding_bottom, Prop::padding_left}) {
+        for (const Type type : {Type::progress, Type::slider, Type::ring}) {
+            for (const bool vertical : {false, true}) {
+                SCOPED_TRACE(std::string(info(side).name) + " of " + std::string(name(type)) +
+                             (vertical ? ", vertical" : ""));
+                RealWindow window(text, 60, 60, 1);
+                Node *node = window.add(type);
+                node->set(Prop::position, Value::choice(Position::absolute));
+                node->set(Prop::left, px(10));
+                node->set(Prop::top, px(10));
+                node->set(Prop::width, px(20));
+                node->set(Prop::height, px(20));
+                node->set(Prop::vertical, Value::boolean(vertical));
+                node->set(Prop::thickness, px(type == Type::ring ? 4 : 20));
+                node->set(Prop::track_color, Value::color({0, 0, 255, 255}));
+                node->set(Prop::value, px(100));
+                node->set(side, px(2.5F));
+                EXPECT_TRUE(window.frame());
+                node->remove();
+                EXPECT_TRUE(window.frame());
+            }
+        }
+    }
+}
+
 TEST(Paint, RealTextLooksTheSameWhenItScrolls) {
     const auto text = text::Engine::create();
     ASSERT_TRUE(text) << text.error().message;
