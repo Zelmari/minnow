@@ -80,11 +80,17 @@ bool send(int fd, Kind kind, std::string_view text = {}) noexcept {
     return sent == static_cast<ssize_t>(header.size() + text.size());
 }
 
+// The lock screen is gone, or the user has given up. No module may hear of it: some
+// count a conversation that fails as a wrong password, and lock the account.
+[[noreturn]] void leave() noexcept {
+    _exit(1);
+}
+
 // Reads straight into the memory that PAM takes over, so there is one copy.
 char *read_answer(int fd) noexcept {
     std::array<unsigned char, 2> length{};
     if (!read_all(fd, length.data(), length.size())) {
-        return nullptr;
+        leave();
     }
     const std::size_t size = length[0] | static_cast<std::size_t>(length[1]) << 8;
     if (size > answer_limit) {
@@ -96,7 +102,10 @@ char *read_answer(int fd) noexcept {
     }
     // Never written to the disk. Fails only if the user may lock no memory at all.
     static_cast<void>(mlock(answer, size + 1));
-    if (!read_all(fd, answer, size) || std::memchr(answer, 0, size) != nullptr) {
+    if (!read_all(fd, answer, size)) {
+        leave();
+    }
+    if (std::memchr(answer, 0, size) != nullptr) {
         std::free(answer);
         return nullptr;
     }
@@ -115,24 +124,28 @@ int converse(int count, const pam_message **messages, pam_response **responses,
     if (answers == nullptr) {
         return PAM_BUF_ERR;
     }
+    const auto tell = [&](Kind kind, std::string_view text) {
+        if (!send(pipes.messages, kind, text)) {
+            leave();
+        }
+    };
     const auto handle = [&](int i) {
         const char *given = messages[i]->msg;
         const std::string_view text = given == nullptr ? "" : given;
         switch (messages[i]->msg_style) {
         case PAM_PROMPT_ECHO_OFF:
         case PAM_PROMPT_ECHO_ON:
-            answers[i].resp =
-                send(pipes.messages,
-                     messages[i]->msg_style == PAM_PROMPT_ECHO_OFF ? Kind::ask_hidden
-                                                                   : Kind::ask_visible,
-                     text)
-                    ? read_answer(pipes.answers)
-                    : nullptr;
+            tell(messages[i]->msg_style == PAM_PROMPT_ECHO_OFF ? Kind::ask_hidden
+                                                               : Kind::ask_visible,
+                 text);
+            answers[i].resp = read_answer(pipes.answers);
             return answers[i].resp != nullptr;
         case PAM_ERROR_MSG:
-            return send(pipes.messages, Kind::error, text);
+            tell(Kind::error, text);
+            return true;
         case PAM_TEXT_INFO:
-            return send(pipes.messages, Kind::info, text);
+            tell(Kind::info, text);
+            return true;
         default:
             return false;
         }

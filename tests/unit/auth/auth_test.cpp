@@ -196,11 +196,36 @@ TEST_F(AuthTest, CutsLongMessages) {
 }
 
 TEST_F(AuthTest, EndsWhenNobodyAnswers) {
+    // Modules such as pam_faillock would count it as a wrong password.
+    const auto counted = folder / "counted";
+    setenv("MINNOW_TEST_COUNT", counted.c_str(), 1);
     start({"[ask=Password: ]"});
     next();
     input.reset();
+    EXPECT_EQ(next(), std::nullopt);
+    EXPECT_NE(exit_code(), 0);
+    EXPECT_FALSE(std::filesystem::exists(counted));
+
+    // The same when only half of an answer comes, or nobody hears the question.
+    start({"[ask=Password: ]"});
+    next();
+    ASSERT_EQ(write(input.get(), "\x05\0ab", 4), 4);
+    input.reset();
+    EXPECT_EQ(next(), std::nullopt);
+    EXPECT_NE(exit_code(), 0);
+    start({"wait=100 [ask=Password: ]"});
+    output.reset();
+    EXPECT_NE(exit_code(), 0);
+    EXPECT_FALSE(std::filesystem::exists(counted));
+
+    // This one is counted, which shows that the test would notice.
+    start({"[ask=Password: ]"});
+    next();
+    answer(std::string("a\0b", 3));
     EXPECT_NE(next()->kind, Kind::accepted);
     EXPECT_NE(exit_code(), 0);
+    EXPECT_TRUE(std::filesystem::exists(counted));
+    unsetenv("MINNOW_TEST_COUNT");
 }
 
 TEST_F(AuthTest, SaysWhenNothingCouldBeChecked) {

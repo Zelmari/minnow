@@ -39,6 +39,10 @@ int run(pam_handle_t *pam, int count, const char **steps) {
         if (name == "ask" || name == "see") {
             const int result = ask(name == "ask" ? PAM_PROMPT_ECHO_OFF : PAM_PROMPT_ECHO_ON, value);
             if (result != PAM_SUCCESS) {
+                // Where others would count a wrong password.
+                if (const char *file = std::getenv("MINNOW_TEST_COUNT")) {
+                    close(open(file, O_WRONLY | O_CREAT | O_CLOEXEC, 0600));
+                }
                 return result;
             }
         } else if (name == "drop") {
