@@ -11,6 +11,7 @@
 #include <functional>
 #include <gtest/gtest.h>
 #include <linux/input-event-codes.h>
+#include <source_location>
 #include <spawn.h>
 #include <stdexcept>
 #include <string>
@@ -139,11 +140,13 @@ class ShellTest : public testing::TestWithParam<const char *> {
         return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
     }
 
-    static void until(const std::function<bool()> &condition) {
+    static void until(const std::function<bool()> &condition,
+                      std::source_location where = std::source_location::current()) {
         const auto deadline = Clock::now() + 20s;
         while (!condition()) {
             if (Clock::now() > deadline) {
-                throw std::runtime_error("nothing happened");
+                throw std::runtime_error("nothing happened in 20 s, waiting in line " +
+                                         std::to_string(where.line()));
             }
             std::this_thread::sleep_for(20ms);
         }
@@ -338,16 +341,29 @@ constexpr const char *taskbar = R"(
 // The compositor is a real one, but its monitors are not.
 TEST_P(ShellTest, MonitorsSleepWhileNobodyIsThere) {
     desktop->move_pointer(100, 100);
+    // Awake lasts only half a second, too short to ask for on a slow computer. So the
+    // config notes each change, in the order in which the compositor tells.
     start(R"(
         local minnow = require("minnow")
         local idle, monitors = require("minnow.idle"), require("minnow.monitors")
-        local away = idle.watch { after = 0.5 }
+        local notes = {}
+        local function note(text) return function() notes[#notes + 1] = text end end
+        local away = idle.watch { after = 0.5, on_idle = note("away"), on_return = note("back") }
+        -- The same clock, which also runs while the computer is kept awake.
+        idle.watch { after = 1, ignore_keep_awake = true, on_idle = note("later") }
         minnow.watch(function() monitors.asleep = away.idle end)
         minnow.command("asleep", function() return tostring(monitors.asleep) end)
+        minnow.command("notes", function()
+            local text = table.concat(notes, " ")
+            notes = {}
+            return text
+        end)
         minnow.command("awake", function(value) idle.keep_awake = value == "yes" end)
     )");
-    const auto asleep = [](const char *value) {
-        until([&] { return ctl({"call", "asleep"}).output == value + std::string("\n"); });
+    const auto asleep = [] { return ctl({"call", "asleep"}).output; };
+    std::string notes;
+    const auto note = [&](std::string_view text) {
+        until([&] { return (notes += ctl({"call", "notes"}).output + " ").contains(text); });
     };
     const auto off = [&] {
         if (std::string_view(GetParam()) != "sway") {
@@ -367,16 +383,25 @@ TEST_P(ShellTest, MonitorsSleepWhileNobodyIsThere) {
         }
     };
     name_sway();
-    asleep("true");
+    until([&] { return asleep() == "true\n"; });
     expect_off(2);
+    ctl({"call", "notes"});
     desktop->move_pointer(200, 200);
-    asleep("false");
+    note("back");
+    // Sway turns the monitors on first. Should this take longer, or the computer be slow,
+    // they are off again, which the test allows too.
+    std::this_thread::sleep_for(100ms);
     ctl({"call", "awake", "yes"});
+    ctl({"call", "notes"});
+    notes.clear();
     desktop->move_pointer(100, 100);
-    std::this_thread::sleep_for(1500ms);
-    EXPECT_EQ(ctl({"call", "asleep"}).output, "false\n");
+    note("later");
+    EXPECT_FALSE(notes.contains("away")) << notes;
+    // On a slow computer, the second move may come after that.
+    until([&] { return asleep() == "false\n"; });
+    expect_off(0);
     ctl({"call", "awake", "no"});
-    asleep("true");
+    until([&] { return asleep() == "true\n"; });
     expect_off(2);
     // Nobody else would turn them on.
     kill(minnow, SIGTERM);
