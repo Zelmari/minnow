@@ -404,7 +404,7 @@ Source::Hold::~Hold() {
     }
 }
 
-Service::~Service() {
+void Service::end() noexcept {
     std::erase(graph.leaving, this);
 }
 

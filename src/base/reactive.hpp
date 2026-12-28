@@ -75,7 +75,9 @@ class Source {
 // closed and opened again does not restart it.
 class Service : public Source {
   public:
-    ~Service() override;
+    // Inline, and the same in Object. The compiler then sees that nobody uses the virtual functions
+    // of the interfaces generated from api/, and leaves out their tables: 4 KiB in every process.
+    [[gnu::always_inline]] ~Service() override { end(); }
 
   protected:
     Service() noexcept : Source(Kind::service) {}
@@ -87,6 +89,7 @@ class Service : public Source {
     friend detail::Graph;
     friend Computed;
     explicit Service(Kind kind) noexcept : Source(kind) {}
+    void end() noexcept;
 };
 
 // Something a Scope owns.

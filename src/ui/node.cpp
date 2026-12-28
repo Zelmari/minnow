@@ -341,6 +341,9 @@ bool Node::set(Prop prop, Value value, State state) {
         return false;
     }
     if (type_ == Type::entry && prop == Prop::text) {
+        if (value.kind() == Value::Kind::parts) {
+            return false;
+        }
         auto &edit = part<EditPart>();
         edit.buffer.set_limit(static_cast<std::size_t>(get(Prop::max_length).number()));
         if (edit.buffer.set(value.text()) && tree_ != nullptr) {
@@ -349,14 +352,17 @@ bool Node::set(Prop prop, Value value, State state) {
         return true;
     }
     const auto number = static_cast<std::uint8_t>(state);
-    if (const Value *old = effective(prop, 1U << number); old != nullptr && *old == value) {
+    const Value *old = effective(prop, 1U << number);
+    if (old != nullptr && *old == value) {
         return true;
     }
+    const bool parts = prop == Prop::text && (value.kind() == Value::Kind::parts ||
+                                              (old != nullptr && !old->parts().empty()));
     const bool counts = tree_ != nullptr && (states_ >> number & 1U) != 0;
     const Value before = counts ? get(prop) : Value();
     const Ring ring_before = counts ? ring() : Ring();
     store(prop, number, std::move(value));
-    if (row.effect == Effect::input || state != State::normal) {
+    if (row.effect == Effect::input || state != State::normal || parts) {
         refresh_input();
     }
     follow(prop);
@@ -466,6 +472,11 @@ void Node::refresh_input() noexcept {
     each_value([&](const Value &value) {
         reacts |= (value.prop_ >= Prop::on_click && value.prop_ <= Prop::on_leave) ||
                   value.prop_ == Prop::cursor || value.prop_ == Prop::tooltip ||
+                  (value.prop_ == Prop::text && std::ranges::any_of(value.parts(),
+                                                                    [](const StyledPart &part) {
+                                                                        return part.on_click != 0 ||
+                                                                               part.cursor;
+                                                                    })) ||
                   value.state_ == static_cast<std::uint8_t>(State::hover) ||
                   value.state_ == static_cast<std::uint8_t>(State::pressed);
     });

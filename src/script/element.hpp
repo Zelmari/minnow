@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <functional>
 #include <lua.hpp>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -123,6 +124,9 @@ class Elements {
     // Gives a handler the number that elements know it by.
     std::uint32_t add(Handler &handler);
     void remove(std::uint32_t number) noexcept;
+    // The handlers in texts that are read again when something changes, by what reads
+    // them. Few texts have any, so those that do not should not pay for it.
+    std::map<const Effect *, std::unique_ptr<Scope>> part_handlers;
     // What is being made right now, or null.
     const Step *step = nullptr;
     // While checking a config: every id that an element ever had.
