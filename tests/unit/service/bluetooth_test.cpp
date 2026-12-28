@@ -359,7 +359,7 @@ TEST_F(NearbyTest, SearchesUntilTheLimit) {
     until([&] { return !bluetooth.discovering(); });
     EXPECT_GE(Loop::Clock::now() - begin, 300ms);
     until([&] { return searches.size() == 2; });
-    EXPECT_EQ(searches[1], "StopDiscovery");
+    EXPECT_EQ(searches, (std::vector<std::string>{"StartDiscovery", "StopDiscovery"}));
 
     // Starting again while it searches only begins the time anew.
     bluetooth.set_discovery_limit(1h);
@@ -373,6 +373,7 @@ TEST_F(NearbyTest, SearchesUntilTheLimit) {
     bluetooth.stop_discovery();
     EXPECT_FALSE(bluetooth.discovering());
     until([&] { return searches.size() == 4; });
+    ASSERT_EQ(searches.size(), 4U);
     EXPECT_EQ(searches[3], "StopDiscovery");
     // Stopping twice says nothing more.
     bluetooth.stop_discovery();
@@ -390,7 +391,7 @@ TEST_F(NearbyTest, StopsSearchingWhenNobodyShowsTheList) {
     until([&] { return searches.size() == 2; });
     EXPECT_GE(Loop::Clock::now() - begin, 5s);
     EXPECT_FALSE(bluetooth.discovering());
-    EXPECT_EQ(searches[1], "StopDiscovery");
+    EXPECT_EQ(searches, (std::vector<std::string>{"StartDiscovery", "StopDiscovery"}));
 }
 
 TEST_F(NearbyTest, SaysWhySearchingFails) {
