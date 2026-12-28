@@ -180,6 +180,84 @@ TEST_F(ShotTest, FindsTheRealElements) {
     EXPECT_EQ(at(take(config, {.actions = {{type, "word"}, {click, "button"}}}), 200, 5), green);
 }
 
+TEST_F(ShotTest, RemembersSettingsAndWhatWasPrinted) {
+    constexpr const char *config = R"(
+        local ui = require("minnow.ui")
+        local settings = require("minnow.settings")
+        print("loaded", settings.get("dark"), #settings.names)
+        ui.bar { height = 30, content = function()
+          return ui.row { ui.button { id = "dark", width = 20, height = 20, on_click = function()
+            settings.set("dark", { on = not settings.get("dark", { on = false }).on })
+            print("now", settings.get("dark").on, settings.names[1])
+          end }, ui.button { id = "forget", width = 20, height = 20,
+                             on_click = function() settings.remove("dark") end } }
+        end, background = function()
+          return settings.get("dark", { on = false }).on and "#0000ff" or "#00ff00"
+        end }
+    )";
+    using enum ShotOptions::Action::Kind;
+    const auto before = take(config);
+    EXPECT_EQ(at(before, 200, 5), green);
+    EXPECT_EQ(before.output, "loaded\tnil\t0\n");
+    const auto after = take(config, {.actions = {{click, "dark"}}});
+    EXPECT_EQ(at(after, 200, 5), blue);
+    EXPECT_EQ(after.output, "loaded\tnil\t0\nnow\ttrue\tdark\n");
+    EXPECT_EQ(at(take(config, {.actions = {{click, "dark"}, {click, "forget"}}}), 200, 5), green);
+    const auto samples = (folder / "samples.lua").string();
+    std::ofstream(samples) << "return { settings = { get = function() return { on = true } end } }";
+    EXPECT_EQ(at(take(config, {.samples = samples}), 200, 5), blue);
+}
+
+TEST_F(ShotTest, OpensTheMenuOfATrayIcon) {
+    constexpr const char *config = R"(
+        local ui = require("minnow.ui")
+        local tray = require("minnow.tray")
+        local state = require("minnow").state { item = nil }
+        local menu = ui.popup { id = "menu", attach_to = "steam", content = function()
+          return ui.box { width = 50, height = 50,
+                          background = state.item.app_id == "steam" and "#0000ff" or "#ff0000" }
+        end }
+        tray.on_menu(function(item) state.item = item menu:open() end)
+        ui.bar { height = 30, content = function()
+          return ui.row { ui.button { id = "steam", width = 50, height = 30,
+            on_right_click = function() tray.items[2]:click("right") end } }
+        end }
+    )";
+    using enum ShotOptions::Action::Kind;
+    EXPECT_EQ(take(config, {.actions = {{click, "steam"}}}).closed.size(), 1U);
+    const auto open = take(config, {.actions = {{right_click, "steam"}}});
+    EXPECT_TRUE(open.closed.empty());
+    EXPECT_EQ(at(open, 20, 60), blue);
+}
+
+TEST_F(ShotTest, HoversAndPressesKeys) {
+    constexpr const char *config = R"(
+        local ui = require("minnow.ui")
+        ui.bar { height = 30, content = function()
+          return ui.row { ui.button { id = "button", width = 50, height = 30, radius = 0,
+                                      background = "#00ff00", hover = { background = "#0000ff" } } }
+        end }
+        ui.panel { id = "launcher", open = true, keyboard = "always",
+                   on_key = function(event) if event.key == "down" then print("down") return true end end,
+                   content = function()
+          return ui.entry { width = 50, autofocus = true, on_submit = function(text) print(text) end }
+        end }
+    )";
+    using enum ShotOptions::Action::Kind;
+    EXPECT_EQ(at(take(config), 5, 5), green);
+    EXPECT_EQ(at(take(config, {.actions = {{hover, "button"}}}), 5, 5), blue);
+    const auto typed = take(
+        config, {.actions = {{type, "hello"}, {key, "backspace"}, {key, "down"}, {key, "enter"}}});
+    EXPECT_EQ(typed.output, "down\nhell\n");
+    EXPECT_TRUE(typed.closed.empty());
+    EXPECT_EQ(take(config, {.actions = {{key, "escape"}}}).closed,
+              (std::vector<std::string>{"launcher"}));
+    ShotOptions options{.config = {.folder = folder.string()}, .actions = {{key, "x"}}};
+    const auto wrong = take_shot(*loop, options);
+    ASSERT_FALSE(wrong);
+    EXPECT_TRUE(wrong.error().message.contains("no key 'x'")) << wrong.error().message;
+}
+
 TEST_F(ShotTest, TakesOtherSampleValues) {
     const auto samples = (folder / "samples.lua").string();
     constexpr const char *config = R"(

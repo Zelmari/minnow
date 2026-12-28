@@ -90,7 +90,9 @@ Instance *instance_at(lua_State *state, int index, const Type &type) {
 Source *source_of(lua_State *state, Instance &instance) {
     const auto &type = *instance.type;
     auto &engine = Engine::from(state);
-    if (instance.sample != 0 || (engine.simulated() && !type.always_real)) {
+    if (instance.sample != 0 ||
+        (engine.simulated() && !type.always_real &&
+         !(type.module && engine.options().modules->works_simulated(type)))) {
         return nullptr;
     }
     if (type.module) {
@@ -181,7 +183,7 @@ int call_member(lua_State *state) {
         instance = static_cast<Instance *>(lua_touserdata(state, -1));
         lua_pop(state, 2);
         auto *source = source_of(state, *instance);
-        if (!source && push_own_sample(state, *instance, 0, member_name(type, number))) {
+        if (Engine::from(state).simulated() && push_own_sample(state, *instance, 0, name)) {
             lua_insert(state, 1);
             lua_call(state, lua_gettop(state) - 1, 1);
             return 1;
@@ -239,7 +241,12 @@ int read_member(lua_State *state) {
     if (engine.simulated() && type.module) {
         engine.check_read(state, std::string(type.name) + "." + member_name(type, number), true);
     }
-    if (auto *source = source_of(state, instance)) {
+    auto *source = source_of(state, instance);
+    if (source && engine.simulated() &&
+        push_own_sample(state, instance, 1, member_name(type, number))) {
+        return 1;
+    }
+    if (source) {
         source->read(number);
         type.get(state, *source, number);
     } else {
@@ -340,7 +347,7 @@ constexpr char objects_key = 0;
 Modules::Modules(Loop &loop, std::span<const Type *const> more) : loop_(loop) {
     for (const auto types : {all_modules(), more}) {
         for (const auto *type : types) {
-            entries_.push_back({type, {}, {}});
+            entries_.push_back({type, {}, {}, type->always_real});
         }
     }
 }
@@ -349,6 +356,16 @@ Modules::~Modules() = default;
 
 void Modules::provide(const Type &type, std::function<std::unique_ptr<Service>()> create) {
     std::ranges::find(entries_, &type, &Entry::type)->create = std::move(create);
+}
+
+void Modules::provide_simulated(const Type &type,
+                                std::function<std::unique_ptr<Service>()> create) {
+    provide(type, std::move(create));
+    std::ranges::find(entries_, &type, &Entry::type)->works_simulated = true;
+}
+
+bool Modules::works_simulated(const Type &type) const noexcept {
+    return std::ranges::find(entries_, &type, &Entry::type)->works_simulated;
 }
 
 Service *Modules::get(const Type &type) {
@@ -443,6 +460,38 @@ int call_sample(lua_State *state, const Type &type, const char *code, int first)
     }
     lua_call(state, last - first + 2, 1);
     return 1;
+}
+
+namespace {
+
+// Pushes the list of functions for an event.
+void push_listeners(lua_State *state, const Type &module, const char *event) {
+    luaL_getsubtable(state, LUA_REGISTRYINDEX, "simulated listeners");
+    luaL_getsubtable(state, -1, (std::string(module.name) + "." + event).c_str());
+    lua_remove(state, -2);
+}
+
+} // namespace
+
+void keep_listener(lua_State *state, const Type &module, const char *event, int index) {
+    push_listeners(state, module, event);
+    lua_pushvalue(state, index);
+    lua_rawseti(state, -2, static_cast<lua_Integer>(lua_rawlen(state, -2)) + 1);
+    lua_pop(state, 1);
+}
+
+int raise_sample_event(lua_State *state, const Type &module, const char *event) {
+    if (Engine::from(state).rehearses()) {
+        return 0; // a check tries each listener by itself
+    }
+    push_listeners(state, module, event);
+    const auto count = lua_rawlen(state, -1);
+    for (lua_Unsigned i = 1; i <= count; ++i) {
+        lua_rawgeti(state, -1, static_cast<lua_Integer>(i));
+        lua_pushvalue(state, 1);
+        lua_call(state, 1, 0);
+    }
+    return 0;
 }
 
 SampleObject sample_object_at(lua_State *state, int index) {

@@ -38,7 +38,7 @@ KEYS = {
     "function": {"name": True, "summary": True, "description": False, "parameters": False,
                  "options": False, "returns": False, "returns_summary": False,
                  "errors": False, "sample": False, "sample_code": False, "example": False,
-                 "custom": False,
+                 "custom": False, "raises": False, "changes": False,
                  "synonyms": False, "hint": False, "content": False,
                  "content_summary": False},
     "parameter": {"name": True, "type": True, "summary": True, "unit": False, "default": False,

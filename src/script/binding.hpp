@@ -66,6 +66,10 @@ class Modules {
     ~Modules();
     // For a module that needs more than a loop to be created.
     void provide(const Type &type, std::function<std::unique_ptr<Service>()> create);
+    // For a simulated config: a service that works, but only in memory. It takes the
+    // place of the sample values.
+    void provide_simulated(const Type &type, std::function<std::unique_ptr<Service>()> create);
+    bool works_simulated(const Type &type) const noexcept;
     // Created when it is first used. Null: nobody provides it here.
     Service *get(const Type &type);
 
@@ -80,6 +84,7 @@ class Modules {
         const Type *type;
         std::function<std::unique_ptr<Service>()> create;
         std::unique_ptr<Service> service;
+        bool works_simulated;
     };
     Loop &loop_;
     std::vector<Entry> entries_;
@@ -119,6 +124,11 @@ void push_sample_object(lua_State *state, const Type &type, unsigned which);
 // sample of the field "all" of the module, or nil, and then the arguments from
 // the index first on.
 int call_sample(lua_State *state, const Type &type, const char *code, int first);
+// For a picture of a config, where clicks are real but no program is there to answer:
+// keeps the function at an index for an event of a module, and calls all of them with
+// the object at index 1.
+void keep_listener(lua_State *state, const Type &module, const char *event, int index);
+int raise_sample_event(lua_State *state, const Type &module, const char *event);
 // The object at an index. Raises an error if it is something else or gone.
 // Null while simulating.
 Object *object_argument(lua_State *state, int index, const Type &type, std::string_view name);

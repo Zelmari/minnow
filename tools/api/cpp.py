@@ -265,7 +265,9 @@ def binding_call(owner, member):
                  f"(state, first, {{.name = {quoted(member.name)}, .event = true}});\n"
                  "if (self) {\n"
                  f"    Engine::from(state).scope().add<Listening>(*self, self->{member.cpp}, "
-                 "std::move(callback));\n}\nreturn 0;\n")
+                 f"std::move(callback));\n}} else {{\n"
+                 f"    keep_listener(state, {owner.cpp}_type, {quoted(member.name)}, first);\n"
+                 "}\nreturn 0;\n")
         return text
     names = []
     if member.options:
@@ -292,6 +294,9 @@ def binding_call(owner, member):
                  f"{quoted(member.table['sample_code'].strip())}, first);\n}}\n")
     elif member.returns:
         text += f"    {api_name(member.returns, sample_value(member.returns, member.table.get('sample')))};\n    return 1;\n}}\n"
+    elif "raises" in member.table:
+        text += (f"    return raise_sample_event(state, {owner.module.cpp}_type, "
+                 f"{quoted(member.table['raises'])});\n}}\n")
     else:
         text += "    return 0;\n}\n"
     call = f"self->{member.cpp}({', '.join(f'std::move({name})' for name in names)})"

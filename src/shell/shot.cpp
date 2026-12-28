@@ -3,6 +3,7 @@
 #include "base/files.hpp"
 #include "base/picture.hpp"
 #include "script/samples.hpp"
+#include "script/types.hpp"
 #include "shell/config_scene.hpp"
 #include "shell/overlap.hpp"
 #include "shell/placement.hpp"
@@ -11,6 +12,7 @@
 #include <array>
 #include <cmath>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -27,6 +29,69 @@ using wayland::Size;
 constexpr std::uint32_t backdrop = 0xff5a6374;
 constexpr std::uint32_t dark = 0xff50586a;
 
+// minnow.settings without a file, so that a click on a switch shows what it does.
+class Remembered final : public api::Settings {
+  public:
+    std::vector<std::string> names() override {
+        std::vector<std::string> names;
+        for (const auto &[name, value] : values_) {
+            names.push_back(name);
+        }
+        return names;
+    }
+    std::optional<Data> get(std::string_view name, const std::optional<Data> &fallback) override {
+        read(names_field);
+        const auto found = values_.find(name);
+        return found == values_.end() ? fallback : found->second;
+    }
+    Result<void> set(std::string_view name, const Data &value) override {
+        values_.insert_or_assign(std::string(name), value);
+        changed(names_field);
+        return {};
+    }
+    Result<void> remove(std::string_view name) override {
+        if (const auto found = values_.find(name); found != values_.end()) {
+            values_.erase(found);
+            changed(names_field);
+        }
+        return {};
+    }
+
+  protected:
+    void start() override {}
+    void stop() noexcept override {}
+
+  private:
+    std::map<std::string, Data, std::less<>> values_;
+};
+
+// The keys for "--key", with the names that on_key has.
+std::optional<ui::KeyInput> find_key(std::string_view name) {
+    using ui::Key;
+    constexpr std::array<std::pair<std::string_view, Key>, 14> keys{{
+        {"enter", Key::enter},
+        {"escape", Key::escape},
+        {"tab", Key::tab},
+        {"space", Key::space},
+        {"backspace", Key::backspace},
+        {"delete", Key::remove},
+        {"up", Key::up},
+        {"down", Key::down},
+        {"left", Key::left},
+        {"right", Key::right},
+        {"home", Key::home},
+        {"end", Key::end},
+        {"page_up", Key::page_up},
+        {"page_down", Key::page_down},
+    }};
+    for (const auto &[known, key] : keys) {
+        if (known == name) {
+            return ui::KeyInput{.key = key, .text = key == Key::space ? " " : "", .modifiers = {}};
+        }
+    }
+    return std::nullopt;
+}
+
 // The windows of a config on a monitor that does not exist.
 class Studio final : public script::WindowHost {
   public:
@@ -38,6 +103,8 @@ class Studio final : public script::WindowHost {
                            {.severity = script::Problem::Severity::warning, .message = message});
                    }),
           modules_(loop) {
+        modules_.provide_simulated(script::Settings_type,
+                                   [] { return std::make_unique<Remembered>(); });
         toolkit_.pictures.cache().set_icon_theme(icon_theme());
         toolkit_.pictures.set_folder(options.config.folder);
         monitor_.name = "DP-1";
@@ -60,6 +127,7 @@ class Studio final : public script::WindowHost {
             .windows = this,
             .simulate = true,
             .problem = [this](const auto &problem) { shot_.problems.push_back(problem); },
+            .log = [this](auto, std::string_view text) { print(text); },
         });
         if (!engine) {
             return std::unexpected(std::move(engine.error()));
@@ -101,6 +169,12 @@ class Studio final : public script::WindowHost {
     }
 
   private:
+    void print(std::string_view text) {
+        constexpr std::size_t longest = 100'000;
+        if (shot_.output.size() < longest) {
+            shot_.output.append(text) += '\n';
+        }
+    }
     struct Drawn {
         script::Window *window;
         std::unique_ptr<ConfigScene> scene;
@@ -217,8 +291,7 @@ class Studio final : public script::WindowHost {
     // Does what a user would do. after: runs when something may have changed.
     Result<void> act(const std::function<void()> &after) {
         for (const auto &[kind, value] : options_.actions) {
-            auto done = kind == ShotOptions::Action::Kind::click ? click(value) : type(value);
-            if (!done) {
+            if (auto done = act(kind, value); !done) {
                 return done;
             }
             Reactor::run_effects();
@@ -226,7 +299,24 @@ class Studio final : public script::WindowHost {
         }
         return {};
     }
-    Result<void> click(const std::string &id) {
+    Result<void> act(ShotOptions::Action::Kind kind, const std::string &value) {
+        using enum ShotOptions::Action::Kind;
+        switch (kind) {
+        case click:
+            return point_at(value, ui::Button::left);
+        case right_click:
+            return point_at(value, ui::Button::right);
+        case hover:
+            return point_at(value, std::nullopt);
+        case type:
+            return type_text(value);
+        case key:
+            return press(value);
+        }
+        return {};
+    }
+    // Without a button, the pointer only goes there.
+    Result<void> point_at(const std::string &id, std::optional<ui::Button> button) {
         const auto *node = engine_->elements()->find(id);
         if (!node || !node->tree()) {
             return failure("There is no element with the id '" + id +
@@ -237,11 +327,13 @@ class Studio final : public script::WindowHost {
         const auto now = Loop::Clock::now() + 1h; // see update()
         tree.pointer_move({box.x + box.width / 2, box.y + box.height / 2}, now);
         for (const bool pressed : {true, false}) {
-            tree.pointer_button(ui::Button::left, pressed, {}, now);
+            if (button) {
+                tree.pointer_button(*button, pressed, {}, now);
+            }
         }
         return {};
     }
-    Result<void> type(const std::string &text) {
+    Result<void> type_text(const std::string &text) {
         for (auto drawn = drawn_.rbegin(); drawn != drawn_.rend(); ++drawn) {
             auto &tree = (*drawn)->scene->tree();
             if (const auto *entry = tree.focused(); entry && entry->type() == ui::Type::entry) {
@@ -251,6 +343,41 @@ class Studio final : public script::WindowHost {
         }
         return failure("There is no entry with the focus to type into. Click on one first, or "
                        "give it autofocus = true");
+    }
+    // The key goes to the element with the focus, or else to the window that opened last.
+    Result<void> press(const std::string &name) {
+        const auto key = find_key(name);
+        if (!key) {
+            return failure("There is no key '" + name +
+                           "'. Use enter, escape, tab, space, backspace, delete, up, down, left, "
+                           "right, home, end, page_up or page_down, and --type for letters");
+        }
+        const auto focused =
+            std::ranges::find_if(drawn_.rbegin(), drawn_.rend(), [](const auto &drawn) {
+                return drawn->scene->tree().focused() != nullptr;
+            });
+        const auto last =
+            std::ranges::find_if(drawn_.rbegin(), drawn_.rend(), [](const auto &drawn) {
+                return drawn->window->kind() != script::WindowKind::bar;
+            });
+        const auto target = focused != drawn_.rend() ? focused : last;
+        if (target == drawn_.rend()) {
+            return failure("There is no window that could get the key '" + name + "'");
+        }
+        auto &tree = (*target)->scene->tree();
+        const auto now = Loop::Clock::now() + 1h; // see update()
+        if (!tree.key_press(*key, now) && key->key == ui::Key::escape) {
+            escape(*(*target)->window);
+            return {};
+        }
+        tree.key_release(*key, now);
+        return {};
+    }
+    static void escape(script::Window &window) {
+        const auto *panel = std::get_if<api::PanelOptions>(&window.options());
+        if (window.kind() == script::WindowKind::popup || (panel && panel->close_on_escape)) {
+            window.dismiss();
+        }
     }
     void draw_all() {
         start_picture(options_.monitor);

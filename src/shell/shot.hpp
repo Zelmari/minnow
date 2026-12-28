@@ -25,9 +25,11 @@ struct ShotOptions {
     std::string samples{};
     // What a user does before the picture is taken.
     struct Action {
-        enum class Kind : std::uint8_t { click, type };
+        enum class Kind : std::uint8_t { click, right_click, hover, type, key };
         Kind kind;
-        std::string value; // the id of an element, or a text for the entry with the focus
+        // The id of an element, a text for the entry with the focus, or a key such as
+        // "enter".
+        std::string value;
     };
     std::vector<Action> actions{};
 };
@@ -38,6 +40,7 @@ struct Shot {
     std::vector<script::Problem> problems;
     // Windows that are not in the picture, because they are closed.
     std::vector<std::string> closed;
+    std::string output; // what print() and minnow.log() wrote
 };
 
 // Draws a config with sample values, without a compositor: "minnow shot".
