@@ -128,12 +128,23 @@ void hide() {
     setrlimit(RLIMIT_CORE, &none);
 }
 
+// Fonts, the settings of Fontconfig and compose sequences can come from the home
+// folder. Whoever waits for a network drive that is gone waits forever.
+void leave_home() {
+    for (const char *name : {"HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME",
+                             "XCOMPOSEFILE", "FONTCONFIG_FILE", "FONTCONFIG_PATH"}) {
+        unsetenv(name);
+    }
+}
+
 int run_screen(const Options &options, Run run) {
-    // A look that hangs keeps the password from being typed, and then the
-    // supervisor starts a plain one. The plain one has no such limit, because
+    // One that hangs keeps the password from being typed, and then the supervisor
+    // starts another one that needs less. The last one has no such limit, because
     // nothing could take its place.
     const bool plain = run.again || options.config.empty();
-    if (!plain) {
+    if (run.alone) {
+        leave_home();
+    } else {
         run.busy(true);
     }
     auto loop = Loop::create();
@@ -148,8 +159,10 @@ int run_screen(const Options &options, Run run) {
     }
     std::function<std::unique_ptr<Look>(shell::Toolkit &)> look;
     Screen *shown = nullptr;
-    if (!plain) {
+    if (!run.alone) {
         (*loop)->on_sleep([&](bool asleep) { run.busy(!asleep); });
+    }
+    if (!plain) {
         // Looks at the disk only after the lock was requested.
         look = [&](shell::Toolkit &toolkit) -> std::unique_ptr<Look> {
             std::error_code error;

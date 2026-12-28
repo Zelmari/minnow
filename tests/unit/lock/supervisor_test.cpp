@@ -14,6 +14,7 @@
 #include <new>
 #include <poll.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <unistd.h>
 #include <vector>
@@ -28,6 +29,7 @@ using OneRun = Run; // GoogleTest has a Run too
 struct Shared {
     int runs = 0;
     int again = 0;
+    int alone = 0;
     pid_t first = 0;
 };
 
@@ -48,6 +50,7 @@ class SupervisorTest : public ::testing::Test {
         return supervise({.connect = [this] { return connect(); },
                           .run = [&](OneRun run) -> int {
                               shared->again += run.again ? 1 : 0;
+                              shared->alone += run.alone ? 1 : 0;
                               shared->first = shared->first == 0 ? getpid() : shared->first;
                               _exit(screen(++shared->runs, run));
                           },
@@ -164,6 +167,49 @@ TEST_F(SupervisorTest, EndsOneThatHangs) {
     EXPECT_EQ(shared->again, 1);
     EXPECT_GE(std::chrono::steady_clock::now() - start, 200ms);
     EXPECT_EQ(kill(shared->first, 0), -1) << "it is still there";
+}
+
+// The plain look may hang too, for example because of the fonts of the user.
+TEST_F(SupervisorTest, NeedsLessAfterEveryHang) {
+    EXPECT_EQ(run_with([](int number, OneRun &run) -> int {
+                  EXPECT_EQ(run.again, number > 1);
+                  EXPECT_EQ(run.alone, number > 3) << "a crash is no reason";
+                  run.report(Progress::asked);
+                  if (number == 2) {
+                      std::raise(SIGKILL);
+                  } else if (number < 4) {
+                      run.busy(true);
+                      for (;;) {
+                          pause();
+                      }
+                  }
+                  run.report(Progress::unlocked);
+                  return ::testing::Test::HasFailure() ? exit_failed : exit_unlocked;
+              }),
+              exit_unlocked);
+    EXPECT_EQ(shared->runs, 4);
+    EXPECT_EQ(shared->alone, 1);
+}
+
+TEST_F(SupervisorTest, NeedsLittleIfNobodyCanWatch) {
+    rlimit before{};
+    ASSERT_EQ(getrlimit(RLIMIT_NPROC, &before), 0);
+    const rlimit none{.rlim_cur = 0, .rlim_max = before.rlim_max};
+    ASSERT_EQ(setrlimit(RLIMIT_NPROC, &none), 0);
+    const auto process = getpid();
+    EXPECT_EQ(supervise({.connect = [this] { return connect(); },
+                         .run = [&](OneRun run) -> int {
+                             if (getpid() != process) {
+                                 _exit(exit_failed); // Root has no such limit.
+                             }
+                             EXPECT_TRUE(run.again && run.alone);
+                             run.report(Progress::locked);
+                             return exit_unlocked;
+                         },
+                         .locked = [this] { ++locked; }}),
+              exit_unlocked);
+    setrlimit(RLIMIT_NPROC, &before);
+    EXPECT_EQ(locked, 1);
 }
 
 // Nothing ends a process that waits for such a file system.

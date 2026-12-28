@@ -63,7 +63,7 @@ minnow check ~/.config/minnow/lock.lua
 minnow shot --config ~/.config/minnow/lock.lua lock.png
 ```
 
-If the file has a mistake, also one that only shows up later, Minnow goes back to the plain lock screen and you can still type. The same happens after 5 seconds if the file hangs, for example because it is on a network drive that is gone. The desktop is hidden before the file is read. The plain one uses nothing from your config and no defaults that you have changed, so it works when everything else is broken.
+If the file has a mistake, also one that only shows up later, Minnow goes back to the plain lock screen and you can still type. The same happens after 5 seconds if the file hangs, for example because it is on a network drive that is gone. The desktop is hidden before the file is read. The plain one uses nothing from your config and no defaults that you have changed, so it works when everything else is broken. If that one hangs too, because your home folder is on such a drive, the next one leaves out your own fonts and compose sequences. You can type again after about 12 seconds.
 
 - [minnow.lock_screen](reference/lock_screen.md) lists everything it can show.
 - `ui.entry` shows a dot for each letter. Your config never gets the password.

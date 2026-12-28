@@ -24,6 +24,9 @@ enum class Progress : char { asked = 'a', locked = 'l', unlocked = 'u' };
 struct Run {
     // It did not end well the last time, so it should leave out what is not needed.
     bool again = false;
+    // Even so, one has hung, or nobody can watch this one. It should not touch files
+    // of the user, which may be on a network drive that is gone.
+    bool alone = false;
     Fd connection; // to the compositor, still unused
     std::function<void(Progress)> report;
     // From busy(true) until busy(false), the supervisor counts the time, and ends

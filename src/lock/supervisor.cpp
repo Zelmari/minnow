@@ -38,6 +38,7 @@ struct Outcome {
     std::optional<int> code; // none if it crashed or was killed
     bool asked = false;      // for the lock
     bool unlocked = false;
+    bool hung = false;
 };
 
 void set_timer(int timer, Loop::Duration time) {
@@ -94,6 +95,7 @@ Outcome watch_over(pid_t child, int pipe, int timer, const Fd &connection,
         }
     });
     if (!ended) {
+        outcome.hung = true;
         complain("the lock screen hangs");
         kill(child, SIGKILL);
         pollfd end{.fd = process.get(), .events = POLLIN, .revents = 0};
@@ -112,6 +114,7 @@ int supervise(const Job &job) {
     // Once a run has asked for the lock and ended without the answer.
     bool may_be_locked = false;
     int failures = 0;
+    int hangs = 0;
     const auto locked = [&] {
         if (!std::exchange(was_locked, true)) {
             job.locked();
@@ -129,7 +132,8 @@ int supervise(const Job &job) {
             const pid_t child = connected && timer ? fork() : -1;
             if (child < 0) {
                 // Better without a supervisor than without a lock screen.
-                return job.run({.again = failures > 0,
+                return job.run({.again = true,
+                                .alone = true,
                                 .connection = std::move(connection),
                                 .report =
                                     [&](Progress progress) {
@@ -142,6 +146,7 @@ int supervise(const Job &job) {
             if (child == 0) {
                 from_child.reset();
                 return job.run({.again = failures > 0,
+                                .alone = hangs > 1,
                                 .connection = std::move(connection),
                                 .report =
                                     [&](Progress progress) {
@@ -157,6 +162,7 @@ int supervise(const Job &job) {
             to_parent.reset();
             outcome = watch_over(child, from_child.get(), timer.get(), connection, locked);
         }
+        hangs += outcome.hung ? 1 : 0;
         const auto code = outcome.code;
         if (outcome.unlocked || code == exit_unlocked) {
             return exit_unlocked;

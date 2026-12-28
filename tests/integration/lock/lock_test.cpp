@@ -283,6 +283,19 @@ class LockTest : public ::testing::TestWithParam<const char *> {
         return result;
     }
 
+    // Gives the action the folder of a drive that is gone.
+    void without_answers(const std::function<void(const std::string &drive)> &action) {
+        const auto files = desktop->folder() / "drives";
+        testing::with_drives(files, [&](testing::Drives &drives) {
+            std::filesystem::create_directory(files / "real");
+            testing::SlowFolder folder(drives.connection.get(), files / "real");
+            folder.hang();
+            action(drives.dead);
+            folder.go_on();
+            program.reset();
+        });
+    }
+
     std::unique_ptr<Loop> loop = std::move(*Loop::create());
     std::unique_ptr<test::Desktop> desktop;
     std::unique_ptr<wayland::Connection> connection;
@@ -691,6 +704,42 @@ TEST_P(LockTest, WorksWithoutADriveThatDoesNotAnswer) {
         EXPECT_EQ(program->ended(), 0) << program->log();
         folder.go_on();
         program.reset();
+    });
+}
+
+// The plain look needs fonts and compose sequences, and the user may have some too.
+TEST_P(LockTest, WorksWithoutTheFontsOfTheUser) {
+    without_answers([&](const std::string &drive) {
+        lock({.environment = {{"XDG_DATA_HOME", drive}}});
+        until([&] {
+            expect_hidden();
+            return shows_lock("HEADLESS-1") && shows_lock("HEADLESS-2");
+        });
+        enter("secret");
+        until([&] { return program->ended().has_value(); });
+        EXPECT_EQ(program->ended(), 0) << program->log();
+    });
+}
+
+TEST_P(LockTest, WorksWithoutTheComposeSequencesOfTheUser) {
+    without_answers([&](const std::string &drive) {
+        lock({.environment = {{"XCOMPOSEFILE", drive + "/XCompose"}, {"LC_ALL", "en_US.UTF-8"}}});
+        // It hangs with the first key, and so does the next one.
+        for (int i = 0; i < 2; ++i) {
+            until([&] { return shows_lock("HEADLESS-1") && shows_lock("HEADLESS-2"); });
+            const auto before = program->screens();
+            until([&] {
+                desktop->type("x"); // More than once, in case it has no keyboard yet.
+                expect_hidden();
+                return !std::ranges::includes(before, program->screens()); // a new one
+            });
+        }
+        until([&] { return shows_lock("HEADLESS-1") && shows_lock("HEADLESS-2"); });
+        pass(500ms);
+        desktop->tap(KEY_ESC);
+        enter("secret");
+        until([&] { return program->ended().has_value(); });
+        EXPECT_EQ(program->ended(), 0) << program->log();
     });
 }
 
