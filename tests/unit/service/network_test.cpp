@@ -586,9 +586,11 @@ TEST_F(WifiTest, AnswersEveryAttemptEvenIfOneStartsTheNext) {
         wifi.connect(cafe, "", note("again"));
     });
     until([&] { return !chosen.empty(); });
+    const auto point_of_cafe = std::exchange(chosen, {});
     wifi.connect(find("Home")->id, "", note("other"));
     EXPECT_EQ(log, "");
-    until([&] { return log == "first cancelled, other cancelled, "; });
+    // NetworkManager can only say something about an attempt that it knows.
+    until([&] { return log == "first cancelled, other cancelled, " && chosen == point_of_cafe; });
     outcome(2, 1);
     until([&] { return log == "first cancelled, other cancelled, again connected, "; });
 }
