@@ -167,6 +167,33 @@ std::string problems_of(const Shot &shot) {
     return text;
 }
 
+TEST_F(ShotTest, SampleValuesFitEachOther) {
+    EXPECT_EQ(problems_of(take(asserting(R"(
+        for _, one in ipairs(all.windows.all) do
+          assert(one.monitors[1] == monitor.name and one.workspace)
+          assert(all.apps.find(one.app_id), one.app_id)
+        end
+        assert(#all.windows.on(all.workspaces.all[1]) == 2)
+        assert(all.workspaces.all[1].monitors[1] == monitor.name)
+        assert(all.apps.find("firefox").name == "Firefox" and not all.apps.find("nothing"))
+        assert(#all.apps.search("") > 2 and #all.apps.search("", 1) == 1)
+        assert(#all.apps.search("fire") == 1 and #all.apps.search("zzz") == 0)
+        local pictures = 0
+        for _, entry in ipairs(all.clipboard.entries) do
+          assert((entry.text == nil) ~= (entry.picture == nil))
+          pictures = pictures + (entry.picture and 1 or 0)
+        end
+        assert(pictures == 1)
+        for _, group in ipairs(all.notifications.groups) do
+          for _, one in ipairs(group.notifications) do assert(one.app_name == group.name) end
+        end
+        assert(all.notifications.available and not all.notifications.blocked_by)
+        assert(all.audio.input ~= all.audio.output and all.audio.input == all.audio.inputs[1])
+        assert(all.settings.get("any", 5) == 5)
+    )"))),
+              "");
+}
+
 TEST_F(ShotTest, SamplesCanDifferInEveryPart) {
     const auto samples = (folder / "samples.lua").string();
     std::ofstream(samples) << R"(return {

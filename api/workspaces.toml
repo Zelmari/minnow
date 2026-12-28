@@ -100,6 +100,7 @@ synonyms = ["title", "label"]
 [[object.field]]
 name = "monitors"
 type = "string[]"
+sample = ["DP-1"]
 summary = "The names of its monitors. Usually one, but some compositors, such as labwc, share all workspaces between the monitors."
 synonyms = ["monitor", "output", "outputs", "screen"]
 

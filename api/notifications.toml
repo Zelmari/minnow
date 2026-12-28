@@ -53,6 +53,7 @@ sample = true
 [[field]]
 name = "blocked_by"
 type = "string?"
+sample = false
 absent = "No other program receives them."
 summary = "The program that receives notifications instead, such as `mako`. Stop it, and Minnow takes over. Empty if it does not say its name."
 example = '''
@@ -85,6 +86,10 @@ synonyms = ["history", "list", "notifications", "items"]
 [[field]]
 name = "groups"
 type = "notification_group[]"
+sample = [
+  { notifications = [0] },
+  { id = "System", name = "System", icon = "battery-low", notifications = [1] },
+]
 summary = "The same notifications, but those of one app together. The app with the newest one comes first."
 example = '''
 local ui = require("minnow.ui")
@@ -593,7 +598,7 @@ samples = [true, false]
 name = "reply_label"
 type = "string"
 summary = "What to write on the button that sends the answer. It can be empty."
-sample = "Send"
+samples = ["Send", ""]
 example = '''
 local ui = require("minnow.ui")
 local notifications = require("minnow.notifications")
@@ -629,7 +634,7 @@ ui.bar {
 name = "reply_placeholder"
 type = "string"
 summary = "What to show in the entry while it is empty. It can be empty."
-sample = "Reply to Anna"
+samples = ["Reply to Anna", ""]
 
 [[object.field]]
 name = "sound"

@@ -250,26 +250,26 @@ end)
 [[object]]
 name = "menu_entry"
 summary = "A line in the menu of a tray icon."
-samples = 3
+samples = 4
 
 [[object.field]]
 name = "id"
 type = "string"
 summary = "Different for every entry of a menu."
-samples = ["1", "2", "3"]
+samples = ["1", "2", "3", "4"]
 
 [[object.field]]
 name = "separator"
 type = "boolean"
 summary = "Whether this is a line between other entries. Then it has no text."
-samples = [false, true, false]
+samples = [false, true, false, false]
 
 [[object.field]]
 name = "label"
 type = "string"
 summary = "The text to show."
 synonyms = ["text", "name"]
-samples = ["Open", "", "Quit"]
+samples = ["Open", "", "Status", "Quit"]
 
 [[object.field]]
 name = "icon"
@@ -299,7 +299,7 @@ sample = false
 name = "has_menu"
 type = "boolean"
 summary = "Whether it opens another menu."
-sample = false
+samples = [false, false, true, false]
 
 [[object.field]]
 name = "menu"

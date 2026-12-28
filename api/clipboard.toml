@@ -136,6 +136,7 @@ synonyms = ["title", "summary", "label"]
 [[object.field]]
 name = "text"
 type = "string?"
+samples = ["https://example.org", false, "local ui = require(\"minnow.ui\")"]
 summary = "All of the text, exactly as it was copied. It can be up to 4 MiB, so show `preview` in lists."
 absent = "It is a picture."
 example = '''
@@ -152,6 +153,8 @@ end)
 [[object.field]]
 name = "picture"
 type = "string?"
+# The first picture of "minnow shot".
+samples = [false, "memory:1", false]
 summary = "A name for `ui.image`, such as `memory:5`. It works as long as the entry exists."
 absent = "It is text."
 synonyms = ["image", "icon", "source"]
