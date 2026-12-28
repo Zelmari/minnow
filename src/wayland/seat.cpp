@@ -499,8 +499,7 @@ bool Seat::others_focus(const Window *window) const noexcept {
 bool Seat::has_keyboard(const Window &window) const noexcept {
     const auto *at = keyboard_surface_;
     while (at != nullptr && at != &window) {
-        const auto *popup = dynamic_cast<const Popup *>(at);
-        at = popup != nullptr ? popup->parent() : nullptr;
+        at = at->parent();
     }
     return at != nullptr;
 }

@@ -697,7 +697,7 @@ TEST_F(InputTest, ABarAsksForTheKeyboardTogetherWithItsNewShadow) {
     const auto window = show(owner, bar());
     Popup menu(*window, menu_owner, {.size = {10, 10}, .anchor = {0, 0, 10, 10}, .keyboard = true});
     menu_owner.window = &menu;
-    const auto grow = [&, &panel = dynamic_cast<LayerWindow &>(*window)] {
+    const auto grow = [&, &panel = static_cast<LayerWindow &>(*window)] {
         auto options = panel.options();
         options.around.bottom += 7;
         EXPECT_TRUE(panel.change(options));

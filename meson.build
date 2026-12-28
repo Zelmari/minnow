@@ -9,6 +9,8 @@ project(
   default_options: [
     'c_std=c17', 'cpp_std=c++23', 'warning_level=3', 'werror=true', 'wrap_mode=nodownload',
     'default_library=static',
+    # The names and descriptions of all classes would cost memory in every process.
+    'cpp_rtti=false',
   ],
 )
 
