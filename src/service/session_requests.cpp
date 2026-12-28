@@ -20,7 +20,10 @@ SessionRequests::SessionRequests(Bus &system, Events events)
           signals_.reset();
           if (!owner.empty()) {
               const char *given = std::getenv("XDG_SESSION_ID");
+              seen_ = true;
               find(given && *given != '\0' ? given : own_session);
+          } else if (!seen_) {
+              events_.problem("Nobody can ask to lock the screen: logind is not running");
           }
       }) {}
 

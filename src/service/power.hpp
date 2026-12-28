@@ -61,7 +61,9 @@ class SleepWatch {
     // Sleep waits until every copy is gone, but usually no longer than 5 seconds.
     using Delay = std::shared_ptr<const Fd>;
 
-    SleepWatch(Bus &system, std::function<void(Delay delay)> before, std::function<void()> after);
+    // problem: why sleep does not wait, or nobody hears of it.
+    SleepWatch(Bus &system, std::function<void(Delay delay)> before, std::function<void()> after,
+               std::function<void(std::string_view)> problem = {});
 
   private:
     void take_delay();
@@ -69,6 +71,8 @@ class SleepWatch {
     Bus &bus_;
     std::function<void(Delay)> before_;
     std::function<void()> after_;
+    std::function<void(std::string_view)> problem_;
+    bool seen_ = false; // logind
     Delay delay_;
     Bus::Handle question_;
     Bus::Handle signals_;

@@ -49,7 +49,11 @@ class LockModule final : public api::Lock {
                 system_bus(),
                 [this](SleepWatch::Delay delay) { lock_before_sleep(std::move(delay)); },
                 // logind has not waited, or the computer did not sleep.
-                [this] { delay_.reset(); });
+                [this] { delay_.reset(); },
+                [this](std::string_view why) {
+                    problem_("The computer may sleep before the screen is locked: " +
+                             std::string(why));
+                });
         } else {
             sleep_.reset();
             delay_.reset();
@@ -89,7 +93,8 @@ class LockModule final : public api::Lock {
             }
             delay_.reset(); // now the computer may sleep
             if (!result) {
-                problem_("The computer sleeps with an unlocked screen: " + result.error().message);
+                problem_("Minnow could not lock the screen before sleep: " +
+                         result.error().message);
             }
         });
     }

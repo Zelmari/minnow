@@ -25,6 +25,7 @@ class SessionRequests {
 
     Bus &bus_;
     Events events_;
+    bool seen_ = false; // logind
     Bus::Handle question_, signals_;
     // Last, because it calls back.
     NameWatch service_;

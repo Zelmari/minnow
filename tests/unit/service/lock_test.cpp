@@ -78,6 +78,10 @@ class LockTest : public BusTest {
     void start_login() {
         peer = std::make_unique<Peer>(*loop, daemon.address(), std::vector<std::string>{login});
         peer->on_call = [this](const Message &call) {
+            if (call.member() == "Inhibit" && refuses_delays) {
+                peer->refuse(call, "org.freedesktop.DBus.Error.AccessDenied", "Not for you");
+                return true;
+            }
             if (call.member() == "Inhibit") {
                 std::string what, who, why, mode;
                 auto reader = call.read();
@@ -120,6 +124,7 @@ class LockTest : public BusTest {
 
     std::string folder;
     bool supported = true;
+    bool refuses_delays = false;
     ScreenLock::Options options;
     std::vector<std::string> problems, expected, texts, sessions;
     std::vector<std::optional<api::LockProblem>> answers;
@@ -287,7 +292,21 @@ TEST_F(LockTest, SleepsEvenIfItCannotLock) {
     sleep(true);
     until([&] { return !held(delays[0]); });
     until([&] { return !problems.empty(); });
-    expected = {"The computer sleeps with an unlocked screen: Somebody else has locked it"};
+    expected = {"Minnow could not lock the screen before sleep: Somebody else has locked it"};
+}
+
+// The user relies on it.
+TEST_F(LockTest, SaysThatSleepWillNotWait) {
+    ASSERT_TRUE(lock->set_before_sleep(true));
+    ASSERT_TRUE(lock->set_lock_on_request(true));
+    until([&] { return problems.size() == 2; });
+    std::ranges::sort(problems);
+    start_login();
+    refuses_delays = true;
+    until([&] { return problems.size() == 3; });
+    expected = {"Nobody can ask to lock the screen: logind is not running",
+                "The computer may sleep before the screen is locked: logind is not running",
+                "The computer may sleep before the screen is locked: Not for you"};
 }
 
 TEST_F(LockTest, LetsGoWhenTheComputerIsAwakeAgain) {
