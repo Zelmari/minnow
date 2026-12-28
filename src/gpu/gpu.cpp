@@ -53,7 +53,7 @@ Gpu::Gpu(Loop &loop, Options options)
 
 Gpu::~Gpu() {
     assert(users_ == 0);
-    load_ = 0; // so that nothing stays
+    opened_ = 0; // so that nothing stays
     unload();
 }
 
@@ -111,9 +111,10 @@ Result<Device *> Gpu::load(Use &use) {
         // no use to others.
         if (library_ == nullptr) {
             library_ = dlopen(options_.module.c_str(), RTLD_NOW | RTLD_LOCAL);
-        }
-        if (library_ == nullptr) {
-            return failure("Could not load the graphics driver: " + last_error());
+            if (library_ == nullptr) {
+                return failure("Could not load the graphics driver: " + last_error());
+            }
+            opened_++;
         }
         const auto find =
             reinterpret_cast<ModuleFunction *>(dlsym(library_, module_symbol)); // null if missing
@@ -182,7 +183,7 @@ void Gpu::unload() noexcept {
     lost_ = false;
     if (library_ != nullptr) {
         unloaded_ = Loop::Clock::now();
-        if (load_ < most_loads) {
+        if (opened_ < most_loads) {
             dlclose(std::exchange(library_, nullptr));
         }
         malloc_trim(0);

@@ -99,7 +99,8 @@ class Gpu {
     Loop::Duration quiet_time_;
     Loop::Clock::time_point unloaded_{};
     int users_ = 0;
-    int load_ = 0; // counts up each time
+    int load_ = 0;   // counts up each time
+    int opened_ = 0; // how often the module was, also in vain
     int losses_ = 0;
     bool lost_ = false;
 };

@@ -180,6 +180,24 @@ TEST_F(LoaderTest, KeepsTheModuleAfterManyLoads) {
     EXPECT_FALSE(is_mapped(FAKE_MODULE));
 }
 
+// Each time costs the same, whether there is a driver or not.
+TEST_F(LoaderTest, KeepsTheModuleAfterManyFailures) {
+    {
+        Gpu::Options broken = options();
+        broken.device.texture_limit = 0;
+        Gpu gpu(*loop, broken);
+        for (int i = 1; i <= 40; i++) {
+            Gpu::Use use = gpu.use(clock_shader);
+            EXPECT_EQ(message_of(use.device()), "There is no graphics card");
+            EXPECT_FALSE(gpu.loaded());
+            if (i < 10 || i > 30) {
+                EXPECT_EQ(is_mapped(FAKE_MODULE), i > 30) << i;
+            }
+        }
+    }
+    EXPECT_FALSE(is_mapped(FAKE_MODULE));
+}
+
 TEST_F(LoaderTest, CanBeMoved) {
     Gpu gpu(*loop, options(1ms));
     Gpu::Use first = gpu.use(clock_shader);
