@@ -66,17 +66,18 @@ std::optional<wayland::UserAction> Screen::user_action() const {
 }
 
 // Sway takes a click in a popup of a bar for one on the workspace behind it. If
-// the popup had the keyboard, no window has it after the popup has closed. No
-// protocol tells that, so this is the only place that asks for a compositor.
-bool Screen::popups_lose_keyboard() {
-    if (!popups_lose_keyboard_) {
+// the popup had the keyboard, no window has it after the popup has closed. And
+// whenever a bar or panel changes, for example its size, Sway takes the keyboard
+// from the one that has it, unless that always wants it. No protocol tells that,
+// so this is the only place that asks for a compositor.
+bool Screen::on_sway() {
+    if (!on_sway_) {
         using desktop::Compositor;
         const auto addresses =
             Compositor::addresses([](const char *name) { return std::getenv(name); });
-        popups_lose_keyboard_ =
-            Compositor::of(connection_, addresses).kind == Compositor::Kind::sway;
+        on_sway_ = Compositor::of(connection_, addresses).kind == Compositor::Kind::sway;
     }
-    return *popups_lose_keyboard_;
+    return *on_sway_;
 }
 
 std::string Screen::likely_monitor() const {
@@ -150,10 +151,22 @@ void Screen::keyboard_left(View &from) {
         // it does so when the pointer enters a window too, and then tells about
         // the pointer afterwards.
         std::vector<const View *> returned;
-        for (auto *view : views_) {
-            if (std::exchange(view->left_keyboard_, false) && view->has_keyboard_ &&
-                !pointer_crossed_) {
+        for (auto *view : std::vector(views_)) {
+            if (!std::exchange(view->left_keyboard_, false)) {
+                continue;
+            }
+            if (view->has_keyboard_ && !pointer_crossed_) {
                 returned.push_back(view);
+            }
+            const auto has_keys = [&](const View *other) {
+                return other->belongs_to(*view) && other->has_keyboard_;
+            };
+            const auto has_pointer = [&](const View *other) {
+                return other->belongs_to(*view) && other->pointer_;
+            };
+            const bool entered = pointer_crossed_ && std::ranges::any_of(views_, has_pointer);
+            if (std::ranges::none_of(views_, has_keys) || (view->has_keyboard_ && !entered)) {
+                view->release_keyboard();
             }
         }
         const bool clicked = clicks != clicks_;
