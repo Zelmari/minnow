@@ -1,5 +1,6 @@
 #include "script/element.hpp"
 
+#include "base/short_text.hpp"
 #include "script/binding.hpp"
 #include "script/state.hpp"
 #include "script/suggest.hpp"
@@ -219,7 +220,7 @@ namespace {
 std::string key_name(ui::Key key, std::string_view text) {
     struct Name {
         std::uint32_t key;
-        const char *name;
+        ShortText<9> name;
     };
     static constexpr std::array names{
         Name{0x20, "space"},       Name{0xfe20, "tab"},     Name{0xff08, "backspace"},
@@ -236,7 +237,7 @@ std::string key_name(ui::Key key, std::string_view text) {
     const auto number = static_cast<std::uint32_t>(key);
     for (const auto &[known, name] : names) {
         if (known == number) {
-            return name;
+            return std::string(name);
         }
     }
     if (number >= 0xffbe && number <= 0xffbe + 34) {
@@ -401,7 +402,7 @@ class PropertyEffect final : public Effect {
         auto &engine = elements_.engine();
         auto *state = engine.state();
         const Engine::ReadOnly read_only(engine);
-        const auto name = ui::info(prop_).name;
+        const std::string_view name = ui::info(prop_).name;
         lua_checkstack(state, 8);
         function_.push(state);
         if (!engine.call(0, 1, place_.origin(name))) {
@@ -1631,7 +1632,7 @@ void Builder::fill(ui::Node &node, int options, const Place &place, std::string_
         choose(layers[i], static_cast<int>(i), options, place, ui::State::normal, only, chosen);
     }
     const auto push_chosen = [&](std::size_t prop, const std::vector<int> &tables) {
-        const auto name = ui::info(static_cast<Prop>(prop)).name;
+        const std::string_view name = ui::info(static_cast<Prop>(prop)).name;
         lua_pushlstring(state_, name.data(), name.size());
         lua_rawget(state_, tables[static_cast<std::size_t>(chosen[prop])]);
         return lua_gettop(state_);
@@ -1654,7 +1655,7 @@ void Builder::fill(ui::Node &node, int options, const Place &place, std::string_
         if (chosen[static_cast<std::size_t>(state_prop)] < 0) {
             continue;
         }
-        const auto name = ui::info(state_prop).name;
+        const std::string_view name = ui::info(state_prop).name;
         const int before = lua_gettop(state_);
         std::vector<int> tables;
         for (const int layer : layers) {

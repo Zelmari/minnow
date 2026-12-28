@@ -55,6 +55,9 @@ double median(const std::function<void()> &run) {
     return times[times.size() / 2];
 }
 
+// The canvas of Cairo while it is measured.
+test::CairoCanvas *cairo_canvas = nullptr;
+
 // A line of text in a real font, as glyph pictures and as Cairo's glyphs.
 class Text {
   public:
@@ -85,7 +88,7 @@ class Text {
     Text &operator=(const Text &) = delete;
 
     void draw(Canvas &canvas, int x, int y, Color color) {
-        if (auto *cairo = dynamic_cast<test::CairoCanvas *>(&canvas)) {
+        if (auto *cairo = cairo_canvas; cairo == &canvas) {
             moved_ = glyphs_;
             for (cairo_glyph_t &glyph : moved_) {
                 glyph.x += x;
@@ -317,6 +320,8 @@ int main(int argc, char **argv) {
         cairo_rectangle(cairo.context(), test.damage.x, test.damage.y, test.damage.width,
                         test.damage.height);
         cairo_clip(cairo.context());
+        cairo_canvas = &cairo;
         std::printf(" %9.1f\n", median([&] { test.draw(cairo); }));
+        cairo_canvas = nullptr;
     }
 }

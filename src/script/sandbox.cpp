@@ -3,6 +3,7 @@
 #include "base/errand.hpp"
 #include "base/fd.hpp"
 #include "base/pack.hpp"
+#include "base/short_text.hpp"
 #include "script/engine.hpp"
 #include "script/suggest.hpp"
 #include "script/watchdog.hpp"
@@ -22,7 +23,8 @@ namespace minnow::script {
 namespace {
 
 struct Hint {
-    std::string_view name, text;
+    ShortText<14> name;
+    ShortText<80> text;
 };
 
 constexpr std::array hints{
@@ -511,7 +513,8 @@ std::string_view Sandbox::globals() noexcept {
 }
 
 std::string_view Sandbox::hint(std::string_view name) noexcept {
-    const auto found = std::ranges::find(hints, name, &Hint::name);
+    const auto found =
+        std::ranges::find_if(hints, [&](const Hint &hint) { return hint.name == name; });
     return found == hints.end() ? std::string_view{} : found->text;
 }
 
