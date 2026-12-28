@@ -24,7 +24,13 @@ constexpr int most_links = 40;
 struct Mount {
     std::uint32_t id = 0;
     std::string path;
+    bool local = false;
 };
+
+// Those that never wait for a server or another program.
+constexpr std::array<std::string_view, 16> local_types{
+    "bcachefs", "btrfs", "erofs",  "exfat",    "ext2",  "ext3", "ext4", "f2fs",
+    "overlay",  "ramfs", "rootfs", "squashfs", "tmpfs", "vfat", "xfs",  "zfs"};
 
 std::string_view next_word(std::string_view &line) {
     const auto word = line.substr(0, line.find(' '));
@@ -71,13 +77,17 @@ std::vector<Mount> read_mounts() {
         if (mount.path == "/") {
             mount.path.clear();
         }
+        // The options are followed by some more words, a dash and the type.
+        const auto type = line.find(" - ");
+        line.remove_prefix(std::min(type == std::string_view::npos ? type : type + 3, line.size()));
+        mount.local = std::ranges::contains(local_types, next_word(line));
         mounts.push_back(std::move(mount));
     }
     return mounts;
 }
 
 // The path has no links in it.
-std::uint32_t mount_of(std::string_view path, const std::vector<Mount> &mounts) {
+const Mount *mount_of(std::string_view path, const std::vector<Mount> &mounts) {
     const Mount *best = nullptr;
     for (const auto &mount : mounts) {
         const bool inside = path.starts_with(mount.path) &&
@@ -87,17 +97,13 @@ std::uint32_t mount_of(std::string_view path, const std::vector<Mount> &mounts) 
             best = &mount;
         }
     }
-    return best != nullptr ? best->id : 0;
+    return best;
 }
 
-} // namespace
-
-bool approach(const std::string &path, const std::function<bool(std::uint32_t drive)> &enter) {
-    if (const auto known = look_up(path); known.state == Known::State::file) {
-        return enter(known.mount);
-    }
-    const auto mounts = read_mounts();
-    std::optional<std::uint32_t> drive;
+// Calls `enter` with each mount on the way, or null if there is none.
+bool follow(const std::string &path, const std::vector<Mount> &mounts,
+            const std::function<bool(const Mount *)> &enter) {
+    std::optional<const Mount *> drive;
     std::string done;
     std::string rest = path;
     for (int links = 0; !rest.empty();) {
@@ -134,6 +140,25 @@ bool approach(const std::string &path, const std::function<bool(std::uint32_t dr
         rest = std::string(target.data(), static_cast<std::size_t>(size)) + '/' + rest;
     }
     return true;
+}
+
+} // namespace
+
+bool approach(const std::string &path, const std::function<bool(std::uint32_t drive)> &enter) {
+    if (const auto known = look_up(path); known.state == Known::State::file) {
+        return enter(known.mount);
+    }
+    return follow(path, read_mounts(),
+                  [&enter](const Mount *mount) { return enter(mount != nullptr ? mount->id : 0); });
+}
+
+std::vector<std::string> not_on_local_disks(std::vector<std::string> paths) {
+    const auto mounts = read_mounts();
+    std::erase_if(paths, [&mounts](const std::string &path) {
+        return follow(path, mounts,
+                      [](const Mount *mount) { return mount != nullptr && mount->local; });
+    });
+    return paths;
 }
 
 } // namespace minnow::image

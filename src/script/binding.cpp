@@ -452,6 +452,23 @@ void wrong_type(lua_State *state, int index, const Expected &expected, std::stri
                   .call = expected.option ? running_name(state) : std::string{}});
 }
 
+MonitorName Convert<MonitorName>::get(lua_State *state, int index, const Expected &expected) {
+    if (lua_type(state, index) == LUA_TSTRING) {
+        return {Convert<std::string_view>::get(state, index, expected)};
+    }
+    if (lua_istable(state, index)) {
+        lua_getfield(state, index, "name");
+        if (lua_type(state, -1) == LUA_TSTRING) {
+            // The table keeps it alive.
+            const MonitorName result{Convert<std::string_view>::get(state, -1, expected)};
+            lua_pop(state, 1);
+            return result;
+        }
+        lua_pop(state, 1);
+    }
+    wrong_type(state, index, expected, "a monitor or its name");
+}
+
 namespace {
 
 std::string number_text(double number) {

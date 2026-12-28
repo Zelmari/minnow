@@ -7,7 +7,7 @@ Each recipe is a whole config. Copy it into `~/.config/minnow/init.lua`, or into
 - [A taskbar](#a-taskbar)
 - [An app launcher](#an-app-launcher)
 - [Popups for volume and brightness](#popups-for-volume-and-brightness)
-- [Notifications](#notifications)
+- [Notification popups](#notification-popups)
 - [A power menu](#a-power-menu)
 - [Music in the bar](#music-in-the-bar)
 - [How busy the computer is](#how-busy-the-computer-is)
@@ -117,7 +117,7 @@ local function workspace_buttons(monitor)
   return ui.row {
     gap = 4,
     ui.each {
-      items = function() return workspaces.on(monitor.name) end,
+      items = function() return workspaces.on(monitor) end,
       key = "id",
       function(workspace)
         return ui.button {
@@ -138,7 +138,7 @@ local function volume()
     style = pill,
     function()
       if audio.output.muted then return "Muted" end
-      return "Volume " .. math.floor(audio.output.percent or 0) .. "%"
+      return "Volume " .. (audio.output.percent or 0) .. "%"
     end,
     on_click = function() audio.output.muted = not audio.output.muted end,
     on_scroll = function(event) audio.output:change(-5 * event.steps_y) end,
@@ -152,7 +152,7 @@ local function battery_level()
     color = function() return battery.warning == "none" and "#cdd6f4" or "#f38ba8" end,
     function()
       local sign = battery.state == "charging" and "+" or ""
-      return "Battery " .. math.floor(battery.percent or 0) .. "%" .. sign
+      return "Battery " .. (battery.percent or 0) .. "%" .. sign
     end,
   }
 end
@@ -468,9 +468,9 @@ XF86MonBrightnessUp   allow-when-locked=true { spawn "minnowctl" "call" "brighte
 XF86MonBrightnessDown allow-when-locked=true { spawn "minnowctl" "call" "darker"; }
 ```
 
-## Notifications
+## Notification popups
 
-Popups in a corner, with everything that programs send: pictures, progress, links, buttons and answers. They stay while the pointer is on them. `minnowctl quiet` turns "do not disturb" on and off.
+Popups in a corner, with everything that programs send: pictures, progress, links, buttons and answers. They stay while the pointer is on them. `minnowctl call quiet` turns "do not disturb" on and off.
 
 Where they are, how they look and how long they stay is in the table at the top.
 
@@ -732,8 +732,8 @@ ui.bar {
         color = "#89b4fa", fill_color = "#89b4fa40",
         points = function() return history.cpu end,
       },
-      ui.text { function() return "CPU " .. math.floor(system.cpu_percent or 0) .. "%" end },
-      ui.text { function() return "Memory " .. math.floor(system.memory_percent) .. "%" end },
+      ui.text { function() return "CPU " .. (system.cpu_percent or 0) .. "%" end },
+      ui.text { function() return "Memory " .. system.memory_percent .. "%" end },
     }
   end,
 }

@@ -122,6 +122,7 @@ Read [the style of the API](architecture.md#style-of-the-api) before you pick na
 | `window`, an object | a value with fields and functions | `api::Window *`, may be null |
 | `exit`, a record | a table | `api::Exit` |
 | `data` | any plain value or table | `Data` from `base/data.hpp` |
+| `monitor_name`, only for parameters | a monitor or its name | `std::string_view` |
 | `string[]` | a list | `std::vector<std::string>` |
 | `number?` | the value or `nil` | `std::optional<double>` |
 | `function(on: boolean)` | a function | `std::function<void(bool)>`. You may keep and call it at any time. It does nothing after its config is gone |

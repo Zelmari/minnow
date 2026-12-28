@@ -29,7 +29,7 @@ function program:close_input() end
 function program:stop() end
 
 ---@class minnow.process.run_options
----@field command? string[] The program and its arguments, such as `{ "ls", "-l" }`. They reach the program exactly as you write them.
+---@field command? string[] The program and its arguments, such as `{ "ls", "-l" }`. They reach the program exactly as you write them. A program without arguments can be a plain string: `"wl-paste"`.
 ---@field shell? string A line for the shell instead, such as `"ls | wc -l"`. Do not put text from others into it.
 ---@field on_exit? fun(result: minnow.exit) Runs when the program has ended.
 ---@field on_line? fun(line: string) Runs for every line it prints, as soon as it is there. Then `on_exit` gets no `output` and `errors`.
@@ -42,7 +42,7 @@ function program:stop() end
 ---@field time_limit? number Stops the program after this time.
 
 ---@class minnow.process.launch_options
----@field command? string[] The program and its arguments.
+---@field command? string[] The program and its arguments, as in `run`.
 ---@field shell? string A line for the shell instead.
 ---@field folder? string The folder it runs in, instead of the home folder.
 ---@field environment? any Changes to its environment.

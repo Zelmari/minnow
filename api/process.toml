@@ -35,7 +35,7 @@ description = """
 Give either `command` or `shell`.
 """
 options = [
-  { name = "command", type = "string[]?", summary = "The program and its arguments, such as `{ \"ls\", \"-l\" }`. They reach the program exactly as you write them.", synonyms = ["cmd", "args", "arguments", "program"] },
+  { name = "command", type = "string[]?", summary = "The program and its arguments, such as `{ \"ls\", \"-l\" }`. They reach the program exactly as you write them. A program without arguments can be a plain string: `\"wl-paste\"`.", synonyms = ["cmd", "args", "arguments", "program"] },
   { name = "shell", type = "string?", summary = "A line for the shell instead, such as `\"ls | wc -l\"`. Do not put text from others into it." },
   { name = "on_exit", type = "function(result: exit)?", summary = "Runs when the program has ended.", synonyms = ["on_done", "callback"] },
   { name = "on_line", type = "function(line: string)?", summary = "Runs for every line it prints, as soon as it is there. Then `on_exit` gets no `output` and `errors`.", synonyms = ["on_output", "on_stdout"] },
@@ -96,7 +96,7 @@ description = """
 What it prints is thrown away. A program that starts with a click or a key may bring its window to the front, but only the first one if a function launches several. For installed apps, `minnow.apps` has a better `launch`.
 """
 options = [
-  { name = "command", type = "string[]?", summary = "The program and its arguments.", synonyms = ["cmd", "args", "arguments", "program"] },
+  { name = "command", type = "string[]?", summary = "The program and its arguments, as in `run`.", synonyms = ["cmd", "args", "arguments", "program"] },
   { name = "shell", type = "string?", summary = "A line for the shell instead." },
   { name = "folder", type = "string?", summary = "The folder it runs in, instead of the home folder.", synonyms = ["cwd", "directory"] },
   { name = "environment", type = "data?", summary = "Changes to its environment.", synonyms = ["env"] },

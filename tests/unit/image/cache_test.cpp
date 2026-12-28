@@ -19,7 +19,9 @@
 #include <sched.h>
 #include <string>
 #include <sys/mount.h>
+#include <sys/ptrace.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/uio.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -377,6 +379,32 @@ TEST_F(CacheTest, FilesTheKernelIsUnsureAboutAreCheckedOutside) {
     until([&] { return middle(request(file)) == 0xff00ff00U; });
 }
 
+TEST_F(CacheTest, AFileThatMayNoLongerBeReadIsAnError) {
+    const auto file = files.write("a.png", make_png(8, 8, 0xffff0000));
+    const auto shown = request("/proc/self/root" + file);
+    until_loaded(shown);
+    ASSERT_EQ(shown.state(), State::ready) << shown.error();
+    files.write("a.png", make_png(9, 9, 0xff0000ff));
+    ASSERT_EQ(chmod(file.c_str(), 0), 0);
+    until([&] { return request("/proc/self/root" + file).state() == State::failed; });
+}
+
+TEST_F(CacheTest, APictureStaysIfOnlyTheRightToReadItGoes) {
+    const auto file = "/proc/self/root" + files.write("a.png", make_png(8, 8, 0xffff0000));
+    const auto shown = request(file);
+    until_loaded(shown);
+    ASSERT_EQ(shown.state(), State::ready) << shown.error();
+    until_helper_gone();
+    ASSERT_EQ(chmod(file.c_str(), 0), 0);
+    until([&] {
+        static_cast<void>(request(file));
+        return starts() == 2;
+    });
+    until_helper_gone();
+    EXPECT_EQ(middle(shown), 0xffff0000U) << shown.error();
+    EXPECT_EQ(changes, 1);
+}
+
 TEST_F(CacheTest, FilesTheKernelIsUnsureAboutAreNotDecodedAgain) {
     const auto good = "/proc/self/root" + files.write("a.png", make_png(8, 8, 0xffff0000));
     const auto bad = "/proc/self/root" + files.write("b.png", "nonsense");
@@ -397,6 +425,19 @@ TEST_F(CacheTest, FilesTheKernelIsUnsureAboutAreNotDecodedAgain) {
         EXPECT_EQ(changes, 2);
         EXPECT_EQ(first.picture()->id, id);
     }
+}
+
+// Keeps librsvg busy for hours.
+std::string endless_svg() {
+    std::string content = "<filter id='a'>";
+    for (int i = 0; i < 3000; ++i) {
+        content += "<feTurbulence numOctaves='9'/>";
+    }
+    content += "</filter>";
+    for (int i = 0; i < 2000; ++i) {
+        content += "<rect width='9' height='9' filter='url(#a)'/>";
+    }
+    return make_svg(content, "viewBox='0 0 9 9'");
 }
 
 // Runs in a process of its own, where the folder is on a file system that never answers.
@@ -470,21 +511,94 @@ TEST_F(CacheTest, ADeadDriveHoldsUpNothingElse) {
     });
 }
 
-// Of the helpers, those that have ended included.
-int processes() {
-    int count = 0;
+TEST_F(CacheTest, NothingNeedsACacheOnADeadDrive) {
+    const auto dead = files.path() + "/dead";
+    setenv("XDG_CACHE_HOME", dead.c_str(), 1);
+    with_dead_drive(dead, [&](Fd &connection) {
+        {
+            const SlowDrive drive(connection.get(), {}, SlowDrive::Mode::dead);
+            const auto red = request(files.write("red.svg", make_svg("red")));
+            until_loaded(red);
+            EXPECT_EQ(middle(red), 0xffff0000U) << red.error();
+            until_helper_gone();
+            EXPECT_EQ(starts(), 1);
+        }
+        connection.reset();
+    });
+}
+
+TEST_F(CacheTest, IconThemesOnADeadDriveHoldUpNoFiles) {
+    const auto dead = files.path() + "/dead";
+    setenv("XDG_DATA_DIRS", (files.path() + "/usr:" + dead).c_str(), 1);
+    theme("hicolor");
+    files.write("usr/icons/hicolor/s/mail.png", make_png(24, 24, 0xffff0000));
+    with_dead_drive(dead, [&](Fd &connection) {
+        {
+            SlowDrive drive(connection.get(), {}, SlowDrive::Mode::dead);
+            std::vector<Handle> icons;
+            for (int i = 0; i < 20; ++i) {
+                icons.push_back(request("mail", 16 + i));
+            }
+            const auto red = request(files.write("red.png", make_png(8, 8, 0xffff0000)));
+            until_loaded(red);
+            EXPECT_EQ(middle(red), 0xffff0000U) << red.error();
+            for (const auto &handle : icons) {
+                EXPECT_EQ(handle.state(), State::loading);
+            }
+            drive.answer_all();
+            for (const auto &handle : icons) {
+                until_loaded(handle);
+                EXPECT_EQ(middle(handle), 0xffff0000U) << handle.error();
+            }
+            EXPECT_EQ(starts(), 1);
+        }
+        connection.reset();
+        until_helper_gone();
+    });
+}
+
+// The kernel knows the folder there, so only the search itself has to wait.
+TEST_F(CacheTest, SearchingADeadDriveDoesNotCountForAnother) {
+    const auto dead = files.path() + "/dead";
+    // Pictures from the drive of the last folder have to get through.
+    setenv("XDG_DATA_DIRS", (files.path() + "/far:/usr/share:" + files.path() + "/usr").c_str(), 1);
+    std::filesystem::create_directories(files.path() + "/far");
+    std::filesystem::create_symlink(dead, files.path() + "/far/icons");
+    with_dead_drive(dead, [&](Fd &connection) {
+        {
+            SlowDrive drive(connection.get(), {}, SlowDrive::Mode::dead);
+            std::vector<Handle> icons;
+            for (int i = 0; i < 20; ++i) {
+                icons.push_back(request("minnow-test", 16 + i));
+            }
+            const auto red = request(files.write("red.png", make_png(8, 8, 0xffff0000)));
+            until_loaded(red);
+            EXPECT_EQ(middle(red), 0xffff0000U) << red.error();
+            for (const auto &handle : icons) {
+                EXPECT_EQ(handle.state(), State::loading);
+            }
+            drive.answer_all();
+        }
+        connection.reset();
+        until_helper_gone();
+    });
+}
+
+// The folders in /proc of the helpers, those that have ended included.
+std::vector<std::filesystem::path> processes() {
+    std::vector<std::filesystem::path> result;
     std::error_code gone;
     for (const auto &entry : std::filesystem::directory_iterator("/proc", gone)) {
         std::string name;
         std::getline(std::ifstream(entry.path() / "comm"), name);
         // Other tests may run at the same time, but not in this namespace.
         std::error_code hidden;
-        count += name == "minnow-image" && std::filesystem::equivalent(entry.path() / "ns/user",
-                                                                       "/proc/self/ns/user", hidden)
-                     ? 1
-                     : 0;
+        if (name == "minnow-image" &&
+            std::filesystem::equivalent(entry.path() / "ns/user", "/proc/self/ns/user", hidden)) {
+            result.push_back(entry.path());
+        }
     }
-    return count;
+    return result;
 }
 
 TEST_F(CacheTest, ManyPicturesOnADeadDriveDoNotHoldUpOthers) {
@@ -508,7 +622,7 @@ TEST_F(CacheTest, ManyPicturesOnADeadDriveDoNotHoldUpOthers) {
                     covers, [](const Handle &handle) { return handle.state() == State::loading; });
             };
             EXPECT_EQ(loading(), 400) << "it had to wait for them";
-            EXPECT_LE(processes(), 12);
+            EXPECT_LE(processes().size(), 12U);
             // And they do not take turns in failing.
             const auto start = Loop::Clock::now();
             until([&] { return loading() == 0; });
@@ -517,7 +631,7 @@ TEST_F(CacheTest, ManyPicturesOnADeadDriveDoNotHoldUpOthers) {
         }
         connection.reset();
         until_helper_gone();
-        EXPECT_EQ(processes(), 0);
+        EXPECT_EQ(processes().size(), 0U);
     });
 }
 
@@ -542,6 +656,27 @@ TEST_F(CacheTest, PicturesStayWhenTheirDriveGoes) {
         EXPECT_EQ(again.state(), State::ready);
         EXPECT_EQ(middle(shown), 0xffff0000U);
         EXPECT_EQ(changes, 1);
+    });
+}
+
+TEST_F(CacheTest, ANewVersionThatTakesTooLongReplacesTheOldOneOnASlowDrive) {
+    const auto folder = files.path() + "/drive";
+    with_dead_drive(folder, [&](Fd &connection) {
+        {
+            SlowDrive drive(connection.get(), {{"a.png", make_png(8, 8, 0xffff0000)}},
+                            SlowDrive::Mode::keep_second_look);
+            const auto shown = request(folder + "/a.png");
+            until_loaded(shown);
+            ASSERT_EQ(shown.state(), State::ready) << shown.error();
+            // So large that it is only read again once it may be drawn.
+            auto content = make_png(8, 8, 0xff0000ff);
+            content.resize(std::size_t{300} << 10);
+            drive.replace("a.png", content);
+            until([&] { return request(folder + "/a.png").state() == State::failed; });
+            drive.answer_all();
+        }
+        connection.reset();
+        until_helper_gone();
     });
 }
 
@@ -594,16 +729,16 @@ TEST_F(CacheTest, StuckProcessesDoNotAddUp) {
                 for (int i = 0; i < 20; ++i) {
                     loop->turn(5ms);
                 }
-                EXPECT_LE(processes(), 12);
+                EXPECT_LE(processes().size(), 12U);
                 EXPECT_EQ(starts(), 1);
             }
-            EXPECT_GE(processes(), 8) << "or there is nothing to test";
+            EXPECT_GE(processes().size(), 8U) << "or there is nothing to test";
             // Once the drive is back, all of them go.
             drive.answer_all();
             until_helper_gone();
         }
         connection.reset();
-        EXPECT_EQ(processes(), 0);
+        EXPECT_EQ(processes().size(), 0U);
     });
 }
 
@@ -630,6 +765,116 @@ TEST_F(CacheTest, StuckHelpersDoNotAddUp) {
     });
 }
 
+// For each process that decodes, how many parts of its memory others see.
+std::vector<int> shared_parts() {
+    std::vector<int> result;
+    for (const auto &process : processes()) {
+        std::ifstream status(process / "status");
+        bool confined = false;
+        for (std::string line; std::getline(status, line);) {
+            confined = confined || line == "Seccomp:\t2";
+        }
+        std::ifstream maps(process / "maps");
+        int lines = 0;
+        int shared = 0;
+        for (std::string line; std::getline(maps, line); ++lines) {
+            shared += line.contains(" rw-s ") ? 1 : 0;
+        }
+        // It may have just ended.
+        if (confined && lines > 0) {
+            result.push_back(shared);
+        }
+    }
+    return result;
+}
+
+TEST_F(CacheTest, DecodersOnlyReachTheirOwnResult) {
+    // For the rights to look at them.
+    with_dead_drive(files.path() + "/unused", [&](Fd &) {
+        const auto file = files.write("endless.svg", endless_svg());
+        std::vector<Handle> endless;
+        for (int i = 0; i < 9; ++i) {
+            endless.push_back(request(file, 16 + i));
+        }
+        std::vector<int> parts;
+        until([&] {
+            parts = shared_parts();
+            return parts.size() == 3;
+        });
+        EXPECT_EQ(parts, std::vector<int>({1, 1, 1}));
+    });
+}
+
+// Lets a process that is being traced run to its end, but then changes its result.
+bool end_as_held(pid_t pid) {
+    constexpr long held = 7;
+    int status = 0;
+    while (waitpid(pid, &status, __WALL) == pid && WIFSTOPPED(status)) {
+        __ptrace_syscall_info call{};
+        ptrace(PTRACE_GET_SYSCALL_INFO, pid, sizeof(call), &call);
+        if (call.op != PTRACE_SYSCALL_INFO_ENTRY || call.entry.nr != SYS_exit_group) {
+            ptrace(PTRACE_SYSCALL, pid, nullptr, nullptr);
+            continue;
+        }
+        // The only memory it still shares is its result, which starts with how it ended.
+        std::ifstream maps("/proc/" + std::to_string(pid) + "/maps");
+        std::string line;
+        while (std::getline(maps, line) && !line.contains(" rw-s ")) {
+        }
+        const bool changed = !line.empty() && ptrace(PTRACE_POKEDATA, pid,
+                                                     std::stoull(line, nullptr, 16), held) == 0;
+        return ptrace(PTRACE_DETACH, pid, nullptr, nullptr) == 0 && changed;
+    }
+    return false;
+}
+
+TEST_F(CacheTest, NobodyWaitsForADriveAfterDecodingOnASlowDrive) {
+    const auto folder = files.path() + "/slow";
+    with_dead_drive(folder, [&](Fd &connection) {
+        {
+            SlowDrive drive(connection.get(), {{"a.png", make_png(8, 8, 0xffff0000)}},
+                            SlowDrive::Mode::keep_content);
+            const auto handle = request(folder + "/a.png");
+            until([&] { return drive.files_waited_for() == 1; });
+            // The helper is older than the process it has started.
+            pid_t pid = 0;
+            for (const auto &process : processes()) {
+                pid = std::max(pid, std::atoi(process.filename().c_str()));
+            }
+            ASSERT_EQ(ptrace(PTRACE_SEIZE, pid, nullptr, PTRACE_O_TRACESYSGOOD), 0);
+            ASSERT_EQ(ptrace(PTRACE_INTERRUPT, pid, nullptr, nullptr), 0);
+            drive.answer_all();
+            ASSERT_TRUE(end_as_held(pid));
+            until_loaded(handle);
+            EXPECT_EQ(handle.state(), State::failed);
+            EXPECT_TRUE(handle.error().contains("nonsense")) << handle.error();
+        }
+        connection.reset();
+        until_helper_gone();
+    });
+}
+
+TEST_F(CacheTest, TheShellEndsSoonDespiteStuckHelpers) {
+    options.linger = 1ms;
+    options.patience = 100ms;
+    const auto folder = files.path() + "/dead";
+    script("exec cat \"" + folder + "/theme\"");
+    with_dead_drive(folder, [&](Fd &connection) {
+        SlowDrive drive(connection.get(), {}, SlowDrive::Mode::dead);
+        const auto red = files.write("red.png", make_png(8, 8, 0xffff0000));
+        auto shell = std::make_unique<Cache>(*loop, options);
+        for (int size = 1; starts() < 3; ++size) {
+            const auto handle = shell->request({.source = red, .width = size}, {});
+            until_loaded(handle);
+        }
+        // One second for all of them, not for each.
+        const auto start = Loop::Clock::now();
+        shell.reset();
+        EXPECT_LT(Loop::Clock::now() - start, 2500ms);
+        drive.answer_all();
+    });
+}
+
 TEST_F(CacheTest, EveryPictureComesOnceASlowDriveAnswers) {
     const auto folder = files.path() + "/slow";
     with_dead_drive(folder, [&](Fd &connection) {
@@ -644,7 +889,7 @@ TEST_F(CacheTest, EveryPictureComesOnceASlowDriveAnswers) {
                 covers.push_back(request(folder + "/" + name));
             }
             until([&] { return drive.files_waited_for() >= 8; });
-            EXPECT_LE(processes(), 12);
+            EXPECT_LE(processes().size(), 12U);
             drive.answer_all();
             for (const auto &handle : covers) {
                 until_loaded(handle);
@@ -770,19 +1015,6 @@ TEST_F(CacheTest, IconsWithAColorScheme) {
     EXPECT_EQ(middle(symbolic), 0xff112233U) << "the tint comes later";
     EXPECT_TRUE(symbolic.symbolic());
     EXPECT_EQ(with(files.path() + "/a-symbolic.svg", green).picture(), symbolic.picture());
-}
-
-// Keeps librsvg busy for hours.
-std::string endless_svg() {
-    std::string content = "<filter id='a'>";
-    for (int i = 0; i < 3000; ++i) {
-        content += "<feTurbulence numOctaves='9'/>";
-    }
-    content += "</filter>";
-    for (int i = 0; i < 2000; ++i) {
-        content += "<rect width='9' height='9' filter='url(#a)'/>";
-    }
-    return make_svg(content, "viewBox='0 0 9 9'");
 }
 
 TEST_F(CacheTest, BrokenAndEndlessFilesDoNotHoldUpOthers) {
@@ -947,6 +1179,23 @@ TEST_F(CacheTest, EndlessFilesTakeTurns) {
                   endless, [](const Handle &handle) { return handle.state() == State::loading; }),
               5)
         << "it had to wait for them";
+}
+
+TEST_F(CacheTest, ManyEndlessFilesDoNotHoldUpOthers) {
+    // More than the helper gets at one time.
+    constexpr int count = 90;
+    const auto file = files.write("endless.svg", endless_svg());
+    std::vector<Handle> endless;
+    for (int i = 0; i < count; ++i) {
+        endless.push_back(request(file, 16 + i));
+    }
+    const auto red = request(files.write("red.png", make_png(8, 8, 0xffff0000)));
+    until_loaded(red);
+    EXPECT_EQ(middle(red), 0xffff0000U);
+    EXPECT_GT(std::ranges::count_if(
+                  endless, [](const Handle &handle) { return handle.state() == State::loading; }),
+              64)
+        << "it had to wait until some of them had failed";
 }
 
 TEST_F(CacheTest, OddFilesAreErrors) {

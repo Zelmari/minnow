@@ -8,8 +8,8 @@ local minnow = require("minnow")
 local ui = require("minnow.ui")
 local bluetooth = require("minnow.bluetooth")
 
-ui.popup {
-  id = "bluetooth",
+local menu = ui.popup {
+  id = "bluetooth", background = "#202028", radius = 8, padding = 8,
   content = function()
     return ui.column {
       ui.switch {
@@ -37,7 +37,16 @@ ui.popup {
   end,
 }
 
--- For a key: minnowctl headphones
+ui.bar {
+  content = function()
+    return ui.button {
+      ui.icon { name = "bluetooth-active-symbolic" }, label = "Bluetooth",
+      on_click = function() menu:toggle() end,
+    }
+  end,
+}
+
+-- For a key: minnowctl call headphones
 minnow.command("headphones", function()
   for _, device in ipairs(bluetooth.devices) do
     if device.id == "00:00:5E:00:53:01" then device:connect(function(problem) print(problem or "Connected") end) end

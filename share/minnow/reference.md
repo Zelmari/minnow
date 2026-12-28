@@ -2,10 +2,6 @@
 
 # Minnow reference
 
-Minnow draws bars, menus and popups on the CPU. It loads the graphics driver only when something on screen needs it, and `minnow check` tells you which line of your config caused that.
-
-**The config decides everything.** Colors, sizes, places, times and formats are never fixed in Minnow. Every element takes them as options, and `ui.defaults { text = { size = 14 }, button = { radius = 6 } }` changes what Minnow does if an option is missing.
-
 ## How a config works
 
 ```lua
@@ -15,15 +11,20 @@ local time = require("minnow.time")
 
 local state = minnow.state { clicks = 0 }
 
+local menu = ui.popup {
+  id = "menu", background = "#202028", color = "#e0e0e8", radius = 8, padding = 12,
+  content = function() return ui.text { function() return state.clicks .. " clicks" end } end,
+}
+
 ui.bar {
-  position = "top", height = 32, background = "#181820e6", color = "#e0e0e8",
+  position = "top", height = 32, background = "#181820e6", color = "#e0e0e8", padding = { x = 12 },
   content = function(monitor)
     return ui.row {
-      padding = { 0, 12 }, gap = 8,
+      gap = 8,
       ui.button {
-        function() return "Clicked " .. state.clicks .. " times" end,
-        padding = { 2, 8 }, radius = 6, hover = { background = "#ffffff20" },
-        on_click = function() state.clicks = state.clicks + 1 end,
+        "Menu on " .. monitor.name,
+        padding = { x = 8, y = 2 }, radius = 6, hover = { background = "#ffffff20" },
+        on_click = function() state.clicks = state.clicks + 1 menu:toggle() end,
       },
       ui.spacer(),
       ui.text { function() return time.format("%a %d %b  %H:%M") end, weight = 700 },
@@ -32,21 +33,31 @@ ui.bar {
 }
 ```
 
-- **A window** is `ui.bar`, `ui.panel`, `ui.popup` or `ui.window`. Its `content` is a function that returns one element. It runs once for each monitor.
+- **A window** is `ui.bar`, `ui.panel`, `ui.popup` or `ui.window`. Its `content` is a function that returns one element. It runs once for each monitor. Bars are open from the start, the others are closed until `open = true`, `:open()` or `:toggle()`.
 - **An element** is made with one table. Entries with a name are options. Entries without a name are what is inside, in order. `nil` and `false` are skipped, so `condition and ui.text { "x" }` works.
 - **What changes is a function.** `ui.text { time.format("%H:%M") }` shows the time once and `ui.text { function() return time.format("%H:%M") end }` keeps it up to date. Every option works like this, except handlers: `visible = function() return battery.available end`. Minnow runs the function again when something it read has changed.
 - **Your own values** that change belong in `minnow.state { ... }`. A plain local variable does not update anything on screen.
 - **Lists** are `ui.each { items = function() return list end, key = "id", function(item) return ui.text { ... } end }`. A `for` loop builds a list only once.
 - **Handlers** start with `on_`. They may change state, call functions and open windows. Functions for other options may only read.
-- **Popups:** `local menu = ui.popup { ... }`, then `on_click = function() menu:toggle() end`. It appears at the element that was clicked.
 - **Shared styles** are plain tables: `local card = { radius = 8, padding = 12 }`, then `ui.column { style = card, ... }`.
+
+**Nothing about looks is fixed.** Colors, sizes, places, times and formats are options, and `ui.defaults { text = { size = 14 }, button = { radius = 6 } }` changes what counts if an option is missing, also for tooltips, focus rings and scrollbars. `minnow doc "What Minnow does if you say nothing"` lists all of these defaults.
+
+## Popups, keys and monitors
+
+- **A popup** appears at the element whose handler opens it. To open it from an event, timer or `minnow.command`, give it `attach_to`. The menu of a tray icon needs this: copy the example of `minnow doc tray`.
+- **Typing** needs a `ui.panel` with `keyboard = "always"`, and `autofocus = true` in the entry. Not every compositor gives the keyboard to a popup, so use popups for what only needs the mouse. `close_on_click_outside = true` makes a panel go away like a popup.
+- **Keys of the desktop** belong to the compositor. Add `minnow.command("launcher", function() launcher:toggle() end)`, and let the compositor run `minnowctl call launcher`.
+- **Several monitors:** a bar is on all of them, and `monitor = "DP-1"` puts it on one. Sizes are logical pixels, so the scale of a monitor needs no work. An `id` that exists once for each monitor should contain `monitor.name`.
+- **The CPU draws everything:** elements, shadows, gradients, pictures and animations. Loading a graphics driver would cost more memory than the whole bar. Only shaders, blur inside a window and live previews of windows will need the GPU, and this version does not have them yet. `blur = true` on a window is done by the compositor and does not load it.
 
 ## Rules
 
-- Declare every variable with `local`. Reading or setting a name that does not exist is an error.
+- Declare every variable with `local`. Reading or setting a name that does not exist is an error. A window that uses itself, as in `menu:close()`, needs `local menu` on a line before `menu = ui.popup { ... }`.
 - Fields use a dot and functions of objects a colon: `battery.percent`, `window:focus()`.
-- Sizes are logical pixels, times are seconds, and levels such as volume are `percent` from 0 to 100. Colors are `"#rrggbb"` or `"#rrggbbaa"`. Color names such as `"red"` do not work.
-- Things that may be missing have `available`, or are `nil`. Check that before you use them: `battery.available and battery.percent .. "%" or ""`.
+- Times are seconds, and levels such as volume are `percent`, whole numbers from 0 to 100. Colors are `"#rrggbb"` or `"#rrggbbaa"`. Color names such as `"red"` do not work.
+- Things that may be missing have `available`, or are `nil`. Check that before you use them: `(battery.percent or 0) .. "%"`.
+- `string.format("%d", x)` fails if `x` has a fraction. Use `math.floor(x)`.
 - Use the modules instead of running programs again and again. They update by themselves and cost nothing while nobody looks.
 - `os.execute`, `io.popen` and C modules do not exist. `os.date()` does not update, so use `minnow.time`.
 - A file that is loaded with `require` returns a table, like any Lua module.
@@ -369,17 +380,23 @@ minnow.command("launcher", function() launcher:toggle() end)
 - `margin`: number, `{ 4, 8 }` or `{ x = 8 }`. Space between it and the edges it is at. Default: `0`.
 - `reserve`: true or false. Whether other windows leave room. Default: `false`.
 - `shadow_room`: number, `{ 4, 8 }` or `{ x = 8 }`. Room around it in which its `shadow` can be seen. Without this, as much as the shadow needs. The room costs memory, but it takes no clicks and no place from other windows.
-- `layer`: one of `"background"`, `"bottom"`, `"top"`, `"overlay"`. What it is in front of. Use `"overlay"` for volume popups, and `"background"` for a wallpaper. Default: `"top"`.
+- `layer`: one of `"background"`, `"bottom"`, `"top"`, `"overlay"`. What it is in front of. Use `"overlay"` only for what should cover fullscreen windows too, and `"background"` for a wallpaper. Default: `"top"`.
 - `keyboard`: one of `"none"`, `"on_click"`, `"always"`. When it gets the keyboard. Default: `"none"`.
 - `click_through`: true or false. Clicks go to what is behind it. Default: `false`.
-- `close_on_escape`: true or false. Whether Escape closes it, if it has the keyboard. Default: `true`.
+- `close_on_escape`: true or false. Whether Escape closes it. Without `keyboard`, it never gets that key. Default: `true`.
 - `close_on_click_outside`: true or false. Whether it closes when the user clicks somewhere else. It needs `keyboard`. Default: `false`.
 
 ### ui.popup
 
-A menu or small window next to an element, such as a button. The user closes it with Escape or a click elsewhere.
+A menu or small window next to an element, such as a button. The user closes it with a click elsewhere, or with Escape if it has the keyboard.
 
-Open it in a handler, and it appears at the element of that handler. To open it from anywhere else, set `attach_to`.
+Open it in a handler, and it appears at the element of that handler. To open it from anywhere else, such as `minnow.command` or an event of a module, set `attach_to`.
+
+With `menu:toggle()`, a second click on the button closes it. Several buttons can share one popup: a click on another button closes it there and opens it here. 
+
+**The keyboard:** on Seaside, a popup that a click opened gets the keyboard at once. On Sway, no popup ever gets it, so nobody can type in one or close it with Escape. For something to type into, use a `ui.panel` with `keyboard = "always"` and `close_on_click_outside = true`, for example with `position = "top_right"`. That works everywhere, also if a command opens it.
+
+Functions inside of the table that use the popup itself, such as `menu:close()`, need a `local menu` on a line before it.
 
 ```lua
 local menu = ui.popup {
@@ -394,7 +411,7 @@ ui.bar {
 }
 ```
 
-- `attach_to`: string. The `id` of the element it belongs to.
+- `attach_to`: string. The `id` of the element it belongs to. If a bar is on several monitors, put `monitor.name` into the `id`, and remember in a state which one was clicked.
 - `side`: one of `"auto"`, `"top"`, `"bottom"`, `"left"`, `"right"`. On which side of the element it appears. `"auto"` is away from the edge the bar is at. Default: `"auto"`.
 - `distance`: number, -1000 to 1000. Space between it and the element. Default: `4`.
 - `shadow_room`: number, `{ 4, 8 }` or `{ x = 8 }`. Room around it in which its `shadow` can be seen. Without this, as much as the shadow needs. The room costs memory, but it takes no clicks and no place from other windows.
@@ -464,8 +481,10 @@ ui.defaults {
 
 Windows also take the options from "Looks" and "Text", `padding`, `gap`, `enter`, `leave`, `style` and `on_key`. They count for the whole window, and everything except `id`, `content` and handlers can be a function.
 
+The element that `content` returns fills the window. The `margin` of a window is written like that of elements.
+
 - `id`: string. A name of its own, which appears in messages. Without it, `bar`, `bar-2` and so on.
-- `content`: `function(monitor)`. Returns the element to show. It runs once for each monitor the window is on, and the monitor has a `name`.
+- `content`: `function(monitor)`. Returns the element to show. It runs once for each monitor the window is on, and gets that monitor: a table with `name`, such as `"DP-1"`, `description`, `width` and `height` in logical pixels, and `scale`.
 - `open`: true, false or a function. Whether it is on screen. A bar is by default. If this is a function, it decides alone, and the functions `open` and `close` cannot be used.
 - `blur`: true, false or a function. Blurs what is behind the window, if the compositor can. Use it with a background that is not quite opaque.
 - `on_open`: `function()`. It appeared.
@@ -496,6 +515,8 @@ ui.column { gap = 4, padding = 12, ui.text { "Title", weight = 700 }, ui.text { 
 ### ui.box
 
 Places elements on top of each other. The last one is in front.
+
+Here `align` moves the elements left and right, and `justify` up and down. To put one of them in a corner, give it `position = "absolute"`.
 
 Options that not all elements have: `gap`, `row_gap`, `column_gap`, `align`, `justify`, `overflow`.
 
@@ -567,6 +588,8 @@ ui.text { "Hello", size = 16, weight = 700, color = "#ffd080" }
 
 Shows an icon from the icon theme. Icons with a name that ends in `-symbolic` have the color of the text.
 
+If the theme has no such icon, its place stays empty, and a message names it. These are in nearly every theme: `audio-volume-high-symbolic`, `audio-volume-muted-symbolic`, `network-wireless-symbolic`, `battery-good-symbolic`, `media-playback-start-symbolic`, `system-shutdown-symbolic`, `edit-find-symbolic`, `window-close-symbolic`, `go-next-symbolic`. A letter or symbol in `ui.text` always works.
+
 Options that not all elements have: `name`.
 
 ```lua
@@ -576,6 +599,8 @@ ui.icon { name = "audio-volume-high-symbolic", size = 20 }
 ### ui.image
 
 Shows a picture from a file.
+
+`source` is a path or a `file://` address, not a web address.
 
 Options that not all elements have: `source`, `fit`.
 
@@ -670,7 +695,7 @@ return ui.switch {
 
 A line of text that the user can edit.
 
-The window needs the keyboard: set `keyboard` of a `ui.panel` to `"always"` or `"on_click"`.
+The window needs the keyboard: set `keyboard` of a `ui.panel` or `ui.bar` to `"always"` or `"on_click"`. A `ui.popup` does not get it on every compositor.
 
 Options that not all elements have: `text`, `natural_width`, `placeholder`, `placeholder_color`, `selection_color`, `caret_color`, `caret_width`, `password_character`, `password`, `read_only`, `max_length`, `on_change`, `on_submit`.
 
@@ -690,7 +715,7 @@ Every option can be a function that returns the value, except handlers, states a
 
 ### Size and place
 
-Sizes are logical pixels. A size can also be a part of what is around the element, such as `"50%"`, or `"auto"` for the size of its content.
+Sizes are logical pixels, and include `padding` and the border. A size can also be a part of the room inside the element around it, such as `"50%"`, or `"auto"` for the size of its content.
 
 - `width`: number, `"50%"`, `"auto"`. Its width.
 - `height`: number, `"50%"`, `"auto"`. Its height.
@@ -768,8 +793,8 @@ Except for `text`, `max_lines`, `shorten` and `shorten_text`, elements inside us
 - `line_height`: number, 0 to 100. The height of a line as a multiple of the size, such as `1.5`. 0 leaves it to the font.
 - `tab_width`: number, 0 to 100, default `8`. How far apart the places are where a text goes on after a tab, in spaces.
 - `text_align`: `"start"`, `"center"`, `"end"`, `"left"`, `"right"`, default `"start"`. Where lines are if there is room left. `"start"` is the right side for Arabic and Hebrew.
-- `wrap`: true or false, `"none"`, `"word"`, `"anywhere"`. `true` or `"word"` starts a new line when the text is too wide, `"anywhere"` also inside of words.
-- `max_lines`: number. The most lines, and 0 for any number. For `button`, `text`.
+- `wrap`: true or false, `"none"`, `"word"`, `"anywhere"`. `true` or `"word"` starts a new line when the text is too wide, `"anywhere"` also inside of words. Without it, the end is cut off.
+- `max_lines`: number. The most lines, and 0 for any number. Without `wrap`, a text has more than one only if it contains `\n`. For `button`, `text`.
 - `shorten`: `"none"`, `"end"`, `"middle"`, `"start"`, default `"end"`. Where `shorten_text` goes if the text does not fit. For `button`, `text`.
 - `shorten_text`: string, default `"…"`. What stands for the part that is not shown, up to 16 letters. `""` only cuts it off. For `button`, `text`.
 
@@ -781,12 +806,12 @@ Icons are as high and wide as their `size`.
 - `source`: string. The path of a picture, or a picture from another program, such as `item.icon` of a tray icon. `~` is your home folder. For `image`.
 - `fit`: `"contain"`, `"cover"`, `"fill"`, `"none"`, default `"contain"`. `"contain"` shows all of it, `"cover"` fills the space and cuts off the rest, `"fill"` stretches it. For `image`.
 
-### Values
+### Sliders and other values
 
 For sliders, progress bars, rings, graphs and switches.
 
 - `value`: number. The number that is shown. For `progress`, `ring`, `slider`.
-- `min`: number. The value at the start. For `progress`, `ring`, `graph`, `slider`.
+- `min`: number. The value at the start. Without it, 0. For `progress`, `ring`, `graph`, `slider`.
 - `max`: number, default `100`. The value at the end. For `progress`, `ring`, `graph`, `slider`.
 - `step`: number, default `1`. How much an arrow key changes. Values are multiples of it, and 0 allows all values. For `slider`.
 - `key_step`: number, `"50%"`, default `"1%"`. How much an arrow key changes if `step` is 0. In percent, it is a part of the range. For `slider`.
@@ -851,7 +876,7 @@ Pointer, keyboard and accessibility.
 - `style`: a table, or a list of tables. A table with options that several elements share, or a list of such tables. Options of the element itself win.
 - `enabled`: true or false, default `true`. `false` makes it and everything inside ignore the user.
 - `focusable`: true or false, default `true` for `button`, `slider`, `switch`, `entry`. Whether the Tab key reaches it.
-- `autofocus`: true or false. It gets the keyboard when the window opens.
+- `autofocus`: true or false. It gets the keyboard when it appears, with its window or later.
 - `cursor`: `"default"`, `"none"`, `"pointer"`, `"text"`, `"vertical_text"`, `"crosshair"`, `"move"`, `"grab"`, `"grabbing"`, `"not_allowed"`, `"no_drop"`, `"copy"`, `"alias"`, `"wait"`, `"progress"`, `"help"`, `"context_menu"`, `"cell"`, `"all_scroll"`, `"zoom_in"`, `"zoom_out"`, `"ew_resize"`, `"ns_resize"`, `"nesw_resize"`, `"nwse_resize"`, `"col_resize"`, `"row_resize"`. What the pointer looks like here. Without it, elements with `on_click` show a hand.
 - `tooltip`: string, function that returns an element. A text that appears when the pointer stays here. If it is a function, it runs when the tooltip appears, and can return a text, any element, or `nil` for no tooltip.
 - `tooltip_side`: `"auto"`, `"top"`, `"bottom"`, `"left"`, `"right"`, default `"bottom"`. Where the tooltip appears. `"auto"` is away from the edge the bar is at.
@@ -866,7 +891,9 @@ Pointer, keyboard and accessibility.
 
 ### States
 
-Tables with other values for options while something is true: `hover = { background = "#ffffff20" }`. Together with `transition`, they change smoothly.
+Tables with other values for options while something is true: `hover = { background = "#ffffff20" }`. Together with `transition`, they change smoothly. A value in such a table can be a function too.
+
+`enter` and `leave` also work on the element that `content` returns: `enter` when the window opens, and the window waits for `leave` before it closes.
 
 - `hover`: table of options. While the pointer is over it.
 - `focused`: table of options. While it has the keyboard.
@@ -888,7 +915,7 @@ Functions that run when the user does something. They may change state.
 - `on_press`: `function(event: pointer_event)`. A mouse button went down.
 - `on_release`: `function(event: pointer_event)`. It went up again.
 - `on_drag`: `function(event: pointer_event)`. The pointer moves while the button is down.
-- `on_scroll`: `function(event: pointer_event)`. The wheel or two fingers, see `delta_y` and `steps_y`. Return `true` so that nothing else scrolls.
+- `on_scroll`: `function(event: pointer_event)`. The wheel or two fingers, see `delta_y` and `steps_y`. If the pointer is on an element inside, this one gets it as well. Return `true` so that nothing around it scrolls.
 - `on_enter`: `function()`. The pointer came.
 - `on_leave`: `function()`. The pointer went away.
 - `on_key`: `function(event: key_event)`. A key went down while this or something inside has the focus. Return `true` if you used it.
@@ -910,7 +937,7 @@ Makes one element for each entry of a list, and keeps them up to date.
 
 Put it inside a row, column or other element. When the list changes, elements of entries that are still there are kept and moved. The others are created or removed.
 
-Entries are recognised by themselves. If your `items` function creates new tables each time, set `key` to a field that is different for each entry and stays the same, such as `"id"`.
+Entries are recognised by themselves. If your `items` function creates new tables each time, set `key` to a field that is different for each entry and stays the same, such as `"id"`. If an entry with the same key comes with other values, its element is made again.
 
 ```lua
 local tasks = minnow.state { { id = 1, name = "Water the plants" }, { id = 2, name = "Buy bread" } }
@@ -971,7 +998,7 @@ Changes what elements and windows are like if they do not say it themselves.
 
 - `defaults`: any value. One table with options for each kind of element or window.
 
-Everything Minnow does by itself is a default that you can change here: colors, sizes, places, times and distances. "What Minnow does if you say nothing" in the styling guide lists all of them.
+Everything Minnow does by itself is a default that you can change here: colors, sizes, places, times and distances. What Minnow does if you say nothing (`minnow doc "what minnow does if you say nothing"`) lists all of them.
 
 There is one table for each kind of element or window, with the options it has: `text`, `button`, `bar` and so on. States such as `hover` work as in `style`. The other tables are:
 
@@ -1117,6 +1144,8 @@ What handlers for the pointer get.
 
 - `x`: number. Where, in logical pixels from the left of the element.
 - `y`: number. Where, from the top of the element.
+- `width`: number. How wide the element is. `event.x / event.width` is where in it the pointer is, from 0 to 1.
+- `height`: number. How high the element is.
 - `button`: string. `"left"`, `"right"`, `"middle"`, `"back"`, `"forward"` or `"other"`.
 - `clicks`: whole number. 2 for the second click of a double click.
 - `shift`: true or false. Whether Shift is held down.
@@ -1195,11 +1224,14 @@ local apps = require("minnow.apps")
 
 local state = minnow.state { typed = "" }
 
-ui.panel {
-  id = "launcher",
+local launcher
+launcher = ui.panel {
+  id = "launcher", width = 480, keyboard = "always", close_on_click_outside = true,
+  background = "#181820", color = "#ffffff", radius = 12, padding = 12,
+  on_open = function() state.typed = "" end,
   content = function()
     return ui.column {
-      ui.entry { on_change = function(text) state.typed = text end },
+      ui.entry { autofocus = true, placeholder = "Search", on_change = function(text) state.typed = text end },
       ui.each {
         items = function() return apps.search(state.typed, 8) end,
         key = "id",
@@ -1208,13 +1240,16 @@ ui.panel {
             ui.icon { name = app.icon },
             ui.text { app.name },
             tooltip = app.description,
-            on_click = function() apps.launch { id = app.id } end,
+            on_click = function() apps.launch { id = app.id }; launcher:close() end,
           }
         end,
       },
     }
   end,
 }
+
+-- For a key: minnowctl call launcher
+minnow.command("launcher", function() launcher:toggle() end)
 ```
 
 ## Values of minnow.apps
@@ -1279,7 +1314,7 @@ Something an app can do from a menu.
 
 An installed app.
 
-- `id`: string. The name of its file, such as `org.gimp.GIMP.desktop`.
+- `id`: string. The name of its file, such as `org.gimp.GIMP.desktop`. Where a function takes an `id`, it also works without `.desktop`.
 - `name`: string. The name to show, in the user's language.
 - `description`: string. What it is, such as `Web Browser`. It can be empty.
 - `icon`: string. The name of its icon, or the path of a picture.
@@ -1474,8 +1509,8 @@ local minnow = require("minnow")
 local ui = require("minnow.ui")
 local bluetooth = require("minnow.bluetooth")
 
-ui.popup {
-  id = "bluetooth",
+local menu = ui.popup {
+  id = "bluetooth", background = "#202028", radius = 8, padding = 8,
   content = function()
     return ui.column {
       ui.switch {
@@ -1503,7 +1538,16 @@ ui.popup {
   end,
 }
 
--- For a key: minnowctl headphones
+ui.bar {
+  content = function()
+    return ui.button {
+      ui.icon { name = "bluetooth-active-symbolic" }, label = "Bluetooth",
+      on_click = function() menu:toggle() end,
+    }
+  end,
+}
+
+-- For a key: minnowctl call headphones
 minnow.command("headphones", function()
   for _, device in ipairs(bluetooth.devices) do
     if device.id == "00:00:5E:00:53:01" then device:connect(function(problem) print(problem or "Connected") end) end
@@ -1605,7 +1649,7 @@ Makes the built-in monitor brighter, or darker with a negative number.
 Fails if: There is no such monitor.
 
 ```lua
--- For keys: minnowctl brighter
+-- For keys: minnowctl call brighter
 minnow.command("brighter", function() brightness.change(5) end)
 ```
 
@@ -1802,6 +1846,7 @@ local ui = require("minnow.ui")
 local media = require("minnow.media")
 
 local function clock(seconds)
+  seconds = math.floor(seconds) -- %d takes only whole numbers
   return string.format("%d:%02d", seconds // 60, seconds % 60)
 end
 
@@ -1831,8 +1876,8 @@ local function player(item)
   }
 end
 
-ui.popup {
-  id = "media",
+local menu = ui.popup {
+  id = "media", background = "#202028", radius = 8, padding = 8,
   content = function()
     return ui.column {
       ui.each { items = function() return media.players end, key = "id", player },
@@ -1843,7 +1888,10 @@ ui.popup {
 ui.bar {
   id = "playing",
   content = function()
-    return ui.text { function() return media.active and media.active.name or "Nothing plays" end }
+    return ui.button {
+      function() return media.active and media.active.name or "Nothing plays" end,
+      on_click = function() menu:toggle() end,
+    }
   end,
 }
 
@@ -1874,7 +1922,7 @@ A program that plays something, such as a music player or a browser.
 - `title`: string. The title of the song or video, or empty.
 - `artist`: string. Who made it, or empty.
 - `album`: string. The album, or empty.
-- `art`: string or `nil`. The address of a picture, such as an album cover. `nil`: It has no picture.
+- `art`: string or `nil`. The address of a picture, such as an album cover, for `ui.image`. Some browsers and players give a web address, which `ui.image` cannot show: `art:match("^https?:")` finds those. `nil`: It has no picture.
 - `track`: whole number. Goes up with every new song or video, even if it has the same title.
 - `length`: number, seconds or `nil`. How long the song or video is. `nil`: It has no end, or the player does not say.
 - `position`: number, seconds or `nil`. How much has been played. While something shows the position of the active player, it updates every second. `nil`: Nothing is open.
@@ -1960,17 +2008,6 @@ local function status()
   return text
 end
 
-ui.bar {
-  id = "network",
-  content = function()
-    return ui.text {
-      visible = function() return network.available end,
-      tooltip = function() return table.concat(network.addresses, "\n") end,
-      status,
-    }
-  end,
-}
-
 -- A list of networks. Clicking one connects, and asks for a password if needed.
 local state = minnow.state { asks = nil, problem = "" }
 local words = {
@@ -1988,8 +2025,10 @@ local function connect(wifi, password)
   }
 end
 
-ui.popup {
-  id = "wifi",
+local menu = ui.panel {
+  id = "wifi", position = "top_right", width = 320, margin = 8,
+  keyboard = "always", close_on_click_outside = true, -- for the password
+  background = "#202028", radius = 8, padding = 8,
   content = function()
     return ui.column {
       ui.switch {
@@ -2016,10 +2055,22 @@ ui.popup {
       },
       ui.entry {
         visible = function() return state.asks ~= nil end,
-        password = true,
+        password = true, autofocus = true, placeholder = "Password",
         on_submit = function(text) if state.asks then connect(state.asks, text) end end,
       },
       ui.text { function() return state.problem end },
+    }
+  end,
+}
+
+ui.bar {
+  id = "network",
+  content = function()
+    return ui.button {
+      visible = function() return network.available end,
+      tooltip = function() return table.concat(network.addresses, "\n") end,
+      status,
+      on_click = function() menu:toggle() end,
     }
   end,
 }
@@ -2128,7 +2179,7 @@ Why something with a network did not work.
 
 Receives notifications from programs, for you to show.
 
-Minnow keeps the list and handles time limits, replies and broken programs. How a popup looks is up to you: it is made of ordinary elements. The [recipe](../recipes.md#notifications) has buttons, pictures and answers too.
+Minnow keeps the list and handles time limits, replies and broken programs. How a popup looks is up to you: it is made of ordinary elements. The recipe Notification popups (`minnow doc "notification popups"`) has buttons, pictures and answers too.
 
 Notifications arrive as long as something reads this module, such as a `minnow.watch` that opens the panel with the popups. Only one program can receive them. If another one does, `available` is false and `blocked_by` says which. Minnow takes over as soon as that program ends.
 
@@ -2353,8 +2404,8 @@ local function button(name, possible, action)
   return ui.button { name, visible = possible, on_click = action }
 end
 
-ui.popup {
-  id = "power",
+local menu = ui.popup {
+  id = "power", background = "#202028", radius = 8, padding = 8,
   content = function()
     return ui.column {
       button("Suspend", function() return power.can_suspend end, function() power.suspend() end),
@@ -2378,6 +2429,10 @@ ui.popup {
       },
     }
   end,
+}
+
+ui.bar {
+  content = function() return ui.button { "Power", on_click = function() menu:toggle() end } end,
 }
 ```
 
@@ -2505,7 +2560,7 @@ ui.bar {
 
 Starts a program and tells you what it prints and how it ends.
 
-- `command`: list of string. The program and its arguments, such as `{ "ls", "-l" }`. They reach the program exactly as you write them.
+- `command`: list of string. The program and its arguments, such as `{ "ls", "-l" }`. They reach the program exactly as you write them. A program without arguments can be a plain string: `"wl-paste"`.
 - `shell`: string. A line for the shell instead, such as `"ls | wc -l"`. Do not put text from others into it.
 - `on_exit`: `function(result)`. Runs when the program has ended.
 - `on_line`: `function(line)`. Runs for every line it prints, as soon as it is there. Then `on_exit` gets no `output` and `errors`.
@@ -2562,7 +2617,7 @@ end)
 
 Starts a program that keeps running when Minnow ends, such as an app.
 
-- `command`: list of string. The program and its arguments.
+- `command`: list of string. The program and its arguments, as in `run`.
 - `shell`: string. A line for the shell instead.
 - `folder`: string. The folder it runs in, instead of the home folder.
 - `environment`: any value. Changes to its environment.
@@ -2679,7 +2734,7 @@ settings.remove("theme")
 
 How busy the computer is: processor, memory, disks, network and temperatures.
 
-Nothing tells when these values change, so Minnow measures them, but only those that are on screen. Load, temperatures and traffic are new every 2 seconds, memory every 5, and disks every minute. Set `interval` for another pace.
+Nothing tells when these values change, so Minnow measures them, but only those that are on screen. Load, temperatures and traffic are new every 2 seconds, memory every 5, and disks every minute. Set `interval` for another pace, for example at the top of your config.
 
 ```lua
 local ui = require("minnow.ui")
@@ -2858,55 +2913,75 @@ local minnow = require("minnow")
 local ui = require("minnow.ui")
 local tray = require("minnow.tray")
 
--- The icon whose menu is open.
-local state = minnow.state { item = nil }
-tray.on_menu(function(item) state.item = item end)
+-- What the popup shows, and the `id` of the button it belongs to.
+local state = minnow.state { owner = nil, button = "tray" }
 
-local function icon(item)
-  return ui.button {
-    visible = function() return item.status ~= "passive" end,
-    ui.icon { name = function() return item.icon end },
-    ui.icon { name = function() return item.overlay end, width = 8, height = 8 },
-    ui.text { function() return item.label end },
-    tooltip = function() return item.tooltip or item.name end,
-    on_click = function() item:click() end,
-    on_right_click = function() item:click("right") end,
-    on_scroll = function(event) item:scroll(event.steps_y) end,
-  }
-end
-
--- Shows an open menu below the entry that opens it.
-local function entries(owner)
-  return ui.each {
-    items = function() return owner.menu end,
-    key = "id",
-    function(entry)
-      if entry.separator then return ui.box { height = 1, background = "#ffffff20" } end
-      local mark = function()
-        if entry.toggle == "none" or not entry.checked then return "" end
-        return entry.toggle == "check" and "✓ " or "• "
-      end
-      return ui.button {
-        ui.icon { name = function() return entry.icon end },
-        ui.text { function() return mark() .. entry.label .. (entry.has_menu and " ›" or "") end },
-        enabled = function() return entry.enabled end,
-        on_click = function()
-          if entry.has_menu then state.item = entry else entry:click(); state.item = nil end
+local menu
+menu = ui.popup {
+  id = "tray-menu", attach_to = function() return state.button end,
+  background = "#202028", radius = 8, padding = 6,
+  content = function()
+    return ui.column {
+      ui.each {
+        items = function() return state.owner and state.owner.menu or {} end,
+        key = "id",
+        function(entry)
+          if entry.separator then return ui.separator { margin = { y = 4 }, color = "#ffffff20" } end
+          local function mark()
+            if entry.toggle == "none" or not entry.checked then return "" end
+            return entry.toggle == "check" and "✓ " or "• "
+          end
+          return ui.button {
+            justify = "start", gap = 8, padding = { x = 8, y = 4 }, radius = 4,
+            enabled = function() return entry.enabled end,
+            hover = { background = "#ffffff20" }, disabled = { opacity = 0.4 },
+            ui.icon { name = function() return entry.icon end, visible = function() return entry.icon ~= "" end },
+            ui.text { function() return mark() .. entry.label .. (entry.has_menu and " ›" or "") end },
+            on_click = function()
+              -- An entry with a menu of its own shows that one instead.
+              if entry.has_menu then state.owner = entry else entry:click() menu:close() end
+            end,
+          }
         end,
-      }
-    end,
-  }
-end
+      },
+    }
+  end,
+}
+
+-- Some programs answer a little later, so the click has to say which button it was.
+tray.on_menu(function(item)
+  state.owner = item
+  menu:open()
+end)
 
 ui.bar {
-  id = "tray",
-  content = function()
+  content = function(monitor)
     return ui.row {
-      ui.each { items = function() return tray.items end, key = "id", icon },
+      id = "tray", gap = 4,
       ui.each {
-        items = function() return state.item and { state.item } or {} end,
+        items = function() return tray.items end,
         key = "id",
-        function(open) return ui.column { entries(open) } end,
+        function(item)
+          local id = "tray-" .. monitor.name .. item.id
+          local function click(button)
+            state.button = id
+            item:click(button)
+          end
+          return ui.button {
+            id = id, padding = 4, label = function() return item.name end,
+            visible = function() return item.status ~= "passive" end,
+            tooltip = function() return item.tooltip or item.name end,
+            ui.icon { name = function() return item.icon end },
+            ui.icon {
+              name = function() return item.overlay end, visible = function() return item.overlay ~= "" end,
+              size = 8, position = "absolute", right = 2, bottom = 2,
+            },
+            ui.text { function() return item.label end },
+            on_click = function() click("left") end,
+            on_right_click = function() click("right") end,
+            on_scroll = function(event) item:scroll(event.steps_y) end,
+          }
+        end,
       },
     }
   end,
@@ -2919,7 +2994,7 @@ ui.bar {
 
 ## `tray.on_menu(function(item) ... end)`
 
-Someone clicked an icon in a way that should open its menu. Show `item.menu` in a popup.
+Someone clicked an icon in a way that should open its menu. Show `item.menu` in a popup. This may come later than the click, so give that popup an `attach_to`, as in the example of the module.
 
 - `item`: `tray_item`. The icon.
 
@@ -3069,7 +3144,7 @@ ui.bar {
 
 - `available`: true or false. Whether this compositor tells about its windows.
 - `all`: list of `window`. All open windows, in the order in which they opened.
-- `active`: `window` or `nil`. The window that has the keyboard. `nil`: No window has the keyboard, for example while a menu is open.
+- `active`: `window` or `nil`. The window that has the keyboard. A title in a bar would vanish while a menu is open. To avoid that, let a `minnow.watch` copy it into a `minnow.state` whenever `active` is not `nil`. `nil`: No window has the keyboard, for example while a menu is open.
 
 ## `windows.on(workspace)`
 
@@ -3181,7 +3256,7 @@ What a compositor may be able to do with windows.
 
 The workspaces of the compositor, the same on every compositor.
 
-They come from a standard protocol, so a config that shows them works on Seaside, Sway, labwc, niri and Hyprland. What is on a workspace is in [`windows.on`](windows.md).
+They come from a standard protocol, so a config that shows them works on Seaside, Sway, labwc, niri and Hyprland. What is on a workspace is in `windows.on`.
 
 ```lua
 local ui = require("minnow.ui")
@@ -3192,7 +3267,7 @@ ui.bar {
   content = function(monitor)
     return ui.row {
       ui.each {
-        items = function() return workspaces.on(monitor.name) end,
+        items = function() return workspaces.on(monitor) end,
         key = "id",
         function(workspace)
           return ui.button {
@@ -3219,7 +3294,7 @@ ui.bar {
 
 The workspaces of one monitor, in their order and without hidden ones.
 
-- `monitor`: string. The name of the monitor, such as `DP-1`.
+- `monitor`: a monitor, or its name such as `"DP-1"`. What `content` of a window gets.
 
 Returns list of `workspace`. Empty if there is no such monitor.
 

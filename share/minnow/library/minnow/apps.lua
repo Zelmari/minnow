@@ -9,7 +9,7 @@
 
 ---An installed app.
 ---@class minnow.app
----@field id string The name of its file, such as `org.gimp.GIMP.desktop`.
+---@field id string The name of its file, such as `org.gimp.GIMP.desktop`. Where a function takes an `id`, it also works without `.desktop`.
 ---@field name string The name to show, in the user's language.
 ---@field description string What it is, such as `Web Browser`. It can be empty.
 ---@field icon string The name of its icon, or the path of a picture.

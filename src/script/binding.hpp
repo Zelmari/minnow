@@ -215,6 +215,17 @@ template <> struct Convert<std::string> {
     static void sample(lua_State *state) { push(state, "text"); }
 };
 
+// The name of a monitor, from the name itself or from what `content` gets.
+struct MonitorName {
+    std::string_view name;
+    operator std::string_view() const noexcept { return name; }
+};
+
+template <> struct Convert<MonitorName> {
+    // Valid as long as the value stays where it is.
+    static MonitorName get(lua_State *state, int index, const Expected &expected);
+};
+
 template <> struct Convert<Data> {
     static Data get(lua_State *state, int index, const Expected &expected) {
         return data_argument(state, index, expected);

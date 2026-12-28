@@ -34,7 +34,8 @@ FILE is ~/.config/minnow/init.lua if it is not given.
   minnow check [--json] [FILE]   Find mistakes in a config without showing it
   minnow shot PICTURE.png        Draw a config with sample values into a file.
                                  "minnow shot --help" lists its options
-  minnow doc [NAME]              Explain a name, such as ui.text or battery
+  minnow doc [NAME...]           Explain names, such as ui.text or battery, or
+                                 say how to write a config
   minnow --version
 
 "minnowctl --help" explains how to control a running Minnow.
@@ -273,16 +274,17 @@ int shot(std::span<const std::string> arguments) {
 }
 
 int doc(std::span<const std::string> arguments) {
-    if (arguments.size() > 1) {
-        return misused();
+    const std::vector<std::string> everything{""};
+    int result = success;
+    for (const auto &name : arguments.empty() ? std::span(everything) : arguments) {
+        const auto text = script::find_doc(place("MINNOW_DATA", MINNOW_DATA_FOLDER), name);
+        if (text) {
+            print((&name == arguments.data() || name.empty() ? "" : "\n") + *text);
+        } else {
+            result = fail(text.error().message);
+        }
     }
-    const auto text = script::find_doc(place("MINNOW_DATA", MINNOW_DATA_FOLDER),
-                                       arguments.empty() ? "" : arguments[0]);
-    if (!text) {
-        return fail(text.error().message);
-    }
-    print(*text);
-    return success;
+    return result;
 }
 
 int init(std::span<const std::string> arguments) {
