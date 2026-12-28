@@ -16,6 +16,7 @@ audio_library = static_library(
 service_library = static_library(
   'minnow-service',
   'airplane.cpp',
+  'app_scope.cpp',
   'app_search.cpp',
   'apps.cpp',
   'apps_module.cpp',

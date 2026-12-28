@@ -112,13 +112,18 @@ class Commands {
     Commands &operator=(const Commands &) = delete;
 
     Result<Process> start(const Command &command, Process::Options options);
-    // Starts a program that keeps running when Minnow ends. Its output is thrown away.
-    Result<void> launch(const Command &command);
+    // Starts a program that keeps running when Minnow ends, and returns its ID, which
+    // is also that of its session. Its output is thrown away.
+    Result<pid_t> launch(const Command &command);
 
   private:
     friend Process::Child;
     Loop &loop_;
     std::vector<std::shared_ptr<Process::Child>> children_;
 };
+
+// A launched program and what it has started, as far as they run and are still in
+// the same control group as Minnow.
+std::vector<pid_t> launched_processes(pid_t program);
 
 } // namespace minnow

@@ -1,6 +1,6 @@
 # They pretend to be the other programs on a bus, with libsystemd itself.
 without_bus = ['apps', 'desktop_entry', 'markup', 'settings', 'system']
-foreach name : ['airplane', 'apps', 'battery', 'bluetooth', 'brightness', 'bus', 'desktop_entry', 'markup', 'media',
+foreach name : ['airplane', 'app_scope', 'apps', 'battery', 'bluetooth', 'brightness', 'bus', 'desktop_entry', 'markup', 'media',
     'network', 'notifications', 'power', 'settings', 'system', 'tray']
   program = executable('test-' + name, name + '_test.cpp', dependencies: [service, systemd, gtest])
   test(name, program, suite: 'unit', timeout: 120)

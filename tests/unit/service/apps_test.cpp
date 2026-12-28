@@ -60,6 +60,7 @@ TEST(AppSearchTest, RanksMatches) {
 class AppsTest : public testing::LoopFixture {
   protected:
     AppsTest() {
+        setenv("XDG_RUNTIME_DIR", path("run").c_str(), 1); // without the systemd of the user
         options.folders = {path("user"), path("system")};
         options.history = path("state/apps.json");
         options.desktops = {"Seaside"};

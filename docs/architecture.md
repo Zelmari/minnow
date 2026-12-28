@@ -215,7 +215,8 @@ A service in `src/service/` knows nothing about Lua. `NAME_module.cpp` connects 
 - **Sound**: `libpipewire` is loaded when a config first reads the volume, and unloaded afterwards. Programs that play are followed only while something reads the list of them.
 - **Apps** are read when a launcher opens and forgotten when it closes. This is faster than it sounds: 300 apps take 4 ms.
 - **Brightness** writes to `/sys` if it may, and otherwise asks logind.
-- **Programs** that a config starts end with the scope they were started in, together with everything they started. An `Object` learns its scope through `belong_to()`. Apps from `apps.launch` are on their own.
+- **Programs** that a config starts end with the scope they were started in, together with everything they started. An `Object` learns its scope through `belong_to()`. They are also in the systemd service of Minnow, so nothing of them is left after a crash.
+- **Launched programs**, with `apps.launch` or `process.launch`, are on their own. `AppScopes` asks the systemd of the user to move each one into a scope of its own, `app-minnow-NAME-PID.scope`, once it runs. Nobody waits for that. Without such a systemd, the program stays where it is.
 
 ## Descriptions in `api/`
 

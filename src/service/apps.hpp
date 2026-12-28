@@ -3,6 +3,7 @@
 #include "base/files.hpp"
 #include "base/process.hpp"
 #include "base/reactive.hpp"
+#include "service/app_scope.hpp"
 #include "service/desktop_entry.hpp"
 
 #include <functional>
@@ -124,6 +125,7 @@ class Apps final : public Service {
     Loop &loop_;
     Commands &commands_;
     Options options_;
+    AppScopes scopes_;
     FileWatcher watcher_;
     FileWriter writer_;
     std::vector<FileWatcher::Watch> watches_;

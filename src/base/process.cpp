@@ -1,5 +1,7 @@
 #include "base/process.hpp"
 
+#include "base/files.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cerrno>
@@ -752,7 +754,7 @@ Result<Process> Commands::start(const Command &command, Process::Options options
     return Process(std::move(child));
 }
 
-Result<void> Commands::launch(const Command &command) {
+Result<pid_t> Commands::launch(const Command &command) {
     auto spawned = spawn(command, {});
     if (!spawned) {
         return std::unexpected(std::move(spawned.error()));
@@ -763,8 +765,49 @@ Result<void> Commands::launch(const Command &command) {
     auto watched = loop_.once(std::move(spawned->pidfd), [pid] { waitpid(pid, nullptr, 0); });
     if (!watched) {
         end_now(pid);
+        return std::unexpected(std::move(watched.error()));
     }
-    return watched;
+    return pid;
+}
+
+std::vector<pid_t> launched_processes(pid_t program) {
+    const auto groups = read_file("/proc/self/cgroup").value_or("");
+    constexpr std::string_view mark = "0::";
+    const auto start = groups.starts_with(mark) ? 0 : groups.find("\n0::") + 1;
+    if (!std::string_view(groups).substr(start).starts_with(mark)) {
+        return {};
+    }
+    const auto group =
+        groups.substr(start + mark.size(), groups.find('\n', start) - start - mark.size());
+    const auto list = read_file("/sys/fs/cgroup" + group + "/cgroup.procs").value_or("");
+    struct Entry {
+        pid_t pid;
+        Relatives relatives;
+    };
+    std::vector<Entry> others;
+    for (const char *at = list.data(), *const end = at + list.size(); at < end; ++at) {
+        pid_t pid = 0;
+        at = std::from_chars(at, end, pid).ptr;
+        others.push_back({pid, relatives_of(pid)});
+    }
+    std::vector<pid_t> found{program};
+    // The new ones may have children further up in the list.
+    for (std::size_t before = 0; before != found.size();) {
+        before = found.size();
+        std::erase_if(others, [&](const Entry &entry) {
+            const bool ours =
+                entry.pid != program && (entry.relatives.session == program ||
+                                         std::ranges::contains(found, entry.relatives.parent));
+            if (ours) {
+                found.push_back(entry.pid);
+            }
+            return ours;
+        });
+    }
+    if (!std::ranges::contains(others, program, &Entry::pid)) {
+        found.erase(found.begin());
+    }
+    return found;
 }
 
 } // namespace minnow

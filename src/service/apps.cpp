@@ -113,7 +113,7 @@ Apps::Options Apps::Options::from_environment() {
 }
 
 Apps::Apps(Loop &loop, Commands &commands, Options options)
-    : loop_(loop), commands_(commands), options_(std::move(options)), watcher_(loop),
+    : loop_(loop), commands_(commands), options_(std::move(options)), scopes_(loop), watcher_(loop),
       writer_(loop) {}
 
 Apps::~Apps() = default;
@@ -393,9 +393,11 @@ Result<void> Apps::launch(std::string_view id, const LaunchOptions &how) {
                         .folder = entry.folder.empty() ? home() : entry.folder,
                         .environment = {}};
         command.add_activation_token(how.token);
-        if (auto started = commands_.launch(command); !started) {
+        const auto started = commands_.launch(command);
+        if (!started) {
             return fail(started.error());
         }
+        scopes_.add(*started, std::string_view(found->id).substr(0, found->id.rfind(".desktop")));
     }
     remember(found->id);
     return {};

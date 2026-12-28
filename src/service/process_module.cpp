@@ -2,6 +2,7 @@
 
 #include "base/files.hpp"
 #include "base/process.hpp"
+#include "service/app_scope.hpp"
 
 #include <algorithm>
 #include <memory>
@@ -119,7 +120,8 @@ Result<Command> to_command(const std::optional<std::vector<std::string>> &argume
 class ProcessModule final : public api::Process {
   public:
     ProcessModule(Loop &loop, std::function<std::string()> activation_token)
-        : activation_token_(std::move(activation_token)), commands_(loop), sweep_(loop, [this] {
+        : activation_token_(std::move(activation_token)), commands_(loop), scopes_(loop),
+          sweep_(loop, [this] {
               std::erase_if(programs_, [](const auto &program) { return program->unused(); });
           }) {}
 
@@ -174,7 +176,13 @@ class ProcessModule final : public api::Process {
         if (activation_token_) {
             command->add_activation_token(activation_token_());
         }
-        return commands_.launch(*command);
+        const auto started = commands_.launch(*command);
+        if (!started) {
+            return std::unexpected(started.error());
+        }
+        const auto &program = command->arguments.front();
+        scopes_.add(*started, std::string_view(program).substr(program.rfind('/') + 1));
+        return {};
     }
 
     // Not at once, because this can happen inside a program's own code.
@@ -199,6 +207,7 @@ class ProcessModule final : public api::Process {
 
     std::function<std::string()> activation_token_;
     Commands commands_;
+    AppScopes scopes_;
     std::vector<std::unique_ptr<RunningProgram>> programs_;
     Loop::Timer sweep_;
 };
