@@ -211,7 +211,7 @@ class Rehearsal final : public WindowHost {
         const auto &known = engine_->elements()->seen_ids;
         for (auto *window : engine_->elements()->windows) {
             const auto *popup = std::get_if<api::PopupOptions>(&window->options());
-            if (popup && !popup->attach_to.empty() &&
+            if (popup && !popup->attach_to.empty() && !window->moves() &&
                 !std::ranges::contains(known, popup->attach_to)) {
                 window->complain("no element has the id '" + popup->attach_to + "'", "attach_to");
             }

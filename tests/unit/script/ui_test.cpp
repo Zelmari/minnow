@@ -409,7 +409,7 @@ TEST_F(Ui, HandlersRunAndMayRemoveTheirElement) {
     show_content("shared = minnow.state { { id = 'x' }, { id = 'y' } }", R"(ui.column {
         ui.each { items = function() return shared end, function(item)
             return ui.button { item.id, id = item.id, width = 50, height = 20, on_click = function(event)
-                print(item.id, event.button, event.clicks)
+                print(item.id, event.button, event.clicks, event.width, event.height)
                 for i, other in ipairs(shared) do
                     if other == item then table.remove(shared, i) break end
                 end
@@ -417,7 +417,7 @@ TEST_F(Ui, HandlersRunAndMayRemoveTheirElement) {
         end },
     })");
     click("x");
-    EXPECT_EQ(printed, "x\tleft\t1\n");
+    EXPECT_EQ(printed, "x\tleft\t1\t50\t20\n");
     EXPECT_EQ(content(), "column[button#y'y']");
     click("y");
     EXPECT_EQ(content(), "column");

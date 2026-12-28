@@ -15,7 +15,7 @@ ui.bar {
       padding = { x = 12 },
       gap = 12,
       ui.each {
-        items = function() return workspaces.on(monitor.name) end,
+        items = function() return workspaces.on(monitor) end,
         key = "id",
         function(workspace)
           return ui.button {

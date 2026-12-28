@@ -284,10 +284,15 @@ int Handler::push_event(lua_State *state, const ui::Event &event) const {
             push(state, static_cast<double>(event.value));
         }
         return 1;
-    default:
+    default: {
+        const auto *node = elements_.context().find(elements_.current());
+        // While a config is checked, there is no element.
+        const auto box = node ? node->box() : paint::Rect{.width = 100, .height = 20};
         push(state, api::PointerEvent{
                         .x = static_cast<double>(event.position.x),
                         .y = static_cast<double>(event.position.y),
+                        .width = static_cast<double>(box.width),
+                        .height = static_cast<double>(box.height),
                         .button = button_names[std::min<std::size_t>(
                             static_cast<std::size_t>(event.button), button_names.size() - 1)],
                         .clicks = event.clicks,
@@ -301,6 +306,7 @@ int Handler::push_event(lua_State *state, const ui::Event &event) const {
                         .steps_y = static_cast<double>(event.notches.y),
                         .phase = phase_names[static_cast<std::size_t>(event.phase)]});
         return 1;
+    }
     }
 }
 

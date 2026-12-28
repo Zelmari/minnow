@@ -3,7 +3,7 @@ test_image = executable('test-image', 'cache_test.cpp', 'pixels_test.cpp',
   cpp_args: '-DMINNOW_IMAGE="@0@"'.format(minnow_image.full_path()),
 )
 # Those with a dead drive wait for ten seconds each.
-drives = '*Drive*:*Stuck*'
+drives = '*Drive*:*Stuck*:*OwnResult*'
 test('image', test_image, args: '--gtest_filter=-' + drives, depends: minnow_image, suite: 'unit',
   timeout: 120)
 test('image-drives', test_image, args: '--gtest_filter=' + drives, depends: minnow_image,

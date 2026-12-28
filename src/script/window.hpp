@@ -48,6 +48,8 @@ class Window final : public api::WindowHandle, public Owned {
     ui::Node *anchor() const;
     // The element whose handler opened it, or null if something else did.
     ui::Node *opener() const;
+    // Whether `attach_to` is a function, so that it may name another element later.
+    bool moves() const noexcept;
     // Puts the content into the root of a tree, and keeps it up to date for as
     // long as the result exists. push_monitor: pushes the argument of the
     // function for the content and returns 1.

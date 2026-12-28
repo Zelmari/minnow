@@ -45,7 +45,7 @@ function window:move_to(workspace) end
 ---@class minnow.windows
 ---@field available boolean Whether this compositor tells about its windows.
 ---@field all minnow.window[] All open windows, in the order in which they opened.
----@field active? minnow.window The window that has the keyboard.
+---@field active? minnow.window The window that has the keyboard. A title in a bar would vanish while a menu is open. To avoid that, let a `minnow.watch` copy it into a `minnow.state` whenever `active` is not `nil`.
 local windows = {}
 
 ---The windows on one workspace, in the order in which they opened.

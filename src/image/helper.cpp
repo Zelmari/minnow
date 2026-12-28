@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <chrono>
 #include <csignal>
 #include <cstring>
 #include <fcntl.h>
@@ -75,11 +76,7 @@ bool send_message(int socket, const std::string &message, int file) {
 struct Helper::Process {
     ~Process() {
         if (pid > 0) {
-            // Only when the shell itself ends. If a dead drive keeps the helper,
-            // the shell does not wait for that.
             kill(pid, SIGKILL);
-            pollfd ended{.fd = pidfd.get(), .events = POLLIN, .revents = 0};
-            poll(&ended, 1, 1000);
             waitpid(pid, nullptr, WNOHANG);
         }
     }
@@ -112,7 +109,23 @@ Helper::Helper(Loop &loop, Options options, Done done)
           }
       }) {}
 
-Helper::~Helper() = default;
+// Only when the shell itself ends. If a dead drive keeps some helpers, the shell
+// does not wait for that, and for all of them together no longer than for one.
+Helper::~Helper() {
+    if (process_) {
+        ending_.push_back(std::move(process_));
+    }
+    for (const auto &process : ending_) {
+        process->stop();
+    }
+    const auto deadline = Loop::Clock::now() + std::chrono::seconds(1);
+    for (const auto &process : ending_) {
+        const auto left =
+            std::chrono::ceil<std::chrono::milliseconds>(deadline - Loop::Clock::now());
+        pollfd ended{.fd = process->pidfd.get(), .events = POLLIN, .revents = 0};
+        poll(&ended, 1, static_cast<int>(std::max(left.count(), 0L)));
+    }
+}
 
 void Helper::send(std::uint32_t id, std::string message, Fd file) {
     queue_.push_back({id, std::move(message), std::move(file)});
