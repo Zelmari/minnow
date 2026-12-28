@@ -367,6 +367,34 @@ ui.bar {
 
 A window without a title bar at a fixed place, for docks, launchers, notifications, volume popups and desktop widgets. Closed until you open it.
 
+**Opened by a button in a bar:** `panel:toggle()` in its `on_click` is enough, also with `close_on_click_outside`: a second click closes the panel. With several monitors, the compositor decides where `monitor = "focused"` is, and on Sway that need not be the monitor of the button. To open it there, remember which button was clicked:
+
+```lua
+local place = minnow.state { monitor = "focused" }
+
+local search = ui.panel {
+  id = "search", position = "top_right", background = "#181820", padding = 16,
+  keyboard = "always", close_on_click_outside = true,
+  monitor = function() return place.monitor end,
+  content = function() return ui.entry { width = 300, autofocus = true } end,
+}
+
+ui.bar {
+  content = function(monitor)
+    return ui.button {
+      "Search",
+      on_click = function()
+        if search.is_open and place.monitor == monitor.name then return search:close() end
+        place.monitor = monitor.name
+        search:open()
+      end,
+    }
+  end,
+}
+```
+
+A `ui.popup` always opens at its button.
+
 ```lua
 local launcher = ui.panel {
   id = "launcher", position = "center", keyboard = "always",
@@ -378,7 +406,7 @@ minnow.command("launcher", function() launcher:toggle() end)
 ```
 
 - `position`: one of `"center"`, `"top"`, `"bottom"`, `"left"`, `"right"`, `"top_left"`, `"top_right"`, `"bottom_left"`, `"bottom_right"`. Where on the monitor it is. When its content grows, one at `"center"` grows up and down, and one at `"top"` only down. Default: `"center"`.
-- `monitor`: `"all"`, `"focused"`, a name such as `"DP-1"`, or a list of names. Where to show it. `"focused"` is where you work when it opens, and it stays there until it is closed. Default: `"focused"`.
+- `monitor`: `"all"`, `"focused"`, a name such as `"DP-1"`, or a list of names. Where to show it. `"focused"` is where you work when it opens, as the compositor sees it. It stays there until it is closed. Default: `"focused"`.
 - `width`: number or `"fill"`. Its width, or `"fill"` for the whole monitor. With `"fill"` for the height too, it also covers the room of bars, and `layer = "overlay"` puts it in front of them. Without it, as wide as its content.
 - `height`: number or `"fill"`. Its height, or `"fill"`. Without it, as high as its content.
 - `margin`: number, `{ 4, 8 }` or `{ x = 8 }`. Space between it and the edges it is at. A bar at that edge counts as the edge. Default: `0`.

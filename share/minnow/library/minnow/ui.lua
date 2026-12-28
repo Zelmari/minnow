@@ -402,7 +402,7 @@
 
 ---@class minnow.panel_options: minnow.shared_window_options
 ---@field position? (minnow.panel_position|fun(): any) Where on the monitor it is. When its content grows, one at `"center"` grows up and down, and one at `"top"` only down.
----@field monitor? (string|string[]|fun(): any) Where to show it. `"focused"` is where you work when it opens, and it stays there until it is closed.
+---@field monitor? (string|string[]|fun(): any) Where to show it. `"focused"` is where you work when it opens, as the compositor sees it. It stays there until it is closed.
 ---@field width? (number|"fill"|fun(): any) Its width, or `"fill"` for the whole monitor. With `"fill"` for the height too, it also covers the room of bars, and `layer = "overlay"` puts it in front of them. Without it, as wide as its content.
 ---@field height? (number|"fill"|fun(): any) Its height, or `"fill"`. Without it, as high as its content.
 ---@field margin? (number|number[]|table|fun(): any) Space between it and the edges it is at. A bar at that edge counts as the edge.
