@@ -249,6 +249,23 @@ TEST_F(GraphicsTest, ShowsAnotherWindowWhileItIsThere) {
     until([&] { return a().pixel(20, 10) == red; });
 }
 
+// The least that a config can ask for.
+TEST_F(GraphicsTest, ShowsAnotherWindowEvenIfItRestsAtOnce) {
+    auto &mail = compositor->add_program({.identifier = "mail", .size = {64, 32}, .color = blue});
+    start(bars(R"(ui.image { source = "window:mail", width = 40, height = 20 })", "ui.text { 'b' }",
+               "ui.defaults { gpu = { rest_after = 0, unload_after = 0 } }"));
+    until([&] { return a().pixel(20, 10) == blue; });
+    for (const auto color : {green, red, blue}) {
+        compositor->change_program(mail, color, {64, 32});
+        until([&] { return a().pixel(20, 10) == color; });
+    }
+    until([&] { return !loaded(); });
+    const int commits = a().commits;
+    loop->turn(100ms);
+    settle();
+    EXPECT_EQ(a().commits, commits);
+}
+
 TEST_F(GraphicsTest, AnUnknownWindowShowsTheFallback) {
     compositor->add_program({.identifier = "mail", .size = {64, 32}, .color = blue});
     start(bars(R"(ui.image { source = "window:other", width = 40, height = 20,
