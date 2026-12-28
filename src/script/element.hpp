@@ -47,6 +47,7 @@ struct StateName {
     ui::State state;
 };
 inline constexpr std::array state_names{
+    StateName{ui::Prop::fallback, ui::State::fallback},
     StateName{ui::Prop::hover, ui::State::hover},
     StateName{ui::Prop::pressed, ui::State::pressed},
     StateName{ui::Prop::focused, ui::State::focused},
@@ -57,7 +58,7 @@ inline constexpr std::array state_names{
 };
 // Properties that a config cannot set.
 constexpr bool is_internal(ui::Prop prop) noexcept {
-    return prop == ui::Prop::count || prop == ui::Prop::on_row;
+    return prop == ui::Prop::count || prop == ui::Prop::on_row || prop == ui::Prop::place;
 }
 // Whether an element can have a property in this state.
 bool accepts(ui::Prop prop, ui::Type type, ui::State state) noexcept;

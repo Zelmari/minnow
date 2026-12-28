@@ -17,6 +17,7 @@ ui = declare_dependency(
     'dump.cpp',
     'edit.cpp',
     'edit_buffer.cpp',
+    'effects.cpp',
     'input.cpp',
     'layout.cpp',
     'node.cpp',

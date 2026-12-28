@@ -39,6 +39,7 @@ leave_transition = 0.2
 focus_color = "#60a0ff"
 focus_width = 2
 focus_offset = -2
+blur = 0
 # Text
 color = "#ffffff"
 font = "sans-serif"
@@ -57,6 +58,9 @@ shorten = "end"
 shorten_text = "…"
 # Pictures
 fit = "contain"
+# Shaders
+frame_rate = 0
+period = 3600
 # Values
 value = 0
 min = 0
@@ -164,6 +168,9 @@ role = "progress"
 thickness = 1
 natural_width = 100
 natural_height = 32
+role = "image"
+
+[shader]
 role = "image"
 
 [slider]

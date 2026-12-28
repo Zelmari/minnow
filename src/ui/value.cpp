@@ -187,6 +187,10 @@ Value Value::parts(std::string_view text, std::span<const StyledPart> parts) {
     return Value(Kind::parts, {.block = block});
 }
 
+Value Value::inputs(std::span<const ShaderInput> inputs) {
+    return make(Kind::inputs, nullptr, 0, inputs.data(), inputs.size_bytes());
+}
+
 bool Value::operator==(const Value &other) const noexcept {
     if (kind_ != other.kind_) {
         return false;
@@ -266,6 +270,10 @@ std::span<const StyledPart> Value::parts() const noexcept {
     }
     const auto *head = reinterpret_cast<const PartsHead *>(data_.block->data());
     return {reinterpret_cast<const StyledPart *>(head + 1), head->count};
+}
+
+std::span<const ShaderInput> Value::inputs() const noexcept {
+    return items<ShaderInput>(Kind::inputs);
 }
 
 paint::Fill Value::fill() const noexcept {

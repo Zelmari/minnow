@@ -331,6 +331,9 @@ All defaults of Minnow are in these tables. To change one for everything, write 
 | `shorten` | `"end"` |
 | `shorten_text` | `"…"` |
 | `fit` | `"contain"` |
+| `blur` | `0` |
+| `frame_rate` | `0` |
+| `period` | `3600` |
 | `min` | `0` |
 | `max` | `100` |
 | `step` | `1` |
@@ -463,6 +466,12 @@ All defaults of Minnow are in these tables. To change one for everything, write 
 | `thickness` | `1` |
 | `natural_width` | `100` |
 | `natural_height` | `32` |
+| `role` | `"image"` |
+
+#### `ui.shader`: `shader`
+
+| Option | If you say nothing |
+| --- | --- |
 | `role` | `"image"` |
 
 #### `ui.slider`: `slider`

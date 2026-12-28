@@ -29,6 +29,7 @@ KINDS = {
     "numbers": ("list of numbers", "number[]"),
     "parts": ("list of parts", "table"),
     "part_style": ("table of options", "table"),
+    "inputs": ("table with numbers and colors", "table<string, number|boolean|string>"),
     "style": ("table of options", "table"),
     "callback": ("function that returns an element", "table"),
 }

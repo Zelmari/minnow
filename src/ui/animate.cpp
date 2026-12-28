@@ -59,6 +59,12 @@ bool can_mix(const Value &from, const Value &to) noexcept {
                std::ranges::equal(from.shadows(), to.shadows(), {}, &paint::Shadow::inside,
                                   &paint::Shadow::inside);
     }
+    if (a == Kind::inputs && b == Kind::inputs) {
+        return std::ranges::equal(
+            from.inputs(), to.inputs(), [](const ShaderInput &one, const ShaderInput &other) {
+                return one.name == other.name && one.is_color == other.is_color;
+            });
+    }
     return (a == b && (a == Kind::percent || a == Kind::color)) || (four(a) && four(b));
 }
 
@@ -99,6 +105,16 @@ Value mix(const Value &from, const Value &to, float t) {
             stops[i].color = mix(a.stops[i].color, b.stops[i].color, t);
         }
         return Value::gradient(b.kind, mix(a.angle, b.angle, t), stops);
+    }
+    case Kind::inputs: {
+        const auto a = from.inputs();
+        const auto b = to.inputs();
+        std::vector<ShaderInput> mixed(b.begin(), b.end());
+        for (std::size_t i = 0; i < mixed.size(); ++i) {
+            mixed[i].number = mix(a[i].number, b[i].number, t);
+            mixed[i].color = mix(a[i].color, b[i].color, t);
+        }
+        return Value::inputs(mixed);
     }
     default:
         break;

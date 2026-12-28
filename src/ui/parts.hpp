@@ -33,11 +33,13 @@ inline constexpr std::uint32_t hiding = 1U << 9;       // visible = false, but s
 inline constexpr std::uint32_t entered = 1U << 10;     // has done its State::enter
 inline constexpr std::uint32_t animated = 1U << 11;    // has running values
 inline constexpr std::uint32_t stacked = 1U << 12;     // a box that uses its StackPart
+inline constexpr std::uint32_t special = 1U << 13;     // may need the GPU, see Tree::special_
+inline constexpr std::uint32_t failed = 1U << 14;      // the GPU cannot draw it
 inline constexpr std::uint32_t to_sync = style | children | text | inside;
 } // namespace flag
 
 // Where the current values of transitions are kept, above every State.
-inline constexpr std::uint8_t running = 7;
+inline constexpr std::uint8_t running = state_count;
 
 struct Part {
     virtual ~Part() = default;
@@ -83,6 +85,12 @@ struct PicturePart : Part {
     bool asked = false;            // for the current source, in this size and color
     int width = 0, height = 0;
     paint::Color color;
+};
+
+struct ShaderPart : Part {
+    Time start{};       // when it appeared
+    Time drawn{};       // the last time
+    bool moves = false; // it uses the time
 };
 
 // Positions are logical pixels, so they survive a change of the scale. Lists
@@ -161,6 +169,11 @@ inline bool is_scroller(Type type) noexcept {
 }
 inline bool holds_children(Type type) noexcept {
     return type <= Type::scroll;
+}
+
+// Whether this is what a window shows right now, and not a file.
+inline bool is_live(std::string_view source) noexcept {
+    return source.starts_with(live_prefix);
 }
 
 // Whether a node is the other one, or somewhere inside of it.

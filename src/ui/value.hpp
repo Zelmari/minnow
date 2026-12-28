@@ -2,6 +2,7 @@
 
 #include "paint/canvas.hpp"
 
+#include <array>
 #include <concepts>
 #include <cstdint>
 #include <optional>
@@ -16,7 +17,8 @@ enum class Prop : std::uint8_t;
 // The state in which a value counts. If several do, the last one here wins.
 enum class State : std::uint8_t {
     normal,
-    hover, // the pointer is over it or something inside it
+    fallback, // it needs the GPU, but has to do without
+    hover,    // the pointer is over it or something inside it
     focused,
     pressed,
     disabled,
@@ -25,7 +27,7 @@ enum class State : std::uint8_t {
     // Never counts for the element itself, but for the box of its tooltip.
     tooltip = 8,
 };
-inline constexpr std::size_t state_count = 7;
+inline constexpr std::size_t state_count = 8;
 
 // A CSS cubic-bezier() curve.
 struct Easing {
@@ -69,6 +71,16 @@ struct StyledPart {
     bool operator==(const StyledPart &) const = default;
 };
 
+// A number or a color for a shader. Without gaps, so that values can be compared
+// byte by byte.
+struct ShaderInput {
+    std::array<char, 32> name{}; // ends with a 0
+    float number = 0;
+    paint::Color color{0, 0, 0, 0};
+    std::uint32_t is_color = 0;
+    std::string_view called() const noexcept { return name.data(); }
+};
+
 // A value for a property. Small, and cheap to copy: long ones are shared.
 class Value {
   public:
@@ -90,6 +102,7 @@ class Value {
         transitions,
         numbers,
         parts, // a text with pieces that have a style of their own
+        inputs,
     };
 
     constexpr Value() noexcept = default;
@@ -156,6 +169,7 @@ class Value {
     // The parts must be in the order of the text and not overlap. Numbers move into
     // the range of their property. Without parts, it is a plain text.
     static Value parts(std::string_view text, std::span<const StyledPart> parts);
+    static Value inputs(std::span<const ShaderInput> inputs);
 
     constexpr Kind kind() const noexcept { return kind_; }
     constexpr explicit operator bool() const noexcept { return kind_ != Kind::none; }
@@ -182,6 +196,7 @@ class Value {
     std::span<const Transition> transitions() const noexcept;
     std::span<const float> numbers() const noexcept;
     std::span<const StyledPart> parts() const noexcept;
+    std::span<const ShaderInput> inputs() const noexcept;
     // A color or a gradient, ready to draw. Valid as long as this value.
     paint::Fill fill() const noexcept;
 
