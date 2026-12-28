@@ -345,7 +345,20 @@ void Settings::add_unsaved(Entries &file, const Entries &ours) {
     }
 }
 
+// Nobody tells when a drive that was given up has written the file after all. Our
+// values must not go over later ones of somebody else then.
+void Settings::forget_saved(const Entries &file) {
+    for (auto &entry : entries_) {
+        const auto saved = std::ranges::find(file, entry.name, &Entry::name);
+        if (entry.unsaved <= given_up_ &&
+            entry.json == (saved == file.end() ? std::string() : saved->json)) {
+            entry.unsaved = 0;
+        }
+    }
+}
+
 void Settings::take(Entries file) {
+    forget_saved(file);
     add_unsaved(file, entries_);
     for (const auto &entry : entries_) {
         const auto known = std::ranges::find(file, entry.name, &Entry::name);
@@ -423,6 +436,9 @@ Result<std::string> Settings::new_text(const std::string &path, const Entries &o
 void Settings::saved(std::uint32_t change, const Result<void> &result) {
     if (!result) {
         // The next change and the end of Minnow try again.
+        if (result.error().code == ETIMEDOUT) {
+            given_up_ = change;
+        }
         report(result.error());
         return;
     }

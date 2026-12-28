@@ -86,6 +86,7 @@ class Settings : public Source {
     void compare(const Missed &missed);
     void put(Entry &entry, std::string json);
     void take(Entries file);
+    void forget_saved(const Entries &file);
     void take_text(const Result<std::string> &text);
     void save();
     void saved(std::uint32_t change, const Result<void> &result);
@@ -99,6 +100,8 @@ class Settings : public Source {
     std::string path_;
     std::vector<Entry> entries_;
     std::uint32_t last_change_ = 0;
+    // Up to this change, the drive took so long that nobody told when it was written.
+    std::uint32_t given_up_ = 0;
     std::shared_ptr<Settings *> self_; // lets the writer notice that this is gone
     Inquiry inquiry_;
     Missed missed_;

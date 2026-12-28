@@ -214,6 +214,27 @@ TEST_F(LateSettingsTest, NothingWasMissed) {
     });
 }
 
+// Somebody else may have changed it since then.
+TEST_F(LateSettingsTest, SavesOnlyOnceWhatWasSavedLate) {
+    expected = R"({"pins": [1,2], "other": 3})";
+    const auto patience = std::exchange(FileWriter::give_up_after, 1500ms);
+    with_late_file([&](testing::SlowFolder &drive) {
+        drive.go_on();
+        ASSERT_TRUE(until([&] { return value("other") == "1"; }));
+        static_cast<void>(settings->start_again());
+        drive.hang();
+        ASSERT_TRUE(settings->set("other", "2"));
+        ASSERT_TRUE(until([&] { return !problems.empty(); }));
+        drive.go_on();
+        const auto file = folder + "/dead/settings.json";
+        ASSERT_TRUE(until([&] { return text_of(path("real/settings.json")).contains("2\n}"); }));
+        run_for(500ms);
+        std::ofstream(file) << expected;
+        EXPECT_TRUE(until([&] { return value("other") == "3"; }));
+    });
+    FileWriter::give_up_after = patience;
+}
+
 // Nothing can be missed then, so nothing may keep the config from saving.
 TEST_F(LateSettingsTest, AFileThatDoesNotExistCanBeWritten) {
     expected = "{\n  \"pins\": [3]\n}\n";
