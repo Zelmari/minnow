@@ -181,6 +181,28 @@ TEST_F(GraphicsTest, AResetIsHardlyNoticed) {
     until([&] { return shows(yellow, blue); });
 }
 
+// The window shows no frame between the failure and the new config.
+TEST_F(GraphicsTest, AReloadTriesAgainAlsoInAWindowThatWaits) {
+    start(bars(R"(ui.row { ui.box { width = 50, height = 20,
+        background = function() return state.color end }, )" +
+               std::string(shader) + " }"));
+    EXPECT_EQ(a().pixel(60, 5), yellow);
+    compositor->hold_frames = true;
+    fake().cannot_draw = true;
+    command("color", "#00ff00");
+    EXPECT_EQ(a().pixel(5, 5), green);
+    EXPECT_NE(a().pixel(60, 5), yellow);
+    ASSERT_EQ(messages.size(), 1U);
+    expected = messages;
+    shell->reload();
+    until([&] { return shell->screen().graphics()->problem().empty(); });
+    compositor->hold_frames = false;
+    compositor->finish_frames();
+    until([&] { return a().pixel(5, 5) == blue; });
+    settle();
+    EXPECT_EQ(a().pixel(60, 5), yellow);
+}
+
 TEST_F(GraphicsTest, NothingIsLoadedForRowsOfAListIfItIsForbidden) {
     start(bars(R"(ui.list { width = 50, height = 20, items = { 1, 2 }, row_height = 20,
         function() return ui.box { height = 20, blur = 4, fallback = { background = "#ff0000" } } end })",

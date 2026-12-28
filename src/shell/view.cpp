@@ -90,8 +90,12 @@ Graphics &Screen::use_graphics() {
 
 void Screen::retry_gpu() {
     if (graphics_) {
+        const bool failed = !graphics_->problem().empty();
         graphics_->start_over();
-        for (const auto *view : views_) {
+        for (auto *view : views_) {
+            if (failed) {
+                view->effects_.reset(); // it has given up until its window is hidden
+            }
             view->window_->request_frame();
         }
     }
