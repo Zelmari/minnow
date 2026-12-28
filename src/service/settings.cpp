@@ -19,6 +19,8 @@ constexpr yyjson_read_flag lenient =
     YYJSON_READ_ALLOW_COMMENTS | YYJSON_READ_ALLOW_TRAILING_COMMAS | YYJSON_READ_BIGNUM_AS_RAW;
 constexpr auto delay = std::chrono::seconds(1);
 constexpr std::size_t max_values = 1000;
+// Of names that a config asked for in vain.
+constexpr std::size_t longest_missed = 1000;
 
 Result<Document> parse(std::string_view text, yyjson_read_flag flags) {
     yyjson_read_err error{};
@@ -115,8 +117,12 @@ std::optional<std::string_view> Settings::get(std::string_view name) {
     load_now();
     read(field(name));
     const auto *entry = find(name);
-    if (!read_ && !entry && !std::ranges::contains(missed_.names, name)) {
-        missed_.names.emplace_back(name);
+    if (!read_ && !entry && !missed_.all && !std::ranges::contains(missed_.names, name)) {
+        if (missed_.names.size() < max_values && name.size() <= longest_missed) {
+            missed_.names.emplace_back(name);
+        } else {
+            missed_.all = true;
+        }
     }
     return entry && !entry->json.empty() ? std::optional<std::string_view>(entry->json)
                                          : std::nullopt;

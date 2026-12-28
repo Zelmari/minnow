@@ -235,6 +235,20 @@ TEST_F(LateSettingsTest, SavesOnlyOnceWhatWasSavedLate) {
     FileWriter::give_up_after = patience;
 }
 
+TEST_F(LateSettingsTest, RemembersOnlySoManyNames) {
+    with_late_file([&](testing::SlowFolder &drive) {
+        for (int i = 0; i < 100'000; ++i) {
+            settings->get("unknown" + std::to_string(i));
+        }
+        EXPECT_LE(settings->start_again().names.size(), 1000U);
+        settings->get("pins");
+        drive.go_on();
+        ASSERT_TRUE(until([&] { return late == 1; }));
+        static_cast<void>(settings->start_again());
+        EXPECT_EQ(add_a_pin(), "");
+    });
+}
+
 // Nothing can be missed then, so nothing may keep the config from saving.
 TEST_F(LateSettingsTest, AFileThatDoesNotExistCanBeWritten) {
     expected = "{\n  \"pins\": [3]\n}\n";
