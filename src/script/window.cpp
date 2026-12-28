@@ -346,6 +346,8 @@ Result<void> Window::set_open(bool open) {
                            "' appears next to the element whose handler opens it. To open it from "
                            "anywhere else, set 'attach_to' to the 'id' of an element");
         }
+    }
+    if (open) {
         opened_at_ = elements_.current();
     }
     if (std::exchange(open_, open) != open) {
@@ -379,6 +381,13 @@ void Window::dismiss() {
     }
 }
 
+void Window::try_options() {
+    const Untracked untracked;
+    trying_ = true;
+    update();
+    trying_ = false;
+}
+
 bool Window::moves() const noexcept {
     return std::ranges::any_of(dynamic_, [this](const Dynamic &entry) {
         auto names = std::string_view(info(kind()).options);
@@ -395,6 +404,10 @@ ui::Node *Window::anchor() const {
     if (popup && !popup->attach_to.empty()) {
         return elements_.find(popup->attach_to);
     }
+    return elements_.context().find(opened_at_);
+}
+
+ui::Node *Window::opener() const {
     return elements_.context().find(opened_at_);
 }
 
@@ -419,7 +432,7 @@ void Window::update() {
     bool open = open_;
     {
         const Engine::ReadOnly read_only(engine);
-        if (open_function_) {
+        if (open_function_ && !trying_) {
             Source::read(dismissed_field);
             open_function_.push(state);
             if (engine.call(0, 1, origin("open"))) {
@@ -430,7 +443,7 @@ void Window::update() {
             Source::read(open_field);
         }
         // What a closed window shows may not exist any more.
-        if (open || engine.simulated()) {
+        if (open || trying_) {
             if (std::exchange(stale_, false)) {
                 next = initial(kind());
                 read_options(state, next);
@@ -446,6 +459,9 @@ void Window::update() {
     }
     auto &host = *engine.options().windows;
     const bool was_open = std::exchange(shown_, open);
+    if (open_function_ && open && !was_open) {
+        opened_at_ = elements_.recent();
+    }
     if (was_open != open) {
         // The host closes it later, and it may fade out for a while.
         elements_.pause(*this, !open);

@@ -106,6 +106,7 @@ TEST_F(PowerTest, ActsAndReportsTheResult) {
     EXPECT_EQ(results[3], "done");
     // Nobody has to listen.
     power.run(PowerAction::suspend, nullptr);
+    until([&] { return peer->calls.size() >= 4; });
     settle();
     EXPECT_EQ(peer->calls.size(), 4U);
 }

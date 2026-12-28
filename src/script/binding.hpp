@@ -64,8 +64,12 @@ class Modules {
     // more: modules besides those in api/, for tests.
     explicit Modules(Loop &loop, std::span<const Type *const> more = {});
     ~Modules();
-    // For a module that needs more than a loop to be created.
-    void provide(const Type &type, std::function<std::unique_ptr<Service>()> create);
+    // For a module that needs more than a loop to be created. on_require: what has
+    // to happen before its first use, which may be as late as in a click.
+    void provide(const Type &type, std::function<std::unique_ptr<Service>()> create,
+                 std::function<void()> on_require = {});
+    // A config has loaded it with require().
+    void required(const Type &type) const;
     // For a simulated config: a service that works, but only in memory. It takes the
     // place of the sample values.
     void provide_simulated(const Type &type, std::function<std::unique_ptr<Service>()> create);
@@ -83,6 +87,7 @@ class Modules {
     struct Entry {
         const Type *type;
         std::function<std::unique_ptr<Service>()> create;
+        std::function<void()> on_require;
         std::unique_ptr<Service> service;
         bool works_simulated;
     };

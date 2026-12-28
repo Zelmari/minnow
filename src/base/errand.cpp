@@ -13,6 +13,7 @@
 #include <fcntl.h>
 #include <linux/mount.h>
 #include <linux/openat2.h>
+#include <list>
 #include <optional>
 #include <poll.h>
 #include <spawn.h>
@@ -272,7 +273,9 @@ struct Child {
     Loop::Watch end{};
 };
 
-std::vector<Child> children;
+// A list never moves them. Moving one over another would close the handle before the
+// watch ends, and epoll would go on with it as long as another errand has a copy.
+std::list<Child> children;
 
 // Whether this is the process of an errand.
 bool in_errand = false;

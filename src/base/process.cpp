@@ -2,6 +2,7 @@
 
 #include "base/errand.hpp"
 #include "base/fd.hpp"
+#include "base/files.hpp"
 
 #include <algorithm>
 #include <array>
@@ -372,6 +373,15 @@ Command Command::shell(std::string line) {
     return {.arguments = {"/bin/sh", "-c", std::move(line)}};
 }
 
+void Command::add_activation_token(const std::string &token) {
+    // The second one is for programs that use X11.
+    for (const auto *name : {"XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"}) {
+        if (!token.empty() && !std::ranges::contains(environment, name, &Variable::name)) {
+            environment.push_back({name, token});
+        }
+    }
+}
+
 struct Process::Child : std::enable_shared_from_this<Child> {
     struct Stream {
         Fd fd;
@@ -734,11 +744,6 @@ void Process::stop(Loop::Duration patience) noexcept {
     }
 }
 
-struct Commands::Launched {
-    Fd pidfd;
-    Loop::Watch watch;
-};
-
 Commands::Commands(Loop &loop) : loop_(loop) {
     std::signal(SIGPIPE, SIG_IGN);
     // Ignoring this, which can be inherited, would throw away exit codes.
@@ -838,26 +843,60 @@ Result<Process> Commands::start(const Command &command, Process::Options options
     return Process(std::move(child));
 }
 
-Result<void> Commands::launch(const Command &command) {
+Result<pid_t> Commands::launch(const Command &command) {
     auto spawned = spawn(command, {});
     if (!spawned) {
         return std::unexpected(std::move(spawned.error()));
     }
-    // It stays our child, so somebody has to notice its end. If Minnow ends
-    // first, the init process does.
-    auto launched = std::make_unique<Launched>(std::move(spawned->pidfd));
-    auto watch = loop_.watch(launched->pidfd.get(), EPOLLIN, [this, item = launched.get()](auto) {
-        siginfo_t info{};
-        waitid(P_PIDFD, static_cast<id_t>(item->pidfd.get()), &info, WEXITED | WNOHANG);
-        std::erase_if(launched_, [&](const auto &other) { return other.get() == item; });
-    });
-    if (!watch) {
-        end_now(spawned->pid);
-        return std::unexpected(std::move(watch.error()));
+    // It stays our child, so somebody has to notice its end, also after a restart
+    // of the shell. If Minnow ends first, the init process does.
+    const pid_t pid = spawned->pid;
+    auto watched = loop_.once(std::move(spawned->pidfd), [pid] { waitpid(pid, nullptr, 0); });
+    if (!watched) {
+        end_now(pid);
+        return std::unexpected(std::move(watched.error()));
     }
-    launched->watch = std::move(*watch);
-    launched_.push_back(std::move(launched));
-    return {};
+    return pid;
+}
+
+std::vector<pid_t> launched_processes(pid_t program) {
+    const auto groups = read_file("/proc/self/cgroup").value_or("");
+    constexpr std::string_view mark = "0::";
+    const auto start = groups.starts_with(mark) ? 0 : groups.find("\n0::") + 1;
+    if (!std::string_view(groups).substr(start).starts_with(mark)) {
+        return {};
+    }
+    const auto group =
+        groups.substr(start + mark.size(), groups.find('\n', start) - start - mark.size());
+    const auto list = read_file("/sys/fs/cgroup" + group + "/cgroup.procs").value_or("");
+    struct Entry {
+        pid_t pid;
+        Relatives relatives;
+    };
+    std::vector<Entry> others;
+    for (const char *at = list.data(), *const end = at + list.size(); at < end; ++at) {
+        pid_t pid = 0;
+        at = std::from_chars(at, end, pid).ptr;
+        others.push_back({pid, relatives_of(pid)});
+    }
+    std::vector<pid_t> found{program};
+    // The new ones may have children further up in the list.
+    for (std::size_t before = 0; before != found.size();) {
+        before = found.size();
+        std::erase_if(others, [&](const Entry &entry) {
+            const bool ours =
+                entry.pid != program && (entry.relatives.session == program ||
+                                         std::ranges::contains(found, entry.relatives.parent));
+            if (ours) {
+                found.push_back(entry.pid);
+            }
+            return ours;
+        });
+    }
+    if (!std::ranges::contains(others, program, &Entry::pid)) {
+        found.erase(found.begin());
+    }
+    return found;
 }
 
 } // namespace minnow

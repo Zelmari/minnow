@@ -12,8 +12,10 @@
 
 // Finds mistakes in a config without showing anything: "minnow check".
 //
-// The config runs with the sample values from api/. Every window is filled, open
-// or not, both sides of each ui.when are made, and handlers and timers run once.
+// The config runs with the sample values from api/. Every window is filled, both
+// sides of each ui.when are made, and handlers and timers run once. A window that
+// is closed waits until a handler opens it. If none does, it is tried at the end,
+// and what can fail only because a value is not there yet is a warning.
 // Then it runs again without a battery, without open windows and so on, which
 // finds places that forget that something can be nil. A config that needs too much
 // processor time is not tried to the end, and the result says so.

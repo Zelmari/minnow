@@ -10,6 +10,14 @@ foreach name : ['windows', 'popups', 'reload', 'control', 'mistakes', 'modules',
     timeout: 120,
   )
 endforeach
+test('shell-restart',
+  executable('test-shell-restart', 'restart_test.cpp',
+    dependencies: [base, test_compositor, gtest],
+    cpp_args: '-DMINNOW="@0@"'.format(minnow.full_path()),
+  ),
+  depends: minnow,
+  suite: 'unit',
+)
 # Runs the recipe in docs/recipes.md.
 test('shell-levels',
   executable('test-shell-levels', 'levels_test.cpp', script_examples, libwayland_leak,

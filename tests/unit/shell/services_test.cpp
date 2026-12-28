@@ -89,6 +89,65 @@ TEST_F(ServicesTest, TrayIconsGetATokenWithTheClick) {
     EXPECT_EQ(log, "ProvideXdgActivationToken(token-1) Activate() ");
 }
 
+// A click on a button starts a program, with what the module can do. It is the
+// first time that the config uses the module.
+class LaunchTest : public ServicesTest {
+  protected:
+    LaunchTest() {
+        std::filesystem::create_directories(folder / "data/applications");
+        write("[Desktop Entry]\nType=Application\nName=Editor\nExec=sh " + program_file + "\n",
+              "data/applications/editor.desktop");
+        write("echo \"$XDG_ACTIVATION_TOKEN\" > " + output + ".new\nmv " + output + ".new " +
+                  output + "\n",
+              "editor.sh");
+        setenv("XDG_DATA_HOME", (folder / "data").c_str(), 1);
+        setenv("XDG_STATE_HOME", (folder / "state").c_str(), 1);
+    }
+    ~LaunchTest() override {
+        unsetenv("XDG_DATA_HOME");
+        unsetenv("XDG_STATE_HOME");
+    }
+
+    // Returns the token that the program got.
+    std::string launch(const std::string &module, const std::string &options) {
+        start("local ui, module = require('minnow.ui'), require('" + module + R"(')
+            ui.bar { id = "main", height = 30, content = function()
+              return ui.button { "Editor", width = 50, height = 30,
+                                 on_click = function() module.launch )" +
+              options + R"( end }
+            end }
+        )");
+        seat().enter(window("minnow-main"), 10, 10);
+        seat().button(BTN_LEFT, true);
+        settle();
+        seat().button(BTN_LEFT, false);
+        until([&] { return std::filesystem::exists(output); });
+        std::ifstream file(output);
+        std::string token;
+        std::getline(file, token);
+        return token;
+    }
+
+    const std::string program_file = (folder / "editor.sh").string();
+    const std::string output = (folder / "output").string();
+};
+
+TEST_F(LaunchTest, AppsGetATokenFromTheClick) {
+    EXPECT_EQ(launch("minnow.apps", "{ id = 'editor' }"), "token-1");
+}
+
+TEST_F(LaunchTest, ProgramsGetATokenFromTheClick) {
+    EXPECT_EQ(launch("minnow.process", "{ command = { 'sh', '" + program_file + "' } }"),
+              "token-1");
+}
+
+TEST_F(LaunchTest, TheConfigCanChooseTheToken) {
+    EXPECT_EQ(
+        launch("minnow.process", "{ command = { 'sh', '" + program_file +
+                                     "' }, environment = { XDG_ACTIVATION_TOKEN = 'mine' } }"),
+        "mine");
+}
+
 TEST_F(ServicesTest, ProgramsGetATokenWhenTheirNotificationIsClicked) {
     const test::Daemon daemon;
     setenv("DBUS_SESSION_BUS_ADDRESS", daemon.address().c_str(), 1);

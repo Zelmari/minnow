@@ -69,12 +69,17 @@ bool types_text(const KeyInput &input) noexcept {
 
 // --- Finding elements ---
 
+// Positions count from the root, so they stay right when the room around it
+// changes. Boxes count from the edge of the window.
+paint::Point Tree::to_pixels(paint::Point position) const noexcept {
+    return {position.x * scale_ + placed_around_.left, position.y * scale_ + placed_around_.top};
+}
+
 Node *Tree::hit(paint::Point position) const noexcept {
     if (!shown_ || closing_ || !std::isfinite(position.x) || !std::isfinite(position.y)) {
         return nullptr;
     }
-    const float x = position.x * scale_;
-    const float y = position.y * scale_;
+    const auto [x, y] = to_pixels(position);
     const auto search = [&](const auto &self, Node &node) -> Node * {
         if (!node.has(flag::placed) || node.has(flag::leaving | flag::hiding)) {
             return nullptr;
@@ -107,7 +112,8 @@ bool Tree::emit(Node &node, Event &event) {
         return false;
     }
     const paint::Rect box = node.box();
-    event.position = {pointer_.x - box.x, pointer_.y - box.y};
+    const auto [x, y] = to_pixels(pointer_);
+    event.position = {x / scale_ - box.x, y / scale_ - box.y};
     return host_.handle(node, callback.index(), event);
 }
 
@@ -356,8 +362,7 @@ void Tree::press(Button button, Modifiers modifiers, Time now) {
             }
             const paint::Rect thumb = scroll_thumb(*area);
             // A little larger than it looks.
-            const float x = pointer_.x * scale_;
-            const float y = pointer_.y * scale_;
+            const auto [x, y] = to_pixels(pointer_);
             const float more = area->get(Prop::scrollbar_grab).number() * scale_;
             if (thumb.width > 0 && x >= thumb.x - more && y >= thumb.y - more &&
                 x < thumb.x + thumb.width + more && y < thumb.y + thumb.height + more) {
@@ -454,8 +459,8 @@ void Tree::drag(Time now) {
         const bool vertical = node->get(Prop::vertical).boolean();
         const float length = vertical ? box.height : box.width;
         const float knob = std::fmin(node->get(Prop::knob_size).number() * scale_, length);
-        const float at =
-            vertical ? box.y + box.height - pointer_.y * scale_ : pointer_.x * scale_ - box.x;
+        const auto [x, y] = to_pixels(pointer_);
+        const float at = vertical ? box.y + box.height - y : x - box.x;
         const float part = length > knob ? (at - knob / 2) / (length - knob) : 0;
         const float low = node->get(Prop::min).number();
         const float high = node->get(Prop::max).number();

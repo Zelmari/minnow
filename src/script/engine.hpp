@@ -313,6 +313,7 @@ class Engine {
     // The error being thrown. Its message is what Lua code can see of it.
     std::unique_ptr<Fault> fault_;
     std::string traced_message_, last_message_;
+    std::string syntax_message_; // of the last file that is no Lua, for require
     std::vector<std::string> trace_;
     struct Command {
         std::string name;

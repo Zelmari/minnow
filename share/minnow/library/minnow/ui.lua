@@ -31,6 +31,12 @@
 ---| '"top"' # In front of windows, behind fullscreen ones.
 ---| '"overlay"' # In front of everything, if the compositor allows it.
 
+---@alias minnow.popup_keyboard
+---| '"auto"' # When a click or key opened it. On Sway, only if it also has an entry.
+---| '"none"' # Never.
+---| '"on_click"' # When a click or key opened it.
+---| '"always"' # Always when it opens.
+
 ---@alias minnow.keyboard_mode
 ---| '"none"' # Never.
 ---| '"on_click"' # After the user clicked it, until they click another window.
@@ -390,6 +396,7 @@
 ---@field width? (number|fun(): any) The width of a bar on the left or right. Without it, as wide as its content.
 ---@field margin? (number|number[]|table|fun(): any) Space between the bar and the edges of the monitor.
 ---@field reserve? (boolean|fun(): any) Whether other windows leave room.
+---@field shadow_room? (number|number[]|table|fun(): any) Room around it in which its `shadow` can be seen. Without this, as much as the shadow needs. The room costs memory, but it takes no clicks and no place from other windows.
 ---@field layer? (minnow.layer|fun(): any) What it is in front of.
 ---@field keyboard? (minnow.keyboard_mode|fun(): any) When it gets the keyboard.
 
@@ -400,16 +407,19 @@
 ---@field height? (number|"fill"|fun(): any) Its height, or `"fill"`. Without it, as high as its content.
 ---@field margin? (number|number[]|table|fun(): any) Space between it and the edges it is at. A bar at that edge counts as the edge.
 ---@field reserve? (boolean|fun(): any) Whether other windows leave room.
+---@field shadow_room? (number|number[]|table|fun(): any) Room around it in which its `shadow` can be seen. Without this, as much as the shadow needs. The room costs memory, but it takes no clicks and no place from other windows.
 ---@field layer? (minnow.layer|fun(): any) What it is in front of. Use `"overlay"` only for what should cover fullscreen windows too, and `"background"` for a wallpaper.
 ---@field keyboard? (minnow.keyboard_mode|fun(): any) When it gets the keyboard.
 ---@field click_through? (boolean|fun(): any) Clicks go to what is behind it.
 ---@field close_on_escape? (boolean|fun(): any) Whether Escape closes it. Without `keyboard`, it never gets that key. Say `false` for something that stays on the desktop.
----@field close_on_click_outside? (boolean|fun(): any) Whether it closes when the user clicks somewhere else. It needs `keyboard`. The whole window counts as inside, also where it is transparent. A button in your bar is outside, see above.
+---@field close_on_click_outside? (boolean|fun(): any) Whether it closes when the user clicks somewhere else. A click on the button that opened it is left to that button. It needs `keyboard`. The whole window counts as inside, also where it is transparent.
 
 ---@class minnow.popup_options: minnow.shared_window_options
 ---@field attach_to? (string|fun(): any) The `id` of the element it belongs to. If a bar is on several monitors, put `monitor.name` into the `id`, and remember in a state which one was clicked.
 ---@field side? (minnow.popup_side|fun(): any) On which side of the element it appears. `"auto"` is away from the edge the bar is at.
 ---@field distance? (number|fun(): any) Space between it and the element.
+---@field keyboard? (minnow.popup_keyboard|fun(): any) When it gets the keyboard. `"auto"` is like `"on_click"`, but on Sway only for popups with an entry. `"on_click"` is when a click or a key in a window of Minnow opened it, and `"always"` also when a command did. With `"none"`, Minnow never asks for it, but some compositors give it to a popup that a click opened.
+---@field shadow_room? (number|number[]|table|fun(): any) Room around it in which its `shadow` can be seen. Without this, as much as the shadow needs. The room costs memory, but it takes no clicks and no place from other windows.
 ---@field width? (number|fun(): any) Its width. Without it, as wide as its content.
 ---@field height? (number|fun(): any) Its height. Without it, as high as its content.
 
@@ -642,7 +652,7 @@ function ui.bar(options) end
 ---@return minnow.window_handle
 function ui.panel(options) end
 
----A menu or small window next to an element, such as a button. The user closes it with a click elsewhere, or with Escape if it has the keyboard.
+---A menu or small window next to an element, such as a button. The user closes it with Escape or a click elsewhere.
 ---@param options minnow.popup_options
 ---@return minnow.window_handle
 function ui.popup(options) end

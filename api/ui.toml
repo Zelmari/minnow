@@ -215,7 +215,7 @@ return ui.switch {
 name = "entry"
 summary = "A line of text that the user can edit."
 description = """
-The window needs the keyboard: set `keyboard` of a `ui.panel` or `ui.bar` to `"always"` or `"on_click"`. A `ui.popup` does not get it on every compositor.
+The window needs the keyboard: set `keyboard` of a `ui.panel` or `ui.bar` to `"always"` or `"on_click"`. A `ui.popup` that a click opened has it already.
 
 It is empty again each time the window opens. After Enter it keeps its text, also a password: `ui.find(id):clear()` empties it. That does not call `on_change`, so empty your own copy too.
 """
@@ -741,6 +741,7 @@ options = [
   { name = "width", type = "number?", low = 1, high = 4096, summary = "The width of a bar on the left or right. Without it, as wide as its content." },
   { name = "margin", type = "edges", summary = "Space between the bar and the edges of the monitor." },
   { name = "reserve", type = "boolean", summary = "Whether other windows leave room.", synonyms = ["exclusive", "exclusive_zone"] },
+  { name = "shadow_room", type = "edges?", summary = "Room around it in which its `shadow` can be seen. Without this, as much as the shadow needs. The room costs memory, but it takes no clicks and no place from other windows.", synonyms = ["shadow_margin", "outset"] },
   { name = "layer", type = "layer", summary = "What it is in front of." },
   { name = "keyboard", type = "keyboard_mode", summary = "When it gets the keyboard.", synonyms = ["keyboard_focus", "keymode"] },
 ]
@@ -748,37 +749,6 @@ options = [
 [[window]]
 name = "panel"
 summary = "A window without a title bar at a fixed place, for docks, launchers, notifications, volume popups and desktop widgets. Closed until you open it."
-description = """
-**Opened by a button in a bar:** `monitor = "focused"` need not be the monitor of that button, so remember which one was clicked. With `close_on_click_outside`, pressing the button already closes the panel, and `toggle` in `on_click` opens it again. This one opens where the button is, and a second click closes it:
-
-```lua
-local place = minnow.state { monitor = "focused" }
-local closed = minnow.after(0.3, function() end) -- runs for a moment after it was closed
-
-local search = ui.panel {
-  id = "search", position = "top_right", background = "#181820", padding = 16,
-  keyboard = "always", close_on_click_outside = true,
-  monitor = function() return place.monitor end,
-  on_close = function() closed:restart() end,
-  content = function() return ui.entry { width = 300, autofocus = true } end,
-}
-
-ui.bar {
-  content = function(monitor)
-    return ui.button {
-      "Search",
-      on_click = function()
-        if closed.running and place.monitor == monitor.name then return end
-        place.monitor = monitor.name
-        search:open()
-      end,
-    }
-  end,
-}
-```
-
-A `ui.popup` needs none of this, but it does not get the keyboard everywhere.
-"""
 example = '''
 local launcher = ui.panel {
   id = "launcher", position = "center", keyboard = "always",
@@ -795,16 +765,17 @@ options = [
   { name = "height", type = "length?", summary = "Its height, or `\"fill\"`. Without it, as high as its content." },
   { name = "margin", type = "edges", summary = "Space between it and the edges it is at. A bar at that edge counts as the edge." },
   { name = "reserve", type = "boolean", summary = "Whether other windows leave room.", synonyms = ["exclusive", "exclusive_zone"] },
+  { name = "shadow_room", type = "edges?", summary = "Room around it in which its `shadow` can be seen. Without this, as much as the shadow needs. The room costs memory, but it takes no clicks and no place from other windows.", synonyms = ["shadow_margin", "outset"] },
   { name = "layer", type = "layer", summary = "What it is in front of. Use `\"overlay\"` only for what should cover fullscreen windows too, and `\"background\"` for a wallpaper." },
   { name = "keyboard", type = "keyboard_mode", summary = "When it gets the keyboard.", synonyms = ["keyboard_focus", "keymode"] },
   { name = "click_through", type = "boolean", summary = "Clicks go to what is behind it.", synonyms = ["pass_through"] },
   { name = "close_on_escape", type = "boolean", summary = "Whether Escape closes it. Without `keyboard`, it never gets that key. Say `false` for something that stays on the desktop." },
-  { name = "close_on_click_outside", type = "boolean", summary = "Whether it closes when the user clicks somewhere else. It needs `keyboard`. The whole window counts as inside, also where it is transparent. A button in your bar is outside, see above." },
+  { name = "close_on_click_outside", type = "boolean", summary = "Whether it closes when the user clicks somewhere else. A click on the button that opened it is left to that button. It needs `keyboard`. The whole window counts as inside, also where it is transparent." },
 ]
 
 [[window]]
 name = "popup"
-summary = "A menu or small window next to an element, such as a button. The user closes it with a click elsewhere, or with Escape if it has the keyboard."
+summary = "A menu or small window next to an element, such as a button. The user closes it with Escape or a click elsewhere."
 description = """
 Open it in a handler, and it appears at the element of that handler. To open it from anywhere else, such as `minnow.command` or an event of a module, set `attach_to`.
 
@@ -812,7 +783,9 @@ With `menu:toggle()`, a second click on the button closes it. Several buttons ca
 
 It has no background until you give it one.
 
-**The keyboard:** on Seaside, a popup that a click opened gets the keyboard at once. On Sway, no popup ever gets it, so nobody can type in one or close it with Escape. For something to type into, use a `ui.panel` with `keyboard = "always"` and `close_on_click_outside = true`, for example with `position = "top_right"`. That works everywhere, also if a command opens it. If a button opens it, see `ui.panel`.
+**The keyboard:** a popup that a click or key opened gets the keyboard at once, so an entry with `autofocus` is ready to type in, and Escape closes it. If a command or an event opens it, it needs `keyboard = "always"` for that. While it is open, the bar it belongs to takes the keyboard for it, also if `keyboard` of the bar is `"none"`. On Sway and niri, that needs a bar whose `layer` is `"top"` or `"overlay"`.
+
+**On Sway**, a popup only gets the keyboard if it has a `ui.entry` when it opens. Escape does not close other menus there, but a click elsewhere does. The reason is a fault of Sway: after a click in a popup with the keyboard, no window gets keys until the user clicks one. That still happens with popups that have an entry. `keyboard = "on_click"` turns the keyboard on for a menu anyway, and `ui.defaults { popup = { keyboard = "on_click" } }` for all of them. Minnow notices Sway by the variable `SWAYSOCK`, which Sway sets for the programs it starts. A systemd service needs `systemctl --user import-environment SWAYSOCK`.
 
 Functions inside of the table that use the popup itself, such as `menu:close()`, need a `local menu` on a line before it.
 """
@@ -832,6 +805,8 @@ options = [
   { name = "attach_to", type = "string", summary = "The `id` of the element it belongs to. If a bar is on several monitors, put `monitor.name` into the `id`, and remember in a state which one was clicked.", synonyms = ["parent", "relative_to", "anchor"] },
   { name = "side", type = "popup_side", summary = "On which side of the element it appears. `\"auto\"` is away from the edge the bar is at." },
   { name = "distance", type = "number", low = -1000, high = 1000, summary = "Space between it and the element.", synonyms = ["offset", "gap_to_parent"] },
+  { name = "keyboard", type = "popup_keyboard", summary = "When it gets the keyboard. `\"auto\"` is like `\"on_click\"`, but on Sway only for popups with an entry. `\"on_click\"` is when a click or a key in a window of Minnow opened it, and `\"always\"` also when a command did. With `\"none\"`, Minnow never asks for it, but some compositors give it to a popup that a click opened.", synonyms = ["keyboard_focus", "keymode"] },
+  { name = "shadow_room", type = "edges?", summary = "Room around it in which its `shadow` can be seen. Without this, as much as the shadow needs. The room costs memory, but it takes no clicks and no place from other windows.", synonyms = ["shadow_margin", "outset"] },
   { name = "width", type = "number?", low = 1, high = 16384, summary = "Its width. Without it, as wide as its content." },
   { name = "height", type = "number?", low = 1, high = 16384, summary = "Its height. Without it, as high as its content." },
 ]
@@ -983,6 +958,16 @@ value = [
   { name = "bottom", summary = "In front of the wallpaper, behind windows." },
   { name = "top", summary = "In front of windows, behind fullscreen ones." },
   { name = "overlay", summary = "In front of everything, if the compositor allows it." },
+]
+
+[[enum]]
+name = "popup_keyboard"
+summary = "When a popup gets the keyboard."
+value = [
+  { name = "auto", summary = "When a click or key opened it. On Sway, only if it also has an entry." },
+  { name = "none", summary = "Never." },
+  { name = "on_click", summary = "When a click or key opened it." },
+  { name = "always", summary = "Always when it opens." },
 ]
 
 [[enum]]

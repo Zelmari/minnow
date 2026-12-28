@@ -38,7 +38,12 @@ struct Outcome {
 class ShellTest : public testing::TestWithParam<const char *> {
   protected:
     void SetUp() override {
-        desktop = Desktop::start(GetParam(), 2);
+        if (std::string_view(GetParam()) == "niri") {
+            outer = Desktop::start("sway", 1);
+            desktop = outer ? Desktop::start("niri", 1, outer.get()) : nullptr;
+        } else {
+            desktop = Desktop::start(GetParam(), monitors);
+        }
         if (!desktop) {
             GTEST_SKIP() << GetParam() << " is not installed";
         }
@@ -57,6 +62,15 @@ class ShellTest : public testing::TestWithParam<const char *> {
             EXPECT_EQ(wait(), 0);
         }
         unsetenv("SWAYSOCK");
+    }
+
+    // As in every program that Sway starts.
+    void name_sway() const {
+        for (const auto &file : std::filesystem::directory_iterator(desktop->folder())) {
+            if (file.path().filename().string().starts_with("sway-ipc.")) {
+                setenv("SWAYSOCK", file.path().c_str(), 1);
+            }
+        }
     }
 
     static pid_t spawn(std::vector<std::string> arguments, int output) {
@@ -152,7 +166,8 @@ class ShellTest : public testing::TestWithParam<const char *> {
             << std::hex << seen << " on " << monitor << std::dec << " at " << x << ", " << y;
     }
 
-    std::unique_ptr<Desktop> desktop;
+    int monitors = 2;                        // niri has one
+    std::unique_ptr<Desktop> outer, desktop; // the first only for niri
     std::filesystem::path folder;
     pid_t minnow = -1;
 };
@@ -339,11 +354,7 @@ TEST_P(ShellTest, ShowsWindowsAndSwitchesWorkspaces) {
         desktop->press(BTN_LEFT, false);
     };
     if (sway) {
-        for (const auto &file : std::filesystem::directory_iterator(desktop->folder())) {
-            if (file.path().filename().string().starts_with("sway-ipc.")) {
-                setenv("SWAYSOCK", file.path().c_str(), 1);
-            }
-        }
+        name_sway();
         ASSERT_EQ(
             run({"/usr/bin/env", "swaymsg", "focus output HEADLESS-1; rename workspace to first"})
                 .code,
@@ -437,6 +448,207 @@ TEST_P(ShellTest, NoticesTheEndOfTheCompositor) {
     EXPECT_EQ(wait(), 1);
     EXPECT_FALSE(log().empty());
 }
+
+// Two buttons of 100x40 at the top left open a menu and a panel, and a normal
+// window belongs to somebody else. "log" tells what happened.
+std::string windows(const std::string &bar_keyboard, const std::string &panel_keyboard) {
+    return R"(
+        local minnow = require("minnow")
+        local ui = require("minnow.ui")
+        local state = minnow.state { log = "" }
+        local function log(word) state.log = state.log .. word .. " " end
+        local function entry(name)
+          return ui.entry { width = 200, height = 40, autofocus = true,
+                            on_change = function(text) log(name .. "=" .. text) end }
+        end
+        local function window(name, options)
+          options.id, options.background, options.padding = name, "#0000ff", 10
+          options.on_open = function() log(name) end
+          options.on_close = function() log("no-" .. name) end
+          options.content = options.content or function() return entry(name) end
+          return options
+        end
+        local menu = ui.popup(window("menu", { attach_to = "button" }))
+        local held = ui.popup(window("held", { attach_to = "button", keyboard = "always" }))
+        local panel = ui.panel(window("panel", { position = "right", keyboard = ")" +
+           panel_keyboard + R"(", close_on_click_outside = true }))
+        local app = ui.window(window("app", { width = 300, height = 200 }))
+        ui.bar { id = "main", height = 40, keyboard = ")" +
+           bar_keyboard + R"(", content = function()
+          return ui.row { gap = 0,
+            ui.button { id = "button", width = 100, height = 40,
+                        on_click = function() menu:toggle() end },
+            ui.button { width = 100, height = 40, on_click = function() panel:toggle() end },
+          }
+        end }
+        minnow.command("app", function() app:open() end)
+        minnow.command("held", function() held:toggle() end)
+        minnow.command("log", function() local log = state.log; state.log = ""; return log end)
+    )";
+}
+
+// The first button opens a menu without an entry.
+std::string menus(const std::string &options = "") {
+    auto config = windows("none", "none");
+    const std::string_view opens = "on_click = function() menu:toggle() end";
+    config.replace(config.find(opens), opens.size(), "on_click = function() plain:toggle() end");
+    const std::string_view place = "local app = ";
+    return config.insert(config.find(place), R"(
+        local plain = ui.popup(window("plain", { attach_to = "button", )" +
+                                                 options + R"(
+          content = function() return ui.button { width = 200, height = 40,
+            on_click = function() log("clicked") end } end }))
+        )");
+}
+
+class KeyboardTest : public ShellTest {
+  protected:
+    KeyboardTest() { monitors = 1; }
+    void SetUp() override {
+        ShellTest::SetUp();
+        if (desktop && on_sway()) {
+            name_sway();
+        }
+    }
+    static bool on_sway() { return std::string_view(GetParam()) == "sway"; }
+    void click(int x, int y) {
+        desktop->move_pointer(x, y);
+        desktop->press(BTN_LEFT, true);
+        desktop->press(BTN_LEFT, false);
+    }
+    // Waits until this much was logged since the last time.
+    static void expect_log(const std::string &expected) {
+        std::string seen;
+        const auto deadline = Clock::now() + 10s;
+        do {
+            const auto more = ctl({"call", "log"}).output;
+            seen += more.substr(0, more.find('\n'));
+        } while (seen.size() < expected.size() && Clock::now() < deadline);
+        EXPECT_EQ(seen, expected);
+    }
+    // It draws once it can have the keyboard.
+    void expect_popup(const std::string &name) const {
+        expect_log(name + " ");
+        expect_color(monitor(), 5, 47, blue);
+    }
+    static const char *monitor() {
+        return std::string_view(GetParam()) == "niri" ? "winit" : "HEADLESS-1";
+    }
+    // Types into the normal window until it has the keyboard.
+    void type_into_app() {
+        std::string seen;
+        until([&] {
+            desktop->type(KEY_A);
+            seen += ctl({"call", "log"}).output;
+            return seen.contains("app=");
+        });
+        // Letters that came too late for the last answer.
+        until([] { return ctl({"call", "log"}).output.empty(); });
+    }
+    void click_twice(const std::string &panel_keyboard) {
+        start(windows("none", panel_keyboard));
+        for (int i = 0; i < 3; ++i) {
+            click(150, 20);
+            expect_log("panel ");
+            click(150, 20);
+            expect_log("no-panel ");
+        }
+        // Nothing follows later.
+        ctl({"status"});
+        EXPECT_EQ(ctl({"call", "log"}).output, "");
+        EXPECT_EQ(log(), "");
+    }
+    void open_app() {
+        ctl({"call", "app"});
+        expect_log("app ");
+        type_into_app();
+    }
+};
+
+TEST_P(KeyboardTest, PopupsGetTheKeysAndGiveThemBack) {
+    start(windows("none", "none"));
+    open_app();
+    for (int i = 0; i < 2; ++i) {
+        click(50, 20);
+        expect_popup("menu");
+        desktop->type(KEY_B);
+        desktop->type(KEY_C);
+        expect_log("menu=b menu=bc ");
+        desktop->type(KEY_ESC);
+        expect_log("no-menu ");
+        type_into_app();
+    }
+    // A command opens it, and it wants the keyboard anyway.
+    ctl({"call", "held"});
+    expect_popup("held");
+    desktop->type(KEY_B);
+    expect_log("held=b ");
+    desktop->type(KEY_ESC);
+    expect_log("no-held ");
+    EXPECT_EQ(log(), "");
+}
+
+TEST_P(KeyboardTest, PopupsGetTheKeysOfABarThatHasThem) {
+    start(windows("on_click", "none"));
+    open_app();
+    click(50, 20);
+    expect_popup("menu");
+    desktop->type(KEY_B);
+    expect_log("menu=b ");
+    desktop->type(KEY_ESC);
+    expect_log("no-menu ");
+    EXPECT_EQ(log(), "");
+}
+
+// Sway forgets the window with the keyboard after a click in a popup that has it.
+TEST_P(KeyboardTest, AClickInAMenuLeavesTheKeyboardToTheWindow) {
+    start(menus());
+    open_app();
+    for (int i = 0; i < 2; ++i) {
+        click(50, 20);
+        expect_popup("plain");
+        click(50, 70);
+        expect_log("clicked ");
+        if (on_sway()) {
+            desktop->type(KEY_ESC); // for the window
+            click(50, 20);
+        } else {
+            desktop->type(KEY_ESC);
+        }
+        expect_log("no-plain ");
+        type_into_app();
+    }
+    EXPECT_EQ(log(), "");
+}
+
+TEST_P(KeyboardTest, AMenuGetsTheKeyboardIfTheConfigSaysSo) {
+    for (const std::string setting : {"menu", "defaults"}) {
+        start(setting == "menu" ? menus(R"(keyboard = "on_click",)")
+                                : R"(require("minnow.ui").defaults {
+                                      popup = { keyboard = "on_click" } })" +
+                                      menus());
+        open_app();
+        click(50, 20);
+        expect_popup("plain");
+        desktop->type(KEY_ESC);
+        expect_log("no-plain ");
+        type_into_app();
+        EXPECT_EQ(log(), "");
+        kill(minnow, SIGTERM);
+        EXPECT_EQ(wait(), 0);
+    }
+}
+
+TEST_P(KeyboardTest, ASecondClickOnTheButtonClosesAPanel) {
+    click_twice("on_click");
+}
+
+TEST_P(KeyboardTest, ASecondClickClosesAPanelThatAlwaysHasTheKeyboard) {
+    click_twice("always");
+}
+
+INSTANTIATE_TEST_SUITE_P(Compositor, KeyboardTest, testing::Values("sway", "labwc", "niri"),
+                         [](const auto &test) { return std::string(test.param); });
 
 INSTANTIATE_TEST_SUITE_P(Compositor, ShellTest, testing::Values("sway", "labwc"),
                          [](const auto &test) { return std::string(test.param); });

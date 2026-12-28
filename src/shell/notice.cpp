@@ -71,6 +71,7 @@ bool Notice::arrange() {
                      [this](wayland::Size room) { return content_size(*scene(), room); });
     now.name = "minnow-message";
     now.monitor = monitor_;
+    now.around = shadow_room({}, before.around);
     if (now == before) {
         return false;
     }

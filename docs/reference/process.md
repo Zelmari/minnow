@@ -102,7 +102,7 @@ Starts a program that keeps running when Minnow ends, such as an app.
 
 Fails if: The program does not exist or cannot be started.
 
-What it prints is thrown away. For installed apps, `minnow.apps` has a better `launch`.
+What it prints is thrown away. A program that starts with a click or a key may bring its window to the front, but only the first one if a function launches several. For installed apps, `minnow.apps` has a better `launch`.
 
 ```lua
 local process = require("minnow.process")

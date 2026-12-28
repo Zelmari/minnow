@@ -1,6 +1,8 @@
-#include "api/process.hpp"
+#include "service/process_module.hpp"
+
 #include "base/files.hpp"
 #include "base/process.hpp"
+#include "service/app_scope.hpp"
 
 #include <algorithm>
 #include <memory>
@@ -117,8 +119,9 @@ Result<Command> to_command(const std::optional<std::vector<std::string>> &argume
 
 class ProcessModule final : public api::Process {
   public:
-    explicit ProcessModule(Loop &loop)
-        : commands_(loop), sweep_(loop, [this] {
+    ProcessModule(Loop &loop, std::function<std::string()> activation_token)
+        : activation_token_(std::move(activation_token)), commands_(loop), scopes_(loop),
+          sweep_(loop, [this] {
               std::erase_if(programs_, [](const auto &program) { return program->unused(); });
           }) {}
 
@@ -165,9 +168,21 @@ class ProcessModule final : public api::Process {
     }
 
     Result<void> launch(const api::ProcessLaunchOptions &options) override {
-        const auto command =
+        auto command =
             to_command(options.command, options.shell, options.folder, options.environment);
-        return command ? commands_.launch(*command) : std::unexpected(command.error());
+        if (!command) {
+            return std::unexpected(command.error());
+        }
+        if (activation_token_) {
+            command->add_activation_token(activation_token_());
+        }
+        const auto started = commands_.launch(*command);
+        if (!started) {
+            return std::unexpected(started.error());
+        }
+        const auto &program = command->arguments.front();
+        scopes_.add(*started, std::string_view(program).substr(program.rfind('/') + 1));
+        return {};
     }
 
     // Not at once, because this can happen inside a program's own code.
@@ -190,7 +205,9 @@ class ProcessModule final : public api::Process {
         return result;
     }
 
+    std::function<std::string()> activation_token_;
     Commands commands_;
+    AppScopes scopes_;
     std::vector<std::unique_ptr<RunningProgram>> programs_;
     Loop::Timer sweep_;
 };
@@ -221,8 +238,13 @@ void RunningProgram::let_go() noexcept {
 
 } // namespace
 
+std::unique_ptr<api::Process> make_process_module(Loop &loop,
+                                                  std::function<std::string()> activation_token) {
+    return std::make_unique<ProcessModule>(loop, std::move(activation_token));
+}
+
 std::unique_ptr<api::Process> api::Process::create(Loop &loop) {
-    return std::make_unique<ProcessModule>(loop);
+    return make_process_module(loop, {});
 }
 
 } // namespace minnow

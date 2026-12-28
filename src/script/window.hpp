@@ -44,8 +44,14 @@ class Window final : public api::WindowHandle, public Owned {
     // is a function, the config decides.
     void dismiss();
 
+    // While checking a config: works out the options that are functions, although
+    // it is closed.
+    void try_options();
+
     // Popups: the element it belongs to, or null if there is none now.
     ui::Node *anchor() const;
+    // The element whose handler opened it, or null if something else did.
+    ui::Node *opener() const;
     // Whether `attach_to` is a function, so that it may name another element later.
     bool moves() const noexcept;
     // Puts the content into the root of a tree, and keeps it up to date for as
@@ -88,13 +94,14 @@ class Window final : public api::WindowHandle, public Owned {
     std::string id_;
     Reference table_, content_, open_function_, on_open_, on_close_;
     std::vector<Dynamic> dynamic_;
-    ui::Handle opened_at_;
+    ui::Handle opened_at_; // the element whose handler did it
     std::uint32_t line_ = 0;
     std::uint16_t file_ = 0;
     bool open_ = false;
     bool shown_ = false; // what the host was told
     bool added_ = false;
     bool dismissed_ = false; // on_close has already run
+    bool trying_ = false;    // in try_options()
     bool stale_ = false;     // the defaults have changed
     Scope scope_;
 };

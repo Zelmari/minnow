@@ -29,6 +29,21 @@ ui.column {
 }
 ```
 
+Bars, panels, popups and tooltips can have a shadow too. They get as much room around them as it needs. Clicks go through this room, and other windows do not leave place for it. A shadow at the edge of the monitor cannot be seen, so give the window a `margin` as well.
+
+The room costs memory: on a monitor that is 1920 pixels wide, a bar with `blur = 20` needs 300 KiB more than without a shadow. Set the room yourself with `shadow_room` to save some of it. A shadow that needs more is cut off there. `shadow_room = 12` halves the cost of this bar, and `shadow_room = 0` turns it off together with the shadow. It takes sides like `margin` does:
+
+```lua
+ui.bar {
+  height = 32, margin = { 8, 8, 0, 8 }, radius = 10, background = "#1e1e2e",
+  shadow = { y = 2, blur = 10, color = "#00000080" },
+  shadow_room = { x = 8, bottom = 12 },
+  content = function() return ui.text { "Hello" } end,
+}
+```
+
+If the shadow of a window changes, for example while the pointer is over it, its room grows as soon as a larger one appears. Nothing moves, and the reserved space stays the same. To have the room from the beginning, set `shadow_room` to what the largest shadow needs: one and a half times its `blur`, plus `spread`, `x` or `y` and 1.
+
 ## Set text options once
 
 `color`, `font`, `size`, `weight` and the other options in [Text](reference/ui.md#text) also count for everything inside. Set them on the window, and change them where you need something else:
@@ -515,6 +530,7 @@ All defaults of Minnow are in these tables. To change one for everything, write 
 | --- | --- |
 | `side` | `"auto"` |
 | `distance` | `4` |
+| `keyboard` | `"auto"` |
 | `blur` | `false` |
 
 #### `ui.window`: `window`

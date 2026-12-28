@@ -93,7 +93,7 @@ end)
 name = "launch"
 summary = "Starts a program that keeps running when Minnow ends, such as an app."
 description = """
-What it prints is thrown away. For installed apps, `minnow.apps` has a better `launch`.
+What it prints is thrown away. A program that starts with a click or a key may bring its window to the front, but only the first one if a function launches several. For installed apps, `minnow.apps` has a better `launch`.
 """
 options = [
   { name = "command", type = "string[]?", summary = "The program and its arguments, as in `run`.", synonyms = ["cmd", "args", "arguments", "program"] },

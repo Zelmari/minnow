@@ -376,6 +376,7 @@ bool Elements::handle(ui::Node &node, std::uint32_t callback, const ui::Event &e
         return false;
     }
     const auto previous = std::exchange(current_, node.handle());
+    recent_ = current_;
     const bool result = found->run(event);
     current_ = previous;
     return result;
@@ -1437,10 +1438,13 @@ void Piece::show(lua_State *state, int index, bool called) {
     auto &engine = elements_.engine();
     if (!lua_toboolean(state, index)) {
         if (called && block_.is_window() && lua_isnil(state, index)) {
-            engine.complain(block_.origin(),
+            const auto origin = block_.origin();
+            const auto call = origin.element.substr(origin.element.find('.') + 1);
+            engine.complain(origin,
                             {.message = "the function for 'content' returned nothing. Is 'return' "
                                         "missing before the element?",
-                             .word = "content"});
+                             .word = "content",
+                             .call = std::string(call)});
         }
         return;
     }
@@ -2007,6 +2011,10 @@ std::unique_ptr<Content> Elements::fill_tooltip(std::uint32_t callback, ui::Node
     const auto *found = handler(callback);
     return found ? std::make_unique<Content>(*this, box, *found) : nullptr;
 }
+
+Elements::Elements(Engine &engine, ui::Context &context)
+    : engine_(engine), context_(context),
+      turn_ends_(engine.loop().on_prepare([this] { recent_ = {}; })) {}
 
 Elements::~Elements() {
     while (!contents_.empty()) {

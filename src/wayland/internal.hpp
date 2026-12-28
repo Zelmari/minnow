@@ -46,6 +46,8 @@ struct Connection::Internal {
     void tell_closed(Window &window);
     // Looks which windows want keys, before the loop sleeps.
     void keyboards_changed();
+    // Whether the compositor sends keys to it or to one of its popups.
+    bool has_keyboard(const Window &window) const noexcept;
 
     // The rest is for connection.cpp.
     struct Events;

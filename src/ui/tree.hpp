@@ -253,12 +253,15 @@ class Tree {
     // --- Size and frames ---
 
     // The size of the window in real pixels, and how many there are for each
-    // logical pixel, such as 1.25.
-    void resize(int width, int height, float scale);
+    // logical pixel, such as 1.25. around: room between the edges of the window
+    // and the root in whole real pixels, for the shadow of the root.
+    void resize(int width, int height, float scale, const paint::Edges &around = {});
     float scale() const noexcept { return scale_; }
     // How large the content would like to be, in logical pixels, for windows
     // that take their size from it. 0 means no limit.
     paint::Point content_size(float max_width, float max_height);
+    // How far the shadow of the root reaches out of it, in whole logical pixels.
+    paint::Edges shadow_reach() const noexcept;
 
     // Moves animations on and arranges what changed. Returns what has to be
     // drawn again since the last call. Asks for another frame if something is
@@ -280,7 +283,7 @@ class Tree {
     // Runs what wake_at() asked for.
     void wake(Time now);
 
-    // --- Pointer and touch, in logical pixels from the top left ---
+    // --- Pointer and touch, in logical pixels from the top left of the root ---
 
     void pointer_move(paint::Point position, Time now);
     void pointer_leave();
@@ -436,6 +439,7 @@ class Tree {
     bool start_leave(Node &node);
 
     // input.cpp
+    paint::Point to_pixels(paint::Point position) const noexcept;
     bool emit(Node &node, Event &event);
     bool emit(Handle node, Event event);
     void set_hover(Node *node);
@@ -483,6 +487,7 @@ class Tree {
     bool shown_ = false;
     bool updating_ = false;
     bool frame_requested_ = false;
+    paint::Edges around_, placed_around_; // the second is from the last layout
     bool resized_ = true;
     bool autofocus_ = false;
     bool closing_ = false;

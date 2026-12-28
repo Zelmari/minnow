@@ -211,3 +211,5 @@ ui.text {
   function() return (battery.percent or 0) .. "%" end,
 }
 ```
+
+It also tries windows that it could not open. If something fails there because a value is `nil` or `false`, you get a warning, because the value may be there whenever the window is open. Such a warning does not keep a config from loading.
