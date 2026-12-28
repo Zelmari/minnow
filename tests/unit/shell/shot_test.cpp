@@ -92,6 +92,125 @@ TEST_F(ShotTest, DrawsOneWindow) {
     EXPECT_TRUE(missing.error().message.contains("launcher")) << missing.error().message;
 }
 
+TEST_F(ShotTest, ShowsWhatClickingAndTypingDoes) {
+    constexpr const char *config = R"(
+        local ui = require("minnow.ui")
+        local state = require("minnow").state { text = "" }
+        local menu = ui.popup { id = "menu", background = "#0000ff", content = function()
+          return ui.entry { width = 50, height = 40, autofocus = true, color = "#0000ff00",
+                            on_change = function(text) state.text = text end }
+        end }
+        ui.bar { id = "bar", height = 30, background = function()
+          return state.text == "red" and "#ff0000" or "#00ff00" end, content = function()
+          return ui.row { ui.button { id = "open", width = 50, height = 30,
+                                      on_click = function() menu:toggle() end } }
+        end }
+    )";
+    using enum ShotOptions::Action::Kind;
+    EXPECT_EQ(at(take(config), 25, 60), at(take(config), 25, 90));
+    const auto open = take(config, {.actions = {{click, "open"}}});
+    EXPECT_EQ(at(open, 5, 40), blue);
+    EXPECT_TRUE(open.closed.empty());
+    EXPECT_EQ(at(open, 200, 5), green);
+    EXPECT_EQ(at(take(config, {.actions = {{click, "open"}, {type, "red"}}}), 200, 5), red);
+    const auto closed = take(config, {.actions = {{click, "open"}, {click, "open"}}});
+    EXPECT_EQ(closed.closed, (std::vector<std::string>{"menu"}));
+    EXPECT_NE(at(closed, 5, 40), blue);
+    for (const auto &[action, word] :
+         {std::pair{ShotOptions::Action{click, "other"}, "'other'"},
+          std::pair{ShotOptions::Action{type, "x"}, "no entry with the focus"}}) {
+        ShotOptions options{.config = {.folder = folder.string()}, .actions = {action}};
+        const auto failed = take_shot(*loop, options);
+        ASSERT_FALSE(failed);
+        EXPECT_TRUE(failed.error().message.contains(word)) << failed.error().message;
+    }
+}
+
+TEST_F(ShotTest, TakesOtherSampleValues) {
+    const auto samples = (folder / "samples.lua").string();
+    constexpr const char *config = R"(
+        local ui = require("minnow.ui")
+        local battery = require("minnow.battery")
+        ui.bar { height = 30, content = function() return ui.row {} end,
+                 background = function() return battery.percent < 10 and "#ff0000" or "#00ff00" end }
+    )";
+    EXPECT_EQ(at(take(config), 5, 5), green);
+    std::ofstream(samples) << "return { battery = { percent = 5 } }";
+    EXPECT_EQ(at(take(config, {.samples = samples}), 5, 5), red);
+    std::ofstream(samples) << "return { battery = { precent = 5 } }";
+    const auto wrong = take(config, {.samples = samples});
+    EXPECT_TRUE(wrong.pixels.empty());
+    ASSERT_EQ(wrong.problems.size(), 1U);
+    EXPECT_TRUE(wrong.problems.front().message.contains("precent"));
+}
+
+// A config that asserts something about the values that its windows get.
+std::string asserting(std::string_view statements) {
+    return R"(
+        local ui = require("minnow.ui")
+        local names = { "apps", "audio", "battery", "clipboard", "media", "network", "notifications",
+                        "settings", "windows", "workspaces" }
+        local all = {}
+        for _, name in ipairs(names) do all[name] = require("minnow." .. name) end
+        ui.bar { height = 30, content = function(monitor)
+          return ui.text { function() )" +
+           std::string(statements) + R"( return "" end }
+        end }
+    )";
+}
+
+std::string problems_of(const Shot &shot) {
+    std::string text;
+    for (const auto &problem : shot.problems) {
+        text += problem.text() + "\n";
+    }
+    return text;
+}
+
+TEST_F(ShotTest, SamplesCanDifferInEveryPart) {
+    const auto samples = (folder / "samples.lua").string();
+    std::ofstream(samples) << R"(return {
+        battery = { available = false },
+        windows = { active = false, all = { { title = "A" }, { workspace = false }, {}, {}, {} } },
+        network = { wifi_networks = { { name = "a" }, {}, {}, { name = "d" } } },
+        apps = { search = function(text) return { text } end, all = { { name = "Only" } } },
+        media = { active = { title = "Long" } },
+        clipboard = { entries = {} },
+    })";
+    EXPECT_EQ(problems_of(take(asserting(R"(
+        assert(not all.battery.available and all.battery.percent == nil)
+        local windows = all.windows.all
+        assert(#windows == 5 and not all.windows.active)
+        assert(windows[1].title == "A" and windows[1].app_id and not windows[2].workspace)
+        local seen = {}
+        for _, one in ipairs(windows) do assert(not seen[one.id]) seen[one.id] = true end
+        local networks = all.network.wifi_networks
+        assert(#networks == 4 and networks[1].name == "a" and networks[4].name == "d")
+        assert(networks[1].id ~= networks[4].id and networks[4].signal)
+        assert(all.apps.search("x")[1] == "x")
+        assert(#all.apps.all == 1 and all.apps.all[1].name == "Only" and all.apps.all[1].id)
+        assert(all.media.active.title == "Long" and all.media.active.artist)
+        assert(#all.clipboard.entries == 0)
+    )"),
+                               {.samples = samples})),
+              "");
+    for (const auto &[text, message] : {
+             std::pair{"5", "must return a table"},
+             {"{ batery = {} }", "no samples for 'batery'"},
+             {"{ battery = 5 }", "battery must be a table"},
+             {"{ battery = { percent = 'x' } }", "battery.percent must be a number, got string"},
+             {"{ windows = { all = 5 } }", "windows.all must be a table"},
+             {"{ windows = { all = { 5 } } }", "windows.all[1] must be a table"},
+             {"{ windows = { all = { { titel = 'x' } } } }", "Did you mean 'title'"},
+             {"{ apps = { all = { { nme = 'x' } } } }", "apps.all[1] has no 'nme'"},
+             {"{ apps = { search = 5 } }", "apps.search is a function"},
+         }) {
+        std::ofstream(samples) << "return " << text;
+        const auto problems = problems_of(take("", {.samples = samples}));
+        EXPECT_TRUE(problems.contains(message)) << text << ": " << problems;
+    }
+}
+
 TEST_F(ShotTest, TellsWhatIsWrong) {
     const auto broken = take("nonsense");
     EXPECT_FALSE(broken.problems.empty());

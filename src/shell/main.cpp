@@ -69,6 +69,26 @@ values and without showing anything.
   --background COLOR
                    What is behind the windows, such as "#336699". Squares in
                    two shades of gray if it is not given
+  --click ID       Click on the element with this id first, such as a button
+                   that opens a menu
+  --type TEXT      Type a text into the entry that has the focus
+  --samples FILE   Other sample values, to see the config without a battery, with
+                   a long title or with many networks
+
+You can give --click and --type several times. They happen in this order.
+
+The FILE for --samples is Lua. It returns the modules and fields that differ:
+
+  return {
+    battery = { available = false },
+    network = { wifi_networks = { { name = "Home" }, { name = "Cafe" } } },
+    apps = { search = function() return {} end },
+  }
+
+What a table does not say keeps its usual sample value. "available = false"
+is enough to make the rest of a module nil or empty. For a single field that can
+be nil, false means nil. A list can have any length. A function of a module can
+be replaced with another one. "minnow doc network" lists the fields.
 )";
 
 enum Code : int { success = 0, failed = 1, wrong_usage = 2 };
@@ -222,6 +242,12 @@ int shot(std::span<const std::string> arguments) {
         } else if (argument == "--background") {
             options.background = script::parse_color(value);
             valid = valid && options.background;
+        } else if (argument == "--samples") {
+            options.samples = value;
+        } else if (argument == "--click") {
+            options.actions.push_back({ShotOptions::Action::Kind::click, value});
+        } else if (argument == "--type") {
+            options.actions.push_back({ShotOptions::Action::Kind::type, value});
         } else if (argument == "--scale") {
             const auto *end = value.data() + value.size();
             const auto read = std::from_chars(value.data(), end, options.scale);
