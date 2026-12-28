@@ -230,9 +230,15 @@ void Shell::load() {
             settings_->go_on(std::move(missed));
         }
     };
+    const auto could_not_save = [&] {
+        if (settings_) {
+            settings_->failed_to_start();
+        }
+    };
     if (!loaded) {
         log(Level::error, loaded.error().message);
         keep_old();
+        could_not_save();
         if (asked_by_user_ && !message_shown_) {
             show_problems();
         }
@@ -260,6 +266,8 @@ void Shell::load() {
     }
     if (fine) {
         watcher_.complete(files);
+    } else {
+        could_not_save();
     }
     if (news) {
         show_problems();

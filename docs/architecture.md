@@ -72,7 +72,7 @@ window.request_frame();                   // calls both once the monitor is read
 - **Nothing changed, nothing sent.** Without damage there is no commit and no frame callback.
 - **One buffer when idle.** A second one exists only while a window changes, and goes a few seconds later. Old parts of a buffer are copied from the one on the screen, so owners only paint what they reported. With `Buffers` the GPU can take the place of shared memory. It may ask for a larger area.
 - **Changes in any order.** The owner may hide or destroy windows in every call, except that `prepare()` and `paint()` may only hide. `closed()` always comes from the loop, never from inside `hide()`.
-- **Nothing blocks.** `Connection::connect` returns at once, and `on_ready` follows. If the compositor is gone, `on_lost` says why. `FileWriter` saves in processes that outlive Minnow if they have to, and those of the next Minnow take their turn after them.
+- **Nothing blocks.** `Connection::connect` returns at once, and `on_ready` follows. If the compositor is gone, `on_lost` says why.
 - **Protocols, not names.** `connection.supports(Protocol::layer_shell)` tells what works. Nothing asks which compositor is running.
 - **The keyboard costs memory**, about 400 KiB for the layout, so it is only loaded while one of our windows has the focus.
 
@@ -211,7 +211,7 @@ A service in `src/service/` knows nothing about Lua. `NAME_module.cpp` connects 
 - **Load and temperatures** have no event to wait for. `System` measures each value only while someone reads it, and as slowly as its readers allow. It opens only the files it needs, and keeps them open.
 - **Sound**: `libpipewire` is loaded when a config first reads the volume, and unloaded afterwards. Programs that play are followed only while something reads the list of them.
 - **Apps** are read when a launcher opens and forgotten when it closes. This is faster than it sounds: 300 apps take 4 ms. Each folder is listed by itself, so that one on a dead drive only hides its own apps.
-- **Settings** never let a default replace a saved value because their file came late. After `get` had nothing to tell, `set` fails until the file has been read. If something in it was missed, the shell loads the config again.
+- **Settings** never let a default replace a saved value because their file came late. After `get` had nothing to tell, `set` fails until the file has been read. If something in it was missed, the shell loads the config again. It also does that if the config has not loaded because it could not save something.
 - **Brightness** writes to `/sys` if it may, and otherwise asks logind.
 - **Programs** that a config starts end with the scope they were started in, together with everything they started. An `Object` learns its scope through `belong_to()`. Apps from `apps.launch` are on their own.
 

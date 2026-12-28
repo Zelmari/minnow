@@ -62,8 +62,14 @@ class Settings : public Source {
     };
     // A new config has not asked for anything yet. If the old one stays, give it
     // back what this returned.
-    Missed start_again() { return std::exchange(missed_, {}); }
+    Missed start_again() {
+        refused_ = false;
+        return std::exchange(missed_, {});
+    }
     void go_on(Missed missed);
+    // The new config has mistakes. If one of them is that it could not save anything,
+    // on_late follows as soon as the file has been read, whatever is in it.
+    void failed_to_start();
 
   private:
     struct Entry {
@@ -86,6 +92,7 @@ class Settings : public Source {
     void compare(const Missed &missed);
     void put(Entry &entry, std::string json);
     void take(Entries file);
+    void forget_saved(const Entries &file);
     void take_text(const Result<std::string> &text);
     void save();
     void saved(std::uint32_t change, const Result<void> &result);
@@ -99,6 +106,8 @@ class Settings : public Source {
     std::string path_;
     std::vector<Entry> entries_;
     std::uint32_t last_change_ = 0;
+    // Up to this change, the drive took so long that nobody told when it was written.
+    std::uint32_t given_up_ = 0;
     std::shared_ptr<Settings *> self_; // lets the writer notice that this is gone
     Inquiry inquiry_;
     Missed missed_;
@@ -108,6 +117,8 @@ class Settings : public Source {
     // Whether it is known what the file says.
     bool read_ = false;
     bool waited_ = false;
+    bool refused_ = false; // to change something
+    bool restart_ = false; // once the file has been read
 };
 
 } // namespace minnow

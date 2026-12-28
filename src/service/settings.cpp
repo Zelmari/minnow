@@ -19,6 +19,8 @@ constexpr yyjson_read_flag lenient =
     YYJSON_READ_ALLOW_COMMENTS | YYJSON_READ_ALLOW_TRAILING_COMMAS | YYJSON_READ_BIGNUM_AS_RAW;
 constexpr auto delay = std::chrono::seconds(1);
 constexpr std::size_t max_values = 1000;
+// Of names that a config asked for in vain.
+constexpr std::size_t longest_missed = 1000;
 
 Result<Document> parse(std::string_view text, yyjson_read_flag flags) {
     yyjson_read_err error{};
@@ -115,8 +117,12 @@ std::optional<std::string_view> Settings::get(std::string_view name) {
     load_now();
     read(field(name));
     const auto *entry = find(name);
-    if (!read_ && !entry && !std::ranges::contains(missed_.names, name)) {
-        missed_.names.emplace_back(name);
+    if (!read_ && !entry && !missed_.all && !std::ranges::contains(missed_.names, name)) {
+        if (missed_.names.size() < max_values && name.size() <= longest_missed) {
+            missed_.names.emplace_back(name);
+        } else {
+            missed_.all = true;
+        }
     }
     return entry && !entry->json.empty() ? std::optional<std::string_view>(entry->json)
                                          : std::nullopt;
@@ -194,6 +200,7 @@ Result<void> Settings::may_change() {
         load_now();
     }
     const auto refuse = [&](const std::string &why) {
+        refused_ = true;
         return failure("Nothing was saved, because that could destroy the settings in " + path_ +
                            ": " + why,
                        EAGAIN);
@@ -257,16 +264,25 @@ void Settings::go_on(Missed missed) {
     }
 }
 
+void Settings::failed_to_start() {
+    if (!std::exchange(refused_, false)) {
+        return;
+    }
+    if (!read_) {
+        restart_ = true;
+    } else if (on_late) {
+        on_late();
+    }
+}
+
 // Now that the file has been read: is anything there that somebody has missed?
 void Settings::compare(const Missed &missed) {
-    if (std::ranges::any_of(entries_, [&](const Entry &entry) {
-            return entry.unsaved == 0 &&
-                   (missed.all || std::ranges::contains(missed.names, entry.name));
-        })) {
-        missed_.wrong = true;
-        if (on_late) {
-            on_late();
-        }
+    missed_.wrong |= std::ranges::any_of(entries_, [&](const Entry &entry) {
+        return entry.unsaved == 0 &&
+               (missed.all || std::ranges::contains(missed.names, entry.name));
+    });
+    if ((std::exchange(restart_, false) || missed_.wrong) && on_late) {
+        on_late();
     }
 }
 
@@ -345,7 +361,20 @@ void Settings::add_unsaved(Entries &file, const Entries &ours) {
     }
 }
 
+// Nobody tells when a drive that was given up has written the file after all. Our
+// values must not go over later ones of somebody else then.
+void Settings::forget_saved(const Entries &file) {
+    for (auto &entry : entries_) {
+        const auto saved = std::ranges::find(file, entry.name, &Entry::name);
+        if (entry.unsaved <= given_up_ &&
+            entry.json == (saved == file.end() ? std::string() : saved->json)) {
+            entry.unsaved = 0;
+        }
+    }
+}
+
 void Settings::take(Entries file) {
+    forget_saved(file);
     add_unsaved(file, entries_);
     for (const auto &entry : entries_) {
         const auto known = std::ranges::find(file, entry.name, &Entry::name);
@@ -423,6 +452,9 @@ Result<std::string> Settings::new_text(const std::string &path, const Entries &o
 void Settings::saved(std::uint32_t change, const Result<void> &result) {
     if (!result) {
         // The next change and the end of Minnow try again.
+        if (result.error().code == ETIMEDOUT) {
+            given_up_ = change;
+        }
         report(result.error());
         return;
     }

@@ -50,27 +50,40 @@ std::string home() {
 
 enum class Answer : std::uint8_t { no, yes, unknown };
 
-// Whether there is such a program, as far as that is known without waiting. Any
-// folder will do.
+// Where a program can be. Any of them will do.
+std::vector<std::string> places_of(const std::string &name) {
+    if (name.contains('/')) {
+        return {name};
+    }
+    auto places = split(variable("PATH"), ':');
+    for (auto &place : places) {
+        place += '/' + name;
+    }
+    return places;
+}
+
+// Whether there is such a program, as far as that is known without waiting.
 Answer has_program(const std::string &name) {
     auto answer = Answer::no;
-    const auto look = [&](const std::string &path) {
+    for (const auto &path : places_of(name)) {
         const auto where = reach(path);
         if (where == Reach::ready && find_program(path)) {
-            answer = Answer::yes;
-        } else if (where == Reach::away) {
+            return Answer::yes;
+        }
+        if (where == Reach::away) {
             answer = Answer::unknown;
         }
-        return answer == Answer::yes;
-    };
-    if (name.contains('/')) {
-        look(name);
-    } else {
-        static_cast<void>(std::ranges::any_of(split(variable("PATH"), ':'), [&](const auto &path) {
-            return look(path + '/' + name);
-        }));
     }
     return answer;
+}
+
+// The same, but this waits for as long as the drives need.
+bool wait_for_program(const std::string &name) {
+    return std::ranges::any_of(places_of(name), [](const std::string &path) {
+        struct stat info{};
+        return stat(path.c_str(), &info) == 0 && S_ISREG(info.st_mode) &&
+               access(path.c_str(), X_OK) == 0;
+    });
 }
 
 bool is_folder(const std::string &path) {
@@ -336,7 +349,20 @@ std::vector<const App *> Apps::search(std::string_view typed, std::size_t most) 
 
 void Apps::start() {
     running_ = true;
-    static_cast<void>(load_history()); // without it, the order is by name
+    scanning_ = true; // until scan() has made the list
+    if (!history_) {
+        // Until it is there, the order is by name.
+        history_inquiry_ = std::make_unique<Inquiry>(
+            loop_, options_.history,
+            [this]() -> Found { return pack(read_file(options_.history, limits::settings)); },
+            [this](const std::string &found) {
+                if (!history_ && take_history(unpack_result(found)) && !scanning_) {
+                    sort();
+                    changed(apps_field);
+                }
+            });
+        history_inquiry_->look();
+    }
     for (const auto &path : options_.folders) {
         // Watch first, so that nothing is missed in between.
         watch(path);
@@ -360,7 +386,9 @@ void Apps::start() {
 void Apps::stop() noexcept {
     running_ = false;
     folders_.clear();
+    history_inquiry_.reset();
     programs_.clear();
+    late_programs_.clear();
     look_for_programs_ = {};
     watches_.clear();
     apps_ = std::vector<App>();
@@ -373,6 +401,7 @@ void Apps::stop() noexcept {
 void Apps::scan() {
     look_for_programs_ = {};
     programs_.clear();
+    late_programs_.clear();
     looked_for_ = 0;
     scanning_ = true;
     bool again = true;
@@ -437,38 +466,65 @@ bool Apps::merge() {
         }
     }
     sort();
-    if (!programs_.empty() && !look_for_programs_.running()) {
-        find_programs();
-    }
+    find_programs();
     return found_folders;
 }
 
 // The list is shown without the apps that are not certain, and they join it later.
 void Apps::find_programs() {
-    std::vector<std::string> names;
-    for (const auto &[name, found] : programs_) {
-        names.push_back(name);
-    }
-    if (names.size() == looked_for_) {
+    const bool more = programs_.size() != looked_for_;
+    if (look_for_programs_.running() && !(more && waiting_for_programs_)) {
         return;
     }
-    looked_for_ = names.size();
+    std::vector<std::string> names;
+    if (more) {
+        for (const auto &[name, found] : programs_) {
+            names.push_back(name);
+        }
+        looked_for_ = names.size();
+        late_programs_.clear();
+    } else {
+        names = std::exchange(late_programs_, {});
+    }
+    if (names.empty()) {
+        return;
+    }
+    // At first, no drive holds up the answers about others.
+    const bool wait = waiting_for_programs_ = !more;
+    auto path = names.front();
+    for (const auto &place : places_of(path)) {
+        if (reach(place) == Reach::away) {
+            path = place;
+        }
+    }
     look_for_programs_ =
-        Errand(loop_, {.path = programs_.begin()->first,
+        Errand(loop_, {.path = std::move(path),
                        .work =
-                           [names](const Errand::Send &send) {
-                               Packer found;
+                           [names, wait](const Errand::Send &send) {
+                               Packer answers;
                                for (const auto &name : names) {
-                                   found.add(name).add(find_program(name).has_value());
+                                   auto answer = Answer::no;
+                                   if (wait) {
+                                       answer = wait_for_program(name) ? Answer::yes : Answer::no;
+                                   } else if (const auto found = find_program(name)) {
+                                       answer = Answer::yes;
+                                   } else if (found.error().code == ETIMEDOUT) {
+                                       answer = Answer::unknown;
+                                   }
+                                   answers.add(name).add(static_cast<int>(answer));
                                }
-                               send(found.take());
+                               send(answers.take());
                            },
                        .answer =
                            [this](const std::vector<std::string> &messages) {
                                const std::string found = messages.empty() ? "" : messages.front();
                                for (Unpacker from(found); !from.empty();) {
                                    auto name = from.text();
-                                   programs_[std::move(name)] = from.number<bool>();
+                                   const auto answer = static_cast<Answer>(from.number<int>());
+                                   programs_[name] = answer == Answer::yes;
+                                   if (answer == Answer::unknown) {
+                                       late_programs_.push_back(std::move(name));
+                                   }
                                }
                                if (!scanning_) {
                                    merge();
@@ -683,7 +739,10 @@ Result<void> Apps::load_history() {
     if (history_) {
         return {};
     }
-    const auto text = read_file_in_time(options_.history, limits::settings);
+    return take_history(read_file_in_time(options_.history, limits::settings));
+}
+
+Result<void> Apps::take_history(const Result<std::string> &text) {
     if (!text && text.error().code != ENOENT && text.error().code != EFBIG) {
         return std::unexpected(text.error());
     }

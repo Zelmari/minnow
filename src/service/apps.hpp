@@ -125,6 +125,7 @@ class Apps final : public Service {
 
     // Fails if the drive with the history does not answer.
     Result<void> load_history();
+    Result<void> take_history(const Result<std::string> &text);
     void remember(const std::string &id);
     void drop_history();
 
@@ -140,9 +141,13 @@ class Apps final : public Service {
     std::map<std::string, bool, std::less<>> programs_;
     Errand look_for_programs_;
     std::size_t looked_for_ = 0;
+    // Those on drives that do not answer. The errand waits for them after all others.
+    std::vector<std::string> late_programs_;
+    bool waiting_for_programs_ = false;
     std::vector<App> apps_;
     std::vector<Item> items_;
     std::optional<std::map<std::string, Uses, std::less<>>> history_;
+    std::unique_ptr<Inquiry> history_inquiry_;
     int writing_ = 0;
     bool running_ = false;
     bool scanning_ = false;

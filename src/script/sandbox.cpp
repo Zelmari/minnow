@@ -227,18 +227,52 @@ Error no_answer(const char *path, const Error &error) {
             error.code};
 }
 
+std::string folder_of(std::string path) {
+    while (path.size() > 1 && path.ends_with('/')) {
+        path.pop_back();
+    }
+    const auto slash = path.rfind('/');
+    return slash == std::string::npos ? "." : path.substr(0, std::max<std::size_t>(slash, 1));
+}
+
+// Whether changing a file, or making it, needs a drive that may not answer. The
+// kernel can remember that there is no such file on a drive that is gone.
+bool needs_drive(const std::string &path) {
+    const auto where = reach(path, false);
+    return where == Reach::away ||
+           (where == Reach::nothing && reach(folder_of(path)) == Reach::away);
+}
+
+// Waits until the drive itself has said something about the file or its folder,
+// whatever the kernel remembers. Only for errands.
+void wait_for_drive(const std::string &path) {
+    struct statx info{};
+    if (statx(AT_FDCWD, path.c_str(), AT_SYMLINK_NOFOLLOW | AT_STATX_FORCE_SYNC, STATX_BASIC_STATS,
+              &info) != 0) {
+        static_cast<void>(statx(AT_FDCWD, folder_of(path).c_str(), AT_STATX_FORCE_SYNC,
+                                STATX_BASIC_STATS, &info));
+    }
+}
+
 // Why io.open and io.lines may not have a file: pipes and devices could block,
 // and so could a drive that does not answer. Once a file is open, nothing can
 // help any more if its drive goes away.
-std::optional<Error> reason_against(const char *path) {
+std::optional<Error> reason_against(const char *path, bool writing = false) {
     const auto regular = [&] {
         struct stat info{};
         return stat(path, &info) != 0 || S_ISREG(info.st_mode);
     };
     std::string found;
-    if (reach(path) != Reach::away) {
+    const auto where = reach(path);
+    // Where a new file would be, also if a link leads there.
+    const auto target = writing && where == Reach::nothing ? remembered_path(path) : "";
+    const bool makes_far = !target.empty() && needs_drive(target);
+    if (where != Reach::away && !makes_far) {
         found = regular() ? "" : "no";
-    } else if (const auto answer = Errand::ask(path, [&] {
+    } else if (const auto answer = Errand::ask(makes_far ? target : path, [&] {
+                   if (makes_far) {
+                       wait_for_drive(target);
+                   }
                    if (!regular()) {
                        return "no";
                    }
@@ -267,10 +301,11 @@ int push_error(lua_State *state, const Error &error) {
 
 int open_file(lua_State *state) {
     const char *path = luaL_checkstring(state, 1);
-    if (const auto reason = reason_against(path)) {
+    const bool writing = writes(luaL_optstring(state, 2, "r"));
+    if (const auto reason = reason_against(path, writing)) {
         return push_error(state, *reason);
     }
-    if (Engine::from(state).simulated() && writes(luaL_optstring(state, 2, "r"))) {
+    if (Engine::from(state).simulated() && writing) {
         lua_pushliteral(state, "/dev/null");
         lua_replace(state, 1);
     }
@@ -305,15 +340,14 @@ int change_file(lua_State *state, const char *path, const char *new_path) {
     const char *away = nullptr;
     for (const char *name : {path, new_path}) {
         // A link itself is changed, and not what it leads to.
-        if (!name || reach(name, false) != Reach::away) {
+        if (!name || !needs_drive(name)) {
             continue;
         }
         away = name;
         // If this fails, nothing has been changed, and nothing will be later, when
         // there may be another file with that name.
         const auto answer = Errand::ask(name, [&] {
-            struct stat info{};
-            static_cast<void>(lstat(name, &info));
+            wait_for_drive(name);
             return "";
         });
         if (!answer) {
