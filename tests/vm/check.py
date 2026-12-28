@@ -573,7 +573,6 @@ def late_writes_outlive_minnow():
     folder.mkdir(exist_ok=True)
     place.mkdir(exist_ok=True)
     note = folder / "note"
-    times = []
     quick = seconds_to("restart")
     assert quick < 1, f"a restart took {quick:.1f} s without a reason"
     drive = subprocess.Popen(["sudo", "-n", HERE / "dead-drive", folder, place], text=True,
@@ -583,30 +582,51 @@ def late_writes_outlive_minnow():
         drive.stdin.write(line + "\n")
         drive.stdin.flush()
 
+    def writers():
+        return scopes("minnow-drive-*.scope")
+
+    def restart():
+        took = seconds_to("restart")
+        # Systemd would wait for 12 s before it kills what is left.
+        assert took < 5, f"the restart took {took:.1f} s"
+        return took
+
+    def crash():
+        before = minnow_pid()
+        run("systemctl", "--user", "reset-failed", "minnow")  # it counts all starts
+        run("kill", "-SEGV", before)
+        wait("a new Minnow", lambda: minnow_pid() not in (0, before))
+
+    def ends_while_writing(text, end, left_before):
+        """Saves a text, ends Minnow before the drive answers, and looks for the text."""
+        tell("hang")
+        wait("Minnow", lambda: is_open("bar"))
+        run("minnowctl", "call", "save", text)
+        # After a second, the writer leaves the service. If Minnow ends sooner, it does then.
+        early = wait("the scope of the writer", writers) if left_before else None
+        took = end()
+        late = writers()
+        assert len(late) == 1 and all(len(all_of) == 1 for all_of in late.values()), \
+            f"writers: {late}"
+        assert early in (None, late), f"writers: {early}, then {late}"
+        launched = programs("sleep 7005")
+        assert len(launched) == 1, f"launched programs: {launched}"
+        assert list(scopes("app-minnow-sleep-*.scope").values()) == [launched]
+        wait("only Minnow in the service",
+             lambda: processes_of("minnow.service") == {str(minnow_pid())})
+        assert not note.exists() or note.read_text() != text, "the drive did not hang"
+        tell("answer")
+        wait("the text", lambda: note.exists() and note.read_text() == text)
+        wait("the end of the writer", lambda: not writers())
+        run("kill", *launched)
+        wait("the end of the program", lambda: not scopes("app-minnow-*.scope"))
+        return took
+
     try:
         assert drive.stdout.readline() == "ready\n"
-        # Once the writer leaves the service at the end, and once before, after a second.
-        for text, pause in (("first", 0), ("second", 2)):
-            wait("Minnow", lambda: is_open("bar"))
-            run("minnowctl", "call", "save", text)
-            time.sleep(pause)
-            times.append(seconds_to("restart"))
-            assert times[-1] < 5, f"the restart took {times[-1]:.1f} s"
-            writers = scopes("minnow-drive-*.scope")
-            assert len(writers) == 1 and all(len(all_of) == 1 for all_of in writers.values()), \
-                f"writers: {writers}"
-            launched = programs("sleep 7005")
-            assert len(launched) == 1, f"launched programs: {launched}"
-            assert list(scopes("app-minnow-sleep-*.scope").values()) == [launched]
-            wait("only Minnow in the service",
-                 lambda: processes_of("minnow.service") == {str(minnow_pid())})
-            assert not note.exists() or note.read_text() != text
-            tell("answer")
-            wait("the text", lambda: note.exists() and note.read_text() == text)
-            wait("the end of the writer", lambda: not scopes("minnow-drive-*.scope"))
-            run("kill", *launched)
-            wait("the end of the program", lambda: not scopes("app-minnow-*.scope"))
-            tell("hang")
+        first = ends_while_writing("first", restart, left_before=False)
+        second = ends_while_writing("second", restart, left_before=True)
+        ends_while_writing("third", crash, left_before=True)
     finally:
         drive.stdin.close()
         drive.wait(timeout=10)
@@ -617,7 +637,7 @@ def late_writes_outlive_minnow():
     assert not scopes("*minnow-*.scope"), scopes("*minnow-*.scope")
     run("systemctl", "--user", "start", "minnow")
     wait("Minnow for the next check", lambda: minnow_pid() != 0 and is_open("bar"))
-    return f"restart {times[0]:.2f} s and {times[1]:.2f} s, without a drive {quick:.2f} s, " \
+    return f"restart {first:.2f} s and {second:.2f} s, without a drive {quick:.2f} s, " \
            f"stop {stop:.2f} s"
 
 
