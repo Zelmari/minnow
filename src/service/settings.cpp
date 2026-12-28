@@ -200,6 +200,7 @@ Result<void> Settings::may_change() {
         load_now();
     }
     const auto refuse = [&](const std::string &why) {
+        refused_ = true;
         return failure("Nothing was saved, because that could destroy the settings in " + path_ +
                            ": " + why,
                        EAGAIN);
@@ -263,16 +264,25 @@ void Settings::go_on(Missed missed) {
     }
 }
 
+void Settings::failed_to_start() {
+    if (!std::exchange(refused_, false)) {
+        return;
+    }
+    if (!read_) {
+        restart_ = true;
+    } else if (on_late) {
+        on_late();
+    }
+}
+
 // Now that the file has been read: is anything there that somebody has missed?
 void Settings::compare(const Missed &missed) {
-    if (std::ranges::any_of(entries_, [&](const Entry &entry) {
-            return entry.unsaved == 0 &&
-                   (missed.all || std::ranges::contains(missed.names, entry.name));
-        })) {
-        missed_.wrong = true;
-        if (on_late) {
-            on_late();
-        }
+    missed_.wrong |= std::ranges::any_of(entries_, [&](const Entry &entry) {
+        return entry.unsaved == 0 &&
+               (missed.all || std::ranges::contains(missed.names, entry.name));
+    });
+    if ((std::exchange(restart_, false) || missed_.wrong) && on_late) {
+        on_late();
     }
 }
 

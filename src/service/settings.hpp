@@ -62,8 +62,14 @@ class Settings : public Source {
     };
     // A new config has not asked for anything yet. If the old one stays, give it
     // back what this returned.
-    Missed start_again() { return std::exchange(missed_, {}); }
+    Missed start_again() {
+        refused_ = false;
+        return std::exchange(missed_, {});
+    }
     void go_on(Missed missed);
+    // The new config has mistakes. If one of them is that it could not save anything,
+    // on_late follows as soon as the file has been read, whatever is in it.
+    void failed_to_start();
 
   private:
     struct Entry {
@@ -111,6 +117,8 @@ class Settings : public Source {
     // Whether it is known what the file says.
     bool read_ = false;
     bool waited_ = false;
+    bool refused_ = false; // to change something
+    bool restart_ = false; // once the file has been read
 };
 
 } // namespace minnow

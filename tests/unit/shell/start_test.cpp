@@ -56,5 +56,28 @@ TEST_F(StartTest, SettingsThatComeLateAreNotLost) {
     });
 }
 
+// The first start of a config that saves something while it loads.
+TEST_F(StartTest, ConfigThatCouldNotSaveIsLoadedAgain) {
+    minnow::testing::with_drives(folder.string(), [&](minnow::testing::Drives &drives) {
+        std::filesystem::create_directories(folder / "real/minnow");
+        setenv("XDG_STATE_HOME", drives.dead.c_str(), 1);
+        drive_patience = disk_patience = 50ms;
+        {
+            minnow::testing::SlowFolder drive(drives.connection.get(), folder / "real");
+            drive.hang();
+            start("local settings = require('minnow.settings')\n"
+                  "if not settings.get('id') then settings.set('id', 'new') end\n"
+                  "print(settings.get('id'))\n");
+            EXPECT_EQ(shell->config(), nullptr);
+            drive.go_on();
+            until([&] { return shell->config() != nullptr; });
+            EXPECT_EQ(messages.back(), "new");
+            shell.reset();
+        }
+        drives.connection.reset();
+        messages.clear();
+    });
+}
+
 } // namespace
 } // namespace minnow::shell
