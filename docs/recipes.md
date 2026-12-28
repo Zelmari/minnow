@@ -1136,8 +1136,8 @@ local function tell(text)
 end
 
 local function lock()
-  -- The name of your screen locker, with its options.
-  local ok = pcall(process.launch, { command = { "swaylock", "-f" } })
+  -- minnow-lock, see the lock screen page. Another screen locker works the same way.
+  local ok = pcall(process.launch, { command = { "minnow-lock", "--background" } })
   if not ok then tell("The screen locker could not be started") end
 end
 
@@ -1536,7 +1536,7 @@ Then let a key run `minnowctl call launcher`. Another key works the same way, an
 ```toml
 [keybinds]
 "Super+Space" = "exec minnowctl call launcher"
-"Super+Escape" = "exec swaylock -f"
+"Super+Escape" = "exec minnow-lock --background"
 ```
 
 `systemctl --user enable --now minnow` starts Minnow, now and with each login.
@@ -1545,7 +1545,7 @@ Then let a key run `minnowctl call launcher`. Another key works the same way, an
 
 ```
 bindsym $mod+d exec minnowctl call launcher
-bindsym $mod+Escape exec swaylock -f
+bindsym $mod+Escape exec minnow-lock --background
 exec minnow
 ```
 
@@ -1554,7 +1554,7 @@ exec minnow
 ```kdl
 binds {
     Mod+D { spawn "minnowctl" "call" "launcher"; }
-    Super+Alt+L { spawn "swaylock" "-f"; }
+    Super+Alt+L { spawn "minnow-lock" "--background"; }
 }
 ```
 
@@ -1564,7 +1564,7 @@ binds {
 
 ```
 hl.bind("SUPER + D", hl.dsp.exec_cmd("minnowctl call launcher"))
-hl.bind("SUPER + Escape", hl.dsp.exec_cmd("swaylock -f"))
+hl.bind("SUPER + Escape", hl.dsp.exec_cmd("minnow-lock --background"))
 hl.on("hyprland.start", function() hl.exec_cmd("minnow") end)
 ```
 
@@ -1574,4 +1574,4 @@ hl.on("hyprland.start", function() hl.exec_cmd("minnow") end)
 <keybind key="W-d"><action name="Execute" command="minnowctl call launcher" /></keybind>
 ```
 
-`swaylock` is only an example of a screen locker. Minnow has none of its own.
+The key with Escape (Super+Alt+L on niri) locks the screen with [`minnow-lock`](lock-screen.md). Another screen locker, such as `swaylock -f`, works the same way.
