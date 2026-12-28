@@ -21,8 +21,8 @@ constexpr std::array<std::uint32_t, 2> formats{WL_SHM_FORMAT_ARGB8888, WL_SHM_FO
 } // namespace
 
 struct Capture::State {
-    State(Connection &connection, Done callback)
-        : connection(connection), done(std::move(callback)) {}
+    State(Connection &connection, Done callback, Allow allowed)
+        : connection(connection), done(std::move(callback)), allow(std::move(allowed)) {}
 
     // The callback may destroy this.
     void finish(Result<Image> image) {
@@ -40,6 +40,10 @@ struct Capture::State {
                            (size.height > 0 ? static_cast<unsigned>(size.height) : 0U) * 4;
         if (bytes == 0 || bytes > limits::image_bytes) {
             finish(failure("The window is too large for a picture, or has no size"));
+            return;
+        }
+        waiting = allow && !allow(static_cast<std::size_t>(bytes)) ? bytes : 0;
+        if (waiting > 0) {
             return;
         }
         if (++attempts > most_attempts) {
@@ -75,7 +79,7 @@ struct Capture::State {
     }
     static void constraints_done(State &self) {
         // Also comes when they change. A frame that is on its way fails then.
-        if (!self.frame) {
+        if (!self.frame && self.waiting == 0) {
             self.take();
         }
     }
@@ -112,6 +116,7 @@ struct Capture::State {
 
     Connection &connection;
     Done done;
+    Allow allow;
     Owned<ext_image_copy_capture_session_v1> session;
     Owned<ext_image_copy_capture_frame_v1> frame;
     std::unique_ptr<ReadableBuffer> buffer;
@@ -119,18 +124,30 @@ struct Capture::State {
     std::optional<std::uint32_t> format;
     Image captured;
     int attempts = 0;
+    std::size_t waiting = 0;
 };
 
 Capture::Capture(std::unique_ptr<State> state) noexcept : state_(std::move(state)) {}
 Capture::~Capture() = default;
+
+void Capture::go_on() {
+    if (state_->waiting > 0) {
+        state_->take();
+    }
+}
+
+std::size_t Capture::waiting() const noexcept {
+    return state_->waiting;
+}
 
 bool Capture::supported(const Connection &connection) noexcept {
     return connection.supports(Protocol::image_capture) &&
            connection.supports(Protocol::window_source);
 }
 
-Result<std::unique_ptr<Capture>>
-Capture::window(Connection &connection, ext_foreign_toplevel_handle_v1 *toplevel, Done done) {
+Result<std::unique_ptr<Capture>> Capture::window(Connection &connection,
+                                                 ext_foreign_toplevel_handle_v1 *toplevel,
+                                                 Done done, Allow allow) {
     auto &internal = connection.internal();
     auto *sources = internal.manager<ext_foreign_toplevel_image_capture_source_manager_v1>();
     auto *manager = internal.manager<ext_image_copy_capture_manager_v1>();
@@ -139,7 +156,7 @@ Capture::window(Connection &connection, ext_foreign_toplevel_handle_v1 *toplevel
                                                              ? Protocol::window_source
                                                              : Protocol::image_capture);
     }
-    auto state = std::make_unique<State>(connection, std::move(done));
+    auto state = std::make_unique<State>(connection, std::move(done), std::move(allow));
     const Owned<ext_image_capture_source_v1> source(
         ext_foreign_toplevel_image_capture_source_manager_v1_create_source(sources, toplevel));
     state->session.reset(

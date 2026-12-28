@@ -3,6 +3,7 @@
 #include "wayland/connection.hpp"
 #include "wayland/geometry.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -27,10 +28,18 @@ class Capture {
     };
     // Called at most once, never before window() returns. It may destroy the capture.
     using Done = std::function<void(Result<Image>)>;
+    // Asked with the bytes of the whole window before they are taken. If it says no,
+    // the capture waits for go_on(). It may not destroy the capture.
+    using Allow = std::function<bool(std::size_t bytes)>;
 
     static bool supported(const Connection &connection) noexcept;
-    static Result<std::unique_ptr<Capture>>
-    window(Connection &connection, ext_foreign_toplevel_handle_v1 *toplevel, Done done);
+    static Result<std::unique_ptr<Capture>> window(Connection &connection,
+                                                   ext_foreign_toplevel_handle_v1 *toplevel,
+                                                   Done done, Allow allow = {});
+    // Asks again after a no.
+    void go_on();
+    // The bytes it waits for after a no, or 0.
+    std::size_t waiting() const noexcept;
     ~Capture();
     Capture(const Capture &) = delete;
     Capture &operator=(const Capture &) = delete;
