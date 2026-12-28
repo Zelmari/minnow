@@ -13,12 +13,7 @@ class Object : public Source {
   public:
     Object() noexcept = default;
     // Everything that read it runs again.
-    ~Object() override {
-        all_changed();
-        while (first_) {
-            first_->forget();
-        }
-    }
+    [[gnu::always_inline]] ~Object() override { end(); }
 
     class Handle {
       public:
@@ -70,6 +65,13 @@ class Object : public Source {
     virtual void let_go() noexcept {}
 
   private:
+    void end() noexcept {
+        all_changed();
+        while (first_) {
+            first_->forget();
+        }
+    }
+
     Handle *first_ = nullptr;
 };
 
