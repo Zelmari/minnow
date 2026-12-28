@@ -335,6 +335,102 @@ constexpr const char *taskbar = R"(
     end)
 )";
 
+// The compositor is a real one, but its monitors are not.
+TEST_P(ShellTest, MonitorsSleepWhileNobodyIsThere) {
+    desktop->move_pointer(100, 100);
+    start(R"(
+        local minnow = require("minnow")
+        local idle, monitors = require("minnow.idle"), require("minnow.monitors")
+        local away = idle.watch { after = 0.5 }
+        minnow.watch(function() monitors.asleep = away.idle end)
+        minnow.command("asleep", function() return tostring(monitors.asleep) end)
+        minnow.command("awake", function(value) idle.keep_awake = value == "yes" end)
+    )");
+    const auto asleep = [](const char *value) {
+        until([&] { return ctl({"call", "asleep"}).output == value + std::string("\n"); });
+    };
+    const auto off = [&] {
+        if (std::string_view(GetParam()) != "sway") {
+            return -1L; // only Sway tells
+        }
+        const auto text = run({"/usr/bin/env", "swaymsg", "-r", "-t", "get_outputs"}).output;
+        long count = 0;
+        for (std::size_t at = 0; (at = text.find("\"power\": false", at)) != std::string::npos;) {
+            ++at;
+            ++count;
+        }
+        return count;
+    };
+    const auto expect_off = [&](long count) {
+        if (std::string_view(GetParam()) == "sway") {
+            until([&] { return off() == count; });
+        }
+    };
+    name_sway();
+    asleep("true");
+    expect_off(2);
+    desktop->move_pointer(200, 200);
+    asleep("false");
+    ctl({"call", "awake", "yes"});
+    desktop->move_pointer(100, 100);
+    std::this_thread::sleep_for(1500ms);
+    EXPECT_EQ(ctl({"call", "asleep"}).output, "false\n");
+    ctl({"call", "awake", "no"});
+    asleep("true");
+    expect_off(2);
+    // Nobody else would turn them on.
+    kill(minnow, SIGTERM);
+    EXPECT_EQ(wait(), 0);
+    expect_off(0);
+}
+
+TEST_P(ShellTest, TheLockScreenDoesNotNeedMinnow) {
+    const auto auth = folder / "auth";
+    std::ofstream(auth)
+        << "#!/bin/sh\nMINNOW_FAKE_AUTH='hPassword:|read|expect secret|y|exit 0' exec " MINNOW_FAKE
+        << "\n";
+    std::filesystem::permissions(auth, std::filesystem::perms::owner_all);
+    setenv("MINNOW_TEST_AUTH", auth.c_str(), 1);
+    setenv("MINNOW_IMAGE", MINNOW_IMAGE, 1);
+    setenv("MINNOW_LOCK", MINNOW_LOCK, 1);
+    desktop->add_keyboard();
+    const std::string config = R"(
+        local minnow = require("minnow")
+        local lock = require("minnow.lock")
+        local result = "nothing"
+        minnow.command("lock", function()
+          lock.lock(function(problem, message) result = problem and message or "locked" end)
+        end)
+        minnow.command("result", function() return result end)
+        minnow.command("locked", function() return tostring(lock.locked) end)
+        minnow.watch(function() print(lock.available, lock.locked) end)
+    )";
+    const auto says = [](const char *command, const std::string &answer) {
+        std::string last;
+        const auto deadline = Clock::now() + 20s;
+        while ((last = ctl({"call", command}).output) != answer + "\n" && Clock::now() < deadline) {
+            std::this_thread::sleep_for(20ms);
+        }
+        ASSERT_EQ(last, answer + "\n") << "of " << command;
+    };
+    start(config);
+    EXPECT_EQ(ctl({"call", "locked"}).output, "false\n");
+    ctl({"call", "lock"});
+    ctl({"call", "lock"});
+    says("result", "locked");
+    says("locked", "true");
+    kill(minnow, SIGKILL);
+    wait();
+    start(config);
+    EXPECT_EQ(ctl({"call", "locked"}).output, "true\n");
+    desktop->type("secret");
+    desktop->tap(KEY_ENTER);
+    says("locked", "false");
+    unsetenv("MINNOW_LOCK");
+    unsetenv("MINNOW_IMAGE");
+    unsetenv("MINNOW_TEST_AUTH");
+}
+
 TEST_P(ShellTest, ShowsWindowsAndSwitchesWorkspaces) {
     // Sway makes workspaces when they are needed. labwc has two, shares them
     // between the monitors, and does not tell which windows are on them.
