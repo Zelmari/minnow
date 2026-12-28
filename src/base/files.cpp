@@ -255,9 +255,13 @@ namespace {
 // so that the newest text wins. Each has a file here with a lock on it, and waits
 // for those before it. The lock is gone when its process is, whatever happens. Then
 // the file means nothing any more, and the next one that waits removes it.
+//
+// Another name for the same file has to wait too, so what counts is where the path
+// leads. That is not enough: a link can change, and the kernel may not remember it at
+// first. So whoever writes to the same path always waits as well.
 class Turn {
   public:
-    explicit Turn(const std::string &path) {
+    Turn(const std::string &path, const std::string &file) {
         const char *const runtime = std::getenv("XDG_RUNTIME_DIR");
         if (!runtime || *runtime != '/') {
             return;
@@ -270,23 +274,35 @@ class Turn {
         static std::uint64_t last = 0;
         last = std::max(last + 1, static_cast<std::uint64_t>(now.tv_sec) * 1'000'000'000U +
                                       static_cast<std::uint64_t>(now.tv_nsec));
-        std::snprintf(text.data(), text.size(), "%016zx-%020llu-%d", std::hash<std::string>{}(path),
-                      static_cast<unsigned long long>(last), getpid());
-        name_ = text.data();
+        std::snprintf(text.data(), text.size(), "%020llu-%d", static_cast<unsigned long long>(last),
+                      getpid());
+        ticket_ = text.data();
+        for (const auto &name : {path, file}) {
+            std::snprintf(text.data(), text.size(), "%016zx-", std::hash<std::string>{}(name));
+            if (!std::ranges::contains(groups_, text.data())) {
+                groups_.emplace_back(text.data());
+            }
+        }
     }
 
     // Only one with this has a place that others respect.
     void take() {
-        if (name_.empty() || make_folders(folder_) != 0) {
+        if (groups_.empty() || make_folders(folder_) != 0) {
             return;
         }
         // It gets its name once it is locked, or another Minnow could take it for
         // one that is left over.
         lock_.reset(open(folder_.c_str(), O_RDWR | O_TMPFILE | O_CLOEXEC, 0600));
-        if (lock_ && (flock(lock_.get(), LOCK_EX | LOCK_NB) != 0 ||
-                      linkat(AT_FDCWD, ("/proc/self/fd/" + std::to_string(lock_.get())).c_str(),
-                             AT_FDCWD, (folder_ + '/' + name_).c_str(), AT_SYMLINK_FOLLOW) != 0)) {
+        if (lock_ && flock(lock_.get(), LOCK_EX | LOCK_NB) != 0) {
             lock_.reset();
+        }
+        const auto open_file = "/proc/self/fd/" + std::to_string(lock_.get());
+        for (const auto &group : groups_) {
+            if (lock_ && linkat(AT_FDCWD, open_file.c_str(), AT_FDCWD, name_in(group).c_str(),
+                                AT_SYMLINK_FOLLOW) != 0) {
+                done();
+                lock_.reset();
+            }
         }
     }
     int lock() const noexcept { return lock_.get(); }
@@ -309,17 +325,23 @@ class Turn {
             return other && flock(other.get(), LOCK_SH | LOCK_NB) != 0;
         });
     }
-    void done() const { unlink((folder_ + '/' + name_).c_str()); }
+    void done() const {
+        for (const auto &group : groups_) {
+            unlink(name_in(group).c_str());
+        }
+    }
 
   private:
+    std::string name_in(const std::string &group) const { return folder_ + '/' + group + ticket_; }
     std::vector<std::string> earlier() const {
         std::vector<std::string> names;
-        const auto group = std::string_view(name_).substr(0, name_.find('-') + 1);
         const std::unique_ptr<DIR, decltype([](DIR *dir) { closedir(dir); })> entries(
-            name_.empty() ? nullptr : opendir(folder_.c_str()));
+            groups_.empty() ? nullptr : opendir(folder_.c_str()));
         while (const auto *entry = entries ? readdir(entries.get()) : nullptr) {
             const std::string_view name(entry->d_name);
-            if (name.starts_with(group) && name < name_) {
+            if (std::ranges::any_of(groups_, [&](const std::string &group) {
+                    return name.starts_with(group) && name.substr(group.size()) < ticket_;
+                })) {
                 names.emplace_back(name);
             }
         }
@@ -327,24 +349,30 @@ class Turn {
     }
 
     std::string folder_;
-    std::string name_;
+    // One for the path, and one for the file if that has another name.
+    std::vector<std::string> groups_;
+    std::string ticket_;
     Fd lock_;
 };
 
 } // namespace
 
 bool still_written(const std::string &path) {
-    return Turn(remembered_path(path)).must_wait();
+    return Turn(path, remembered_path(path)).must_wait();
 }
 
 void wait_for_writers(const std::string &path) {
-    Turn(remembered_path(path)).wait();
+    Turn(path, remembered_path(path)).wait();
 }
 
 struct FileWriter::Job {
     Job(FileWriter &writer, std::string path)
         : path(std::move(path)), file(remembered_path(this->path)),
           slow(writer.loop_, [this, &writer] { writer.late(*this); }) {}
+
+    bool same_file(const std::string &other_path, const std::string &other_file) const {
+        return path == other_path || file == other_file;
+    }
 
     std::string path;
     // The same for all names of the file, if possible.
@@ -405,7 +433,7 @@ void FileWriter::add(std::string path, std::function<Result<void>(const std::str
                      Done done) {
     const auto file = remembered_path(path);
     auto job = std::ranges::find_if(
-        jobs_, [&](const Job &other) { return !other.started && other.file == file; });
+        jobs_, [&](const Job &other) { return !other.started && other.same_file(path, file); });
     if (job == jobs_.end()) {
         job = jobs_.emplace(jobs_.end(), *this, std::move(path));
     }
@@ -423,7 +451,7 @@ void FileWriter::add(std::string path, std::function<Result<void>(const std::str
 void FileWriter::start_next() {
     for (auto &job : jobs_) {
         const bool blocked = std::ranges::any_of(jobs_, [&](const Job &other) {
-            return other.started && (other.file == job.file || !other.overtaken);
+            return other.started && (other.same_file(job.path, job.file) || !other.overtaken);
         });
         if (!job.started && (ending_ || !blocked)) {
             start(job);
@@ -434,14 +462,14 @@ void FileWriter::start_next() {
 void FileWriter::start(Job &job) {
     job.started = true;
     job.slow.start(overtaken_after);
-    Turn turn(job.file);
+    Turn turn(job.path, job.file);
     turn.take();
     // Without a place for locks, those of this Minnow still take turns. When it ends,
     // one can start while the one before it is at work.
     Fd before;
     if (turn.lock() < 0) {
         const auto other = std::ranges::find_if(jobs_, [&](const Job &one) {
-            return &one != &job && one.started && one.file == job.file;
+            return &one != &job && one.started && one.same_file(job.path, job.file);
         });
         if (other != jobs_.end()) {
             before = other->errand.process();

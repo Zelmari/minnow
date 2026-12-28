@@ -464,6 +464,47 @@ TEST_F(ReadWriteTest, TheNewestTextWinsOnASlowDrive) {
     });
 }
 
+// Where a path leads can change while somebody writes there, and the kernel may have
+// read a link on the way only now.
+TEST_F(ReadWriteTest, OnePathIsAlwaysOneFile) {
+    setenv("XDG_RUNTIME_DIR", folder.c_str(), 1);
+    put("one/a", "");
+    put("two/a", "");
+    fs::create_directory_symlink("one", path("link"));
+    const auto add = [&](FileWriter &writer, const std::string &text) {
+        writer.update(
+            path("link/a"),
+            [&, text](const Result<std::string> &old) {
+                std::ofstream(path("begun" + text)).flush();
+                while (text == "1" && access(path("go").c_str(), F_OK) != 0) {
+                    std::this_thread::sleep_for(1ms);
+                }
+                return *old + text;
+            },
+            limits::file);
+    };
+    std::optional<FileWriter> writer(std::in_place, *loop);
+    add(*writer, "1");
+    ASSERT_TRUE(until([&] { return fs::exists(path("begun1")); }));
+    fs::remove(path("link"));
+    fs::create_directory_symlink("two", path("link"));
+    // From then on, the first one holds up no other files.
+    run_for(1100ms);
+    add(*writer, "2");
+    run_for(200ms);
+    EXPECT_FALSE(fs::exists(path("begun2")));
+    // The next Minnow waits for both.
+    writer.emplace(*loop);
+    EXPECT_TRUE(still_written(path("link/a")));
+    add(*writer, "3");
+    run_for(200ms);
+    EXPECT_FALSE(fs::exists(path("begun3")));
+    put("go", "");
+    ASSERT_TRUE(until([&] { return text_of(path("two/a")).ends_with('3'); }));
+    EXPECT_EQ(text_of(path("two/a")), "123") << "the older text went where the link leads now";
+    ASSERT_TRUE(until([&] { return fs::is_empty(path("minnow/writing")); }));
+}
+
 TEST_F(ReadWriteTest, NobodyWaitsForADriveThatIsUnmounted) {
     testing::with_drives(folder, [&](testing::Drives &drives) {
         setenv("XDG_RUNTIME_DIR", folder.c_str(), 1);
