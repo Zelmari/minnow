@@ -118,6 +118,18 @@ TEST_F(ScreenTest, NobodySeesTheDesktopThroughIt) {
     EXPECT_TRUE(opaque());
 }
 
+// Making the look can take long, and the desktop must not be visible until then.
+TEST_F(ScreenTest, AsksForTheLockBeforeItMakesTheLook) {
+    bool asked = false;
+    look = [&](shell::Toolkit &) {
+        compositor.read_requests();
+        asked = compositor.lock.resource != nullptr;
+        return nullptr;
+    };
+    lock();
+    EXPECT_TRUE(asked);
+}
+
 // Some compositors say so before they have drawn anything.
 TEST_F(ScreenTest, WaitsUntilTheDesktopIsReallyGone) {
     compositor.hold_frames = true;

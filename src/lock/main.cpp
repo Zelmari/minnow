@@ -154,11 +154,14 @@ int run_screen(const Options &options, bool plain, const Report &report) {
     std::function<std::unique_ptr<Look>(shell::Toolkit &)> look;
     Loop::Hook hook;
     Screen *shown = nullptr;
-    std::error_code error;
-    if (!plain && !options.config.empty() &&
-        (options.config_wanted || std::filesystem::exists(options.config, error))) {
+    if (!plain && !options.config.empty()) {
         hook = (*loop)->on_prepare(stop_if_stuck);
-        look = [&](shell::Toolkit &toolkit) {
+        // Looks at the disk only after the lock was requested.
+        look = [&](shell::Toolkit &toolkit) -> std::unique_ptr<Look> {
+            std::error_code error;
+            if (!options.config_wanted && !std::filesystem::exists(options.config, error)) {
+                return nullptr;
+            }
             return config_look(
                 toolkit,
                 {.folder = options.config.parent_path().string(),
