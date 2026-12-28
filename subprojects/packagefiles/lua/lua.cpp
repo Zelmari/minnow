@@ -14,6 +14,7 @@
 #include <limits.h>
 #include <locale.h>
 #include <math.h>
+#include <pthread.h>
 #include <setjmp.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -31,6 +32,31 @@
 static void checktime(lua_State *L) {
     if (__builtin_expect(lua_gethookmask(L) != 0, 0))
         lua_gethook(L)(L, nullptr);
+}
+
+// Our patch calls this before each nested C call. Lua counts those calls, but the count says
+// little about the stack when frames are large, as with the address sanitizer, or when the stack
+// is small. Returns 1 when less than a quarter of the stack of this thread is left, and 2 when
+// less than an eighth is, which is kept for handling the error. Stacks grow down on Linux.
+static int cstack_low() {
+    static thread_local bool known = false;
+    static thread_local const char *quarter = nullptr, *eighth = nullptr;
+    const char *here = static_cast<const char *>(__builtin_frame_address(0));
+    if (__builtin_expect(!known, 0)) {
+        known = true;
+        pthread_attr_t attributes;
+        void *bottom = nullptr;
+        size_t size = 0;
+        if (pthread_getattr_np(pthread_self(), &attributes) == 0) {
+            pthread_attr_getstack(&attributes, &bottom, &size);
+            pthread_attr_destroy(&attributes);
+        }
+        if (bottom) {
+            quarter = static_cast<const char *>(bottom) + size / 4;
+            eighth = static_cast<const char *>(bottom) + size / 8;
+        }
+    }
+    return here < eighth ? 2 : here < quarter ? 1 : 0;
 }
 
 #include "src/lapi.c"
