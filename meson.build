@@ -28,6 +28,9 @@ if get_option('optimization') == '3'
   add_project_arguments('-Os', language: ['c', 'cpp'])
 endif
 add_project_link_arguments('-Wl,--gc-sections', '-Wl,-z,relro,-z,now', language: ['c', 'cpp'])
+# A twentieth of the size for the list of addresses that the loader has to write at start.
+add_project_link_arguments(cpp.get_supported_link_arguments('-Wl,-z,pack-relative-relocs'),
+  language: ['c', 'cpp'])
 
 include = include_directories('src')
 python = find_program('python3')
