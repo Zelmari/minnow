@@ -450,10 +450,7 @@ void Tree::forget_layout(Node &node) noexcept {
     } else if (node.type_ == Type::box || node.type_ == Type::text || node.type_ == Type::button) {
         node.part_.reset();
     }
-    if (node.yoga_ != nullptr) {
-        YGNodeFree(node.yoga_);
-        node.yoga_ = nullptr;
-    }
+    node.leave_layout();
     node.flags_ &= ~(flag::placed | flag::entered | flag::stacked | flag::moved_inside);
     node.flags_ |= flag::to_sync;
 }

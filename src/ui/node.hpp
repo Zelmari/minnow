@@ -166,6 +166,7 @@ class Node {
     void refresh_tooltip(State state);
     void changed(Prop prop, const Value &before);
     void follow(Prop prop);
+    void leave_layout() noexcept;
     void refresh_input() noexcept;
     void refresh_enabled();
     bool has(Flags flags) const noexcept { return (flags_ & flags) != 0; }

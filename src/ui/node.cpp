@@ -120,12 +120,23 @@ Node::~Node() {
         tree_->forget(*this);
     }
     children_.clear();
-    if (yoga_ != nullptr) {
-        YGNodeFree(yoga_);
-    }
+    leave_layout();
     if (slot_ != 0) {
         context_.free_slot(slot_);
     }
+}
+
+// Takes it out of the layout first: when a node is only freed, Yoga does not notice
+// that there is less in the one around it.
+void Node::leave_layout() noexcept {
+    if (yoga_ == nullptr) {
+        return;
+    }
+    if (const YGNodeRef around = YGNodeGetOwner(yoga_)) {
+        YGNodeRemoveChild(around, yoga_);
+    }
+    YGNodeFree(yoga_);
+    yoga_ = nullptr;
 }
 
 Handle Node::handle() const noexcept {

@@ -47,6 +47,27 @@ TEST(Layout, RowPlacesChildrenNextToEachOther) {
     EXPECT_EQ(b->box(), box(48, 5, 40, 20));
 }
 
+TEST(Layout, ContainersShrinkWithTheLastChild) {
+    Window window;
+    for (const Type type : {Type::row, Type::column, Type::box, Type::scroll}) {
+        SCOPED_TRACE(std::string(name(type)));
+        Node *container = window.add(type);
+        for (const bool remove : {false, true}) {
+            Node *child = window.add(Type::box, container);
+            child->set(Prop::height, px(20));
+            window.frame();
+            EXPECT_EQ(container->box().height, 20);
+            if (remove) {
+                child->remove();
+            } else {
+                child->set(Prop::visible, Value::boolean(false));
+            }
+            window.frame();
+            EXPECT_EQ(container->box().height, 0);
+        }
+    }
+}
+
 TEST(Layout, GrowSharesWhatIsLeft) {
     Window window(200, 100);
     Node *row = window.add(Type::row);
