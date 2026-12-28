@@ -73,7 +73,7 @@ ui.defaults { gpu = { enabled = false } }
 | `rest_after` | Seconds without a change until a window lets go of the driver |
 | `resets` | After so many resets of the card, Minnow does not use it any more |
 | `texture_memory` | The most graphics memory for letters and pictures, in MiB |
-| `shader_size` | The most words and signs in a shader. Everything waits while the driver compiles one |
+| `shader_size` | The most words and signs in a shader, once its macros and functions are where they are used. Everything waits while the driver compiles one |
 
 What they are if you say nothing is in [the list of defaults](styling.md#what-minnow-does-if-you-say-nothing). Limits for memory and shaders count from the next time the driver is loaded.
 

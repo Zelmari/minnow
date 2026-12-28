@@ -146,6 +146,18 @@ const Picture *LiveWindow::picture() {
     return newest_ != nullptr ? newest_->picture.get() : nullptr;
 }
 
+// Sharing may still hold one of them while it passes on the answer of the compositor, but
+// no picture may outlive the use of the GPU.
+template <class Which> void LiveWindow::drop_buffers(const Which &which) {
+    std::erase_if(buffers_, [&](const auto &buffer) {
+        if (!which(*buffer)) {
+            return false;
+        }
+        buffer->picture.reset();
+        return true;
+    });
+}
+
 // Both programs still have the memory of the pictures, and the compositor can go on
 // writing into it.
 void LiveWindow::rest() {
@@ -153,9 +165,8 @@ void LiveWindow::rest() {
     if (!use_.active()) {
         return;
     }
-    std::erase_if(buffers_, [this](const auto &buffer) {
-        return buffer.get() != newest_ && buffer.get() != filling_;
-    });
+    drop_buffers(
+        [this](const Buffer &buffer) { return &buffer != newest_ && &buffer != filling_; });
     for (const auto &buffer : buffers_) {
         if (buffer->picture != nullptr) {
             auto shared = buffer->picture->share();
@@ -191,7 +202,7 @@ bool LiveWindow::open(Buffer &buffer) {
 void LiveWindow::start_again() {
     frame_.reset();
     newest_ = filling_ = nullptr;
-    buffers_.clear();
+    drop_buffers([](const Buffer &) { return true; });
     use_ = sharing_.gpu().use(reason_);
     if (state_ == State::running) {
         start_session();
@@ -273,9 +284,8 @@ void LiveWindow::capture() {
         return; // The window that shows it says why.
     }
     // The newest one is shown until there is another, even if it has the wrong size.
-    std::erase_if(buffers_, [this](const auto &buffer) {
-        return buffer.get() != newest_ && buffer->kind != kind_;
-    });
+    drop_buffers(
+        [this](const Buffer &buffer) { return &buffer != newest_ && buffer.kind != kind_; });
     const auto free = std::ranges::find_if(
         buffers_, [this](const auto &buffer) { return buffer.get() != newest_; });
     if (free == buffers_.end()) {
@@ -328,7 +338,7 @@ void LiveWindow::end(const char *problem) {
     newest_ = nullptr;
     changed_.start({});
     filling_ = nullptr;
-    buffers_.clear();
+    drop_buffers([](const Buffer &) { return true; });
     use_ = {};
     if (problem != nullptr) {
         sharing_.report(reason_, problem);

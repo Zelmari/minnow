@@ -446,7 +446,7 @@ TEST_F(NiriTest, WindowsAndTheirWorkspaces) {
     until([&] { return taskbar->workspaces.size() == 2; });
     EXPECT_EQ(taskbar->workspace_names(), (Names{"chat", "2"}));
     EXPECT_EQ(supported(), (std::vector<bool>{true, true, false, true, true, true, true, false,
-                                              true, true, true, true}));
+                                              true, false, true, true, true}));
     auto &one = open_and_wait("one");
     open_and_wait("two");
     until([&] { return taskbar->active() == "two" && taskbar->workspace_of("two") == "chat"; });

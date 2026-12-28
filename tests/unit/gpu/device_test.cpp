@@ -327,9 +327,14 @@ TEST_P(DeviceTest, ManyLoadsLeaveNothingBehind) {
         }
     }
     EXPECT_EQ(open_files(), files);
-#ifndef __SANITIZE_ADDRESS__ // keeps what was freed
-    EXPECT_LT(private_kib(), memory + 2000);
+#ifdef __SANITIZE_ADDRESS__
+    constexpr bool keeps_what_was_freed = true;
+#else
+    constexpr bool keeps_what_was_freed = false;
 #endif
+    if (!keeps_what_was_freed) {
+        EXPECT_LT(private_kib(), memory + 2000);
+    }
 }
 
 MINNOW_ON_EVERY_DEVICE(DeviceTest);

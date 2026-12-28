@@ -7,8 +7,10 @@
 
 #include <cstdlib>
 #include <dlfcn.h>
+#include <filesystem>
 #include <random>
 #include <string>
+#include <unistd.h>
 #include <utility>
 #include <vector>
 
@@ -83,6 +85,19 @@ class GpuWindowTest : public wayland::WaylandTest {
         sharing.reset();
         gpu.emplace(*loop, std::move(options));
         sharing.emplace(*connection, *gpu);
+    }
+
+    // Lets time pass until the driver is gone. This says how much it took.
+    Loop::Duration until_unloaded() {
+        const auto started = Loop::Clock::now();
+        Loop::Duration skipped{};
+        while (gpu->loaded() && skipped < 1min) {
+            loop->skip(200ms);
+            skipped += 200ms;
+            settle();
+        }
+        EXPECT_FALSE(gpu->loaded());
+        return skipped + (Loop::Clock::now() - started);
     }
 
     std::unique_ptr<LayerWindow> show(Owner &owner, LayerWindow::Options options = bar()) {
@@ -196,6 +211,52 @@ TEST_F(GpuWindowTest, TakesNewRoomAroundTheContent) {
     }
 }
 
+// The compositor keeps the picture it builds from the damage alone, so any mistake in
+// which picture holds what shows up as a difference.
+TEST_F(GpuWindowTest, ManyRandomFramesAlwaysMatch) {
+    std::mt19937 random(7);
+    const auto number = [&](int from, int to) {
+        return std::uniform_int_distribution(from, to)(random);
+    };
+    for (const bool copies : {false, true}) {
+        for (const auto release :
+             {test::Compositor::Release::at_once, test::Compositor::Release::when_replaced}) {
+            compositor->dmabufs.modifiers.assign(copies ? 0 : 1, 0);
+            compositor->release = release;
+            begin();
+            Owner owner;
+            auto options = bar();
+            options.anchors = {};
+            options.reserve = 0;
+            options.size = {60, 40};
+            const auto window = show(owner, options);
+            for (int round = 0; round < 400 && !HasFailure(); ++round) {
+                if (number(0, 40) == 0) {
+                    options.size = {number(30, 90), number(20, 60)};
+                    EXPECT_TRUE(window->change(options));
+                    settle();
+                }
+                if (number(0, 40) == 0) {
+                    surface().set_scale(static_cast<std::uint32_t>(number(100, 300)));
+                    settle();
+                }
+                const Size size = window->pixel_size();
+                for (int i = number(1, 12); i > 0; --i) {
+                    const int x = number(0, size.width - 1), y = number(0, size.height - 1);
+                    owner.draw({x, y, number(1, size.width - x), number(1, size.height - y)},
+                               0xff000000U | static_cast<std::uint32_t>(random() & 0xffffff));
+                }
+                if (number(0, 5) > 0) {
+                    settle();
+                    expect_picture(surface(), owner);
+                }
+            }
+            EXPECT_TRUE(owner.with_gpu);
+            EXPECT_GT(owner.painted, 200);
+        }
+    }
+}
+
 // The picture stays on the screen without the driver.
 TEST_F(GpuWindowTest, LetsGoOfTheGpuWhenItIsQuiet) {
     begin({.module = FAKE_MODULE, .quiet = 1ms});
@@ -204,9 +265,7 @@ TEST_F(GpuWindowTest, LetsGoOfTheGpuWhenItIsQuiet) {
     owner.draw({0, 5, 9, 9}, 0xffffffff);
     settle();
     EXPECT_TRUE(owner.buffers->has_spare());
-    const auto started = Loop::Clock::now();
-    until([&] { return !gpu->loaded(); });
-    EXPECT_GE(Loop::Clock::now() - started, 4s) << "not between two frames";
+    EXPECT_GE(until_unloaded(), 4s) << "not between two frames";
     EXPECT_FALSE(owner.buffers->has_spare());
     settle();
     EXPECT_EQ(compositor->dmabufs.alive, 1);
@@ -226,10 +285,10 @@ TEST_F(GpuWindowTest, LetsGoOfTheGpuAfterAFrameWithoutChanges) {
     begin({.module = FAKE_MODULE, .quiet = 1ms});
     Owner owner;
     const auto window = show(owner);
-    until([&] { return !gpu->loaded(); });
+    until_unloaded();
     window->request_frame();
     until([&] { return gpu->loaded(); });
-    until([&] { return !gpu->loaded(); });
+    until_unloaded();
     EXPECT_EQ(owner.painted, 1);
     expect_picture(surface(), owner);
 }
@@ -438,6 +497,28 @@ TEST_F(GpuWindowTest, KeepsShadersWhileTheyAreUsed) {
     EXPECT_FALSE(owner.buffers->shader(fake_shader, "wave.glsl")) << "outside of a frame";
 }
 
+// The picture of the window still has the shader, and only a part of it changes.
+TEST_F(GpuWindowTest, LeavesNothingBehindIfTheDriverDoesNotComeBack) {
+    const auto module =
+        std::filesystem::temp_directory_path() / ("minnow-gpu-" + std::to_string(getpid()) + ".so");
+    std::filesystem::copy_file(FAKE_MODULE, module);
+    compositor->dmabufs.modifiers.clear();
+    begin({.module = module, .quiet = 1ms});
+    Owner owner;
+    owner.source = fake_shader;
+    const auto window = show(owner);
+    EXPECT_EQ(surface().pixel(3, 3), 0xffffff00);
+    until_unloaded();
+    std::filesystem::remove(module);
+    owner.draw({50, 5, 9, 9}, 0xff00ff00);
+    settle();
+    EXPECT_FALSE(owner.with_gpu);
+    expect_picture(surface(), owner);
+    ASSERT_EQ(problems.size(), 1U);
+    EXPECT_TRUE(problems[0].contains("Could not load the graphics driver")) << problems[0];
+    problems.clear();
+}
+
 TEST_F(GpuWindowTest, SurvivesTheEndOfItsPartsWhileTheCompositorAnswers) {
     for (int turns = 0; turns < 8; turns++) {
         Owner owner;
@@ -551,7 +632,7 @@ TEST_F(LiveWindowTest, LetsGoOfTheGpuWhileNothingChanges) {
         });
         settle();
     };
-    until([&] { return !gpu->loaded(); });
+    until_unloaded();
     EXPECT_EQ(shown(), red);
     // The compositor goes on writing into the same pictures.
     compositor->change_program(program, green, program.size);
@@ -560,21 +641,21 @@ TEST_F(LiveWindowTest, LetsGoOfTheGpuWhileNothingChanges) {
     const int captures = program.captures;
 
     // Something else in the same window changes.
-    until([&] { return !gpu->loaded(); });
+    until_unloaded();
     preview.owner.draw({100, 0, 1, 1}, 0xffffffff);
     settle();
     EXPECT_EQ(surface().pixel(100, 0), 0xffffffff);
     EXPECT_EQ(shown(), green);
     EXPECT_EQ(program.captures, captures);
 
-    until([&] { return !gpu->loaded(); });
+    until_unloaded();
     compositor->change_program(program, blue, {70, 50});
     expect_soon(blue);
     compositor->change_program(program, red, {70, 50});
     expect_soon(red);
 
     // The driver may refuse what it made itself.
-    until([&] { return !gpu->loaded(); });
+    until_unloaded();
     Owner other;
     const auto window = show(other);
     fake().cannot_open = true;
@@ -588,7 +669,7 @@ TEST_F(LiveWindowTest, LetsGoOfTheGpuWhileItIsHidden) {
     Preview preview;
     show_preview(preview);
     preview.window->hide();
-    until([&] { return !gpu->loaded(); });
+    until_unloaded();
     for (int i = 0; i < 5; i++) {
         compositor->change_program(program, blue, {64 + i, 48});
         settle();
@@ -669,6 +750,24 @@ TEST_F(LiveWindowTest, ComesBackAfterAReset) {
     EXPECT_EQ(surface().pixel(100, 0), 0xffffffff);
 }
 
+// The compositor refuses a picture right after the GPU was lost.
+TEST_F(LiveWindowTest, CanFailWhileTheGpuIsLost) {
+    compositor->add_program({.identifier = "mail", .size = {64, 48}, .color = red});
+    settle();
+    compositor->dmabufs.refuse = true;
+    LiveWindow live(*sharing, "mail", mail, [] {});
+    live.picture();
+    until([&] { return gpu->loaded() && fake().pictures > 0; });
+    // The compositor refuses it now, and that is heard before anybody hears of the loss.
+    loop->turn(1s);
+    fake().lost = true;
+    gpu->check();
+    expected_problems = {"Minnow leaves out a live picture of a window (tasks.lua:7): The "
+                         "compositor does not take pictures from the GPU"};
+    until([&] { return !problems.empty(); });
+    EXPECT_FALSE(gpu->loaded());
+}
+
 TEST_F(LiveWindowTest, IsLeftOutIfItIsNotPossible) {
     const std::string start = "Minnow leaves out a live picture of a window (tasks.lua:7): ";
     for (const char *interface :
@@ -732,6 +831,11 @@ TEST_F(LiveWindowTest, NothingThatFailsIsAMistake) {
         compositor->dmabufs.refuse = compositor->dmabufs.stall = false;
         compositor->add_program({.identifier = "mail", .size = {64, 48}, .color = red});
         std::vector<Item> items(3);
+        const auto second = [&] {
+            const auto found = std::ranges::find(compositor->outputs, "TEST-2",
+                                                 [](const auto &output) { return output->name; });
+            return found == compositor->outputs.end() ? nullptr : found->get();
+        };
         bool painting = false;
         const auto act = [&](Item &item) {
             const int what = roll(painting ? 2 : 7);
@@ -750,18 +854,21 @@ TEST_F(LiveWindowTest, NothingThatFailsIsAMistake) {
                 });
                 item.owner.live = item.live.get();
                 item.owner.source = fake_shader;
-                item.window = std::make_unique<LayerWindow>(*connection, item.owner, bar());
+                auto options = bar();
+                options.monitor = roll(3) == 0 ? "TEST-2" : "";
+                item.window =
+                    std::make_unique<LayerWindow>(*connection, item.owner, std::move(options));
                 item.owner.window = item.window.get();
                 auto buffers = std::make_unique<WindowBuffers>(*sharing, wave);
                 item.owner.buffers = buffers.get();
                 item.window->set_buffers(std::move(buffers));
-                EXPECT_TRUE(item.window->show());
+                static_cast<void>(item.window->show()); // its monitor may be gone
             } else if (what == 0) {
                 item.window->hide();
             } else if (what == 1) {
                 item.window->request_frame();
             } else if (what == 2) {
-                EXPECT_TRUE(item.window->show());
+                static_cast<void>(item.window->show());
             } else if (what == 3) {
                 item.owner.window = nullptr;
                 item.window.reset();
@@ -790,8 +897,16 @@ TEST_F(LiveWindowTest, NothingThatFailsIsAMistake) {
         for (int step = 0; step < 200; step++) {
             auto *program =
                 compositor->programs.empty() ? nullptr : compositor->programs.back().get();
-            const int what = roll(20);
-            if (what < 9) {
+            const int what = roll(23);
+            if (what == 20 && compositor->window_count() > 0) {
+                compositor->window(0)->set_scale(static_cast<std::uint32_t>(120 + roll(120)));
+            } else if (what == 21 && compositor->window_count() > 0) {
+                compositor->window(0)->configure({200 + roll(9), 30 + roll(9)});
+            } else if (what == 22 && second() == nullptr) {
+                compositor->add_output({.compositor = *compositor, .name = "TEST-2"});
+            } else if (what == 22) {
+                compositor->remove_output(*second(), roll(2) == 0);
+            } else if (what < 9) {
                 act(any());
             } else if (what < 13 && gpu->loaded()) {
                 auto &flags = fake();
@@ -818,7 +933,23 @@ TEST_F(LiveWindowTest, NothingThatFailsIsAMistake) {
         }
         on_problem = {};
         on_lost = {};
+        if (seed % 5 == 0) {
+            // The compositor crashes, and what is left has to go without it.
+            for (auto &item : items) {
+                item.owner.on_paint = nullptr;
+            }
+            compositor->die();
+            until([&] { return lost.has_value(); });
+            items.clear();
+            sharing.reset();
+            gpu.reset();
+            start({});
+            continue;
+        }
         items.clear();
+        if (auto *output = second()) {
+            compositor->remove_output(*output);
+        }
         settle();
         EXPECT_FALSE(lost) << *lost;
         EXPECT_EQ(compositor->faults, std::vector<std::string>());

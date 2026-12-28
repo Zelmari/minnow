@@ -53,7 +53,8 @@ class Desktop {
 
     void signal(int number) const;
     // Changes a monitor as a settings program would. Returns once it is done.
-    void set_monitor(const std::string &name, bool enabled, double scale = 1);
+    void set_monitor(const std::string &name, bool enabled, double scale = 1,
+                     std::int32_t transform = 0);
     // The pointer, in logical pixels of the whole desktop.
     void move_pointer(int x, int y);
     void press(std::uint32_t button, bool pressed);
