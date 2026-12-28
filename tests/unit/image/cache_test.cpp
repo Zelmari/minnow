@@ -1031,13 +1031,16 @@ std::size_t helpers_memory() {
     return pages * static_cast<std::size_t>(sysconf(_SC_PAGESIZE));
 }
 
-// A few KiB on the disk, 4 bytes for each pixel in memory.
-std::string make_bomb(unsigned side) {
+// A few KiB on the disk, 4 bytes for each pixel in memory. It is wide, so with
+// Fit::cover nearly all of it is cut off. Shrinking all of it without the
+// compiler's optimization could take a slow computer longer than a decoder may.
+std::string make_bomb(unsigned width, unsigned height) {
     png_image image{};
     image.version = PNG_IMAGE_VERSION;
-    image.width = image.height = side;
+    image.width = width;
+    image.height = height;
     image.format = PNG_FORMAT_GRAY;
-    const std::vector<std::uint8_t> black(std::size_t{side} * side);
+    const std::vector<std::uint8_t> black(std::size_t{width} * height);
     std::string bomb(std::size_t{1} << 20, '\0');
     png_alloc_size_t size = bomb.size();
     EXPECT_NE(png_image_write_to_memory(&image, bomb.data(), &size, 0, black.data(), 0, nullptr),
@@ -1047,10 +1050,13 @@ std::string make_bomb(unsigned side) {
 }
 
 TEST_F(CacheTest, PicturesThatUnpackToALotTakeTurns) {
-    const auto bomb = make_bomb(6000);
+    const auto bomb = make_bomb(24000, 1500);
     std::vector<Handle> bombs;
     for (int i = 0; i < 5; ++i) {
-        bombs.push_back(request(files.write("bomb" + std::to_string(i) + ".png", bomb)));
+        bombs.push_back(request({.source = files.write("bomb" + std::to_string(i) + ".png", bomb),
+                                 .width = 24,
+                                 .height = 24,
+                                 .fit = Fit::cover}));
     }
     const auto red = request(files.write("red.png", make_png(8, 8, 0xffff0000)));
     const auto loading = [&] {
@@ -1087,7 +1093,8 @@ std::size_t memory_after_a_wait(Loop &loop, Cache &cache, const std::string &fol
         SlowDrive drive(connection.get(), pictures, SlowDrive::Mode::keep_content);
         std::vector<Handle> handles;
         for (const auto &[name, unused] : pictures) {
-            handles.push_back(cache.request({.source = folder + "/" + name, .width = 24}, {}));
+            handles.push_back(cache.request(
+                {.source = folder + "/" + name, .width = 24, .height = 24, .fit = Fit::cover}, {}));
         }
         const auto deadline = Loop::Clock::now() + 9s;
         while (drive.files_waited_for() < count && Loop::Clock::now() < deadline) {
@@ -1111,8 +1118,8 @@ std::size_t memory_after_a_wait(Loop &loop, Cache &cache, const std::string &fol
 TEST_F(CacheTest, PicturesFromASlowDriveTakeTurnsToo) {
     testing::with_drives(files.path(), [&](testing::Drives &drives) {
         const auto &folder = drives.dead;
-        const auto most =
-            memory_after_a_wait(*loop, cache(), folder, drives.connection, make_bomb(4800), 8);
+        const auto most = memory_after_a_wait(*loop, cache(), folder, drives.connection,
+                                              make_bomb(19200, 1200), 8);
         EXPECT_GT(most, std::size_t{100} << 20) << "or there is nothing to test";
         EXPECT_LT(most, std::size_t{450} << 20);
         until_helper_gone();

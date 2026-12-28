@@ -596,7 +596,7 @@ TEST_P(Random, DamageIsAlwaysEnough) {
 std::uint32_t seeds() {
     const char *wanted = std::getenv("MINNOW_SEEDS");
     const long count = wanted != nullptr ? std::strtol(wanted, nullptr, 10) : 0;
-    return count > 0 ? static_cast<std::uint32_t>(count) : 40;
+    return count > 0 ? static_cast<std::uint32_t>(count) : 200;
 }
 
 INSTANTIATE_TEST_SUITE_P(Seeds, Random, testing::Range(1U, seeds() + 1));
