@@ -118,6 +118,7 @@ class FakeCanvas final : public gpu::Canvas {
         raster_.push_opacity(bounds, opacity);
     }
     void pop() override { raster_.pop(); }
+    Area visible() const override { return raster_.visible(); }
     void clear(const Area &area, Color color) override { raster_.clear(area, color); }
     void box(const Rect &rect, const Corners &corners, const Fill &fill) override {
         raster_.box(rect, corners, fill);

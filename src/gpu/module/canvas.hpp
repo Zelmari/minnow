@@ -71,6 +71,7 @@ class GlCanvas final : public Canvas {
     void push_clip(const paint::Rect &rect, const paint::Corners &corners) override;
     void push_opacity(const paint::Rect &bounds, float opacity) override;
     void pop() override;
+    paint::Area visible() const override;
     void clear(const paint::Area &area, paint::Color color) override;
     void box(const paint::Rect &rect, const paint::Corners &corners,
              const paint::Fill &fill) override;

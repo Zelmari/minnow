@@ -281,15 +281,7 @@ void GlCanvas::push_opacity(const Rect &bounds, float opacity) {
 
 void GlCanvas::begin_group(int level) {
     // Only as large as what will be seen of it.
-    int left = state_.bounds.x + state_.bounds.width, top = state_.bounds.y + state_.bounds.height;
-    int right = 0, bottom = 0;
-    each_part(state_.bounds, [&](const Area &part) {
-        left = std::min(left, part.x);
-        top = std::min(top, part.y);
-        right = std::max(right, part.x + part.width);
-        bottom = std::max(bottom, part.y + part.height);
-    });
-    state_.bounds = {left, top, std::max(0, right - left), std::max(0, bottom - top)};
+    state_.bounds = visible();
     if (is_empty(state_.bounds)) {
         return;
     }
@@ -315,6 +307,18 @@ void GlCanvas::begin_group(int level) {
     bind_target();
     glClearColor(0, 0, 0, 0);
     glClear(GL_COLOR_BUFFER_BIT);
+}
+
+Area GlCanvas::visible() const {
+    int left = state_.bounds.x + state_.bounds.width, top = state_.bounds.y + state_.bounds.height;
+    int right = 0, bottom = 0;
+    each_part(state_.bounds, [&](const Area &part) {
+        left = std::min(left, part.x);
+        top = std::min(top, part.y);
+        right = std::max(right, part.x + part.width);
+        bottom = std::max(bottom, part.y + part.height);
+    });
+    return {left, top, std::max(0, right - left), std::max(0, bottom - top)};
 }
 
 void GlCanvas::pop() {

@@ -92,6 +92,22 @@ TEST_P(CanvasTest, TakesAnyNumberOfClips) {
                                    draw_on_cpu(120, 120, paint), {3, 0}));
 }
 
+TEST_P(CanvasTest, TellsWhatIsVisible) {
+    Picture picture(100, 50);
+    const std::vector<Area> damage = {{10, 5, 10, 10}, {60, 20, 200, 10}};
+    draw(picture, damage, [](Canvas &canvas) {
+        EXPECT_EQ(canvas.visible(), (Area{10, 5, 90, 25}));
+        canvas.push_clip({0, 0, 30.5F, 12}, {});
+        EXPECT_EQ(canvas.visible(), (Area{10, 5, 10, 7}));
+        canvas.push_opacity({12, 0, 50, 50}, 0.5F);
+        EXPECT_EQ(canvas.visible(), (Area{12, 5, 8, 7}));
+        canvas.pop();
+        canvas.pop();
+        EXPECT_EQ(canvas.visible(), (Area{10, 5, 90, 25}));
+    });
+    EXPECT_EQ(device->canvas().visible().width, 0) << "outside of a frame";
+}
+
 TEST_P(CanvasTest, LeavesGapsBetweenRowsAlone) {
     std::vector<std::uint32_t> memory(std::size_t{13} * 10, 7);
     const Area all{0, 0, 10, 10};
