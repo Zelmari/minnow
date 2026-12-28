@@ -10,6 +10,7 @@ Each recipe is a whole config. Copy it into `~/.config/minnow/init.lua`, or into
 - [An app launcher](#an-app-launcher)
 - [Clipboard history with search](#clipboard-history-with-search)
 - [Choosing the sound output](#choosing-the-sound-output)
+- [Pairing Bluetooth devices](#pairing-bluetooth-devices)
 - [Popups for volume and brightness](#popups-for-volume-and-brightness)
 - [Notification popups](#notification-popups)
 - [A notification list with a bell](#a-notification-list-with-a-bell)
@@ -603,6 +604,144 @@ ui.bar {
 ```
 
 Microphones work the same way with `audio.inputs` and `audio.input`. Scrolling stops at 100%. `audio.output:change(5, 150)` goes further.
+
+## Pairing Bluetooth devices
+
+A button in the bar opens a panel that looks for devices nearby. A click on one pairs it, and a second click cancels that. If the device needs a code or a yes, a second panel asks for it. The search ends when the panel closes, or after `discovery_limit`.
+
+```lua
+local minnow = require("minnow")
+local ui = require("minnow.ui")
+local bluetooth = require("minnow.bluetooth")
+
+local colors = { back = "#1e1e2e", text = "#cdd6f4", raised = "#313244", accent = "#89b4fa" }
+local words = {
+  enter_pin = "Type the PIN of the device. Old ones often use 0000.",
+  enter_passkey = "Type the number that the device shows.",
+  show_pin = "Type this code on the device, then press Enter there.",
+  show_passkey = "Type this code on the device, then press Enter there.",
+  confirm = "Does the device show this number?",
+  allow_pairing = "This device wants to pair.",
+  allow_service = "This device wants to use this computer.",
+  rejected = "The code was wrong, or the device said no.",
+  no_answer = "The device did not answer. Is it on and close?",
+}
+-- What the last attempt to pair each device said.
+local last = minnow.state {}
+
+local function device_row(device)
+  return ui.button {
+    justify = "start", gap = 10, padding = 8, radius = 8,
+    hover = { background = "#ffffff20" },
+    ui.icon { name = function() return { device.icon, "bluetooth" } end, size = 20, shrink = 0 },
+    ui.column {
+      grow = 1, shrink = 1,
+      -- Anybody can give a device any name, so the address is shown too.
+      ui.text { function() return device.name end, max_lines = 1 },
+      ui.text { device.id, size = 11, opacity = 0.6 },
+    },
+    ui.text {
+      function()
+        if device.state == "pairing" then return "Cancel" end
+        return last[device.id] or (device.signal and device.signal .. "%" or "")
+      end,
+      color = colors.accent,
+    },
+    on_click = function()
+      if device.state == "pairing" then device:cancel_pairing() return end
+      device:pair(function(problem)
+        last[device.id] = problem and (words[problem] or problem) or nil
+        if not problem then device:trust(true) device:connect() end
+      end)
+    end,
+  }
+end
+
+local search = ui.panel {
+  id = "bluetooth-search", position = "center", width = 360, background = colors.back,
+  color = colors.text, radius = 12, padding = 12, close_on_click_outside = true,
+  on_open = function() bluetooth.start_discovery() end,
+  content = function()
+    return ui.column {
+      gap = 6,
+      ui.row {
+        ui.text { "Devices nearby", weight = 700, grow = 1 },
+        ui.text { function() return bluetooth.discovering and "Searching…" or "" end, opacity = 0.7 },
+      },
+      ui.each {
+        items = function() return bluetooth.nearby end, key = "id",
+        -- Most devices nearby have no name and cannot be paired.
+        function(device)
+          return ui.column { visible = function() return device.name ~= device.id end, device_row(device) }
+        end,
+      },
+      ui.button {
+        "Search again", padding = 6, radius = 6, background = colors.raised,
+        visible = function() return not bluetooth.discovering end,
+        on_click = function() bluetooth.start_discovery() end,
+      },
+    }
+  end,
+}
+
+ui.panel {
+  id = "bluetooth-question", position = "center", width = 320, keyboard = "always",
+  background = colors.back, color = colors.text, radius = 12, padding = 16,
+  open = function() return bluetooth.prompt ~= nil end,
+  content = function()
+    return ui.column {
+      ui.each {
+        items = function() return { bluetooth.prompt } end, key = "id",
+        function(prompt)
+          local enter = prompt.question == "enter_pin" or prompt.question == "enter_passkey"
+          local yes = prompt.question == "confirm" or prompt.question:sub(1, 6) == "allow_"
+          local wrong = minnow.state { value = false }
+          return ui.column {
+            gap = 10,
+            ui.text { prompt.name, weight = 700, max_lines = 2 },
+            ui.text { prompt.device_id, size = 11, opacity = 0.6 },
+            ui.text { words[prompt.question], wrap = true },
+            ui.text { prompt.code, size = 28, visible = prompt.code ~= "" },
+            ui.text {
+              function() return prompt.entered .. " of 6 typed" end,
+              visible = prompt.question == "show_passkey", opacity = 0.7,
+            },
+            ui.entry {
+              visible = enter, autofocus = true, background = colors.raised, padding = 6, radius = 6,
+              on_submit = function(text) wrong.value = not prompt:answer(text) end,
+            },
+            ui.text { "That cannot be the code.", visible = function() return wrong.value end },
+            ui.row {
+              gap = 8, justify = "end",
+              ui.button { "Cancel", padding = 6, radius = 6, on_click = function() prompt:refuse() end },
+              ui.button {
+                "Yes", padding = 6, radius = 6, background = colors.accent, color = colors.back,
+                visible = yes, on_click = function() prompt:accept() end,
+              },
+            },
+          }
+        end,
+      },
+    }
+  end,
+}
+
+ui.bar {
+  height = 32, background = colors.back, color = colors.text, padding = { x = 8 },
+  content = function()
+    return ui.row {
+      justify = "end",
+      ui.button {
+        ui.icon { name = "bluetooth-active-symbolic" }, label = "Add a Bluetooth device",
+        visible = function() return bluetooth.available end,
+        on_click = function() search:toggle() end,
+      },
+    }
+  end,
+}
+```
+
+The question panel reads `bluetooth.prompt` all the time, so BlueZ asks Minnow while this config runs. A question that nobody answers in `answer_limit` seconds counts as no. Questions that no program on this computer has begun, such as a phone that wants to pair, are refused unless you set `bluetooth.default_agent = true`.
 
 ## Popups for volume and brightness
 
