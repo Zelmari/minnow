@@ -794,7 +794,7 @@ bool end_as_held(pid_t pid) {
 }
 
 TEST_F(CacheTest, NobodyWaitsForADriveAfterDecodingOnASlowDrive) {
-    const auto folder = files.path() + "/slow";
+    const auto folder = files.path() + "/dead";
     testing::with_drives(files.path(), [&](testing::Drives &drives) {
         auto &connection = drives.connection;
         {

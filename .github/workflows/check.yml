@@ -24,7 +24,9 @@ jobs:
       image: archlinux:base-devel
       # The files of sway and labwc ask for this right, and do not start without it.
       # The init cleans up after programs whose parent has ended, as on a real system.
-      options: --cap-add SYS_NICE --init
+      # Everything else in a container is on overlayfs, which Minnow treats like a network
+      # drive, because it can lie on one. The tests need a disk of this computer, too.
+      options: --cap-add SYS_NICE --init --tmpfs /tmp:exec,mode=1777
     strategy:
       fail-fast: false
       matrix:
