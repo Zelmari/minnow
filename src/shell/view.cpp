@@ -97,7 +97,8 @@ void Screen::after_answers(std::function<void()> callback) {
 void Screen::pressed(View &view, const ui::Node *element) {
     after_answers([this, click = ++clicks_] { settled_clicks_ = click; });
     for (auto *other : std::vector(views_)) {
-        if (!view.belongs_to(*other)) {
+        other->clicked_ = view.belongs_to(*other);
+        if (!other->clicked_) {
             other->clicked_outside(view, element);
         }
     }
@@ -135,13 +136,14 @@ void Screen::keyboard_left(View &from) {
                 returned.push_back(view);
             }
         }
-        if (clicks != clicks_) {
-            return;
-        }
+        const bool clicked = clicks != clicks_;
         const bool gone = std::ranges::none_of(views_, &View::has_keyboard_);
         for (auto *view : std::vector(views_)) {
             const auto belongs = [&](const View *other) { return other->belongs_to(*view); };
-            if (view->had_keyboard_ && (gone || std::ranges::any_of(returned, belongs))) {
+            // A click in the window itself may have brought another program to the front.
+            const bool lost =
+                clicked ? gone && view->clicked_ : gone || std::ranges::any_of(returned, belongs);
+            if (view->had_keyboard_ && lost) {
                 view->had_keyboard_ = view->has_keyboard_;
                 view->keyboard_lost();
             }
@@ -352,7 +354,8 @@ void View::left() noexcept {
     if (has_keyboard_) {
         screen_.keyboard_left(*this);
     }
-    has_keyboard_ = had_keyboard_ = left_keyboard_ = composing_ = resized_ = holding_ = false;
+    has_keyboard_ = had_keyboard_ = left_keyboard_ = clicked_ = composing_ = resized_ = holding_ =
+        false;
     screen_.tidy_later();
 }
 

@@ -142,7 +142,7 @@ class View : public wayland::WindowOwner {
     // They have run, and what they changed had its effect.
     virtual void click_ended() {}
     // It had the keyboard, and now another program has it. Not because of a click
-    // in a window of ours.
+    // in another window of ours.
     virtual void keyboard_lost() {}
     // It is hidden, because it has faded out or the compositor has closed it.
     virtual void gone(bool /*by_compositor*/) {}
@@ -190,6 +190,7 @@ class View : public wayland::WindowOwner {
     bool has_keyboard_ = false;
     bool had_keyboard_ = false;  // for more than a moment, since it opened
     bool left_keyboard_ = false; // just now
+    bool clicked_ = false;       // the last click was in it or in a popup of it
     bool composing_ = false;
     bool resized_ = false;
     bool holding_ = false;  // waits for the answer to a new size

@@ -522,6 +522,23 @@ TEST_F(PopupTest, AClickOnTheButtonMayTakeTheKeyboardAway) {
     EXPECT_EQ(windows("minnow-panel").size(), 0U);
 }
 
+// A list of windows, for example, whose rows bring them to the front.
+TEST_F(PopupTest, APanelClosesIfAClickInItGivesTheKeyboardAway) {
+    start(toggles("click = function() panel:toggle() end"));
+    click(window("minnow-main"), 50, 10);
+    auto &panel = window("minnow-panel");
+    seat().focus(panel);
+    settle();
+    seat().enter(panel, 10, 10);
+    seat().button(BTN_LEFT, true);
+    settle();
+    seat().button(BTN_LEFT, false);
+    seat().unfocus(panel);
+    settle();
+    EXPECT_EQ(command("log"), "open inside close ");
+    EXPECT_EQ(windows("minnow-panel").size(), 0U);
+}
+
 // As Sway does with keyboard = "on_click".
 TEST_F(PopupTest, APanelMayLoseTheKeyboardWhileItOpens) {
     start(toggles("click = function() panel:toggle() end"));
