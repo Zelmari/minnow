@@ -18,9 +18,17 @@ Result<std::string> display_file(std::string_view suffix);
 // no place for it.
 Fd announce_lock();
 
-// For everybody else: a descriptor if minnow-lock has locked the screen, or an empty
-// one. It hangs up (EPOLLHUP) when that is over.
-Fd find_lock();
+struct FoundLock {
+    bool locked = false;
+    // Hangs up (EPOLLHUP) when the lock is over. Empty if nobody locked the screen, or if
+    // so many have asked during this lock that the kernel takes no more. Then ask again
+    // later.
+    Fd end{};
+    explicit operator bool() const noexcept { return locked; }
+};
+
+// For everybody else: whether minnow-lock has locked the screen.
+FoundLock find_lock();
 
 // The file that is replaced each time minnow-lock has locked the screen. That it
 // exists means nothing.

@@ -200,6 +200,23 @@ TEST_F(LockTest, SeesALockOfSomebodyElse) {
     EXPECT_EQ(starts(), 0);
 }
 
+TEST_F(LockTest, SeesALockThatManyHaveAskedFor) {
+    auto other = announce_lock();
+    for (int i = 0; find_lock().end; ++i) {
+        ASSERT_LT(i, 100'000);
+    }
+    int runs = 0;
+    bool locked = false;
+    effects.add<Watch>(runs, [&] { locked = lock->locked(); });
+    EXPECT_TRUE(locked);
+    press();
+    answered(1);
+    EXPECT_FALSE(answers[0]);
+    EXPECT_EQ(starts(), 0);
+    other.reset();
+    until([&] { return !locked; });
+}
+
 // The next Minnow, after a crash or an update.
 TEST_F(LockTest, StaysWhenMinnowEnds) {
     press();

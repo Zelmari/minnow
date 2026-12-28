@@ -19,7 +19,8 @@ ScreenLock::ScreenLock(Loop &loop, Options options)
     : loop_(loop), options_(std::move(options)), commands_(loop), scopes_(loop),
       patience_(loop, [this] {
           fail(Failure::Kind::timed_out, "minnow-lock has not locked the screen in time");
-      }) {}
+      }),
+      again_(loop, [this] { look(); }) {}
 
 bool ScreenLock::locked() {
     read(locked_field);
@@ -44,19 +45,26 @@ void ScreenLock::stop() noexcept {
     file_ = {};
     files_.reset();
     lock_watch_ = {};
+    again_.stop();
     lock_.reset();
     locked_ = false;
 }
 
 void ScreenLock::look() {
     lock_watch_ = {};
-    lock_ = find_lock();
+    auto found = find_lock();
+    lock_ = std::move(found.end);
     if (lock_) {
         if (auto watch = loop_.watch(lock_.get(), 0, [this](auto) { look(); })) {
             lock_watch_ = std::move(*watch);
         }
     }
-    set_field(*this, locked_field, locked_, static_cast<bool>(lock_));
+    if (found.locked && !lock_watch_) {
+        again_.start(std::chrono::seconds(1));
+    } else {
+        again_.stop();
+    }
+    set_field(*this, locked_field, locked_, found.locked);
 }
 
 void ScreenLock::answer(Done done, const std::expected<void, Failure> &result) {

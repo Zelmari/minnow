@@ -8,6 +8,7 @@
 #include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
+#include <utility>
 
 namespace minnow {
 namespace {
@@ -71,16 +72,18 @@ Fd announce_lock() {
     return fd;
 }
 
-Fd find_lock() {
+FoundLock find_lock() {
     const auto path = lock_file();
     Fd fd = path ? open_socket() : Fd();
+    errno = 0;
     const bool found = fd && with_address(*path, [&](const auto *place, socklen_t size) {
                            return connect(fd.get(), place, size);
                        });
-    if (!found) {
-        fd.reset();
+    if (found) {
+        return {.locked = true, .end = std::move(fd)};
     }
-    return fd;
+    // Its queue is full, but only one that still listens has a queue.
+    return {.locked = fd && errno == EAGAIN};
 }
 
 } // namespace minnow

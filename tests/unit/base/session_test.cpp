@@ -46,12 +46,12 @@ TEST_F(SessionTest, OthersSeeALockUntilItsProgramEnds) {
     ASSERT_TRUE(lock);
     const auto seen = find_lock();
     ASSERT_TRUE(seen);
-    EXPECT_FALSE(over(seen));
+    EXPECT_FALSE(over(seen.end));
     setenv("WAYLAND_DISPLAY", "wayland-8", 1);
     EXPECT_FALSE(find_lock());
     setenv("WAYLAND_DISPLAY", "wayland-7", 1);
     lock.reset();
-    EXPECT_TRUE(over(seen));
+    EXPECT_TRUE(over(seen.end));
     EXPECT_FALSE(find_lock()); // although the file is still there
     EXPECT_TRUE(std::filesystem::exists(*lock_file()));
 
@@ -71,10 +71,24 @@ TEST_F(SessionTest, OthersSeeALockUntilItsProgramEnds) {
     EXPECT_TRUE(other);
     kill(child, SIGKILL);
     waitpid(child, nullptr, 0);
-    EXPECT_TRUE(over(other));
+    EXPECT_TRUE(over(other.end));
     EXPECT_FALSE(find_lock());
     // Nothing is left behind but the file.
     EXPECT_EQ(std::distance(std::filesystem::directory_iterator(folder + "/minnow"), {}), 1);
+}
+
+// The kernel remembers everybody who has asked until the lock is over.
+TEST_F(SessionTest, StaysLockedHoweverOftenSomebodyAsks) {
+    auto lock = announce_lock();
+    ASSERT_TRUE(lock);
+    int asked = 0;
+    while (find_lock().end && asked < 100'000) {
+        ++asked;
+    }
+    ASSERT_LT(asked, 100'000);
+    EXPECT_TRUE(find_lock());
+    lock.reset();
+    EXPECT_FALSE(find_lock());
 }
 
 } // namespace

@@ -76,6 +76,7 @@ class ScreenLock final : public Service {
     FileWatcher::Watch file_;
     Fd lock_;
     Loop::Watch lock_watch_;
+    Loop::Timer again_; // only if nothing tells when the lock is over
     bool locked_ = false;
 };
 

@@ -573,7 +573,7 @@ TEST_P(LockTest, OthersCanSeeThatItIsLocked) {
     EXPECT_TRUE(find_lock());
     enter("secret");
     expect_unlocked();
-    pollfd item{.fd = seen.get(), .events = POLLIN, .revents = 0};
+    pollfd item{.fd = seen.end.get(), .events = POLLIN, .revents = 0};
     EXPECT_EQ(poll(&item, 1, 0), 1);
     EXPECT_FALSE(find_lock());
 }
