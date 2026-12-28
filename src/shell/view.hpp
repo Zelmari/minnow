@@ -38,7 +38,9 @@ class Screen {
     // now. The compositor wants to see it before it opens a menu.
     std::optional<wayland::UserAction> user_action() const;
     // Whether popups should leave the keyboard alone unless they need it.
-    bool popups_lose_keyboard();
+    bool popups_lose_keyboard() { return on_sway(); }
+    // Whether bars and panels with keyboard = "on_click" lose it when they change.
+    bool changes_lose_keyboard() { return on_sway(); }
     ActivationTokens &activation() noexcept { return activation_; }
     // The monitor of that window. With several monitors, this is the best guess
     // for where the user is looking. Empty if there is no monitor.
@@ -69,6 +71,7 @@ class Screen {
     void released();
     void keyboard_left(View &from);
     void follow_click();
+    bool on_sway();
     // Runs when the compositor has said everything it had to say until now.
     void after_answers(std::function<void()> callback);
     bool open_clipboard();
@@ -92,7 +95,7 @@ class Screen {
     // Clicks in our windows, and those that cannot move the keyboard any more.
     unsigned clicks_ = 0, settled_clicks_ = 0;
     bool released_ = false;
-    std::optional<bool> popups_lose_keyboard_; // once somebody has asked
+    std::optional<bool> on_sway_; // once somebody has asked
     bool keyboard_leaving_ = false;
     bool pointer_crossed_ = false; // into or out of a window of ours since then
     bool clipboard_known_ = false;
@@ -151,6 +154,10 @@ class View : public wayland::WindowOwner {
     // It had the keyboard, and now another program has it. Not because of a click
     // in another window of ours.
     virtual void keyboard_lost() {}
+    // The user has turned to something else. Now the keyboard may go there.
+    virtual void release_keyboard() {}
+    // Because of a click, and not only for a moment while it opens.
+    bool keyboard_is_here() const noexcept { return has_keyboard_ && (had_keyboard_ || clicked_); }
     // It is hidden, because it has faded out or the compositor has closed it.
     virtual void gone(bool /*by_compositor*/) {}
     virtual bool wants_blur() const { return false; }
