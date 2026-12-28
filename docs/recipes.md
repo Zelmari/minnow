@@ -15,6 +15,7 @@ Each recipe is a whole config. Copy it into `~/.config/minnow/init.lua`, or into
 - [A notification list with a bell](#a-notification-list-with-a-bell)
 - [A power menu](#a-power-menu)
 - [A power menu over the whole screen](#a-power-menu-over-the-whole-screen)
+- [Lock the screen when nobody is there](#lock-the-screen-when-nobody-is-there)
 - [Music in the bar](#music-in-the-bar)
 - [How busy the computer is](#how-busy-the-computer-is)
 - [A timer](#a-timer)
@@ -1125,7 +1126,7 @@ It covers everything, also the bar. Restarting, turning off and logging out ask 
 local minnow = require("minnow")
 local ui = require("minnow.ui")
 local power = require("minnow.power")
-local process = require("minnow.process")
+local lock_screen = require("minnow.lock")
 
 local state = minnow.state { asks = nil, problem = "" }
 local menu
@@ -1136,9 +1137,9 @@ local function tell(text)
 end
 
 local function lock()
-  -- The name of your screen locker, with its options.
-  local ok = pcall(process.launch, { command = { "swaylock", "-f" } })
-  if not ok then tell("The screen locker could not be started") end
+  lock_screen.lock(function(problem)
+    if problem then tell("The screen could not be locked") end
+  end)
 end
 
 local function done(problem)
@@ -1232,6 +1233,74 @@ minnow.command("power", function()
   menu:toggle()
 end)
 ```
+
+## Lock the screen when nobody is there
+
+After 4 minutes the screen gets darker, after 5 it is locked, and after 10 the monitors go off. Before the computer sleeps it is locked as well. A video keeps all of this from happening, and so does the button in the bar.
+
+```lua
+local minnow = require("minnow")
+local ui = require("minnow.ui")
+local idle = require("minnow.idle")
+local lock = require("minnow.lock")
+local monitors = require("minnow.monitors")
+
+lock.before_sleep = true
+lock.lock_on_request = true -- loginctl lock-session
+
+if idle.available then
+  local dim = idle.watch { after = 240 }
+  ui.panel {
+    id = "dim", layer = "overlay", width = "fill", height = "fill", reserve = false,
+    background = "#000000b0", enter = { opacity = 0 }, transition = 1,
+    open = function() return dim.idle and not lock.locked end,
+    content = function() return ui.box {} end,
+  }
+
+  idle.watch { after = 300, on_idle = function() lock.lock() end }
+
+  -- A minute is enough if the screen is locked already.
+  local long, short = idle.watch { after = 600 }, idle.watch { after = 60 }
+  if monitors.can_sleep then
+    minnow.watch(function()
+      monitors.asleep = long.idle or (lock.locked and short.idle)
+    end)
+  end
+end
+
+ui.bar {
+  height = 32, background = "#1e1e2e", color = "#cdd6f4", padding = { x = 8 },
+  content = function()
+    return ui.row {
+      justify = "end", gap = 12,
+      ui.button {
+        function() return idle.keep_awake and "Stays awake" or "May sleep" end,
+        on_click = function()
+          -- Not every compositor can do it.
+          if not pcall(function() idle.keep_awake = not idle.keep_awake end) then
+            print("This compositor cannot keep the computer awake")
+          end
+        end,
+      },
+      ui.button { "Lock", on_click = function() lock.lock() end },
+    }
+  end,
+}
+```
+
+To let the computer sleep after an hour, add this. It is locked before:
+
+```lua
+idle.watch { after = 3600, on_idle = function() power.suspend() end }
+```
+
+| Compositor | What works |
+|---|---|
+| sway, labwc, Hyprland, niri | Everything |
+| Seaside | Everything except `monitors.asleep`. It turns monitors off by itself, with `[idle]` in its config |
+| Others | Look at `idle.available`, `lock.available` and `monitors.can_sleep`. Without the protocol for it, that part is left out |
+
+If another program does the same, such as `swayidle` or `hypridle`, stop it, or both lock the screen.
 
 ## Music in the bar
 
@@ -1511,7 +1580,7 @@ Minnow does not read the files of Waybar. This is where you find what its module
 | `power-profiles-daemon` | [`power.profile`](reference/power.md) |
 | `mpris` | [Music in the bar](#music-in-the-bar) |
 | `tray` | [`minnow.tray`](reference/tray.md) |
-| `idle_inhibitor` | Does not exist in Minnow yet |
+| `idle_inhibitor` | [`idle.keep_awake`](reference/idle.md) |
 | `custom/...` with `interval` | [`minnow.every`](reference/minnow.md) and [`process.run`](reference/process.md) |
 | `custom/...` without it | [`process.run`](reference/process.md) with `on_line` |
 | `states`, `format-icons` | An `if` in the function of `color`, `background` or the text |
@@ -1536,7 +1605,7 @@ Then let a key run `minnowctl call launcher`. Another key works the same way, an
 ```toml
 [keybinds]
 "Super+Space" = "exec minnowctl call launcher"
-"Super+Escape" = "exec swaylock -f"
+"Super+Escape" = "exec minnow-lock"
 ```
 
 `systemctl --user enable --now minnow` starts Minnow, now and with each login.
@@ -1545,7 +1614,7 @@ Then let a key run `minnowctl call launcher`. Another key works the same way, an
 
 ```
 bindsym $mod+d exec minnowctl call launcher
-bindsym $mod+Escape exec swaylock -f
+bindsym $mod+Escape exec minnow-lock
 exec minnow
 ```
 
@@ -1554,7 +1623,7 @@ exec minnow
 ```kdl
 binds {
     Mod+D { spawn "minnowctl" "call" "launcher"; }
-    Super+Alt+L { spawn "swaylock" "-f"; }
+    Super+Alt+L { spawn "minnow-lock"; }
 }
 ```
 
@@ -1564,7 +1633,7 @@ binds {
 
 ```
 hl.bind("SUPER + D", hl.dsp.exec_cmd("minnowctl call launcher"))
-hl.bind("SUPER + Escape", hl.dsp.exec_cmd("swaylock -f"))
+hl.bind("SUPER + Escape", hl.dsp.exec_cmd("minnow-lock"))
 hl.on("hyprland.start", function() hl.exec_cmd("minnow") end)
 ```
 
@@ -1574,4 +1643,4 @@ hl.on("hyprland.start", function() hl.exec_cmd("minnow") end)
 <keybind key="W-d"><action name="Execute" command="minnowctl call launcher" /></keybind>
 ```
 
-`swaylock` is only an example of a screen locker. Minnow has none of its own.
+`minnow-lock` is [the lock screen](lock-screen.md) of Minnow. As a key of its own it also works if Minnow has a problem.

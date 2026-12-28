@@ -119,5 +119,4 @@ ui.bar {
 - `minnow doc layout`: rows, columns, the middle of a bar, long texts, scrolling.
 - `minnow doc styling`: colors, shared styles, defaults, animations, themes that change.
 - `minnow doc "Splitting a config into files"`.
-- `minnow doc recipes`: calendar, taskbar, launcher, volume popups, notifications, power menu, music, a bar that hides itself, a to-do list, and what the modules of Waybar are called here.
-- An idle inhibitor, which keeps the screen on, does not exist in Minnow yet.
+- `minnow doc recipes`: calendar, taskbar, launcher, volume popups, notifications, power menu, locking the screen when nobody is there, music, a bar that hides itself, a to-do list, and what the modules of Waybar are called here.
