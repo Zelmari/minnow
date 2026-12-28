@@ -1,11 +1,6 @@
 #include "shell/graphics.hpp"
 
-#include "ext-foreign-toplevel-list-v1-client.h"
-#include "ext-image-capture-source-v1-client.h"
-#include "ext-image-copy-capture-v1-client.h"
-
 #include <algorithm>
-#include <array>
 #include <utility>
 
 namespace minnow::shell {
@@ -123,14 +118,6 @@ ui::Effects::Live WindowEffects::live(ui::Node &node, std::string_view window) {
 void WindowEffects::live(const Live &live, const paint::Rect &rect, const paint::Corners &corners,
                          float opacity) {
     canvas_->picture(*static_cast<const gpu::Picture *>(live.picture), rect, corners, opacity);
-}
-
-bool can_show_windows(const wayland::Connection &connection) {
-    return std::ranges::all_of(
-        std::array{ext_foreign_toplevel_list_v1_interface.name,
-                   ext_foreign_toplevel_image_capture_source_manager_v1_interface.name,
-                   ext_image_copy_capture_manager_v1_interface.name},
-        [&](const char *name) { return connection.version(name) != 0; });
 }
 
 } // namespace minnow::shell

@@ -168,6 +168,7 @@ desktop::Desktop &Shell::desktop() {
 }
 
 void Shell::ready() {
+    toolkit_->elements.set_live_windows(desktop::can_show_windows(*connection_));
     if (!connection_->supports(wayland::Protocol::layer_shell)) {
         log(Level::warning, "This compositor has no support for bars and panels "
                             "(wlr-layer-shell). Only normal windows can be shown");

@@ -87,7 +87,4 @@ class WindowEffects final : public ui::Effects {
     std::vector<Preview> previews_;
 };
 
-// Whether this compositor lets other programs show what is in a window.
-bool can_show_windows(const wayland::Connection &connection);
-
 } // namespace minnow::shell

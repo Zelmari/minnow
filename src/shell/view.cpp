@@ -73,9 +73,7 @@ Screen::Screen(Toolkit &toolkit, wayland::Connection &connection, gpu::Gpu::Opti
           }
           follow_click();
           retired_.clear();
-      })) {
-    toolkit.elements.set_live_windows(can_show_windows(connection));
-}
+      })) {}
 
 Screen::~Screen() = default;
 

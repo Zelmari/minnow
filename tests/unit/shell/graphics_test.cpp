@@ -160,5 +160,119 @@ TEST_F(GraphicsTest, AShaderWithAMistakeIsAProblemOfTheConfig) {
     EXPECT_EQ(messages.size(), 1U);
 }
 
+TEST_F(GraphicsTest, ShowsAnotherWindowWhileItIsThere) {
+    auto &mail = compositor->add_program({.identifier = "mail", .size = {64, 32}, .color = blue});
+    start(bars(R"(ui.image { source = "window:mail", width = 40, height = 20,
+        visible = function() return state.on end, fallback = { background = "#ff0000" } })"));
+    until([&] { return a().pixel(20, 10) == blue; });
+    settle();
+    const int captures = mail.captures;
+    compositor->change_program(mail, green, {64, 32});
+    until([&] { return a().pixel(20, 10) == green; });
+    EXPECT_EQ(mail.captures, captures + 1);
+    // Nobody looks, so nobody copies.
+    command("off");
+    compositor->change_program(mail, blue, {64, 32});
+    settle();
+    EXPECT_EQ(mail.captures, captures + 1);
+    EXPECT_EQ(compositor->dmabufs.alive, 0);
+    command("on");
+    until([&] { return a().pixel(20, 10) == blue; });
+    // When it is closed, there is nothing to show any more.
+    compositor->remove_program(mail);
+    until([&] { return a().pixel(20, 10) == red; });
+}
+
+TEST_F(GraphicsTest, AnUnknownWindowShowsTheFallback) {
+    compositor->add_program({.identifier = "mail", .size = {64, 32}, .color = blue});
+    start(bars(R"(ui.image { source = "window:other", width = 40, height = 20,
+        fallback = { background = "#ff0000" } })"));
+    until([&] { return a().pixel(20, 10) == red; });
+}
+
+TEST_F(GraphicsTest, WithoutTheProtocolsALivePictureLoadsNothing) {
+    start(bars(R"(ui.image { source = "window:mail", width = 40, height = 20,
+        fallback = { background = "#ff0000" } })"));
+    EXPECT_EQ(shell->screen().graphics(), nullptr);
+    EXPECT_EQ(a().pixel(20, 10), red);
+}
+
+// With the real module, but never on the graphics card.
+class SoftwareGraphicsTest : public GraphicsTest {
+  protected:
+    SoftwareGraphicsTest() {
+        gpu = {.module = MINNOW_BUILT_GPU_MODULE, .quiet = 1h, .device = {.software = true}};
+        compositor->dmabufs.modifiers.clear(); // this renderer cannot share pictures
+    }
+    static int red_of(std::uint32_t pixel) { return static_cast<int>(pixel >> 16 & 255); }
+};
+
+TEST_F(SoftwareGraphicsTest, DrawsShadersWithTheirInputs) {
+    start(bars(R"(ui.shader {
+        width = 100, height = 20,
+        code = [[
+          uniform float strength;
+          uniform float scale;
+          uniform vec4 tint;
+          vec4 color(vec2 position) {
+            return position.x < 50.0 ? tint : vec4(strength, scale, 0, 1);
+          }
+        ]],
+        inputs = function() return { strength = 0.5, tint = state.color } end,
+    })"));
+    EXPECT_EQ(a().pixel(10, 10), blue);
+    EXPECT_NEAR(red_of(a().pixel(80, 10)), 128, 1);
+    EXPECT_EQ(a().pixel(80, 10) & 0xff00, 0xff00U);
+    command("color", "#00ff00");
+    EXPECT_EQ(a().pixel(10, 10), green);
+}
+
+TEST_F(SoftwareGraphicsTest, BlursWhatIsBehindAlsoAfterAChange) {
+    // Two halves, and glass over the line between them.
+    start(bars(R"(ui.box { width = 200, height = 20,
+        ui.row { ui.box { width = 100, height = 20, background = function() return state.color end },
+                 ui.box { width = 100, height = 20, background = "#ff0000" } },
+        ui.box { position = "absolute", left = 80, top = 0, width = 40, height = 20, blur = 4 },
+    })"));
+    const auto middle = red_of(a().pixel(99, 10));
+    EXPECT_GT(middle, 60);
+    EXPECT_LT(middle, 195);
+    EXPECT_EQ(a().pixel(60, 10), blue);
+    command("color", "#00ff00");
+    EXPECT_EQ(a().pixel(99, 10) & 255, 0U) << "no blue is left";
+    EXPECT_NEAR(red_of(a().pixel(99, 10)), middle, 1);
+}
+
+TEST_F(SoftwareGraphicsTest, AMovingShaderFollowsItsFrameRate) {
+    start(bars(R"(ui.shader { width = 50, height = 20, frame_rate = 20,
+        code = "uniform float time; vec4 color(vec2 position) { return vec4(fract(time), 0, 0, 1); }",
+        visible = function() return state.on end })"));
+    const int before = a().painted;
+    const auto turn_for = [&](Loop::Duration time) {
+        const auto end = Loop::Clock::now() + time;
+        while (Loop::Clock::now() < end) {
+            loop->turn(20ms);
+        }
+    };
+    turn_for(500ms);
+    EXPECT_GE(a().painted, before + 4);
+    EXPECT_LE(a().painted, before + 12);
+    command("off");
+    const int after = a().painted;
+    turn_for(200ms);
+    EXPECT_EQ(a().painted, after);
+}
+
+TEST_F(SoftwareGraphicsTest, ShowsWhereAShaderHasAMistake) {
+    start(bars("ui.shader { width = 50, height = 20, fallback = { background = \"#ff0000\" }, "
+               "code = \"vec4 color(vec2 p) {\\n return blue; }\" }"));
+    ASSERT_EQ(shell->problems().size(), 1U);
+    EXPECT_EQ(shell->problems()[0].line, 9);
+    EXPECT_TRUE(shell->problems()[0].message.starts_with("shader:2: "))
+        << shell->problems()[0].message;
+    EXPECT_EQ(a().pixel(5, 5), red);
+    expected = messages;
+}
+
 } // namespace
 } // namespace minnow::shell

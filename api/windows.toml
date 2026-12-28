@@ -9,6 +9,9 @@ They come from standard protocols, so a taskbar works on Seaside, Sway, labwc, n
 | `maximize` | yes | | yes | yes | yes |
 | `workspace`, `attention`, `move` | yes | yes | | yes | yes |
 | `sandbox` | yes | yes | | | |
+| `live_picture` | yes | yes | yes | | |
+
+`live_picture` needs Sway 1.12 or labwc 0.20. On Hyprland nobody has tried it yet.
 
 Titles and app names are chosen by the apps. An app can claim any name, so do not trust them. Minnow updates titles at most ten times a second. While a menu is open, there may be no `active` window. The example of `windows.active` keeps the title.
 """
@@ -165,6 +168,7 @@ value = [
   { name = "workspace", summary = "`window.workspace` and `windows.on()`" },
   { name = "attention", summary = "`window.attention`" },
   { name = "sandbox", summary = "`window.sandbox`" },
+  { name = "live_picture", summary = "`window.live_picture`" },
 ]
 
 [[object]]
@@ -282,6 +286,38 @@ minnow.watch(function()
   local window = windows.active
   if window then print(window.sandbox or "not sandboxed, or unknown") end
 end)
+'''
+
+[[object.field]]
+name = "live_picture"
+type = "string?"
+sample = "window:1"
+summary = "What it shows, while it changes. Use it as the `source` of `ui.image`. Only the graphics card can draw this, so Minnow loads its driver while such a picture is on the screen."
+absent = "The compositor cannot do it. For a moment also for a new window, or when windows look exactly the same, because Minnow does not guess."
+synonyms = ["preview", "thumbnail", "picture"]
+example = '''
+local ui = require("minnow.ui")
+local windows = require("minnow.windows")
+
+ui.panel {
+  id = "windows",
+  content = function()
+    return ui.row {
+      ui.each {
+        items = function() return windows.all end,
+        key = "id",
+        function(window)
+          return ui.image {
+            source = function() return window.live_picture or "" end,
+            width = 240,
+            height = 135,
+            fallback = { background = "#808080" },
+          }
+        end,
+      },
+    }
+  end,
+}
 '''
 
 [[object.function]]
