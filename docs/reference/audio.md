@@ -61,7 +61,7 @@ ui.bar {
 local minnow = require("minnow")
 local audio = require("minnow.audio")
 
--- For a key: minnowctl headphones
+-- For a key: minnowctl call headphones
 minnow.command("headphones", function()
   for _, device in ipairs(audio.outputs) do
     print(device.id, device.name)

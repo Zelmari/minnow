@@ -85,6 +85,28 @@ class Modules {
     std::vector<Entry> entries_;
 };
 
+// The kind and number of a sample object, or null for anything else.
+struct SampleObject {
+    const Type *type = nullptr;
+    unsigned which = 0;
+};
+SampleObject sample_object_at(lua_State *state, int index);
+// The same object with values of its own: takes a table with fields from the top
+// of the stack. In it and in the table of own_samples_key, a light userdata
+// stands for nil.
+void push_changed_sample(lua_State *state, const SampleObject &object);
+// Where the registry has the values that "minnow shot --samples" gives to modules:
+// { battery = { percent = 5 } }
+extern const char own_samples_key;
+
+// A field or function by its name, which is at an index. Raises an error that
+// suggests another one if there is none.
+struct Member {
+    unsigned number;
+    char kind;
+};
+Member need_member(lua_State *state, const Type &type, int index);
+
 // Adds the global function require().
 void open_require(lua_State *state);
 
@@ -93,6 +115,10 @@ void open_require(lua_State *state);
 void push_module(lua_State *state, const Type &type);
 void push_object(lua_State *state, const Type &type, Object *object);
 void push_sample_object(lua_State *state, const Type &type, unsigned which);
+// What a function gives while simulating. code: a Lua function that gets the
+// sample of the field "all" of the module, or nil, and then the arguments from
+// the index first on.
+int call_sample(lua_State *state, const Type &type, const char *code, int first);
 // The object at an index. Raises an error if it is something else or gone.
 // Null while simulating.
 Object *object_argument(lua_State *state, int index, const Type &type, std::string_view name);
@@ -208,6 +234,17 @@ template <> struct Convert<std::string> {
         lua_pushlstring(state, value.data(), value.size());
     }
     static void sample(lua_State *state) { push(state, "text"); }
+};
+
+// The name of a monitor, from the name itself or from what `content` gets.
+struct MonitorName {
+    std::string_view name;
+    operator std::string_view() const noexcept { return name; }
+};
+
+template <> struct Convert<MonitorName> {
+    // Valid as long as the value stays where it is.
+    static MonitorName get(lua_State *state, int index, const Expected &expected);
 };
 
 template <> struct Convert<Data> {

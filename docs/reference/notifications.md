@@ -4,7 +4,7 @@
 
 Receives notifications from programs, for you to show.
 
-Minnow keeps the list and handles time limits, replies and broken programs. How a popup looks is up to you: it is made of ordinary elements. The [recipe](../recipes.md#notifications) has buttons, pictures and answers too.
+Minnow keeps the list and handles time limits, replies and broken programs. How a popup looks is up to you: it is made of ordinary elements. The recipe [Notification popups](../recipes.md#notification-popups) has buttons, pictures and answers too.
 
 Notifications arrive as long as something reads this module, such as a `minnow.watch` that opens the panel with the popups. Only one program can receive them. If another one does, `available` is false and `blocked_by` says which. Minnow takes over as soon as that program ends.
 
@@ -54,7 +54,7 @@ end)
 - `popups`: list of [notification](#notification). What to show on the screen now, newest first, at most `popup_limit`. A changed notification keeps its place.
 - `all`: list of [notification](#notification). Everything that was not removed yet, newest first. This includes `popups` and those that wait for room. Programs can still change them and hear of clicks, so `notify-send --wait` without a time also waits until its notification leaves this list. With `history_limit = 0`, that is when its popup goes.
 - `groups`: list of [notification_group](#notification_group). The same notifications, but those of one app together. The app with the newest one comes first.
-- `do_not_disturb`: true or false. Set it to true to keep new notifications off the screen. They still arrive in `all`. Critical ones are shown anyway. This is up to the user, so it stays as it is after a reload, unless your config sets it. **Can be set.**
+- `do_not_disturb`: true or false. Set it to true to keep new notifications off the screen. They still arrive in `all`. Critical ones are shown anyway. This is up to the user, so it stays as it is after a reload, unless your config sets it. After a restart it is false, unless you save it. **Can be set.**
 - `paused`: true or false. Set it to true to stop the time limits of all popups, for example while the user is away. To pause a single one, use its own `paused`. **Can be set.** Default: `false`.
 - `popup_limit`: whole number, 1 to 100. How many popups to show at once. The others wait, and their time only starts when they get into `popups`. Critical ones come first, then the oldest. A popup that you have `paused` keeps its place. **Can be set.** Default: `100`.
 - `waiting`: whole number. How many popups wait because there are `popup_limit` already.
@@ -140,6 +140,18 @@ ui.bar {
     }
   end,
 }
+```
+
+`notifications.do_not_disturb`:
+
+```lua
+local minnow = require("minnow")
+local settings = require("minnow.settings")
+local notifications = require("minnow.notifications")
+
+-- Still on after a restart.
+minnow.watch(function() notifications.do_not_disturb = settings.get("quiet", false) end)
+minnow.command("quiet", function() settings.set("quiet", not settings.get("quiet", false)) end)
 ```
 
 `notifications.paused`:

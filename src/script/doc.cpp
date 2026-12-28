@@ -43,6 +43,20 @@ Result<std::string> read_text(const std::string &path) {
     return text;
 }
 
+// The page to start with. It names the usual folder, but the docs may be in another.
+Result<std::string> read_agents(const std::string &data) {
+    auto text = read_text(data + "/AGENTS.md");
+    constexpr std::string_view usual = "/usr/share/minnow";
+    for (auto at = text ? text->find(usual) : std::string::npos; at != std::string::npos;
+         at = text->find(usual, at + data.size())) {
+        text->replace(at, usual.size(), data);
+    }
+    return text;
+}
+
+// Tools of AI agents cut off what is longer than about 30 KB.
+constexpr std::size_t longest_part = 24 << 10;
+
 // A heading, or a line such as "- `gap`: number. ...".
 struct Entry {
     std::string_view name; // "minnow.battery", "timer:stop", "gap" or "Looks"
@@ -90,6 +104,59 @@ std::vector<Entry> read_entries(std::string_view text) {
     return entries;
 }
 
+std::string text_of(std::string_view reference, const Entry &entry) {
+    auto text = std::string(reference.substr(entry.begin, entry.end - entry.begin));
+    text.erase(text.find_last_not_of('\n') + 1);
+    return text + "\n";
+}
+
+bool is_inside(const std::vector<Entry> &entries, std::size_t entry, std::size_t outer) {
+    while (entry != 0 && entry != outer) {
+        entry = entries[entry - 1].parent;
+    }
+    return entry == outer;
+}
+
+// The paragraph below a heading, or nothing if something else is there.
+std::string_view first_paragraph(std::string_view reference, const Entry &entry) {
+    auto text = reference.substr(entry.begin, entry.end - entry.begin);
+    text.remove_prefix(std::min(text.find('\n'), text.size()));
+    text.remove_prefix(std::min(text.find_first_not_of('\n'), text.size()));
+    text = text.substr(0, text.find('\n'));
+    const bool is_text = !text.empty() && std::string_view("#`|-<").find(text[0]) == text.npos;
+    return is_text ? text : std::string_view{};
+}
+
+// What is in a part that is too long to print: its beginning, and one line for
+// each heading in it with the names it explains. outer: its number from 1.
+std::string outline(std::string_view reference, const std::vector<Entry> &entries,
+                    std::size_t outer) {
+    const auto &whole = entries[outer - 1];
+    std::string result;
+    for (std::size_t i = outer; i < entries.size() && is_inside(entries, i + 1, outer); ++i) {
+        const auto &entry = entries[i];
+        if (entry.level == 0) {
+            const bool first = entries[i - 1].level != 0;
+            result += (first ? "  `" : ", `") + std::string(entry.name) + "`";
+            if (i + 1 == entries.size() || entries[i + 1].level != 0) {
+                result += '\n';
+            }
+            continue;
+        }
+        if (result.empty()) {
+            auto beginning = whole;
+            beginning.end = entry.begin;
+            result = text_of(reference, beginning) +
+                     "\n**This part is long, so here is only what is in it.** \"minnow doc NAME\" "
+                     "prints one of these. Quote names with spaces.\n\n";
+        }
+        const auto about = first_paragraph(reference, entry);
+        result += std::string(entry.level, '#') + " " + std::string(entry.name) + "\n";
+        result += about.empty() ? "" : std::string(about) + "\n";
+    }
+    return result;
+}
+
 std::string lower(std::string_view text) {
     std::string result(text);
     std::ranges::transform(result, result.begin(), [](unsigned char c) {
@@ -107,6 +174,31 @@ bool belongs_to(const std::vector<Entry> &entries, const Entry &entry, std::stri
         }
     }
     return false;
+}
+
+// Elements only name the options that not all of them have. This explains them.
+std::string own_options(std::string_view reference, const std::vector<Entry> &entries,
+                        std::string_view text) {
+    constexpr std::string_view mark = "\nOptions that not all elements have: ";
+    const auto at = text.find(mark);
+    if (at == std::string_view::npos) {
+        return {};
+    }
+    auto names = text.substr(at + mark.size());
+    names = names.substr(0, names.find('\n'));
+    std::string result;
+    while (names.contains('`')) {
+        names.remove_prefix(names.find('`') + 1);
+        const auto name = names.substr(0, names.find('`'));
+        names.remove_prefix(std::min(name.size() + 1, names.size()));
+        for (const auto &entry : entries) {
+            if (entry.level == 0 && entry.name == name &&
+                belongs_to(entries, entry, "options of elements")) {
+                result += text_of(reference, entry);
+            }
+        }
+    }
+    return result.empty() ? result : "\n" + result;
 }
 
 Result<bool> write_new(const std::string &path, std::string_view text) {
@@ -157,16 +249,29 @@ Result<std::string> find_in_reference(std::string_view reference, std::string_vi
     }
     const auto entries = read_entries(reference);
     const auto wanted = lower(name);
-    const auto text_of = [&](const Entry &entry) {
-        auto text = std::string(reference.substr(entry.begin, entry.end - entry.begin));
-        text.erase(text.find_last_not_of('\n') + 1);
-        return text + "\n";
-    };
-    for (const auto &entry : entries) {
-        const auto known = lower(entry.name);
-        if (entry.level > 0 && (known == wanted || known == "minnow." + wanted)) {
-            return text_of(entry);
+    // "windows" is a module and "Windows" a heading in another one.
+    const auto found = [&] {
+        const auto module = "minnow." + std::string(name);
+        const auto exact = std::ranges::find_if(entries, [&](const Entry &entry) {
+            return entry.level > 0 && (entry.name == name || entry.name == module);
+        });
+        return exact != entries.end()
+                   ? exact
+                   : std::ranges::find_if(entries, [&](const Entry &entry) {
+                         const auto known = lower(entry.name);
+                         return entry.level > 0 && (known == wanted || known == "minnow." + wanted);
+                     });
+    }();
+    if (found != entries.end()) {
+        const auto &entry = *found;
+        if (entry.end - entry.begin > longest_part) {
+            const auto number = static_cast<std::size_t>(found - entries.begin()) + 1;
+            if (auto short_text = outline(reference, entries, number); !short_text.empty()) {
+                return short_text;
+            }
         }
+        const auto text = text_of(reference, entry);
+        return text + own_options(reference, entries, text);
     }
     // Lines in lists: "gap", "ui.gap" or "battery.percent". The same name can be in
     // several places.
@@ -188,7 +293,7 @@ Result<std::string> find_in_reference(std::string_view reference, std::string_vi
             }
             result += (result.empty() ? "" : "\n") + path + "\n";
         }
-        result += text_of(entry);
+        result += text_of(reference, entry);
     }
     if (!result.empty()) {
         return result;
@@ -205,16 +310,37 @@ Result<std::string> find_in_reference(std::string_view reference, std::string_vi
 }
 
 Result<std::string> find_doc(const std::string &data, std::string_view name) {
+    if (name.empty()) {
+        return read_agents(data);
+    }
     const auto reference = read_text(data + "/reference.md");
     if (!reference) {
         return std::unexpected(reference.error());
     }
-    return find_in_reference(*reference, name);
+    auto found = find_in_reference(*reference, name);
+    if (found) {
+        return found;
+    }
+    for (const std::string page : {"values", "layout", "styling", "files", "recipes"}) {
+        const auto text = read_text(data + "/guide/" + page + ".md");
+        if (!text) {
+            return std::unexpected(text.error());
+        }
+        const auto entries = read_entries(*text);
+        const auto wanted = lower(name) == page ? lower(entries.front().name) : lower(name);
+        const bool known = std::ranges::any_of(entries, [&](const Entry &entry) {
+            return entry.level > 0 && lower(entry.name) == wanted;
+        });
+        if (known) {
+            return find_in_reference(*text, wanted);
+        }
+    }
+    return found;
 }
 
 Result<std::vector<std::string>> init_config(const std::string &data, const std::string &folder) {
     const auto config = read_text(data + "/starter/init.lua");
-    const auto agents = read_text(data + "/AGENTS.md");
+    const auto agents = read_agents(data);
     if (!config || !agents) {
         return std::unexpected(config ? agents.error() : config.error());
     }

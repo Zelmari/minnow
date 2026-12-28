@@ -13,8 +13,8 @@ local function button(name, possible, action)
   return ui.button { name, visible = possible, on_click = action }
 end
 
-ui.popup {
-  id = "power",
+local menu = ui.popup {
+  id = "power", background = "#202028", radius = 8, padding = 8,
   content = function()
     return ui.column {
       button("Suspend", function() return power.can_suspend end, function() power.suspend() end),
@@ -38,6 +38,10 @@ ui.popup {
       },
     }
   end,
+}
+
+ui.bar {
+  content = function() return ui.button { "Power", on_click = function() menu:toggle() end } end,
 }
 '''
 
@@ -91,6 +95,7 @@ sample = "balanced"
 [[field]]
 name = "slowed"
 type = "string?"
+sample = false
 absent = "It is as fast as it can be."
 summary = 'Why the computer is slower than the profile allows, such as `"high-operating-temperature"`.'
 

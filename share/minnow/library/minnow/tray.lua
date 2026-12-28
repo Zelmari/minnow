@@ -67,7 +67,7 @@ function menu_entry:click() end
 ---@field items minnow.tray_item[] All icons, in an order that stays the same.
 local tray = {}
 
----Someone clicked an icon in a way that should open its menu. Show `item.menu` in a popup.
+---Someone clicked an icon in a way that should open its menu. Show `item.menu` in a popup. This may come later than the click, so give that popup an `attach_to`, as in the example of the module.
 ---@param run fun(item: minnow.tray_item)
 function tray.on_menu(run) end
 

@@ -35,7 +35,7 @@ ui.bar {
 
 Starts a program and tells you what it prints and how it ends.
 
-- `command`: list of string. The program and its arguments, such as `{ "ls", "-l" }`. They reach the program exactly as you write them.
+- `command`: list of string. The program and its arguments, such as `{ "ls", "-l" }`. They reach the program exactly as you write them. A program without arguments can be a plain string: `"wl-paste"`.
 - `shell`: string. A line for the shell instead, such as `"ls | wc -l"`. Do not put text from others into it.
 - `on_exit`: `function(result)`. Runs when the program has ended.
 - `on_line`: `function(line)`. Runs for every line it prints, as soon as it is there. Then `on_exit` gets no `output` and `errors`.
@@ -95,7 +95,7 @@ end)
 
 Starts a program that keeps running when Minnow ends, such as an app.
 
-- `command`: list of string. The program and its arguments.
+- `command`: list of string. The program and its arguments, as in `run`.
 - `shell`: string. A line for the shell instead.
 - `folder`: string. The folder it runs in, instead of the home folder.
 - `environment`: any value. Changes to its environment.

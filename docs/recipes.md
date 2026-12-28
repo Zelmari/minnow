@@ -5,15 +5,20 @@ Each recipe is a whole config. Copy it into `~/.config/minnow/init.lua`, or into
 - [A clock with a calendar](#a-clock-with-a-calendar)
 - [A bar with workspaces, volume and battery](#a-bar-with-workspaces-volume-and-battery)
 - [A taskbar](#a-taskbar)
+- [A dock](#a-dock)
 - [An app launcher](#an-app-launcher)
+- [Clipboard history with search](#clipboard-history-with-search)
 - [Popups for volume and brightness](#popups-for-volume-and-brightness)
-- [Notifications](#notifications)
+- [Notification popups](#notification-popups)
+- [A notification list with a bell](#a-notification-list-with-a-bell)
 - [A power menu](#a-power-menu)
+- [A power menu over the whole screen](#a-power-menu-over-the-whole-screen)
 - [Music in the bar](#music-in-the-bar)
 - [How busy the computer is](#how-busy-the-computer-is)
 - [A timer](#a-timer)
 - [A clock on the desktop](#a-clock-on-the-desktop)
 - [The output of a program](#the-output-of-a-program)
+- [Keys, and starting with the session](#keys-and-starting-with-the-session)
 
 ## A clock with a calendar
 
@@ -117,7 +122,7 @@ local function workspace_buttons(monitor)
   return ui.row {
     gap = 4,
     ui.each {
-      items = function() return workspaces.on(monitor.name) end,
+      items = function() return workspaces.on(monitor) end,
       key = "id",
       function(workspace)
         return ui.button {
@@ -138,7 +143,7 @@ local function volume()
     style = pill,
     function()
       if audio.output.muted then return "Muted" end
-      return "Volume " .. math.floor(audio.output.percent or 0) .. "%"
+      return "Volume " .. (audio.output.percent or 0) .. "%"
     end,
     on_click = function() audio.output.muted = not audio.output.muted end,
     on_scroll = function(event) audio.output:change(-5 * event.steps_y) end,
@@ -152,7 +157,7 @@ local function battery_level()
     color = function() return battery.warning == "none" and "#cdd6f4" or "#f38ba8" end,
     function()
       local sign = battery.state == "charging" and "+" or ""
-      return "Battery " .. math.floor(battery.percent or 0) .. "%" .. sign
+      return "Battery " .. (battery.percent or 0) .. "%" .. sign
     end,
   }
 end
@@ -161,9 +166,9 @@ ui.bar {
   height = 36, background = "#1e1e2e", color = "#cdd6f4", padding = { x = 8 },
   content = function(monitor)
     return ui.row {
-      ui.row { grow = 1, basis = 0, workspace_buttons(monitor) },
+      ui.row { grow = 1, basis = 0, shrink = 0, workspace_buttons(monitor) },
       ui.text { function() return time.format("%H:%M") end, weight = 700 },
-      ui.row { grow = 1, basis = 0, gap = 8, justify = "end", volume(), battery_level() },
+      ui.row { grow = 1, basis = 0, shrink = 0, gap = 8, justify = "end", volume(), battery_level() },
     }
   end,
 }
@@ -210,9 +215,105 @@ ui.bar {
 }
 ```
 
+## A dock
+
+Icons at the bottom: apps that are always there, and those that have a window. A dot shows which are open. A click starts an app, or goes to its next window.
+
+```lua
+local ui = require("minnow.ui")
+local apps = require("minnow.apps")
+local windows = require("minnow.windows")
+
+-- Always there, in this order. The names are those of the .desktop files.
+local pinned = { "firefox", "foot", "org.mozilla.Thunderbird" }
+local look = { icon = 40, dot = 4, accent = "#89b4fa", open = "#cdd6f4" }
+
+-- One name for an app, whether it comes from a window or from the list above.
+local function key_of(id)
+  local app = apps.find(id)
+  return app and app.id or id
+end
+
+local function windows_of(key)
+  local result = {}
+  for _, window in ipairs(windows.all) do
+    if key_of(window.app_id) == key then result[#result + 1] = window end
+  end
+  return result
+end
+
+-- The pinned apps, then the others that have a window, each one once.
+local function entries()
+  local result, seen = {}, {}
+  local function add(id)
+    local key = key_of(id)
+    if id ~= "" and not seen[key] then
+      seen[key] = true
+      result[#result + 1] = key
+    end
+  end
+  for _, id in ipairs(pinned) do add(id) end
+  for _, window in ipairs(windows.all) do add(window.app_id) end
+  return result
+end
+
+-- Starts the app, or goes to its next window.
+local function press(key)
+  local open = windows_of(key)
+  if #open == 0 then return apps.launch { id = key } end
+  local next_one = open[1]
+  for i, window in ipairs(open) do
+    if window.active then next_one = open[i % #open + 1] end
+  end
+  next_one:focus()
+end
+
+local function item(key)
+  local function name()
+    local app = apps.find(key)
+    return app and app.name or key
+  end
+  local function dot()
+    local open = windows_of(key)
+    for _, window in ipairs(open) do
+      if window.active then return look.accent end
+    end
+    return #open > 0 and look.open or "#00000000"
+  end
+  return ui.button {
+    padding = 6, radius = 10, hover = { background = "#ffffff20" },
+    label = name, tooltip = name, tooltip_side = "top",
+    on_click = function() press(key) end,
+    ui.column {
+      align = "center", gap = 4,
+      ui.icon {
+        size = look.icon,
+        name = function()
+          local app = apps.find(key)
+          return app and app.icon ~= "" and app.icon or "application-x-executable"
+        end,
+      },
+      ui.box { width = look.dot, height = look.dot, radius = look.dot / 2, background = dot },
+    },
+  }
+end
+
+ui.panel {
+  id = "dock", position = "bottom", monitor = "all", open = true,
+  reserve = true, -- other windows leave room for it
+  margin = { bottom = 6 }, padding = { x = 8, y = 4 }, radius = 16,
+  background = "#1e1e2ee0", color = "#cdd6f4",
+  content = function()
+    return ui.row { gap = 4, ui.each { items = entries, item } }
+  end,
+}
+```
+
+On several monitors, the same dock is on all of them. To show only the windows of one, compare `window.monitors` with `monitor.name`, which `content` gets.
+
 ## An app launcher
 
-Bind a key of your compositor to `minnowctl call launcher`. Type, choose with the arrow keys, and press Enter.
+Bind a [key](#keys-and-starting-with-the-session) of your compositor to `minnowctl call launcher`. Type, choose with the arrow keys, and press Enter.
 
 ```lua
 local minnow = require("minnow")
@@ -275,6 +376,96 @@ launcher = ui.panel {
 }
 
 minnow.command("launcher", function() launcher:toggle() end)
+```
+
+## Clipboard history with search
+
+Bind a [key](#keys-and-starting-with-the-session) to `minnowctl call clipboard`. Type to search, and choose with a click, or with the arrow keys and Enter. Then paste as usual.
+
+```lua
+local minnow = require("minnow")
+local ui = require("minnow.ui")
+local clipboard = require("minnow.clipboard")
+
+-- Keeps the history going while the panel is closed.
+minnow.watch(function() return clipboard.entries end)
+
+local state = minnow.state { typed = "", selected = 1 }
+local panel
+
+local found = minnow.computed(function()
+  local typed, result = state.typed:lower(), {}
+  for _, entry in ipairs(clipboard.entries) do
+    -- Pictures have no text, so "picture" finds them. Of long texts, the beginning is enough.
+    local text = entry.picture and "picture" or (entry.text or entry.preview):sub(1, 10000):lower()
+    if text:find(typed, 1, true) then result[#result + 1] = entry end
+  end
+  return result
+end)
+
+local function copy(entry)
+  if entry then
+    entry:copy() -- it can be pasted, also after the panel has closed
+    panel:close()
+  end
+end
+
+local function move(steps)
+  state.selected = math.max(1, math.min(#found(), state.selected + steps))
+  local list = ui.find("clipboard-list")
+  if list and #found() > 0 then list:scroll_to_row(state.selected) end
+end
+
+local function row(entry)
+  return ui.button {
+    justify = "start", gap = 8, padding = { x = 10, y = 6 }, radius = 6,
+    background = function()
+      local selected = found()[state.selected]
+      return selected and selected.id == entry.id and "#45475a" or "#00000000"
+    end,
+    hover = { background = "#313244" },
+    on_click = function() copy(entry) end,
+    entry.picture and ui.image { source = entry.picture, height = 80, fit = "contain", grow = 1 }
+      or ui.text { entry.preview, grow = 1 },
+    ui.button {
+      "×", padding = { x = 6 }, shrink = 0, label = "Forget",
+      on_click = function() entry:remove() end,
+    },
+  }
+end
+
+panel = ui.panel {
+  id = "clipboard", position = "center", width = 520, height = 460,
+  keyboard = "always", close_on_click_outside = true,
+  background = "#1e1e2e", color = "#cdd6f4", radius = 12, padding = 12,
+  on_open = function() state.typed = "" state.selected = 1 end,
+  -- The window gets these keys before the entry does.
+  on_key = function(event)
+    if event.key == "down" then move(1) return true end
+    if event.key == "up" then move(-1) return true end
+  end,
+  content = function()
+    return ui.column {
+      gap = 8,
+      ui.entry {
+        id = "clipboard-search", autofocus = true, placeholder = "Search what you copied",
+        padding = 10, radius = 8, background = "#313244",
+        on_change = function(text) state.typed = text state.selected = 1 end,
+        on_submit = function() copy(found()[state.selected]) end,
+      },
+      ui.text {
+        visible = function() return #found() == 0 end,
+        "Nothing found", opacity = 0.6, text_align = "center", padding = 16,
+      },
+      ui.list {
+        id = "clipboard-list", grow = 1, row_height = 34, row_height_varies = true,
+        items = found, row,
+      },
+    }
+  end,
+}
+
+minnow.command("clipboard", function() panel:toggle() end)
 ```
 
 ## Popups for volume and brightness
@@ -468,9 +659,9 @@ XF86MonBrightnessUp   allow-when-locked=true { spawn "minnowctl" "call" "brighte
 XF86MonBrightnessDown allow-when-locked=true { spawn "minnowctl" "call" "darker"; }
 ```
 
-## Notifications
+## Notification popups
 
-Popups in a corner, with everything that programs send: pictures, progress, links, buttons and answers. They stay while the pointer is on them. `minnowctl quiet` turns "do not disturb" on and off.
+Popups in a corner, with everything that programs send: pictures, progress, links, buttons and answers. They stay while the pointer is on them. `minnowctl call quiet` turns "do not disturb" on and off.
 
 Where they are, how they look and how long they stay is in the table at the top.
 
@@ -616,6 +807,121 @@ minnow.command("quiet", function()
 end)
 ```
 
+## A notification list with a bell
+
+A bell in the bar with the number of notifications. It opens a list of all that have arrived, with a switch for "do not disturb".
+
+```lua
+local minnow = require("minnow")
+local ui = require("minnow.ui")
+local settings = require("minnow.settings")
+local notifications = require("minnow.notifications")
+
+local button = {
+  padding = { x = 8, y = 4 }, radius = 6, hover = { background = "#ffffff20" },
+}
+
+-- "Do not disturb" is saved, so it is still on after a restart.
+local function quiet() return settings.get("quiet", false) end
+minnow.watch(function() notifications.do_not_disturb = quiet() end)
+
+local function card(n)
+  return ui.button {
+    padding = 10, radius = 8, background = "#313244", hover = { background = "#45475a" },
+    -- A click does what the program wants, usually to open its window.
+    on_click = function() n:activate() end,
+    ui.column {
+      gap = 2, grow = 1,
+      ui.row {
+        gap = 8,
+        ui.text { function() return n.title end, weight = 700, grow = 1 },
+        ui.text { function() return os.date("%H:%M", n.time) end, size = 11, opacity = 0.6, shrink = 0 },
+        -- A click on this one does not reach the button around it.
+        ui.button {
+          "×", style = button, padding = { x = 6 }, shrink = 0, label = "Remove",
+          on_click = function() n:dismiss() end,
+        },
+      },
+      ui.text {
+        visible = function() return n.body ~= "" end,
+        function() return n.body end, wrap = true, max_lines = 4,
+      },
+    },
+  }
+end
+
+local list = ui.panel {
+  id = "notification-list", position = "top_right", margin = 8, width = 380,
+  keyboard = "on_click", close_on_click_outside = true,
+  background = "#1e1e2e", color = "#cdd6f4", radius = 12, padding = 12, gap = 10,
+  content = function()
+    return ui.column {
+      gap = 10,
+      ui.row {
+        gap = 8,
+        ui.text { "Notifications", weight = 700, grow = 1 },
+        ui.button {
+          "Remove all", style = button, shrink = 0,
+          visible = function() return #notifications.all > 0 end,
+          on_click = function() notifications.dismiss_all() end,
+        },
+      },
+      ui.row {
+        ui.text { "Do not disturb", grow = 1 },
+        ui.switch {
+          label = "Do not disturb", checked = quiet,
+          on_change = function(on) settings.set("quiet", on) end,
+        },
+      },
+      ui.text {
+        visible = function() return #notifications.all == 0 end,
+        "Nothing here", opacity = 0.6, text_align = "center", padding = 16,
+      },
+      ui.scroll {
+        max_height = 500, -- as high as its content until then
+        ui.column {
+          gap = 12,
+          ui.each {
+            items = function() return notifications.groups end,
+            key = "id",
+            function(group)
+              return ui.column {
+                gap = 6,
+                ui.text { group.name, size = 11, opacity = 0.6 },
+                ui.each { items = function() return group.notifications end, key = "id", card },
+              }
+            end,
+          },
+        },
+      },
+    }
+  end,
+}
+
+local function bell()
+  return ui.button {
+    id = "bell", style = button, gap = 6, label = "Notifications",
+    on_click = function() list:toggle() end,
+    ui.icon {
+      name = function()
+        return quiet() and "notifications-disabled-symbolic" or "preferences-system-notifications-symbolic"
+      end,
+    },
+    ui.text {
+      visible = function() return #notifications.all > 0 end,
+      function() return tostring(#notifications.all) end,
+    },
+  }
+end
+
+ui.bar {
+  height = 32, background = "#1e1e2e", color = "#cdd6f4", padding = { x = 8 },
+  content = function() return ui.row { justify = "end", bell() } end,
+}
+```
+
+For popups too, add the recipe above. Both are in the same corner, so close the popups while the list is open: use `#notifications.popups > 0 and not list.is_open` in its `minnow.watch`.
+
 ## A power menu
 
 A button is grey if the computer cannot do it.
@@ -638,7 +944,7 @@ local menu = ui.popup {
   id = "power", width = 180, background = "#1e1e2e", color = "#cdd6f4", radius = 10, padding = 6,
   content = function()
     return ui.column {
-      entry("Suspend", "system-suspend-symbolic",
+      entry("Suspend", "weather-clear-night-symbolic",
         function() return power.can_suspend end, function() power.suspend() end),
       entry("Restart", "system-reboot-symbolic",
         function() return power.can_restart end, function() power.restart() end),
@@ -659,6 +965,122 @@ ui.bar {
     }
   end,
 }
+```
+
+## A power menu over the whole screen
+
+It covers everything, also the bar. Restarting, turning off and logging out ask first. Bind a [key](#keys-and-starting-with-the-session) to `minnowctl call power`, or let a button in the bar open it.
+
+```lua
+local minnow = require("minnow")
+local ui = require("minnow.ui")
+local power = require("minnow.power")
+local process = require("minnow.process")
+
+local state = minnow.state { asks = nil, problem = "" }
+local menu
+
+local function tell(text)
+  state.asks, state.problem = nil, text
+  menu:open()
+end
+
+local function lock()
+  -- The name of your screen locker, with its options.
+  local ok = pcall(process.launch, { command = { "swaylock", "-f" } })
+  if not ok then tell("The screen locker could not be started") end
+end
+
+local function done(problem)
+  if problem == "denied" then
+    tell("You may not do that")
+  elseif problem then
+    tell("That did not work")
+  end
+end
+
+-- With `question`, it asks first.
+local actions = {
+  { name = "Lock", icon = "system-lock-screen-symbolic", run = lock },
+  { name = "Suspend", icon = "weather-clear-night-symbolic", run = function() power.suspend(done) end,
+    possible = function() return power.can_suspend end },
+  { name = "Restart", icon = "system-reboot-symbolic", run = function() power.restart(done) end,
+    possible = function() return power.can_restart end, question = "Restart the computer?" },
+  { name = "Turn off", icon = "system-shutdown-symbolic", run = function() power.shut_down(done) end,
+    possible = function() return power.can_shut_down end, question = "Turn the computer off?" },
+  { name = "Log out", icon = "system-log-out-symbolic", run = function() power.log_out(done) end,
+    question = "Log out and close all programs?" },
+}
+
+local function run(action)
+  menu:close()
+  action.run()
+end
+
+local button = {
+  radius = 12, background = "#313244", hover = { background = "#45475a" }, disabled = { opacity = 0.3 },
+}
+
+local function choices()
+  local row = { gap = 20 }
+  for i, action in ipairs(actions) do
+    row[i] = ui.button {
+      style = button, width = 130, height = 130, justify = "center",
+      id = "power-" .. action.name, autofocus = i == 1, enabled = action.possible,
+      on_click = function()
+        if action.question then state.asks = action else run(action) end
+      end,
+      ui.column {
+        align = "center", gap = 12,
+        ui.icon { name = action.icon, size = 44 }, ui.text { action.name },
+      },
+    }
+  end
+  return ui.row(row)
+end
+
+local function question(action)
+  local answer = { button, { padding = { x = 24, y = 12 } } }
+  return ui.column {
+    align = "center", gap = 20,
+    ui.text { action.question, size = 20 },
+    ui.row {
+      gap = 12,
+      -- The focus is on this one, so Enter alone does nothing bad.
+      ui.button { "Cancel", style = answer, autofocus = true, on_click = function() state.asks = nil end },
+      ui.button { action.name, style = answer, color = "#f38ba8", on_click = function() run(action) end },
+    },
+  }
+end
+
+menu = ui.panel {
+  id = "power", width = "fill", height = "fill", layer = "overlay", keyboard = "always",
+  background = "#11111be0", color = "#cdd6f4", enter = { opacity = 0 }, transition = 0.15,
+  content = function()
+    return ui.box {
+      align = "center", justify = "center",
+      -- Behind everything else: a click next to the buttons closes the menu.
+      ui.box {
+        position = "absolute", top = 0, right = 0, bottom = 0, left = 0, cursor = "default",
+        focusable = false, on_click = function() menu:close() end,
+      },
+      ui.column {
+        align = "center", gap = 24,
+        ui.when {
+          condition = function() return state.asks ~= nil end,
+          function() return question(state.asks) end,
+          otherwise = choices,
+        },
+        ui.text { function() return state.problem end, color = "#f38ba8" },
+      },
+    }
+  end,
+}
+
+minnow.command("power", function()
+  state.asks, state.problem = nil, ""
+  menu:toggle()
+end)
 ```
 
 ## Music in the bar
@@ -732,8 +1154,8 @@ ui.bar {
         color = "#89b4fa", fill_color = "#89b4fa40",
         points = function() return history.cpu end,
       },
-      ui.text { function() return "CPU " .. math.floor(system.cpu_percent or 0) .. "%" end },
-      ui.text { function() return "Memory " .. math.floor(system.memory_percent) .. "%" end },
+      ui.text { function() return "CPU " .. (system.cpu_percent or 0) .. "%" end },
+      ui.text { function() return "Memory " .. system.memory_percent .. "%" end },
     }
   end,
 }
@@ -834,3 +1256,59 @@ ui.bar {
   end,
 }
 ```
+
+## Keys, and starting with the session
+
+The compositor owns the keys. Give your config a command:
+
+```lua
+local minnow = require("minnow")
+minnow.command("launcher", function() print("open a window here, such as launcher:toggle()") end)
+```
+
+Then let a key run `minnowctl call launcher`. Another key works the same way, and a key that has a job already needs its old line removed.
+
+**Seaside**, in `~/.config/seaside/config.toml`. Super and Space start wofi there at first, so change that line:
+
+```toml
+[keybinds]
+"Super+Space" = "exec minnowctl call launcher"
+"Super+Escape" = "exec swaylock -f"
+```
+
+`systemctl --user enable --now minnow` starts Minnow, now and with each login.
+
+**Sway**, in `~/.config/sway/config`. `$mod+d` opens a menu there at first:
+
+```
+bindsym $mod+d exec minnowctl call launcher
+bindsym $mod+Escape exec swaylock -f
+exec minnow
+```
+
+**niri**, in `~/.config/niri/config.kdl`:
+
+```kdl
+binds {
+    Mod+D { spawn "minnowctl" "call" "launcher"; }
+    Super+Alt+L { spawn "swaylock" "-f"; }
+}
+```
+
+`systemctl --user add-wants niri.service minnow.service` starts Minnow with niri. Remove the line `spawn-at-startup "waybar"`, or there are two bars.
+
+**Hyprland**, in `~/.config/hypr/hyprland.lua`:
+
+```
+hl.bind("SUPER + D", hl.dsp.exec_cmd("minnowctl call launcher"))
+hl.bind("SUPER + Escape", hl.dsp.exec_cmd("swaylock -f"))
+hl.on("hyprland.start", function() hl.exec_cmd("minnow") end)
+```
+
+**labwc:** put `minnow &` into `~/.config/labwc/autostart`, and this into `<keyboard>` of `~/.config/labwc/rc.xml`:
+
+```xml
+<keybind key="W-d"><action name="Execute" command="minnowctl call launcher" /></keybind>
+```
+
+`swaylock` is only an example of a screen locker. Minnow has none of its own.

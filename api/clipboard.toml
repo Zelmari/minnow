@@ -3,7 +3,7 @@ summary = "What was copied: text and pictures, with a history."
 description = """
 Minnow notices what is copied as long as something reads this module. A closed panel reads nothing, so the example has a `minnow.watch` that keeps the history going.
 
-The history is only in memory, never on the disk. It is gone when nothing reads it any more, or when Minnow ends. What a password manager marks as secret is not kept and never shown here.
+The history is only in memory, never on the disk. It stays when the config is loaded again, and is gone when nothing reads it any more or when Minnow ends. What a password manager marks as secret is not kept and never shown here.
 """
 provided_by_shell = true
 example = '''
@@ -19,17 +19,23 @@ local history = ui.panel {
   content = function()
     return ui.column {
       padding = 12, gap = 4,
-      ui.each {
-        items = function() return clipboard.entries end,
-        key = "id",
-        function(entry)
-          return ui.button {
-            on_click = function() entry:copy() end,
-            on_right_click = function() entry:remove() end,
-            entry.picture and ui.image { source = entry.picture, height = 80, fit = "contain" }
-              or ui.text { entry.preview },
-          }
-        end,
+      ui.scroll {
+        max_height = 600,
+        ui.column {
+          gap = 4,
+          ui.each {
+            items = function() return clipboard.entries end,
+            key = "id",
+            function(entry)
+              return ui.button {
+                on_click = function() entry:copy() end,
+                on_right_click = function() entry:remove() end,
+                entry.picture and ui.image { source = entry.picture, height = 80, fit = "contain" }
+                  or ui.text { entry.preview },
+              }
+            end,
+          },
+        },
       },
       ui.button { "Remove all", on_click = function() clipboard.clear() end },
     }
@@ -136,6 +142,7 @@ synonyms = ["title", "summary", "label"]
 [[object.field]]
 name = "text"
 type = "string?"
+samples = ["https://example.org", false, "local ui = require(\"minnow.ui\")"]
 summary = "All of the text, exactly as it was copied. It can be up to 4 MiB, so show `preview` in lists."
 absent = "It is a picture."
 example = '''
@@ -152,6 +159,8 @@ end)
 [[object.field]]
 name = "picture"
 type = "string?"
+# The first picture of "minnow shot".
+samples = [false, "memory:1", false]
 summary = "A name for `ui.image`, such as `memory:5`. It works as long as the entry exists."
 absent = "It is text."
 synonyms = ["image", "icon", "source"]
@@ -189,7 +198,7 @@ end)
 
 [[object.function]]
 name = "copy"
-summary = "Copies it again, so that it can be pasted."
+summary = "Copies it again, so that it can be pasted, also after your window has closed."
 errors = "This compositor has no clipboard for Minnow."
 synonyms = ["activate", "select", "use"]
 

@@ -18,17 +18,6 @@ local function status()
   return text
 end
 
-ui.bar {
-  id = "network",
-  content = function()
-    return ui.text {
-      visible = function() return network.available end,
-      tooltip = function() return table.concat(network.addresses, "\n") end,
-      status,
-    }
-  end,
-}
-
 -- A list of networks. Clicking one connects, and asks for a password if needed.
 local state = minnow.state { asks = nil, problem = "" }
 local words = {
@@ -40,14 +29,17 @@ local function connect(wifi, password)
   wifi:connect {
     password = password,
     on_done = function(problem)
+      if problem == "cancelled" then return end -- a newer attempt has its own answer
       state.asks = (problem == "password_required" or problem == "password_rejected") and wifi or nil
       state.problem = problem and (words[problem] or "That did not work") or ""
     end,
   }
 end
 
-ui.popup {
-  id = "wifi",
+local menu = ui.panel {
+  id = "wifi", position = "top_right", width = 320, margin = 8,
+  keyboard = "always", close_on_click_outside = true, -- for the password
+  background = "#202028", radius = 8, padding = 8,
   content = function()
     return ui.column {
       ui.switch {
@@ -74,10 +66,22 @@ ui.popup {
       },
       ui.entry {
         visible = function() return state.asks ~= nil end,
-        password = true,
+        password = true, autofocus = true, placeholder = "Password",
         on_submit = function(text) if state.asks then connect(state.asks, text) end end,
       },
       ui.text { function() return state.problem end },
+    }
+  end,
+}
+
+ui.bar {
+  id = "network",
+  content = function()
+    return ui.button {
+      visible = function() return network.available end,
+      tooltip = function() return table.concat(network.addresses, "\n") end,
+      status,
+      on_click = function() menu:toggle() end,
     }
   end,
 }
@@ -150,7 +154,7 @@ sample = []
 name = "wifi_enabled"
 type = "boolean"
 writable = true
-summary = "Whether Wi-Fi is on. Set it to turn it on or off."
+summary = "Whether Wi-Fi is on. Set it to turn it on or off. It changes when that has worked, and if not, it stays as it is."
 sample = true
 
 [[field]]
@@ -164,7 +168,7 @@ sample = false
 [[field]]
 name = "wifi_networks"
 type = "wifi_network[]"
-summary = "Saved Wi-Fi networks and those nearby. While something shows them, the computer keeps looking for more, which uses power."
+summary = "Saved Wi-Fi networks and those nearby. First the connected one, then those in range, the saved ones first and the strongest before weaker ones. Networks that hide their name are left out. While something shows them, the computer keeps looking for more, which uses power."
 synonyms = ["networks", "access_points"]
 
 [[field]]

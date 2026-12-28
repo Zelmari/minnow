@@ -31,6 +31,7 @@ parameters = [
   { name = "fallback", type = "data?", absent = "there is no saved value and you gave no other", summary = "What to return if nothing is saved." },
 ]
 returns = "data?"
+sample_code = "function(_, name, fallback) return fallback end"
 returns_summary = "The saved value, or the second argument."
 synonyms = ["read", "load"]
 example = '''
