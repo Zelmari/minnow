@@ -276,6 +276,31 @@ TEST_P(EffectsTest, WindowsInASandboxAreShownButSeeNothing) {
     EXPECT_EQ(log(), "");
 }
 
+// A picture in two windows at once, here in two bars. Only one of them shows it, and the
+// other shows nothing, not even the fallback. The same happens with a bar on each monitor.
+TEST_P(EffectsTest, DISABLED_APictureCanBeShownTwice) {
+    start_programs();
+    tell({"open", "one"});
+    start(previews() + R"(
+        local windows = require("minnow.windows")
+        ui.bar { id = "below", position = "bottom", height = 72, background = "#000000",
+          content = function()
+            return ui.row { ui.each { items = function() return windows.all end, key = "id",
+              function(window)
+                return ui.image { width = 128, height = 72, fit = "fill",
+                  source = function() return window.live_picture or "" end,
+                  fallback = { background = "#ff0000" } }
+              end } }
+          end }
+    )");
+    expect_preview(0, blue);
+    expect_color("HEADLESS-1", 120, 720 - 36, blue);
+    tell({"color", "one", "#ff00ff"});
+    expect_preview(0, 0xffff00ff);
+    expect_color("HEADLESS-1", 120, 720 - 36, 0xffff00ff);
+    EXPECT_EQ(log(), "");
+}
+
 class TwoMonitorsTest : public EffectsTest {
   protected:
     TwoMonitorsTest() { monitors = 2; }
