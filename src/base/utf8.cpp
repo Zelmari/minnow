@@ -1,5 +1,7 @@
 #include "base/utf8.hpp"
 
+#include <cstdint>
+
 namespace minnow {
 
 namespace {
@@ -42,13 +44,29 @@ bool is_control(std::string_view character) noexcept {
            (lead == 0xc2 && static_cast<unsigned char>(character[1]) < 0xa0);
 }
 
-std::string clean(std::string_view text, std::size_t limit, bool keep_breaks) {
+// Embeddings, overrides and isolates: U+202A to U+202E and U+2066 to U+2069.
+bool turns_text(std::string_view character) noexcept {
+    return (character >= "\u202a" && character <= "\u202e") ||
+           (character >= "\u2066" && character <= "\u2069");
+}
+bool breaks_line(std::string_view character) noexcept {
+    return character == "\u2028" || character == "\u2029";
+}
+
+enum class Kind : std::uint8_t { line, honest_line, lines };
+
+std::string clean(std::string_view text, std::size_t limit, Kind kind) {
     std::string result;
     result.reserve(text.size() < limit ? text.size() : limit);
     while (!text.empty()) {
         const auto [size, valid] = first_character(text);
-        auto character = valid ? text.substr(0, size) : std::string_view("\xef\xbf\xbd");
-        if (valid && is_control(character) && !(keep_breaks && character == "\n")) {
+        constexpr std::string_view broken = "\ufffd";
+        auto character = valid ? text.substr(0, size) : broken;
+        if (valid && is_control(character) && !(kind == Kind::lines && character == "\n")) {
+            character = " ";
+        } else if (kind == Kind::honest_line && turns_text(character)) {
+            character = broken;
+        } else if (kind == Kind::honest_line && breaks_line(character)) {
             character = " ";
         }
         if (character.size() > limit - result.size()) {
@@ -63,11 +81,15 @@ std::string clean(std::string_view text, std::size_t limit, bool keep_breaks) {
 } // namespace
 
 std::string clean_line(std::string_view text, std::size_t limit) {
-    return clean(text, limit, false);
+    return clean(text, limit, Kind::line);
+}
+
+std::string clean_honest_line(std::string_view text, std::size_t limit) {
+    return clean(text, limit, Kind::honest_line);
 }
 
 std::string clean_text(std::string_view text, std::size_t limit) {
-    return clean(text, limit, true);
+    return clean(text, limit, Kind::lines);
 }
 
 } // namespace minnow
