@@ -9,6 +9,7 @@
 #include <csignal>
 #include <fcntl.h>
 #include <filesystem>
+#include <optional>
 #include <sys/file.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
@@ -460,6 +461,30 @@ TEST_F(ReadWriteTest, TheNewestTextWinsOnASlowDrive) {
             EXPECT_FALSE(still_written(drives.dead + "/a"));
         }
         drives.connection.reset();
+    });
+}
+
+TEST_F(ReadWriteTest, NobodyWaitsForADriveThatIsUnmounted) {
+    testing::with_drives(folder, [&](testing::Drives &drives) {
+        setenv("XDG_RUNTIME_DIR", folder.c_str(), 1);
+        const auto file = drives.dead + "/a";
+        std::optional<FileWriter> writer(std::in_place, *loop);
+        writer->write(file, "1");
+        writer->write(file, "2");
+        // The next Minnow has its turn after them.
+        writer.emplace(*loop);
+        std::string said;
+        writer->write(file, "3", [&](const Result<void> &result) {
+            said = result ? "written" : result.error().message;
+        });
+        run_for(50ms);
+        EXPECT_EQ(said, "");
+        EXPECT_TRUE(still_written(file));
+        drives.connection.reset();
+        ASSERT_TRUE(until([&] { return !said.empty(); }));
+        EXPECT_TRUE(said.starts_with("Could not write " + file)) << said;
+        EXPECT_FALSE(still_written(file));
+        EXPECT_TRUE(fs::is_empty(path("minnow/writing")));
     });
 }
 

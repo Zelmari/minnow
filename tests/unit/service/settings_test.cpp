@@ -214,6 +214,33 @@ TEST_F(LateSettingsTest, NothingWasMissed) {
     });
 }
 
+// Nothing can be missed then, so nothing may keep the config from saving.
+TEST_F(LateSettingsTest, AFileThatDoesNotExistCanBeWritten) {
+    expected = "{\n  \"pins\": [3]\n}\n";
+    with_late_file([&](testing::SlowFolder &drive) {
+        fs::remove(path("real/settings.json"));
+        EXPECT_NE(add_a_pin(), "");
+        drive.go_on();
+        ASSERT_TRUE(until([&] { return add_a_pin().empty(); }));
+        EXPECT_EQ(late, 0);
+    });
+}
+
+TEST_F(LateSettingsTest, AFileWithAMistakeCanBeWritten) {
+    expected = "{\n  \"pins\": [3]\n}\n";
+    with_late_file([&](testing::SlowFolder &drive) {
+        put("real/settings.json", "{\"pins\": [1,2");
+        EXPECT_NE(add_a_pin(), "");
+        drive.go_on();
+        ASSERT_TRUE(until([&] { return add_a_pin().empty(); }));
+        EXPECT_EQ(late, 0);
+        EXPECT_EQ(problems.size(), 1U);
+        settings.reset();
+        writer = std::make_unique<FileWriter>(*loop);
+        EXPECT_EQ(text_of(path("real/settings.json.broken")), "{\"pins\": [1,2");
+    });
+}
+
 TEST_F(SettingsTest, NobodySavesADefaultOverAFileThatFailsForAWhile) {
     const auto file = put("config/settings.json", R"({"pins": [1,2]})");
     chmod(file.c_str(), 0);
