@@ -40,7 +40,7 @@ function apps.find(id) end
 
 ---Starts an app. It keeps running when Minnow ends.
 ---
----An app that starts with a click or a key may bring its window to the front.
+---An app that starts with a click or a key may bring its window to the front. That works once for each click or key: if a function launches two apps, only the first one may.
 ---@param options minnow.apps.launch_options
 function apps.launch(options) end
 

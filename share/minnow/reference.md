@@ -1259,7 +1259,7 @@ Starts an app. It keeps running when Minnow ends.
 
 Fails if: There is no such app, or it does not start.
 
-An app that starts with a click or a key may bring its window to the front.
+An app that starts with a click or a key may bring its window to the front. That works once for each click or key: if a function launches two apps, only the first one may.
 
 ```lua
 minnow.command("browser", function()
@@ -2569,7 +2569,7 @@ Starts a program that keeps running when Minnow ends, such as an app.
 
 Fails if: The program does not exist or cannot be started.
 
-What it prints is thrown away. A program that starts with a click or a key may bring its window to the front. For installed apps, `minnow.apps` has a better `launch`.
+What it prints is thrown away. A program that starts with a click or a key may bring its window to the front, but only the first one if a function launches several. For installed apps, `minnow.apps` has a better `launch`.
 
 ```lua
 process.launch { command = { "kitty", "--hold", "htop" } }

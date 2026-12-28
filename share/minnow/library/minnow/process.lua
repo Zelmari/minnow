@@ -60,7 +60,7 @@ function process.run(options) end
 
 ---Starts a program that keeps running when Minnow ends, such as an app.
 ---
----What it prints is thrown away. A program that starts with a click or a key may bring its window to the front. For installed apps, `minnow.apps` has a better `launch`.
+---What it prints is thrown away. A program that starts with a click or a key may bring its window to the front, but only the first one if a function launches several. For installed apps, `minnow.apps` has a better `launch`.
 ---@param options minnow.process.launch_options
 function process.launch(options) end
 

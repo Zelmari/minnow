@@ -103,7 +103,7 @@ if app then print(app.name, app.icon) end
 name = "launch"
 summary = "Starts an app. It keeps running when Minnow ends."
 description = """
-An app that starts with a click or a key may bring its window to the front.
+An app that starts with a click or a key may bring its window to the front. That works once for each click or key: if a function launches two apps, only the first one may.
 """
 options = [
   { name = "id", type = "string", required = true, summary = "The `id` of the app." },
