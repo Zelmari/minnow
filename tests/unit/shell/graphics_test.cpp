@@ -126,6 +126,21 @@ TEST_F(GraphicsTest, NoWrongFrameIsShownWithoutTheGpu) {
     EXPECT_EQ(a().commits, b().commits);
 }
 
+// The first size a window asks for is already that of the fallback.
+TEST_F(GraphicsTest, AWindowOpensWithTheSizeOfItsFallback) {
+    gpu.module = "/there/is/no/such/module.so";
+    start(bars(shader, "ui.text { 'b' }", R"(
+local panel = ui.panel { id = "p", open = false, content = function()
+  return ui.shader { code = "yellow", width = 50, height = 20, fallback = { width = 90 } }
+end }
+minnow.command("open", function() panel:toggle() end))"));
+    expected = messages;
+    EXPECT_EQ(messages.size(), 1U);
+    command("open");
+    EXPECT_EQ(window("minnow-p").size(), (wayland::Size{90, 20}));
+    EXPECT_EQ(window("minnow-p").acknowledgements, 1);
+}
+
 TEST_F(GraphicsTest, AConfigCanForbidIt) {
     start(bars(shader, "ui.box { blur = 5, width = 50, height = 20 }",
                "ui.defaults { gpu = { enabled = false } }"));

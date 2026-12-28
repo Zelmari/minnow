@@ -469,6 +469,16 @@ TEST_F(WithEffects, WhatAppearsDuringAFrameHasItsFallbackAtOnce) {
     EXPECT_EQ(window.canvas.at(60, 60), green);
 }
 
+// Windows ask for this before they draw.
+TEST_F(WithEffects, TheSizeOfTheContentCountsTheFallback) {
+    window.tree.set_gpu(false);
+    Node *node = shader("still");
+    node->set(Prop::width, px(70), State::fallback);
+    EXPECT_EQ(window.tree.content_size(0, 0).x, 70);
+    window.tree.set_gpu(true);
+    EXPECT_EQ(window.tree.content_size(0, 0).x, 40);
+}
+
 TEST_F(WithEffects, ShowsAnotherWindow) {
     int pixels = 0;
     effects.windows["abc"] = {.width = 80, .height = 40, .picture = &pixels};
