@@ -299,6 +299,20 @@ TEST_F(AuthTest, OverwritesThePassword) {
     }
 }
 
+// The id that root has here. In a user namespace without it, files of root show
+// the kernel's overflow id.
+uid_t root_here() {
+    std::ifstream map("/proc/self/uid_map");
+    for (uid_t inside = 0, outside = 0, count = 0; map >> inside >> outside >> count;) {
+        if (outside == 0 && count > 0) {
+            return inside;
+        }
+    }
+    uid_t overflow = 65534;
+    std::ifstream("/proc/sys/kernel/overflowuid") >> overflow;
+    return overflow;
+}
+
 TEST_F(AuthTest, NobodyCanLookIntoIt) {
     start({"[ask=Password: ]"});
     next();
@@ -306,7 +320,7 @@ TEST_F(AuthTest, NobodyCanLookIntoIt) {
     // Files of a process that is closed to others belong to root.
     struct stat status{};
     ASSERT_EQ(stat((process + "/mem").c_str(), &status), 0);
-    EXPECT_EQ(status.st_uid, 0U);
+    EXPECT_EQ(status.st_uid, root_here());
     if (getuid() != 0) {
         EXPECT_LT(open((process + "/mem").c_str(), O_RDONLY | O_CLOEXEC), 0);
     }
