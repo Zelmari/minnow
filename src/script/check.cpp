@@ -108,7 +108,18 @@ bool may_lack_a_value(const Problem &problem) {
     constexpr std::array signs{"nil value",    "got nil",     "got no value",    "nil with",
                                "with nil",     "got false",   "boolean value",   "boolean with",
                                "with boolean", " is missing", "returned nothing"};
-    constexpr std::array words_of_lua{"attempt to ", "bad argument ", "this ran for ",
+    constexpr std::array words_of_lua{"attempt to ",
+                                      "bad argument ",
+                                      "bad 'for' ",
+                                      "invalid capture index ",
+                                      "invalid conversion ",
+                                      "invalid pattern capture",
+                                      "invalid use of '%' ",
+                                      "malformed pattern ",
+                                      "missing '[' after '%f'",
+                                      "pattern too complex",
+                                      "unfinished capture",
+                                      "this ran for ",
                                       "this function keeps "};
     return std::ranges::any_of(signs, has) ||
            (problem.raised && std::ranges::none_of(words_of_lua, [&](std::string_view text) {

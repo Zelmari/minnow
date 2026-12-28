@@ -258,6 +258,13 @@ TEST_F(ClosedWindowTest, HaveMistakesToo) {
               "lamp has no 'blnk'. Did you mean 'blink'?"},
              {"function() return ('a')() end", "attempt to call a string value"},
              {"function() return {} .. 'a' end", "attempt to concatenate a table value"},
+             {"function() for i = 1, 'a' do end return 'a' end",
+              "bad 'for' limit (number expected"},
+             {"function() return string.format('%y', 1) end",
+              "invalid conversion '%y' to 'format'"},
+             {"function() return (string.gsub('a', '%', '')) end", "malformed pattern"},
+             {"function() return string.find('a', '(') end", "unfinished capture"},
+             {"function() return (string.gsub('a', 'a', '%2')) end", "invalid capture index"},
          }) {
         // The content reads what opens the window, but that is not the reason.
         const auto text = found("content = function() return ui.column { ui.text { function() "
