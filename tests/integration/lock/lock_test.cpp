@@ -637,6 +637,9 @@ TEST_P(LockTest, AConfigCannotKeepItBusy) {
 // A look that opens files and never closes them leaves none for the pictures of the
 // windows and for minnow-auth.
 TEST_P(LockTest, AConfigCannotUseUpAllFiles) {
+#ifdef __SANITIZE_ADDRESS__
+    GTEST_SKIP() << "The sanitizer needs files too, and ends the program without them";
+#endif
     configure(R"(
         local files = {}
         ui.lock_screen { content = function()

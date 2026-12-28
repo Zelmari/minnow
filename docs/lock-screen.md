@@ -80,7 +80,7 @@ Two times are fixed, because they decide when you can type again, and a mistake 
 - After 8 seconds without an answer, the lock screen says that the check takes long.
 - After 2 minutes it stops the check, and you can try again. You can leave it earlier with Escape.
 
-Everybody may start `minnow-auth` and `minnow-lock`, but only root may read the files (mode 0711). This keeps other programs of yours from looking into them and copying the password. If you make a package, keep these permissions. In a folder of your own, such as `~/.local`, the files belong to you, so there this protection is missing.
+Everybody may start `minnow-auth` and `minnow-lock`, but only root may read the files (mode 0711). This keeps other programs of yours from looking into them and copying the password. If you make a package, keep these permissions. In a folder of your own, such as `~/.local`, the files belong to you, so there this protection is missing. PAM does not look there for its rules either, so the rules for a login on a console count, from `/etc/pam.d/login`.
 
 `minnow-lock` does not lock the screen if `minnow-auth` is missing, or if fewer than 64 files may be open (`ulimit -n`), because nothing could unlock it again.
 
@@ -92,4 +92,4 @@ If the lock screen crashes, the screen stays locked and a plain lock screen appe
 WAYLAND_DISPLAY=wayland-1 minnow-lock --background
 ```
 
-Then go back to your session and type your password.
+If it says that the compositor did not lock the screen, the old lock screen is still there and hangs. End it with `pkill -KILL -x minnow-lock`, which unlocks nothing, and try again. Then go back to your session and type your password.
