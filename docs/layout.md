@@ -28,23 +28,25 @@ ui.row {
 }
 ```
 
-To have something exactly in the middle of a bar, also when the sides have different widths, give both sides the same share of the room:
+To have something in the middle of a bar, also when the sides have different widths, give both sides the same share of the room:
 
 ```lua
 ui.bar {
   height = 32,
   content = function()
     return ui.row {
-      padding = { x = 12 },
-      ui.row { grow = 1, basis = 0, ui.text { "left" } },
-      ui.text { function() return time.format("%H:%M") end },
-      ui.row { grow = 1, basis = 0, justify = "end", ui.text { "a longer text on the right" } },
+      padding = { x = 12 }, gap = 12,
+      ui.row { grow = 1, basis = 0, shrink = 0, ui.text { "left" } },
+      ui.text { "A title, which may be very long" },
+      ui.row { grow = 1, basis = 0, shrink = 0, justify = "end", ui.text { "a longer text on the right" } },
     }
   end,
 }
 ```
 
-`grow = 1` takes a share of the room that is left, and `basis = 0` makes the shares equal whatever is inside.
+- `grow = 1` takes a share of the room that is left.
+- `basis = 0` makes the shares equal whatever is inside, so the title is exactly in the middle.
+- `shrink = 0` keeps each side at least as large as its content. If one side needs more than its share, the title moves aside, and when there is no room left, it gets shorter and ends with `…`. Without this, the title would take the room of the sides, and lie on top of them or leave nothing of them.
 
 ## Align
 
@@ -69,6 +71,7 @@ ui.row {
 - `"50%"` is a part of what is around the element.
 - `min_width`, `max_width`, `min_height` and `max_height` limit it.
 - Without a size, an element is as large as its content.
+- If there is not enough room, elements get smaller than their content, except those with `shrink = 0`. `shrink` is `1` if you do not set it, and `0` for icons and pictures.
 
 ```lua
 ui.column {
@@ -91,15 +94,17 @@ ui.column {
 }
 ```
 
-If a long text pushes other elements out of a row, let the text shrink and nothing else:
+If a long text makes other elements in a row smaller, let nothing but the text shrink:
 
 ```lua
 ui.row {
   width = 200, gap = 8,
-  ui.text { "The name of a song that is very long", shrink = 1, min_width = 0 },
+  ui.text { "The name of a song that is very long" },
   ui.button { "Next", shrink = 0 },
 }
 ```
+
+A row with `shrink = 0` keeps everything in it. In a row that does shrink, icons keep their size and can end up on top of what comes next. `minnow shot` warns when that happens, so also try it with a small monitor: `minnow shot --monitor 1280x720 picture.png`.
 
 ## On top of each other
 

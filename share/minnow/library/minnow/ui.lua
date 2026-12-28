@@ -77,8 +77,8 @@
 ---@field max_height? (number|string|fun(): any) It never gets higher than this.
 ---@field aspect_ratio? (number|fun(): any) Width divided by height, such as `16 / 9`, if only one of them is set.
 ---@field grow? (number|fun(): any) How much of the room that is left it takes, compared to its neighbours. 0 takes none.
----@field shrink? (number|fun(): any) How much it gives up when there is not enough room. 0 gives up nothing.
----@field basis? (number|string|fun(): any) Its size in the direction of the row or column before growing and shrinking.
+---@field shrink? (number|fun(): any) How much it gives up when there is not enough room. 0 gives up nothing: then it is also with `basis = 0` at least as large as its content.
+---@field basis? (number|string|fun(): any) Its size in the direction of the row or column before growing and shrinking. With `basis = 0` and `grow = 1`, neighbours get equal shares.
 ---@field margin? (number|string|number[]|table|fun(): any) Empty space around it. `8`, `{ 4, 8 }` for top and bottom, then left and right, or `{ 1, 2, 3, 4 }` clockwise from the top. Or by name: `{ x = 8, y = 4 }`, `{ left = 8 }`.
 ---@field margin_top? (number|string|fun(): any) Only at the top.
 ---@field margin_right? (number|string|fun(): any) Only on the right.

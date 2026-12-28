@@ -116,7 +116,7 @@ Three things may look odd. The first two save memory:
 | `control` | The socket for `minnowctl` |
 | `ending` | SIGTERM ends Minnow, by force if something hangs |
 | `activation` | Tokens that let a program bring its window to the front after a click |
-| `shot` | `minnow shot`: draws a config into a file, with the sample values from `api/` |
+| `shot`, `overlap` | `minnow shot`: draws a config into a file, with the sample values from `api/`, and warns if elements cover each other by accident |
 
 **Modules** that need more than the event loop, such as the open windows, are handed to the scripts in `Shell::start()`. They are made when a config requires them for the first time. See [adding a module](adding-a-module.md#a-module-that-needs-more-than-a-loop).
 
@@ -184,9 +184,10 @@ Good to know before changing something:
 - **A list only has the rows that can be seen,** and a few more. It guesses the height of the others. That also counts for a list inside of scroll areas, which is as high as all of its rows. `limits::list_rows` is the most that exist at once.
 - **A password** exists once, in memory that is never swapped out and is wiped after use. `text()` is empty and events do not contain it.
 - **Elements can be nested 256 deep.**
-- **Yoga differs from browsers in one case:** with `aspect_ratio` and `min_width`, it computes the height before `min_width` applies.
+- **Yoga is not a browser:** with `aspect_ratio` and `min_width`, it computes the height before `min_width` applies.
+- **Our second patch for Yoga,** `content-sizes.patch`, brings it nearer to browsers where configs ran into the difference: a row that is as wide as its content has room for elements with a `basis`, its texts wrap as they will in the end, and an element with `shrink = 0` and `basis = 0` keeps its content. For other elements Yoga has no smallest size, as if browsers had `min-width: 0` everywhere.
 
-A button with its own style and a label takes about 900 bytes on screen and 300 in a hidden window. The largest part is Yoga's node with 416 bytes. That is after our patch in `subprojects/packagefiles/yoga`, which gives a node room for only the sizes it has measured. Another 100 bytes could be saved there by leaving out edges and callbacks that Minnow does not use, but the patch would be harder to carry to a new version. `tests/bench/ui_bench.cpp` measures memory and speed.
+A button with its own style and a label takes about 900 bytes on screen and 300 in a hidden window. The largest part is Yoga's node with 416 bytes. That is after `smaller-nodes.patch` in `subprojects/packagefiles/yoga`, which gives a node room for only the sizes it has measured. Another 100 bytes could be saved there by leaving out edges and callbacks that Minnow does not use, but the patch would be harder to carry to a new version. `tests/bench/ui_bench.cpp` measures memory and speed.
 
 ## Reactive values
 
