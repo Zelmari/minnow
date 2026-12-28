@@ -1,6 +1,7 @@
 #include "fixture.hpp"
 #include "keymap.hpp"
 #include "wayland/seat.hpp"
+#include "wayland/session_lock.hpp"
 
 #include <cstdlib>
 #include <fcntl.h>
@@ -331,6 +332,66 @@ TEST_F(InputTest, KeysHaveTextAndMeaning) {
     seat().unfocus(surface());
     settle();
     EXPECT_EQ(owner.notes.back(), "no focus");
+}
+
+TEST_F(InputTest, CapsLockAndTheLayoutAreKnownWithoutAKey) {
+    seat().keymap = keymap("us,de");
+    Owner owner;
+    const auto window = show_focused(owner);
+    seat().modifiers(0);
+    settle();
+    ASSERT_EQ(owner.states.size(), 1U);
+    EXPECT_EQ(owner.states[0], (KeyboardState{.layout = "English (US)", .layouts = 2}));
+    seat().modifiers(1); // Shift is no news
+    seat().modifiers(0);
+    settle();
+    EXPECT_EQ(owner.states.size(), 1U);
+    seat().modifiers(0, 2);
+    settle();
+    ASSERT_EQ(owner.states.size(), 2U);
+    EXPECT_TRUE(owner.states[1].caps_lock);
+    seat().modifiers(0, 0, 1);
+    settle();
+    ASSERT_EQ(owner.states.size(), 3U);
+    EXPECT_EQ(owner.states[2], (KeyboardState{.layout = "German", .layouts = 2}));
+    // Comes again with the focus, because another window may have it now.
+    seat().unfocus(surface());
+    settle();
+    owner.states.clear();
+    seat().focus(surface());
+    seat().modifiers(0, 0, 1);
+    settle();
+    ASSERT_FALSE(owner.states.empty());
+    EXPECT_EQ(owner.states.back().layout, "German");
+}
+
+TEST_F(InputTest, LockWindowsTakeDeadKeysButNoInputMethod) {
+    seat().keymap = keymap("us(intl)");
+    const auto lock = std::move(*SessionLock::request(*connection, {}));
+    Owner owner;
+    LockWindow window(*lock, "TEST-1", owner);
+    owner.window = &window;
+    EXPECT_TRUE(window.show());
+    settle();
+    seat().focus(surface());
+    seat().modifiers(0);
+    seat().text_enter(surface());
+    for (const auto key : {KEY_APOSTROPHE, KEY_E}) {
+        seat().key(static_cast<std::uint32_t>(key), true);
+        seat().key(static_cast<std::uint32_t>(key), false);
+    }
+    settle();
+    EXPECT_EQ(owner.texts, (std::vector<std::string>{"", "", "é", ""}));
+    EXPECT_FALSE(seat().text.enabled);
+}
+
+TEST_F(InputTest, OwnersMayDestroyTheWindowWhenTheLayoutChanges) {
+    Owner owner;
+    auto window = show_focused(owner);
+    owner.on_state = [&](const KeyboardState &) { window.reset(); };
+    seat().modifiers(0, 2);
+    settle();
+    EXPECT_EQ(window, nullptr);
 }
 
 TEST_F(InputTest, HeldKeysRepeatUntilReleased) {
@@ -844,6 +905,10 @@ TEST_F(InputTest, DevicesComeAndGo) {
     seat().enter(surface(), 1, 1);
     wl_touch_send_down(seat().touches.at(0), 1, 1, surface().resource, 0, 0, 0);
     settle();
+    std::vector<bool> keyboards;
+    const auto listener = connection->on_keyboard_changed.listen(
+        [&] { keyboards.push_back(connection->has_keyboard()); });
+    EXPECT_TRUE(connection->has_keyboard());
     seat().set_capabilities(0);
     settle();
     EXPECT_EQ(owner.pointers.back().kind, Kind::leave);
@@ -852,6 +917,10 @@ TEST_F(InputTest, DevicesComeAndGo) {
     EXPECT_TRUE(seat().pointers.empty() && seat().keyboards.empty() && seat().touches.empty());
     seat().set_capabilities(WL_SEAT_CAPABILITY_POINTER | WL_SEAT_CAPABILITY_KEYBOARD);
     settle();
+    seat().set_capabilities(WL_SEAT_CAPABILITY_KEYBOARD);
+    seat().set_capabilities(WL_SEAT_CAPABILITY_POINTER | WL_SEAT_CAPABILITY_KEYBOARD);
+    settle();
+    EXPECT_EQ(keyboards, (std::vector{false, true}));
     EXPECT_EQ(seat().pointers.size(), 1U);
     EXPECT_EQ(seat().keyboards.size(), 1U);
     seat().focus(surface());

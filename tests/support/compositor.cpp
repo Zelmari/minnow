@@ -1428,6 +1428,10 @@ void Compositor::freeze(bool frozen) {
         }));
 }
 
+void Compositor::read_requests() {
+    wl_event_loop_dispatch(wl_display_get_event_loop(display_), 0);
+}
+
 void Compositor::accept(Fd client) {
     wl_client_create(display_, client.release());
 }

@@ -96,6 +96,10 @@ class Loop {
     Hook on_prepare(Callback callback);
     // Runs once, before the loop sleeps again.
     void defer(Callback callback);
+    // Hears true after everything else, right before the loop looks for something
+    // to do and perhaps sleeps, and false when it goes on. For whoever must notice
+    // that something hangs. There can be only one.
+    void on_sleep(std::function<void(bool asleep)> callback) { on_sleep_ = std::move(callback); }
 
     // Runs until quit(). Returns the exit code.
     int run();
@@ -118,6 +122,7 @@ class Loop {
     std::list<std::unique_ptr<Watch::Entry>> watches_;
     std::list<std::unique_ptr<Hook::Entry>> hooks_;
     std::vector<Callback> deferred_;
+    std::function<void(bool)> on_sleep_;
     std::multimap<Clock::time_point, Timer *> timers_; // by the time they are due
     std::optional<int> exit_code_;
     int depth_ = 0;

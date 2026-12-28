@@ -134,6 +134,7 @@ struct Seat::Events {
                           std::uint32_t locked, std::uint32_t layout) {
         if (self.keys_ != nullptr) {
             self.keys_->set_modifiers(held, latched, locked, layout);
+            self.tell_state();
         }
     }
     static void repeat_info(Seat &self, std::int32_t rate, std::int32_t delay) {
@@ -273,7 +274,8 @@ Seat::Seat(Connection::Internal &internal, std::uint32_t name, wl_seat *seat)
 }
 
 void Seat::capabilities(std::uint32_t capabilities) {
-    has_keyboard_ = (capabilities & WL_SEAT_CAPABILITY_KEYBOARD) != 0;
+    const bool had_keyboard =
+        std::exchange(has_keyboard_, (capabilities & WL_SEAT_CAPABILITY_KEYBOARD) != 0);
     if ((capabilities & WL_SEAT_CAPABILITY_POINTER) == 0) {
         cursor_shapes_.reset();
         cursor_surface_.reset();
@@ -295,6 +297,9 @@ void Seat::capabilities(std::uint32_t capabilities) {
         wl_touch_add_listener(touch_.get(), &Events::touch, this);
     }
     update_keyboard();
+    if (had_keyboard != has_keyboard_) {
+        internal_.connection.on_keyboard_changed.emit();
+    }
 }
 
 void Seat::want_keyboard(bool wanted) {
@@ -468,6 +473,7 @@ void Seat::keymap(std::uint32_t format, Fd fd, std::uint32_t size) {
 void Seat::load_keymap() {
     repeat_timer_.stop();
     keys_.reset();
+    told_state_.reset();
     if (!keymap_ || keymap_size_ == 0) {
         return;
     }
@@ -538,6 +544,9 @@ void Seat::route_keys() {
         return;
     }
     repeat_timer_.stop();
+    // The new owner has to hear of the state, even if it is the same.
+    const bool known = told_state_.has_value();
+    told_state_.reset();
     if (keys_ != nullptr) {
         keys_->reset_compose();
     }
@@ -548,6 +557,9 @@ void Seat::route_keys() {
     // That may have hidden the new one.
     if (window != nullptr && keyboard_window_ == window && !others_focus(window)) {
         window->owner_.keyboard_focus(true);
+    }
+    if (known && keys_ != nullptr && !told_state_) {
+        tell_state();
     }
 }
 
@@ -583,10 +595,20 @@ void Seat::tell_key(KeyEvent &event) {
     // A copy, because the owner may give up the keyboard while it reads this.
     std::string text;
     if (keys_ != nullptr) {
-        text = keys_->translate(event, keyboard_window_->text_field_.has_value());
+        text = keys_->translate(event, keyboard_window_->composes());
     }
     event.text = text;
     keyboard_window_->owner_.key(event);
+    // It may be part of a password.
+    explicit_bzero(text.data(), text.size());
+}
+
+void Seat::tell_state() {
+    auto state = keys_->state();
+    if (keyboard_window_ != nullptr && told_state_ != state) {
+        told_state_ = state;
+        keyboard_window_->owner_.keyboard_state(state);
+    }
 }
 
 // Input methods

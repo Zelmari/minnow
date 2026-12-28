@@ -68,6 +68,12 @@ class Owner : public WindowOwner {
             on_focus(focused);
         }
     }
+    void keyboard_state(const KeyboardState &state) override {
+        states.push_back(state);
+        if (on_state) {
+            on_state(state);
+        }
+    }
     void key(const KeyEvent &event) override {
         keys.push_back(event);
         texts.emplace_back(event.text);
@@ -110,12 +116,14 @@ class Owner : public WindowOwner {
     std::vector<PointerEvent> pointers;
     std::vector<TouchEvent> touches;
     std::vector<KeyEvent> keys;
+    std::vector<KeyboardState> states;
     std::vector<std::string> texts, edits, notes;
     std::function<void()> on_prepare, on_paint, on_closed;
     std::function<void(const PointerEvent &)> on_pointer;
     std::function<void(const TouchEvent &)> on_touch;
     std::function<void(const KeyEvent &)> on_key;
     std::function<void(bool)> on_focus;
+    std::function<void(const KeyboardState &)> on_state;
     std::function<void(const TextEdit &)> on_edit;
 
   private:

@@ -8,6 +8,8 @@
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <gtest/gtest.h>
 #include <memory>
@@ -436,6 +438,34 @@ TEST_F(CheckTest, FindsMistakesInOtherFiles) {
     EXPECT_EQ(result.problems[0].file, "parts/theme.lua");
     EXPECT_EQ(result.problems[0].line, 2);
     EXPECT_EQ(result.problems[0].suggestion, "theme");
+}
+
+// minnow-lock shows it, and that program has only a few modules.
+TEST_F(CheckTest, KnowsWhatALockScreenCannotDo) {
+    const std::string lock_screen = "local ui = require('minnow.ui')\n"
+                                    "ui.lock_screen { content = function() return ui.row {} end }";
+    EXPECT_EQ(problems(lock_screen), "");
+    EXPECT_TRUE(problems(lock_screen + "\nrequire('minnow.battery')")
+                    .contains("error there is no module 'minnow.battery'"));
+    EXPECT_EQ(problems(lock_screen + "\nui.bar { content = function() return ui.row {} end }"),
+              "3:0 error the lock screen shows only ui.lock_screen\n");
+    EXPECT_EQ(
+        problems(lock_screen + "\nui.lock_screen { content = function() return ui.row {} end }"),
+        "3:0 error there is already a lock screen. It covers every monitor\n");
+
+    // The name of the file says what it should be.
+    auto folder = testing::TempDir() + "minnow-check-XXXXXX";
+    ASSERT_NE(mkdtemp(folder.data()), nullptr);
+    std::ofstream(folder + "/init.lua") << lock_screen;
+    std::ofstream(folder + "/lock.lua") << "local ui = require('minnow.ui')";
+    const auto shell = check_file(*loop, folder, "init.lua");
+    const auto lock = check_file(*loop, folder, "lock.lua");
+    std::filesystem::remove_all(folder);
+    ASSERT_EQ(shell.problems.size(), 1U);
+    EXPECT_EQ(shell.problems[0].line, 2);
+    EXPECT_TRUE(shell.problems[0].message.contains("a file of its own"));
+    ASSERT_EQ(lock.problems.size(), 1U);
+    EXPECT_TRUE(lock.problems[0].message.contains("describes no lock screen"));
 }
 
 TEST_F(CheckTest, WritesJson) {

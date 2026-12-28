@@ -3,6 +3,7 @@
 #include "wayland/internal.hpp"
 #include "wayland/keyboard.hpp"
 
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -26,6 +27,7 @@ class Seat {
     std::uint32_t name() const noexcept { return name_; }
     wl_seat *object() const noexcept { return seat_.get(); }
 
+    bool has_keyboard() const noexcept { return has_keyboard_; }
     // A keyboard is only asked for while a window can use it.
     void want_keyboard(bool wanted);
     // Popups that take the keys of other windows have come or gone.
@@ -61,6 +63,7 @@ class Seat {
     void key(std::uint32_t serial, std::uint32_t time, std::uint32_t key, bool pressed);
     void repeat();
     void tell_key(KeyEvent &event);
+    void tell_state();
     bool others_focus(const Window *window) const noexcept;
 
     void touch_cancelled();
@@ -90,6 +93,7 @@ class Seat {
     Fd keymap_;
     std::uint32_t keymap_size_ = 0;
     std::unique_ptr<Keyboard> keys_; // only with the focus
+    std::optional<KeyboardState> told_state_;
     int repeat_rate_ = 25, repeat_delay_ = 600;
     std::uint32_t repeat_key_ = 0, repeat_serial_ = 0, repeat_time_ = 0;
     Loop::Timer repeat_timer_;

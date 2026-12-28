@@ -77,6 +77,7 @@ ui.bar {
 - `minnow.brightness`: The brightness of built-in monitors and of keyboards.
 - `minnow.clipboard`: What was copied: text and pictures, with a history.
 - `minnow.files`: Read, write and watch files.
+- `minnow.lock_screen`: What the lock screen has to say. Only for `lock.lua`.
 - `minnow.media`: What music and video players are playing, and buttons to control them.
 - `minnow.network`: The connection in use, Wi-Fi networks, VPNs and airplane mode.
 - `minnow.notifications`: Receives notifications from programs, for you to show.
@@ -515,6 +516,19 @@ ui.defaults {
 - `timeout`: number, 0 to 86400, seconds. How long it stays. With 0, until the mistake is corrected or you click it. Default: `0`.
 - `check_time`: number, 0 to 60, seconds. How long checking a changed config may take until a message says so. With 0, there is none. Default: `2`.
 - `title_weight`: number, 1 to 1000. How bold the title is, if there is no `content`. Default: `700`.
+
+### ui.lock_screen
+
+Covers every monitor while the screen is locked. Only for `lock.lua`, see minnow.lock_screen.
+
+There can be only one. It is always open, and handlers in it never run.
+
+```lua
+ui.lock_screen {
+  background = "#101218", align = "center", justify = "center",
+  content = function(monitor) return ui.entry { width = 320, placeholder = "Password" } end,
+}
+```
 
 ### Options of all windows
 
@@ -1204,7 +1218,7 @@ ui.find("history"):scroll_to_row(20)
 
 ## window_handle
 
-What `ui.bar`, `ui.panel`, `ui.popup` and `ui.window` return. `exists` is false once it is gone.
+What `ui.bar`, `ui.panel` and other functions for windows return. `exists` is false once it is gone.
 
 - `id`: string. Its `id`.
 - `is_open`: true or false. Whether it is on screen. What reads it updates when that changes.
@@ -1953,6 +1967,55 @@ Why a file could not be written.
 - `"full"`: There is no space left.
 - `"wrong_path"`: Something in the path is not what it should be, such as a file in place of a folder.
 - `"failed"`: Anything else. See the message.
+
+# minnow.lock_screen
+
+What the lock screen has to say. Only for `lock.lua`.
+
+The lock screen is a program of its own, `minnow-lock`. It looks as `lock.lua` says, which is next to `init.lua`. Without that file, or if it has a mistake, Minnow shows a plain lock screen instead.
+
+In `lock.lua` there are only `minnow`, `minnow.ui`, `minnow.time` and this module. Every `ui.entry` shows a dot for each letter of the password. No config ever gets the password, and none can unlock the screen. Nothing on the lock screen can be clicked.
+
+Show at least `problem` and `message`, because they say what to do.
+
+Try it out before you lock the screen: `minnow check ~/.config/minnow/lock.lua` finds mistakes, and `minnow shot --config ~/.config/minnow/lock.lua lock.png` draws a picture of it.
+
+```lua
+local ui = require("minnow.ui")
+local time = require("minnow.time")
+local lock_screen = require("minnow.lock_screen")
+
+ui.lock_screen {
+  background = "#101218", color = "#eceff4", gap = 16, align = "center", justify = "center",
+  content = function()
+    return ui.column {
+      gap = 12, align = "center",
+      ui.text { size = 84, function() return time.format("%H:%M") end },
+      ui.entry {
+        width = 320, padding = 12, radius = 12, background = "#ffffff12",
+        placeholder = function() return lock_screen.checking and "Checking…" or "Password" end,
+      },
+      ui.text { visible = function() return lock_screen.caps_lock end, "Caps Lock is on" },
+      ui.text { function() return lock_screen.layout or "" end },
+      ui.text { color = "#ff8078", function() return lock_screen.problem or "" end },
+      ui.text { function() return lock_screen.message or "" end },
+      ui.text {
+        visible = function() return lock_screen.typed > 0 end,
+        "Press Enter",
+      },
+    }
+  end,
+}
+```
+
+## Values of minnow.lock_screen
+
+- `checking`: true or false. Whether the password is being checked.
+- `typed`: whole number. How many letters of the password were typed.
+- `problem`: string or `nil`. What went wrong, such as `Wrong password`. `nil`: Nothing is wrong.
+- `message`: string or `nil`. What the system says or asks, such as `Place your finger on the reader`. `nil`: There is nothing to say.
+- `caps_lock`: true or false. Whether Caps Lock is on.
+- `layout`: string or `nil`. The name of the keyboard layout, such as `English (US)`. `nil`: There is no keyboard.
 
 # minnow.media
 

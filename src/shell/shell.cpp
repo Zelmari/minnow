@@ -34,6 +34,8 @@ const char *name(script::WindowKind kind) {
         return "panel";
     case script::WindowKind::popup:
         return "popup";
+    case script::WindowKind::lock_screen:
+        return "lock screen";
     case script::WindowKind::window:
     case script::WindowKind::mistakes:
         break;

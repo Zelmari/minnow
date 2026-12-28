@@ -177,7 +177,9 @@ bool accepts(Prop prop, Element type, ui::State state) noexcept {
 }
 
 std::string_view window_name(WindowKind kind) noexcept {
-    static constexpr std::array names{"ui.bar", "ui.panel", "ui.popup", "ui.window"};
+    static constexpr std::array names{"ui.bar",    "ui.panel",    "ui.popup",
+                                      "ui.window", "ui.mistakes", "ui.lock_screen"};
+    static_assert(names.size() == std::size(window_types));
     return names[static_cast<std::size_t>(kind)];
 }
 
@@ -2098,7 +2100,9 @@ std::unique_ptr<Content> Elements::fill_tooltip(std::uint32_t callback, ui::Node
 
 Elements::Elements(Engine &engine, ui::Context &context)
     : engine_(engine), context_(context),
-      turn_ends_(engine.loop().on_prepare([this] { recent_ = {}; })) {}
+      turn_ends_(engine.loop().on_prepare([this] { recent_ = {}; })) {
+    static_assert(std::tuple_size_v<decltype(window_defaults_)> == std::size(window_types));
+}
 
 Elements::~Elements() {
     while (!contents_.empty()) {
@@ -2120,7 +2124,7 @@ Content::Content(Elements &elements, const Window &window, ui::Node &root, const
     const Untracked untracked;
     const Engine::InScope scope(engine, scope_);
     Place place{.line = origin.line, .file = origin.file, .type = root.type()};
-    for (std::int8_t kind = 0; kind < 4; ++kind) {
+    for (std::int8_t kind = 0; kind < std::ssize(window_types); ++kind) {
         if (window_name(static_cast<WindowKind>(kind)) == origin.element) {
             place.window = kind;
         }

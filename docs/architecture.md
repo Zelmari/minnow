@@ -48,6 +48,7 @@ timer.start(5s);              // one shot; start again to repeat
 timer.start(60s, 2s);         // may be up to 2 s late, so it can share a wakeup
 loop.defer([] { ... });       // once, before the loop sleeps again
 loop.on_prepare([] { ... });  // every time before it sleeps, for example to flush Wayland
+loop.on_sleep([](bool asleep) { ... });  // only for minnow-lock, which must notice when it hangs
 ```
 
 Timers need no file descriptor. `WallTimer` follows the clock on the wall, including changes and suspend, and is meant for clocks.
@@ -342,6 +343,26 @@ Looks, layout, times that can be seen and formats belong to the config: `src/ui/
 | How long a program may take to answer: 2 to 90 seconds | One that hangs must not hold up the others. `on_done` gets `"timed_out"`, `"no_answer"` or `"unavailable"` |
 | Changes of other programs are collected for 10 to 150 milliseconds | One that changes something all the time must not keep the processor busy |
 | A list keeps 4 rows out of sight, and letters are made 64 pixels before they are seen | It saves work and does not change the picture |
+
+## The lock screen
+
+Three processes, each with as little as possible to do:
+
+| Process | Job |
+| --- | --- |
+| `minnow-lock`, the supervisor | Starts the one below, and starts it again if it crashes or hangs. Does nothing else |
+| its child, the lock screen | Asks the compositor to lock, draws, takes the keys and keeps the password in a `ui::Secret` |
+| `minnow-auth`, one for each attempt | Gets the password through a pipe and asks PAM. Its modules can be anything, so they get a process that is gone a moment later |
+
+- **Hidden first.** The request to lock is sent before the config, the fonts or a picture are read.
+- **It stays locked.** Compositors keep the session locked when a lock screen goes away. So the supervisor does not have to be fast, only certain: once a run has asked for the lock and ended without an answer, it always starts another one. After the first crash there is only the plain look of `built_in_look.cpp`, never `lock.lua` again.
+- **A look that hangs is replaced.** The lock screen sets a timer (`Run::busy`) when it wakes up and stops it before it sleeps, and only the supervisor waits for that timer. If one turn of the loop takes longer than 5 seconds, the supervisor kills the lock screen. Nothing wakes up for this. A process that waits for a network drive cannot even be killed, so the supervisor keeps a copy of the connection to the compositor and shuts that down. If the plain look hangs as well, the next one leaves out everything from the home folder, such as fonts and compose sequences. That one has no limit, because nothing could take its place.
+- **The config only sees `Status`**: how many letters there are, never which. It gets no keys and no clicks. What it draws is made opaque.
+- **Nobody is waited for.** Messages that nobody reads are lost (`complain.hpp`).
+- **PAM decides how fast somebody can try.** Its delay after a wrong password must not be skipped, so an attempt that has the password goes on after Escape, and only its answer is ignored. An attempt without one ends at once, and no module hears of it, because `pam_faillock` would count it.
+- **Closed to other programs.** Both programs are installed with mode 0711, so that the kernel lets nobody else of the same user look into them, and switch off core dumps. Libwayland still has the codes of the last keys in its buffer, and PAM modules make copies of their own.
+
+Tests never use the PAM files or accounts of the computer: `tests/support/fake_auth.cpp` takes the place of `minnow-auth`, and `test-minnow-auth` reads PAM files from a folder of the test.
 
 ## Tests
 

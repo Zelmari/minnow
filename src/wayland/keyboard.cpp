@@ -1,5 +1,8 @@
 #include "wayland/keyboard.hpp"
 
+#include "base/limits.hpp"
+#include "wayland/internal.hpp"
+
 #include <array>
 #include <cstdlib>
 #include <xkbcommon/xkbcommon-compose.h>
@@ -57,6 +60,18 @@ Result<std::unique_ptr<Keyboard>> Keyboard::create(std::string_view keymap) {
 void Keyboard::set_modifiers(std::uint32_t held, std::uint32_t latched, std::uint32_t locked,
                              std::uint32_t layout) {
     xkb_state_update_mask(state_.get(), held, latched, locked, 0, 0, layout);
+}
+
+KeyboardState Keyboard::state() const {
+    const auto active = [&](const char *name) {
+        return xkb_state_mod_name_is_active(state_.get(), name, XKB_STATE_MODS_EFFECTIVE) > 0;
+    };
+    const auto layout = xkb_state_serialize_layout(state_.get(), XKB_STATE_LAYOUT_EFFECTIVE);
+    const char *name = xkb_keymap_layout_get_name(keymap_.get(), layout);
+    return {.caps_lock = active(XKB_MOD_NAME_CAPS),
+            .num_lock = active(XKB_MOD_NAME_NUM),
+            .layout = cut(name == nullptr ? "" : name, limits::name),
+            .layouts = static_cast<int>(xkb_keymap_num_layouts(keymap_.get()))};
 }
 
 bool Keyboard::repeats(std::uint32_t key) const noexcept {

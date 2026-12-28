@@ -198,8 +198,14 @@ void Loop::turn(Duration limit) {
     const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(sleep);
     const timespec timeout{.tv_sec = seconds.count(), .tv_nsec = (sleep - seconds).count()};
     std::array<epoll_event, 16> events;
+    if (on_sleep_) {
+        on_sleep_(true);
+    }
     const int count = epoll_pwait2(epoll_.get(), events.data(), events.size(),
                                    sleep == Duration::max() ? nullptr : &timeout, nullptr);
+    if (on_sleep_) {
+        on_sleep_(false);
+    }
     for (int i = 0; i < count; ++i) {
         auto *entry = static_cast<Watch::Entry *>(events[static_cast<std::size_t>(i)].data.ptr);
         if (!entry->stopped) {

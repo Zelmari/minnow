@@ -21,7 +21,7 @@ class Secret {
 
     std::span<const char> bytes() const noexcept { return {data_, size_}; }
     // Returns false and changes nothing if there is no room, or no memory that
-    // cannot be swapped out.
+    // can be protected like this.
     bool insert(std::size_t at, std::string_view text) noexcept;
     void erase(std::size_t begin, std::size_t end) noexcept;
     void clear() noexcept { erase(0, size_); }
