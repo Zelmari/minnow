@@ -6,6 +6,7 @@
 #include <array>
 #include <atomic>
 #include <cerrno>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <linux/fuse.h>
@@ -32,6 +33,8 @@ class SlowDrive {
         answer,
         // Everything but the content of files.
         keep_content,
+        // Files can only be read once.
+        keep_second_look,
         // Nothing gets an answer.
         dead,
     };
@@ -40,7 +43,7 @@ class SlowDrive {
     SlowDrive(int connection, std::map<std::string, std::string> files, Mode mode)
         : connection_(connection), stop_(eventfd(0, EFD_CLOEXEC)), mode_(mode) {
         for (auto &[name, content] : files) {
-            files_.push_back({name, std::move(content)});
+            files_.push_back({.name = name, .content = std::move(content)});
         }
         thread_ = std::thread([this] { run(); });
     }
@@ -59,7 +62,7 @@ class SlowDrive {
             answer(request);
         }
     }
-    // The size has to stay the same, so that nobody notices.
+    // Nobody notices if the size stays the same.
     void replace(const std::string &name, std::string content) {
         const std::lock_guard lock(mutex_);
         std::ranges::find(files_, name, &File::name)->content = std::move(content);
@@ -84,6 +87,7 @@ class SlowDrive {
     using Message = std::vector<char>;
     struct File {
         std::string name, content;
+        bool seen = false; // to its end
     };
 
     static fuse_in_header header(const Message &message) {
@@ -119,15 +123,24 @@ class SlowDrive {
             Message message(buffer.begin(), buffer.begin() + size);
             const auto opcode = header(message).opcode;
             const std::lock_guard lock(mutex_);
-            const bool keep = mode_ == Mode::dead
-                                  ? opcode != FUSE_INIT
-                                  : mode_ == Mode::keep_content && opcode == FUSE_READ;
+            const bool keep = mode_ == Mode::dead ? opcode != FUSE_INIT
+                                                  : opcode == FUSE_READ && keeps_content(message);
             if (keep) {
                 kept_.push_back(std::move(message));
             } else {
                 answer(message);
             }
         }
+    }
+
+    bool keeps_content(const Message &message) {
+        if (mode_ != Mode::keep_second_look) {
+            return mode_ == Mode::keep_content;
+        }
+        auto &file = files_[header(message).nodeid - 2];
+        const bool seen = file.seen;
+        file.seen = seen || body<fuse_read_in>(message).offset >= file.content.size();
+        return seen;
     }
 
     void send(std::uint64_t unique, int error, const void *data = nullptr,
@@ -185,7 +198,10 @@ class SlowDrive {
         }
         case FUSE_OPEN: {
             // Later versions of the protocol have a longer one.
-            const std::array<char, 16> out{};
+            std::array<char, 16> out{};
+            // The kernel would remember what it has read.
+            const std::uint32_t flags = mode_ == Mode::keep_second_look ? FOPEN_DIRECT_IO : 0;
+            std::memcpy(out.data() + offsetof(fuse_open_out, open_flags), &flags, sizeof(flags));
             send(in.unique, 0, out.data(), out.size());
             return;
         }

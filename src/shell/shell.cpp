@@ -172,7 +172,9 @@ void Shell::reload(std::function<void(bool)> done) {
 
 void Shell::check() {
     watcher_.add_folder(options_.config.folder);
+    checking_ = true;
     checker_.check(options_.config, [this](const auto &problems) {
+        checking_ = false;
         slow_.stop();
         if (!problems) {
             log(Level::warning, "The config could not be checked before the reload");
@@ -195,11 +197,15 @@ void Shell::check() {
             show_problems();
         }
         finish_reload(false);
+        if (std::exchange(asked_again_, false)) {
+            plan_reload();
+        }
     });
 }
 
 void Shell::load() {
     config_reload_.stop(); // this is what it was for
+    asked_again_ = false;
     watcher_.add_folder(options_.config.folder);
     const auto patience = std::exchange(drive_patience, config_ ? drive_patience : disk_patience);
     auto missed = settings_ ? settings_->start_again() : Settings::Missed();
@@ -283,6 +289,12 @@ void Shell::plan_reload() {
         return;
     }
     if (config_reload_.running()) {
+        return;
+    }
+    // A check that starts anew each time would never end if the config asks often.
+    // What is loaded after it is new enough, but its mistakes may be old.
+    if (checking_) {
+        asked_again_ = true;
         return;
     }
     if (failure_.empty() && !message_shown_ && !telling_) {

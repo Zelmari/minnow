@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <utility>
 #include <vector>
 
 namespace minnow::image {
@@ -225,17 +226,14 @@ Result<Pixels> convert(const Source &source, const Target &target) {
         source.height >= much * shown.picture_height) {
         return shrink(source, shown);
     }
-    auto pixels = Pixels::create(source.width, source.height);
-    if (!pixels) {
-        return pixels;
-    }
-    auto *to = pixels->data();
-    for (int y = 0; y < source.height; ++y) {
+    std::vector<std::uint32_t> line(static_cast<std::size_t>(source.width));
+    const auto row = [&](int y) {
         for (int x = 0; x < source.width; ++x) {
-            *to++ = source.pixel(x, y);
+            line[static_cast<std::size_t>(x)] = source.pixel(x, y);
         }
-    }
-    return fit(std::move(*pixels), source.width, source.height, target);
+        return std::as_const(line).data();
+    };
+    return fit(row, source.width, source.height, source.width, source.height, target);
 }
 
 Layout layout_of(RawImage::Format format) {
