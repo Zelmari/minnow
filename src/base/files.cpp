@@ -480,14 +480,22 @@ void FileWriter::start(Job &job) {
         {.path = job.path,
          .work =
              [&job, &turn, &before, shell = getpid()](const Errand::Send &send) {
-                 // If the shell has to do this itself, it must not wait.
+                 pollfd end{.fd = before.get(), .events = POLLIN, .revents = 0};
+                 bool my_turn = true;
                  if (getpid() != shell) {
                      turn.wait();
-                     pollfd end{.fd = before.get(), .events = POLLIN, .revents = 0};
                      while (before && poll(&end, 1, -1) < 0 && errno == EINTR) {
                      }
+                 } else {
+                     // The shell has to do this itself, and must not wait.
+                     my_turn = !turn.must_wait() && (!before || poll(&end, 1, 0) > 0);
                  }
-                 const auto result = job.work(job.path);
+                 const auto result =
+                     my_turn ? job.work(job.path)
+                             : failure("Could not write " + job.path +
+                                           ": an older text is still being written, and no "
+                                           "process could be started to wait for that",
+                                       EAGAIN);
                  turn.done();
                  send(pack(result.transform([] { return std::string(); })));
              },

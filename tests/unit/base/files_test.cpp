@@ -35,6 +35,13 @@ class ReadWriteTest : public testing::LoopFixture {
     const std::string runtime =
         std::getenv("XDG_RUNTIME_DIR") ? std::getenv("XDG_RUNTIME_DIR") : "";
 
+    // For a change that must take long. If a test fails, it ends anyway.
+    void wait_for_go() const {
+        for (int i = 0; i < 30000 && access(path("go").c_str(), F_OK) != 0; ++i) {
+            std::this_thread::sleep_for(1ms);
+        }
+    }
+
     std::vector<std::string> names() const {
         std::vector<std::string> result;
         for (const auto &entry : fs::directory_iterator(folder)) {
@@ -324,9 +331,7 @@ TEST_F(ReadWriteTest, EveryTextIsWrittenEvenIfItTakesLongerThanTheEnd) {
         writer.update(
             path("a"),
             [&](const Result<std::string> &old) {
-                while (access(path("go").c_str(), F_OK) != 0) {
-                    std::this_thread::sleep_for(1ms);
-                }
+                wait_for_go();
                 return *old + "+1";
             },
             limits::file);
@@ -514,6 +519,35 @@ TEST_F(ReadWriteTest, OnePathIsAlwaysOneFile) {
     ASSERT_TRUE(until([&] { return text_of(path("two/a")).ends_with('3'); }));
     EXPECT_EQ(text_of(path("two/a")), "123") << "the older text went where the link leads now";
     ASSERT_TRUE(until([&] { return fs::is_empty(path("minnow/writing")); }));
+}
+
+// A text that waits must not be written by the shell itself before the older one.
+TEST_F(ReadWriteTest, DoesNotOvertakeWithoutOtherProcesses) {
+    setenv("XDG_RUNTIME_DIR", folder.c_str(), 1);
+    put("a", "old");
+    std::optional<FileWriter> first(std::in_place, *loop);
+    first->update(
+        path("a"),
+        [&](const Result<std::string> &) {
+            wait_for_go();
+            return "1";
+        },
+        limits::file);
+    rlimit before{};
+    getrlimit(RLIMIT_NPROC, &before);
+    const rlimit none{.rlim_cur = 0, .rlim_max = before.rlim_max};
+    FileWriter writer(*loop);
+    int code = 0;
+    setrlimit(RLIMIT_NPROC, &none);
+    writer.write(path("a"), "2",
+                 [&](const Result<void> &result) { code = result ? -1 : result.error().code; });
+    setrlimit(RLIMIT_NPROC, &before);
+    ASSERT_TRUE(until([&] { return code != 0; }));
+    EXPECT_EQ(code, EAGAIN);
+    EXPECT_EQ(text_of(path("a")), "old");
+    put("go", "");
+    ASSERT_TRUE(until([&] { return fs::is_empty(path("minnow/writing")); }));
+    EXPECT_EQ(text_of(path("a")), "1");
 }
 
 TEST_F(ReadWriteTest, NobodyWaitsForADriveThatIsUnmounted) {
