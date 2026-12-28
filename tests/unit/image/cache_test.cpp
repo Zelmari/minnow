@@ -19,7 +19,9 @@
 #include <sched.h>
 #include <string>
 #include <sys/mount.h>
+#include <sys/ptrace.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/uio.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -757,6 +759,55 @@ TEST_F(CacheTest, DecodersOnlyReachTheirOwnResult) {
             return parts.size() == 3;
         });
         EXPECT_EQ(parts, std::vector<int>({1, 1, 1}));
+    });
+}
+
+// Lets a process that is being traced run to its end, but then changes its result.
+bool end_as_held(pid_t pid) {
+    constexpr long held = 7;
+    int status = 0;
+    while (waitpid(pid, &status, __WALL) == pid && WIFSTOPPED(status)) {
+        __ptrace_syscall_info call{};
+        ptrace(PTRACE_GET_SYSCALL_INFO, pid, sizeof(call), &call);
+        if (call.op != PTRACE_SYSCALL_INFO_ENTRY || call.entry.nr != SYS_exit_group) {
+            ptrace(PTRACE_SYSCALL, pid, nullptr, nullptr);
+            continue;
+        }
+        // The only memory it still shares is its result, which starts with how it ended.
+        std::ifstream maps("/proc/" + std::to_string(pid) + "/maps");
+        std::string line;
+        while (std::getline(maps, line) && !line.contains(" rw-s ")) {
+        }
+        const bool changed = !line.empty() && ptrace(PTRACE_POKEDATA, pid,
+                                                     std::stoull(line, nullptr, 16), held) == 0;
+        return ptrace(PTRACE_DETACH, pid, nullptr, nullptr) == 0 && changed;
+    }
+    return false;
+}
+
+TEST_F(CacheTest, NobodyWaitsForADriveAfterDecodingOnASlowDrive) {
+    const auto folder = files.path() + "/slow";
+    with_dead_drive(folder, [&](Fd &connection) {
+        {
+            SlowDrive drive(connection.get(), {{"a.png", make_png(8, 8, 0xffff0000)}},
+                            SlowDrive::Mode::keep_content);
+            const auto handle = request(folder + "/a.png");
+            until([&] { return drive.files_waited_for() == 1; });
+            // The helper is older than the process it has started.
+            pid_t pid = 0;
+            for (const auto &process : processes()) {
+                pid = std::max(pid, std::atoi(process.filename().c_str()));
+            }
+            ASSERT_EQ(ptrace(PTRACE_SEIZE, pid, nullptr, PTRACE_O_TRACESYSGOOD), 0);
+            ASSERT_EQ(ptrace(PTRACE_INTERRUPT, pid, nullptr, nullptr), 0);
+            drive.answer_all();
+            ASSERT_TRUE(end_as_held(pid));
+            until_loaded(handle);
+            EXPECT_EQ(handle.state(), State::failed);
+            EXPECT_TRUE(handle.error().contains("nonsense")) << handle.error();
+        }
+        connection.reset();
+        until_helper_gone();
     });
 }
 
