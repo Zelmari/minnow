@@ -297,7 +297,8 @@ const Damage &Tree::update(Time now) {
         use_autofocus();
         follow_hover();
         closed = closing_ && !root_->has(flag::animated);
-        if (!unfinished()) {
+        // Rows of lists and what is under the pointer now can need the GPU as well.
+        if (!refresh_fallback() && !unfinished()) {
             break;
         }
     }

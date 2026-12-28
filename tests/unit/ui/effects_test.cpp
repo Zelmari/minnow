@@ -437,6 +437,38 @@ TEST_F(WithEffects, BlurCanComeFromDefaults) {
     EXPECT_FALSE(window.tree.needs_gpu());
 }
 
+// Lists make rows in the middle of a frame, and things appear under the pointer.
+TEST_F(WithEffects, WhatAppearsDuringAFrameHasItsFallbackAtOnce) {
+    window.tree.set_gpu(false);
+    Node *list = window.add(Type::list);
+    list->set(Prop::width, px(50));
+    list->set(Prop::height, px(40));
+    list->set(Prop::row_height, px(20));
+    list->set(Prop::count, px(3));
+    list->set(Prop::on_row, window.note());
+    window.fill = [&](Node &, std::size_t, Node &row) {
+        Node *glass = box(50, 20, {255, 255, 255, 60}, &row);
+        glass->set(Prop::blur, px(4));
+        glass->set(Prop::background, Value::color(red), State::fallback);
+    };
+    frame();
+    EXPECT_FALSE(window.tree.needs_gpu());
+    EXPECT_EQ(window.canvas.at(5, 5), red);
+    EXPECT_FALSE(window.frame_wanted);
+
+    window.move(60, 60);
+    Node *late = box(100, 60, blue);
+    late->set(Prop::position, Value::choice(Position::absolute));
+    late->set(Prop::left, px(55));
+    late->set(Prop::top, px(40));
+    late->set(Prop::blur, px(4), State::hover);
+    late->set(Prop::background, Value::color(green), State::fallback);
+    frame();
+    EXPECT_TRUE(late->has_state(State::hover));
+    EXPECT_FALSE(window.tree.needs_gpu());
+    EXPECT_EQ(window.canvas.at(60, 60), green);
+}
+
 TEST_F(WithEffects, ShowsAnotherWindow) {
     int pixels = 0;
     effects.windows["abc"] = {.width = 80, .height = 40, .picture = &pixels};

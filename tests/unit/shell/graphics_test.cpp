@@ -166,6 +166,14 @@ TEST_F(GraphicsTest, AResetIsHardlyNoticed) {
     until([&] { return shows(yellow, blue); });
 }
 
+TEST_F(GraphicsTest, NothingIsLoadedForRowsOfAListIfItIsForbidden) {
+    start(bars(R"(ui.list { width = 50, height = 20, items = { 1, 2 }, row_height = 20,
+        function() return ui.box { height = 20, blur = 4, fallback = { background = "#ff0000" } } end })",
+               "ui.text { 'b' }", "ui.defaults { gpu = { enabled = false } }"));
+    EXPECT_EQ(shell->screen().graphics(), nullptr);
+    EXPECT_EQ(a().pixel(5, 5), red);
+}
+
 TEST_F(GraphicsTest, AShaderWithAMistakeIsAProblemOfTheConfig) {
     start(bars(R"(ui.shader { code = "blue", width = 50, height = 20,
         fallback = { background = "#ff0000" } })",

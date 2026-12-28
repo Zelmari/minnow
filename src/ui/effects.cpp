@@ -37,7 +37,13 @@ const gpu::Settings &Tree::gpu_settings() const noexcept {
     return first_parts.gpu;
 }
 
-void Tree::refresh_fallback() {
+bool Tree::possible(const Node &node, gpu::Feature feature) const noexcept {
+    return gpu_available_ && gpu_settings().enabled && !node.has(flag::failed) &&
+           (feature != gpu::Feature::live_window || context_.live_windows());
+}
+
+bool Tree::refresh_fallback() {
+    bool changed = false;
     std::vector<Handle> nodes; // hiding one can destroy others
     nodes.reserve(special_.size());
     for (const Node *node : special_) {
@@ -46,12 +52,12 @@ void Tree::refresh_fallback() {
     for (const Handle handle : nodes) {
         if (Node *node = context_.find(handle)) {
             const auto feature = need(*node);
-            const bool possible = gpu_available_ && gpu_settings().enabled &&
-                                  !node->has(flag::failed) &&
-                                  (feature != gpu::Feature::live_window || context_.live_windows());
-            node->set_state(State::fallback, feature && !possible);
+            const bool without = feature && !possible(*node, *feature);
+            changed |= node->has_state(State::fallback) != without;
+            node->set_state(State::fallback, without);
         }
     }
+    return changed;
 }
 
 // Whether anything around it, or it itself, is so transparent that nothing is drawn.
@@ -68,7 +74,8 @@ void Tree::refresh_effects(Time now) {
     needs_gpu_ = false;
     move_time_.reset();
     for (Node *node : special_) {
-        if (!node->has(flag::placed) || node->has_state(State::fallback) || !need(*node)) {
+        const auto feature = need(*node);
+        if (!node->has(flag::placed) || !feature || !possible(*node, *feature)) {
             continue;
         }
         needs_gpu_ = true;
