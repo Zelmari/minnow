@@ -109,7 +109,7 @@ TEST(Shade, EllipsesHaveSmoothExactEdges) {
 
 // Blurs the exact coverage of the box with a true Gaussian, and compares it with
 // the shadow on a see-through picture.
-void check_shadow(float radius, float blur, float width, float height) {
+void check_shadow(const Corners &corners, float blur, float width, float height) {
     const double deviation = static_cast<double>(blur) / 2;
     const int margin = static_cast<int>(std::ceil(blur * 2));
     Picture box(static_cast<int>(width) + 2 * margin, static_cast<int>(height) + 2 * margin);
@@ -117,12 +117,12 @@ void check_shadow(float radius, float blur, float width, float height) {
     const Rect rect{static_cast<float>(margin), static_cast<float>(margin), width, height};
     Raster raster;
     raster.begin(view(box));
-    raster.box(rect, round(radius), solid(black));
+    raster.box(rect, corners, solid(black));
     raster.end();
     // The box itself is far away, so that nothing is cut out.
     const Rect away{rect.x + 5000, rect.y, width, height};
     raster.begin(view(shadow));
-    raster.shadow(away, round(radius), {-5000, 0, blur, 0, black});
+    raster.shadow(away, corners, {-5000, 0, blur, 0, black});
     raster.end();
 
     std::vector<double> kernel;
@@ -162,21 +162,28 @@ void check_shadow(float radius, float blur, float width, float height) {
     }
     const auto stride = static_cast<std::size_t>(box.width);
     // Half a level is lost by rounding.
-    EXPECT_LT(largest, 1.5) << "radius " << radius << ", blur " << blur << ", " << width << "x"
-                            << height << ": " << (shadow.pixels[where] >> 24) << " instead of "
-                            << exact[where] << " at "
+    EXPECT_LT(largest, 1.5) << "radius " << corners.top_left << ", blur " << blur << ", " << width
+                            << "x" << height << ": " << (shadow.pixels[where] >> 24)
+                            << " instead of " << exact[where] << " at "
                             << where % stride - static_cast<std::size_t>(margin) << ","
                             << where / stride - static_cast<std::size_t>(margin);
 }
 
 TEST(Raster, ShadowsAreGaussian) {
-    check_shadow(0, 10, 60, 40);
-    check_shadow(12, 10, 60, 40);
-    check_shadow(12, 40, 60, 40);
-    check_shadow(30, 6, 90, 60);
-    check_shadow(30, 20, 60, 60);
-    check_shadow(50, 4, 120, 110);
-    check_shadow(3, 60, 8, 8);
+    check_shadow({}, 10, 60, 40);
+    check_shadow(round(12), 10, 60, 40);
+    check_shadow(round(12), 40, 60, 40);
+    check_shadow(round(30), 6, 90, 60);
+    check_shadow(round(30), 20, 60, 60);
+    check_shadow(round(50), 4, 120, 110);
+    check_shadow(round(3), 60, 8, 8);
+}
+
+// The largest corners above and below are higher than the box together.
+TEST(Raster, ShadowsOfUnequalCornersAreGaussian) {
+    check_shadow({40, 0, 40, 0}, 10, 90, 50);
+    check_shadow({5, 45, 2, 45}, 20, 100, 50);
+    check_shadow({0, 10, 0, 50}, 6, 60, 60);
 }
 
 TEST(Raster, SharpAndSlightlyBlurredShadowsLookAlike) {

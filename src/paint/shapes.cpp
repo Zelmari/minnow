@@ -400,7 +400,9 @@ float ShadowShape::find_nearby(int y) const {
             const float away = (middle - sample.y) * scale;
             sample.now = std::fabs(away) < row_reach ? sample.weight * shade::gaussian(away) : 0;
         }
-        if (sample.now > 1e-4F) {
+        // With a large corner above on one side and one below on the other, both count
+        // the rows in between, and the middle takes one of them away again.
+        if (std::fabs(sample.now) > 1e-4F) {
             total += sample.now;
             scratch_.nearby.push_back(static_cast<int>(i));
         }
