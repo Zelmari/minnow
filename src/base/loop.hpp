@@ -106,6 +106,8 @@ class Loop {
     void quit(int code = 0) noexcept { exit_code_ = code; }
     // Handles what is ready, or waits up to the limit for something. For tests.
     void turn(Duration limit = Duration::max());
+    // Makes every timer due earlier, as if this much time had passed. For tests.
+    void skip(Duration time);
 
   private:
     struct Once {

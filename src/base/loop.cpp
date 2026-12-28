@@ -185,6 +185,13 @@ std::optional<Loop::Duration> Loop::sleep_time() const noexcept {
     return std::max<Duration>(latest - Clock::now(), Duration::zero());
 }
 
+void Loop::skip(Duration time) {
+    for (auto &[due, timer] : std::exchange(timers_, {})) {
+        timer->latest_ -= time;
+        timer->place_ = timers_.emplace(due - time, timer);
+    }
+}
+
 void Loop::turn(Duration limit) {
     ++depth_;
     run_deferred();
