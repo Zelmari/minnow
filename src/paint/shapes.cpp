@@ -2,6 +2,7 @@
 
 #include "paint/shade.hpp"
 
+#include <array>
 #include <cstring>
 #include <limits>
 
@@ -163,7 +164,8 @@ Span RoundedBox::row(const Kernels &kernels, const Row &row, std::uint8_t *mask)
         CornerRow corner{sides.x0, sides.x1, height, 0, 0, side, 0, 0};
         int which = above;
         corner.y = sides.y0 + radii.y[above] - middle;
-        if (!(corner.y > 0)) {
+        // A sharp one leaves its row to the other, which can be as high as the box.
+        if (!(corner.y > 0 && radii.x[above] > 0)) {
             which = below;
             corner.y = middle - (sides.y1 - radii.y[below]);
         }
@@ -218,6 +220,18 @@ Span RoundedBox::row(const Kernels &kernels, const Row &row, std::uint8_t *mask)
     };
     edge(span.begin, span.even_begin, left);
     edge(span.even_end, span.end, right);
+    // Large corners across from each other, such as those inside of a thick border, can
+    // both reach the same pixels. Until now these have only the one on the left.
+    const int both_end = std::min(even_begin, span.end);
+    for (int x = std::max(even_end, span.begin); right.ix > 0 && x < both_end;) {
+        std::array<std::uint8_t, 64 + spare> other;
+        const int count = std::min(both_end - x, 64);
+        kernels.corner(other.data(), x, count, right);
+        for (int i = 0; i < count; i++, x++) {
+            std::uint8_t &level = mask[x - row.left];
+            level = std::min(level, other[static_cast<std::size_t>(i)]);
+        }
+    }
     return span;
 }
 
