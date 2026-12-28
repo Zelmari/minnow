@@ -51,9 +51,29 @@ std::vector<std::string> graphics_cards(dev_t wanted) {
     return cards;
 }
 
+int duplicate(const Fd &file) {
+    return fcntl(file.get(), F_DUPFD_CLOEXEC, 0);
+}
+
+Result<Dmabuf> copy_of(const Dmabuf &dmabuf) {
+    Dmabuf copy{.width = dmabuf.width,
+                .height = dmabuf.height,
+                .format = dmabuf.format,
+                .modifier = dmabuf.modifier,
+                .plane_count = dmabuf.plane_count};
+    for (std::size_t i = 0; i < static_cast<std::size_t>(copy.plane_count); i++) {
+        const auto &plane = dmabuf.planes[i];
+        copy.planes[i] = {Fd(duplicate(plane.fd)), plane.offset, plane.stride};
+        if (!copy.planes[i].fd) {
+            return system_failure("Could not share a picture with the compositor", errno);
+        }
+    }
+    return copy;
+}
+
 } // namespace
 
-// A picture in memory from GBM.
+// A picture in memory from GBM, or one that was opened again.
 class GlDevice::Shared final : public GlPicture {
   public:
     Shared(GlDevice &device, int width, int height) noexcept : device_(device) {
@@ -94,6 +114,11 @@ class GlDevice::Shared final : public GlPicture {
                                   errno);
         }
         return share().and_then([this](const Dmabuf &dmabuf) { return attach(dmabuf); });
+    }
+
+    Result<void> open(Dmabuf dmabuf) {
+        opened_ = std::move(dmabuf);
+        return attach(opened_);
     }
 
     // Lets OpenGL read and draw it.
@@ -140,6 +165,9 @@ class GlDevice::Shared final : public GlPicture {
     }
 
     Result<Dmabuf> share() const override {
+        if (memory_ == nullptr) {
+            return copy_of(opened_);
+        }
         Dmabuf dmabuf{.width = width_,
                       .height = height_,
                       .format = gbm_bo_get_format(memory_),
@@ -168,7 +196,8 @@ class GlDevice::Shared final : public GlPicture {
         if (sync != EGL_NO_SYNC) {
             const Fd fence(device_.fence_to_fd_(device_.display_, sync));
             eglDestroySync(device_.display_, sync);
-            const Fd memory(gbm_bo_get_fd(memory_));
+            const Fd memory(memory_ != nullptr ? gbm_bo_get_fd(memory_)
+                                               : duplicate(opened_.planes[0].fd));
             dma_buf_import_sync_file with{.flags = DMA_BUF_SYNC_WRITE, .fd = fence.get()};
             told =
                 fence && memory && ioctl(memory.get(), DMA_BUF_IOCTL_IMPORT_SYNC_FILE, &with) == 0;
@@ -181,6 +210,7 @@ class GlDevice::Shared final : public GlPicture {
   private:
     GlDevice &device_;
     gbm_bo *memory_ = nullptr;
+    Dmabuf opened_; // instead of memory from GBM
     EGLImage image_ = EGL_NO_IMAGE;
 };
 
@@ -334,6 +364,20 @@ Result<std::unique_ptr<Picture>> GlDevice::create(int width, int height, std::ui
     canvas_.bind_target();
     if (!allocated) {
         return std::unexpected(std::move(allocated.error()));
+    }
+    return picture;
+}
+
+Result<std::unique_ptr<Picture>> GlDevice::open(Dmabuf dmabuf) {
+    if (image_to_texture_ == nullptr) {
+        return failure("This graphics driver cannot share pictures with other programs");
+    }
+    canvas_.note_errors();
+    auto picture = std::make_unique<Shared>(*this, dmabuf.width, dmabuf.height);
+    auto opened = picture->open(std::move(dmabuf));
+    canvas_.bind_target();
+    if (!opened) {
+        return std::unexpected(std::move(opened.error()));
     }
     return picture;
 }

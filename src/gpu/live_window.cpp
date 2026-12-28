@@ -15,6 +15,16 @@ using wayland::Callback, wayland::Owned;
 using SourceManager = ext_foreign_toplevel_image_capture_source_manager_v1;
 using CaptureManager = ext_image_copy_capture_manager_v1;
 
+using namespace std::chrono_literals;
+
+namespace {
+
+// As long as windows keep what they need for the next frame.
+constexpr auto quiet_time = 5s;
+constexpr auto quiet_slack = 5s;
+
+} // namespace
+
 // Asks for the list of windows. It must not be destroyed while the compositor may
 // still send a new window, or libwayland gives up the connection. So it outlives its
 // owner a little.
@@ -124,17 +134,9 @@ struct LiveWindow::Events {
 LiveWindow::LiveWindow(Sharing &sharing, std::string identifier, Reason reason,
                        std::function<void()> changed)
     : sharing_(sharing), identifier_(std::move(identifier)), reason_(std::move(reason)),
-      changed_(sharing.connection().loop(), std::move(changed)), use_(sharing.gpu().use(reason_)),
-      on_lost_(sharing.gpu().on_lost.listen([this](const Error &) {
-          frame_.reset();
-          newest_ = filling_ = nullptr;
-          buffers_.clear();
-          use_ = sharing_.gpu().use(reason_);
-          if (state_ == State::running) {
-              // Only the first picture of a session comes at once.
-              start_session();
-          }
-      })) {}
+      changed_(sharing.connection().loop(), std::move(changed)),
+      quiet_(sharing.connection().loop(), [this] { rest(); }), use_(sharing.gpu().use(reason_)),
+      on_lost_(sharing.gpu().on_lost.listen([this](const Error &) { start_again(); })) {}
 
 LiveWindow::~LiveWindow() {
     stop_search();
@@ -142,12 +144,68 @@ LiveWindow::~LiveWindow() {
 
 const Picture *LiveWindow::picture() {
     asked_ = true;
+    resting_ = false;
     if (state_ == State::idle) {
         search();
-    } else {
+    } else if (newest_ == nullptr || open(*newest_)) {
         capture();
     }
+    if (state_ != State::over) {
+        quiet_.start(quiet_time, quiet_slack);
+    }
     return newest_ != nullptr ? newest_->picture.get() : nullptr;
+}
+
+// Both programs still have the memory of the pictures, and the compositor can go on
+// writing into it.
+void LiveWindow::rest() {
+    resting_ = true;
+    if (!use_.active()) {
+        return;
+    }
+    std::erase_if(buffers_, [this](const auto &buffer) {
+        return buffer.get() != newest_ && buffer.get() != filling_;
+    });
+    for (const auto &buffer : buffers_) {
+        if (buffer->picture != nullptr) {
+            auto shared = buffer->picture->share();
+            if (!shared) {
+                start_again();
+                return;
+            }
+            buffer->resting = std::move(*shared);
+            buffer->picture.reset();
+        }
+    }
+    use_ = sharing_.gpu().use(reason_);
+}
+
+// False if there is no picture for now.
+bool LiveWindow::open(Buffer &buffer) {
+    if (buffer.picture != nullptr) {
+        return true;
+    }
+    const auto device = use_.device();
+    if (!device) {
+        return false; // The window that shows it says why.
+    }
+    auto opened = (*device)->open(std::move(buffer.resting));
+    if (!opened) {
+        start_again();
+        return false;
+    }
+    buffer.picture = std::move(*opened);
+    return true;
+}
+
+void LiveWindow::start_again() {
+    frame_.reset();
+    newest_ = filling_ = nullptr;
+    buffers_.clear();
+    use_ = sharing_.gpu().use(reason_);
+    if (state_ == State::running) {
+        start_session();
+    }
 }
 
 void LiveWindow::search() {
@@ -215,6 +273,11 @@ void LiveWindow::capture() {
     if (state_ != State::running || !asked_ || !known_ || frame_ != nullptr) {
         return;
     }
+    if (resting_) {
+        // Whoever shows it paints again. If nobody does, there is no need for a picture.
+        changed_.start({});
+        return;
+    }
     const auto device = use_.device();
     if (!device) {
         return; // The window that shows it says why.
@@ -248,7 +311,7 @@ void LiveWindow::add(Device &device) {
         end(picture.error().message.c_str());
         return;
     }
-    const auto buffer = std::make_shared<Buffer>(std::move(*picture), nullptr, kind_);
+    const auto buffer = std::make_shared<Buffer>(std::move(*picture), Dmabuf{}, nullptr, kind_);
     const auto offered =
         sharing_.offer(*buffer->picture, buffer, [this, &to = *buffer](Owned<wl_buffer> object) {
             if (object == nullptr) {
@@ -267,6 +330,7 @@ void LiveWindow::add(Device &device) {
 
 void LiveWindow::end(const char *problem) {
     state_ = State::over;
+    quiet_.stop();
     frame_.reset();
     session_.reset();
     source_.reset();

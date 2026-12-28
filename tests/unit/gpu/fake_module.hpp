@@ -8,7 +8,7 @@ namespace minnow::gpu {
 struct FakeModule {
     bool lost;
     // Fail the next time.
-    bool no_memory, cannot_draw;
+    bool no_memory, cannot_draw, cannot_open;
     // That exist now.
     int devices, pictures, shaders;
     int compiled;       // so far

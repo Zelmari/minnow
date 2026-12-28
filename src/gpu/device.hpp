@@ -125,6 +125,8 @@ class Device {
     // A picture with one of these modifiers. Its pixels can be anything at first.
     virtual Result<std::unique_ptr<Picture>> create(int width, int height, std::uint32_t format,
                                                     std::span<const std::uint64_t> modifiers) = 0;
+    // The same picture as one that was shared, also if its device is gone by now.
+    virtual Result<std::unique_ptr<Picture>> open(Dmabuf dmabuf) = 0;
     // The name appears in messages about mistakes: "wave.glsl:3: ...".
     virtual Result<std::unique_ptr<Shader>> compile(std::string_view source,
                                                     std::string_view name) = 0;

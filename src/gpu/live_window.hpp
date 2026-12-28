@@ -39,7 +39,8 @@ class LiveWindow {
 
     // The newest picture, or null if there is none. This also asks for the next one, so
     // that the compositor copies nothing that is not looked at. It costs nothing while
-    // the other window stays the same.
+    // the other window stays the same. A few seconds after the last call, only the pixels
+    // are kept, so that the driver can be unloaded.
     const Picture *picture();
 
   private:
@@ -53,7 +54,8 @@ class LiveWindow {
         bool operator==(const Wanted &) const = default;
     };
     struct Buffer {
-        std::unique_ptr<Picture> picture;
+        std::unique_ptr<Picture> picture; // null while it rests
+        Dmabuf resting;                   // to open it again
         wayland::Owned<wl_buffer> object; // null until the compositor has agreed
         int kind;                         // of what was wanted
     };
@@ -64,15 +66,21 @@ class LiveWindow {
     void start_session();
     void capture();
     void add(Device &device);
+    void rest();
+    bool open(Buffer &buffer);
+    // After the pixels are lost. Only the first picture of a session comes at once.
+    void start_again();
     void end(const char *problem);
 
     Sharing &sharing_;
     std::string identifier_;
     Reason reason_;
     Loop::Timer changed_; // tells the owner from the loop
+    Loop::Timer quiet_;   // nobody has looked for a while
     Gpu::Use use_;        // destroyed after everything from its device
     State state_ = State::idle;
-    bool asked_ = false; // for a new picture
+    bool asked_ = false;   // for a new picture
+    bool resting_ = false; // until somebody looks
 
     std::shared_ptr<Search> search_;
     wayland::Owned<ext_image_capture_source_v1> source_;

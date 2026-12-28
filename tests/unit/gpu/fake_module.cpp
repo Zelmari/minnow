@@ -20,8 +20,11 @@ FakeModule fake{};
 class FakePicture final : public Picture {
   public:
     FakePicture(int width, int height, std::uint32_t format)
-        : width_(width), height_(height), format_(format) {
-        file_.reset(memfd_create("fake-picture", MFD_CLOEXEC));
+        : FakePicture(width, height, format, Fd(memfd_create("fake-picture", MFD_CLOEXEC))) {
+        std::fill_n(pixels_, bytes() / 4, 0xffff00ff); // nobody has drawn this
+    }
+    FakePicture(int width, int height, std::uint32_t format, Fd file)
+        : width_(width), height_(height), format_(format), file_(std::move(file)) {
         void *memory =
             ftruncate(file_.get(), static_cast<off_t>(bytes())) == 0
                 ? mmap(nullptr, bytes(), PROT_READ | PROT_WRITE, MAP_SHARED, file_.get(), 0)
@@ -30,7 +33,6 @@ class FakePicture final : public Picture {
             std::abort();
         }
         pixels_ = static_cast<std::uint32_t *>(memory);
-        std::fill_n(pixels_, bytes() / 4, 0xffff00ff); // nobody has drawn this
         fake.pictures++;
     }
     FakePicture(const FakePicture &) = delete;
@@ -168,6 +170,13 @@ class FakeDevice final : public Device {
             return failure("This graphics driver cannot share pictures with other programs");
         }
         return std::make_unique<FakePicture>(width, height, format);
+    }
+    Result<std::unique_ptr<Picture>> open(Dmabuf dmabuf) override {
+        if (std::exchange(fake.cannot_open, false)) {
+            return failure("The graphics driver cannot use this picture");
+        }
+        return std::make_unique<FakePicture>(dmabuf.width, dmabuf.height, dmabuf.format,
+                                             std::move(dmabuf.planes[0].fd));
     }
     Result<std::unique_ptr<Shader>> compile(std::string_view source,
                                             std::string_view name) override {

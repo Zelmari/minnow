@@ -509,6 +509,65 @@ TEST_F(LiveWindowTest, CapturesNothingForAHiddenWindow) {
     until([&] { return shown() == green; });
 }
 
+TEST_F(LiveWindowTest, LetsGoOfTheGpuWhileNothingChanges) {
+    begin({.module = FAKE_MODULE, .quiet = 1ms});
+    auto &program = compositor->add_program({.identifier = "mail", .size = {64, 48}, .color = red});
+    Preview preview;
+    show_preview(preview);
+    const auto expect_soon = [&](std::uint32_t color) {
+        until([&] {
+            EXPECT_NE(shown(), nothing);
+            return shown() == color;
+        });
+        settle();
+    };
+    until([&] { return !gpu->loaded(); });
+    EXPECT_EQ(shown(), red);
+    // The compositor goes on writing into the same pictures.
+    compositor->change_program(program, green, program.size);
+    expect_soon(green);
+    EXPECT_TRUE(gpu->loaded());
+    const int captures = program.captures;
+
+    // Something else in the same window changes.
+    until([&] { return !gpu->loaded(); });
+    preview.owner.draw({100, 0, 1, 1}, 0xffffffff);
+    settle();
+    EXPECT_EQ(surface().pixel(100, 0), 0xffffffff);
+    EXPECT_EQ(shown(), green);
+    EXPECT_EQ(program.captures, captures);
+
+    until([&] { return !gpu->loaded(); });
+    compositor->change_program(program, blue, {70, 50});
+    expect_soon(blue);
+    compositor->change_program(program, red, {70, 50});
+    expect_soon(red);
+
+    // The driver may refuse what it made itself.
+    until([&] { return !gpu->loaded(); });
+    Owner other;
+    const auto window = show(other);
+    fake().cannot_open = true;
+    compositor->change_program(program, green, {70, 50});
+    until([&] { return shown() == green; });
+}
+
+TEST_F(LiveWindowTest, LetsGoOfTheGpuWhileItIsHidden) {
+    begin({.module = FAKE_MODULE, .quiet = 1ms});
+    auto &program = compositor->add_program({.identifier = "mail", .size = {64, 48}, .color = red});
+    Preview preview;
+    show_preview(preview);
+    preview.window->hide();
+    until([&] { return !gpu->loaded(); });
+    for (int i = 0; i < 5; i++) {
+        compositor->change_program(program, blue, {64 + i, 48});
+        settle();
+        EXPECT_FALSE(gpu->loaded());
+    }
+    ASSERT_TRUE(preview.window->show());
+    until([&] { return shown() == blue; });
+}
+
 TEST_F(LiveWindowTest, TakesNewSizes) {
     auto &program = compositor->add_program({.identifier = "mail", .size = {64, 48}, .color = red});
     Preview preview;
