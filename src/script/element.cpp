@@ -543,13 +543,13 @@ std::optional<ui::Value> read_parts(Elements &elements, const Place &place, Scop
     return reader.read(place.origin("text"), from);
 }
 
-// Keeps one option of an element up to date.
 std::string no_object(lua_State *state, int index) {
     return "must be the object whose function gets the password, such as admin.prompt or a Wi-Fi "
            "network, got " +
            kind_of(state, index);
 }
 
+// Keeps one option of an element up to date.
 class PropertyEffect final : public Effect {
   public:
     // Takes the function on top of the stack, or a table with parts of a text.
