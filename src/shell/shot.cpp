@@ -1,6 +1,7 @@
 #include "shell/shot.hpp"
 
 #include "base/files.hpp"
+#include "base/limits.hpp"
 #include "base/picture.hpp"
 #include "script/samples.hpp"
 #include "script/types.hpp"
@@ -10,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <cmath>
 #include <functional>
 #include <map>
@@ -29,6 +31,23 @@ using wayland::Size;
 constexpr std::uint32_t backdrop = 0xff5a6374;
 constexpr std::uint32_t dark = 0xff50586a;
 
+// About as many bytes as it takes in the file of the settings.
+std::size_t size_of(const Data &data) {
+    std::size_t size = 4;
+    if (const auto *text = std::get_if<std::string>(&data.value)) {
+        size += text->size();
+    } else if (const auto *list = std::get_if<Data::List>(&data.value)) {
+        for (const auto &entry : *list) {
+            size += size_of(entry);
+        }
+    } else if (const auto *table = std::get_if<Data::Table>(&data.value)) {
+        for (const auto &[name, entry] : *table) {
+            size += name.size() + size_of(entry);
+        }
+    }
+    return size;
+}
+
 // minnow.settings without a file, so that a click on a switch shows what it does.
 class Remembered final : public api::Settings {
   public:
@@ -40,19 +59,36 @@ class Remembered final : public api::Settings {
         return names;
     }
     std::optional<Data> get(std::string_view name, const std::optional<Data> &fallback) override {
-        read(names_field);
+        read(field(name));
         const auto found = values_.find(name);
         return found == values_.end() ? fallback : found->second;
     }
     Result<void> set(std::string_view name, const Data &value) override {
+        const auto found = values_.find(name);
+        const bool known = found != values_.end();
+        if (known && found->second == value) {
+            return {};
+        }
+        const auto size = size_ + name.size() + size_of(value) -
+                          (known ? name.size() + size_of(found->second) : 0);
+        if (size > limits::settings) {
+            return failure(
+                "Could not save \"" + std::string(name) + "\": there are too many settings", EFBIG);
+        }
+        size_ = size;
         values_.insert_or_assign(std::string(name), value);
-        changed(names_field);
+        if (!known) {
+            changed(names_field);
+        }
+        changed(field(name));
         return {};
     }
     Result<void> remove(std::string_view name) override {
         if (const auto found = values_.find(name); found != values_.end()) {
+            size_ -= name.size() + size_of(found->second);
             values_.erase(found);
             changed(names_field);
+            changed(field(name));
         }
         return {};
     }
@@ -62,7 +98,15 @@ class Remembered final : public api::Settings {
     void stop() noexcept override {}
 
   private:
+    // One for each name, so that a change only reaches those who read this value.
+    static Source::Field field(std::string_view name) noexcept {
+        constexpr Source::Field above_members = 0x40000000;
+        return above_members |
+               static_cast<Source::Field>(std::hash<std::string_view>{}(name) % above_members);
+    }
+
     std::map<std::string, Data, std::less<>> values_;
+    std::size_t size_ = 0;
 };
 
 // The keys for "--key", with the names that on_key has.

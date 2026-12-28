@@ -208,6 +208,46 @@ TEST_F(ShotTest, RemembersSettingsAndWhatWasPrinted) {
     EXPECT_EQ(at(take(config, {.samples = samples}), 200, 5), blue);
 }
 
+std::string problems_of(const Shot &shot) {
+    std::string text;
+    for (const auto &problem : shot.problems) {
+        text += problem.text() + "\n";
+    }
+    return text;
+}
+
+TEST_F(ShotTest, SettingsWorkAsInTheShell) {
+    constexpr const char *config = R"(
+        local minnow = require("minnow")
+        local ui = require("minnow.ui")
+        local settings = require("minnow.settings")
+        minnow.watch(function() return settings.get("tasks", {}) end, function(tasks)
+          print("tasks", #tasks)
+          settings.set("count", #tasks)
+        end)
+        ui.bar { height = 30, content = function() return ui.row {
+          ui.button { id = "add", width = 20, height = 20,
+                      on_click = function() settings.set("tasks", { "one" }) end },
+          ui.button { id = "fill", width = 20, height = 20, on_click = function()
+            local text = ("x"):rep(400000)
+            for i = 1, 2 do settings.set("text", text) end
+            settings.set("more", text)
+            settings.remove("more")
+            settings.set("more", text)
+            print(pcall(settings.set, "most", text))
+            print(settings.get("most"), #settings.names)
+          end },
+        } end }
+    )";
+    using enum ShotOptions::Action::Kind;
+    const auto added = take(config, {.actions = {{click, "add"}}});
+    EXPECT_EQ(problems_of(added), "");
+    EXPECT_EQ(added.output, "tasks\t1\n");
+    const auto filled = take(config, {.actions = {{click, "fill"}}}).output;
+    EXPECT_TRUE(filled.contains("too many settings")) << filled;
+    EXPECT_TRUE(filled.ends_with("\nnil\t2\n")) << filled;
+}
+
 TEST_F(ShotTest, OpensTheMenuOfATrayIcon) {
     constexpr const char *config = R"(
         local ui = require("minnow.ui")
@@ -289,14 +329,6 @@ std::string asserting(std::string_view statements) {
            std::string(statements) + R"( return "" end }
         end }
     )";
-}
-
-std::string problems_of(const Shot &shot) {
-    std::string text;
-    for (const auto &problem : shot.problems) {
-        text += problem.text() + "\n";
-    }
-    return text;
 }
 
 TEST_F(ShotTest, SampleValuesFitEachOther) {
