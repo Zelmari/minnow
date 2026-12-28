@@ -206,6 +206,7 @@ std::string remembered_link(const std::string &path) {
 struct Known {
     // Set if it knows all of it.
     std::optional<Place> place;
+    Fd file;
     Obstacle obstacle;
     std::string path;
 };
@@ -213,8 +214,13 @@ struct Known {
 Known follow(std::string path) {
     constexpr int most_links = 40;
     for (int links = 0;; ++links) {
-        if (auto place = look_up(path.c_str(), true); place && !place->device.empty()) {
-            return {.place = std::move(*place), .obstacle = {}, .path = std::move(path)};
+        if (Fd file = open_remembered(path.c_str(), true)) {
+            if (auto place = place_of(file); !place.device.empty()) {
+                return {.place = std::move(place),
+                        .file = std::move(file),
+                        .obstacle = {},
+                        .path = std::move(path)};
+            }
         }
         auto found = find_obstacle(path);
         const auto end = std::min(found.rest.find('/'), found.rest.size());
@@ -223,10 +229,21 @@ Known follow(std::string path) {
                                 ? remembered_link(folder + found.rest.substr(0, end))
                                 : std::string();
         if (target.empty()) {
-            return {.place = {}, .obstacle = std::move(found), .path = std::move(path)};
+            return {.place = {}, .file = {}, .obstacle = std::move(found), .path = std::move(path)};
         }
         path = (target.starts_with('/') ? "" : folder) + target + found.rest.substr(end);
     }
+}
+
+// Whether there is certainly nothing where the kernel does not know how a path goes on.
+bool is_missing(const Fd &folder, const Obstacle &found) {
+    const auto name = found.rest.substr(0, found.rest.find('/'));
+    if (found.place.in_memory) {
+        struct stat info{};
+        return fstatat(folder.get(), name.c_str(), &info, AT_SYMLINK_NOFOLLOW) != 0 &&
+               errno == ENOENT;
+    }
+    return !open_remembered((found.folder + '/' + name).c_str(), false) && errno == ENOENT;
 }
 
 struct Hurdle {
@@ -668,18 +685,27 @@ bool reachable(const std::string &path) {
     return in_errand || reach(path) != Reach::away;
 }
 
-std::string remembered_path(const std::string &path) {
-    const auto known = follow(path);
+Destination destination(const std::string &path) {
+    auto known = follow(path);
     const auto &start = known.place ? known.path : known.obstacle.folder;
-    std::string result;
-    if (const Fd file = open_remembered(start.c_str(), true)) {
+    const auto &place = known.place ? *known.place : known.obstacle.place;
+    Destination found{.path = {}, .drive = place.local ? "" : place.device, .certain = true};
+    // Asking twice for the same path can give two answers: the kernel does not follow a
+    // new link without waiting once it has to note when the link was read.
+    if (!known.place) {
+        known.file = open_remembered(start.c_str(), true);
+        found.certain = known.file && place.local && is_missing(known.file, known.obstacle);
+    }
+    auto &result = found.path;
+    if (known.file) {
         std::array<char, 4096> name;
-        const auto size = readlink(("/proc/self/fd/" + std::to_string(file.get())).c_str(),
+        const auto size = readlink(("/proc/self/fd/" + std::to_string(known.file.get())).c_str(),
                                    name.data(), name.size());
         result.assign(name.data(), static_cast<std::size_t>(std::max<ssize_t>(size, 0)));
     }
     if (result.empty()) {
         result = start;
+        found.certain = false;
     }
     std::string_view rest = known.place ? std::string_view() : known.obstacle.rest;
     while (!rest.empty()) {
@@ -690,7 +716,7 @@ std::string remembered_path(const std::string &path) {
             result += name;
         }
     }
-    return result;
+    return found;
 }
 
 struct Errand::State : std::enable_shared_from_this<State> {

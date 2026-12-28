@@ -137,7 +137,8 @@ struct Desktop::Events {
 };
 
 std::unique_ptr<Desktop> Desktop::start(const std::string &compositor, int monitors,
-                                        const Desktop *outer, bool focus_follows_mouse) {
+                                        const Desktop *outer, bool focus_follows_mouse,
+                                        bool with_card) {
     if (!installed(compositor)) {
         return nullptr;
     }
@@ -172,7 +173,7 @@ std::unique_ptr<Desktop> Desktop::start(const std::string &compositor, int monit
            "prefer-no-csd\n"
         << (focus_follows_mouse ? "input { focus-follows-mouse; }\n" : "");
 
-    self->launch(compositor, monitors, outer);
+    self->launch(compositor, monitors, outer, with_card);
 
     const auto deadline = std::chrono::steady_clock::now() + 20s;
     while (self->display_ == nullptr) {
@@ -194,7 +195,8 @@ std::unique_ptr<Desktop> Desktop::start(const std::string &compositor, int monit
     return self;
 }
 
-void Desktop::launch(const std::string &compositor, int monitors, const Desktop *outer) {
+void Desktop::launch(const std::string &compositor, int monitors, const Desktop *outer,
+                     bool with_card) {
     const auto folder = folder_.string(), file = folder + "/config", log = folder + "/log";
     const auto count = std::to_string(monitors);
     int stop[2], started[2];
@@ -227,7 +229,7 @@ void Desktop::launch(const std::string &compositor, int monitors, const Desktop 
                  {"XDG_RUNTIME_DIR", folder.c_str()},
                  {"HOME", folder.c_str()},
                  {"WLR_BACKENDS", "headless"},
-                 {"WLR_RENDERER", "pixman"},
+                 {"WLR_RENDERER", with_card ? "gles2" : "pixman"},
                  {"WLR_LIBINPUT_NO_DEVICES", "1"},
                  {"WLR_HEADLESS_OUTPUTS", count.c_str()}}) {
             setenv(name, value, 1);
@@ -297,7 +299,8 @@ void Desktop::signal(int number) const {
     kill(process_, number);
 }
 
-void Desktop::set_monitor(const std::string &name, bool enabled, double scale) {
+void Desktop::set_monitor(const std::string &name, bool enabled, double scale,
+                          std::int32_t transform) {
     // Another change at the same moment cancels ours, so it may take a few tries.
     for (int tries = 0; tries < 20; ++tries) {
         sync();
@@ -310,6 +313,7 @@ void Desktop::set_monitor(const std::string &name, bool enabled, double scale) {
             } else if (enabled) {
                 auto *settings = zwlr_output_configuration_v1_enable_head(change, head);
                 zwlr_output_configuration_head_v1_set_scale(settings, wl_fixed_from_double(scale));
+                zwlr_output_configuration_head_v1_set_transform(settings, transform);
                 zwlr_output_configuration_head_v1_destroy(settings);
             } else {
                 zwlr_output_configuration_v1_disable_head(change, head);

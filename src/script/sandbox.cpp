@@ -2,6 +2,7 @@
 
 #include "base/errand.hpp"
 #include "base/fd.hpp"
+#include "base/loop.hpp"
 #include "base/pack.hpp"
 #include "base/short_text.hpp"
 #include "script/engine.hpp"
@@ -267,7 +268,7 @@ std::optional<Error> reason_against(const char *path, bool writing = false) {
     std::string found;
     const auto where = reach(path);
     // Where a new file would be, also if a link leads there.
-    const auto target = writing && where == Reach::nothing ? remembered_path(path) : "";
+    const auto target = writing && where == Reach::nothing ? destination(path).path : "";
     const bool makes_far = !target.empty() && needs_drive(target);
     if (where != Reach::away && !makes_far) {
         found = regular() ? "" : "no";
@@ -380,10 +381,19 @@ int rename_file(lua_State *state) {
 }
 
 // os.date and os.time without a given time. In a function that runs again when
-// something changes they would show an old time forever.
+// something changes they would show an old time forever. Elsewhere they get the exact
+// time: Lua's own lags behind, and at a full minute it would be the one before.
 int read_clock(lua_State *state, int time_argument, const char *message) {
-    if (lua_isnoneornil(state, time_argument) && Reactor::current()) {
-        raise(state, {.message = message});
+    if (lua_isnoneornil(state, time_argument)) {
+        if (Reactor::current()) {
+            raise(state, {.message = message});
+        }
+        if (time_argument == 1) {
+            lua_pushinteger(state, wall_time());
+            return 1;
+        }
+        lua_settop(state, time_argument - 1);
+        lua_pushinteger(state, wall_time());
     }
     lua_pushvalue(state, lua_upvalueindex(1));
     lua_insert(state, 1);

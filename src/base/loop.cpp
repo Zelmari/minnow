@@ -185,6 +185,13 @@ std::optional<Loop::Duration> Loop::sleep_time() const noexcept {
     return std::max<Duration>(latest - Clock::now(), Duration::zero());
 }
 
+void Loop::skip(Duration time) {
+    for (auto &[due, timer] : std::exchange(timers_, {})) {
+        timer->latest_ -= time;
+        timer->place_ = timers_.emplace(due - time, timer);
+    }
+}
+
 void Loop::turn(Duration limit) {
     ++depth_;
     run_deferred();
@@ -229,6 +236,12 @@ int Loop::run() {
         turn();
     }
     return *exit_code_;
+}
+
+std::time_t wall_time() noexcept {
+    timespec now{};
+    clock_gettime(CLOCK_REALTIME, &now);
+    return now.tv_sec;
 }
 
 Result<std::unique_ptr<WallTimer>> WallTimer::create(Loop &loop,

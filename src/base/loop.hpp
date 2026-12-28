@@ -5,6 +5,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <ctime>
 #include <functional>
 #include <initializer_list>
 #include <list>
@@ -106,6 +107,8 @@ class Loop {
     void quit(int code = 0) noexcept { exit_code_ = code; }
     // Handles what is ready, or waits up to the limit for something. For tests.
     void turn(Duration limit = Duration::max());
+    // Makes every timer due earlier, as if this much time had passed. For tests.
+    void skip(Duration time);
 
   private:
     struct Once {
@@ -128,6 +131,10 @@ class Loop {
     int depth_ = 0;
     std::vector<std::unique_ptr<Once>> once_; // last, because they stop watches
 };
+
+// Seconds since 1970. std::time() lags behind by some milliseconds, so what runs at a
+// full minute would still get the one before.
+std::time_t wall_time() noexcept;
 
 // Runs at a time on the wall clock, also after suspend. When someone changes
 // the clock it runs early, with changed = true.

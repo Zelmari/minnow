@@ -22,7 +22,7 @@ constexpr paint::Color wrong{255, 128, 120};
 constexpr paint::Color warning{255, 200, 90};
 
 std::string time_now() {
-    const std::time_t now = std::time(nullptr);
+    const std::time_t now = wall_time();
     std::tm local{};
     localtime_r(&now, &local);
     std::array<char, 16> result{};

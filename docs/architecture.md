@@ -21,7 +21,7 @@ Each folder in `src/` is a library with a narrow job. A part may use only the pa
 | `api` | C++ interfaces of the modules, generated from `api/`. `service` and `desktop` implement them, see [Adding a module](adding-a-module.md) | `base` |
 | `script` | Lua and the bindings generated from `api/` | all of the above |
 | `shell` | `minnow` itself: puts the parts together, reloads, answers `minnowctl` | all of the above |
-| `gpu` | OpenGL ES drawing in a module that is loaded when needed | `base`, `paint` |
+| `gpu` | OpenGL ES drawing in a module that is loaded when needed, see [The GPU](#the-gpu) | `base`, `paint`, `wayland` |
 | `lock`, `auth`, `ctl` | The other programs | what they need |
 
 `paint` and `text` never include Lua or Wayland headers. `minnow-lock` uses the same `ui`, `text` and `paint`.
@@ -32,7 +32,7 @@ Each folder in `src/` is a library with a narrow job. A part may use only the pa
 - **Nothing starts by itself.** A service starts when a config first reads it and stops after its last reader is gone. No timers run for something nobody shows.
 - **No polling.** Use the event that exists: D-Bus signals, `inotify`, `poll` on `/proc/pressure`, udev or netlink. If there is truly none, such as processor load, sample only while it is visible, and only as often as the config asks.
 - **Errors are values.** Functions that can fail return `std::expected<T, Error>`. An `Error` has a message a user can act on. No exceptions leave a part, and none cross a C callback.
-- **Nothing blocks.** D-Bus, files on slow disks and helpers are all asynchronous. The only exceptions are reading the config and the font list. A network drive that is gone never answers, so a file that a person can choose goes through `src/base/errand.hpp`. What the kernel remembers about it is read in the shell, and for everything else a process of its own asks the drive. Use `read_file_in_time()` or `Errand::find_out()` if the answer is needed at once: they fail after 0.1 seconds, or after one second for a disk of this computer and while the first config loads. The error tells a disk that is only asleep from a drive that is gone. Use an `Inquiry` for what is on the screen: its answer may come later. `FileWriter` saves in processes that outlive Minnow if they have to, and those of the next Minnow take their turn after them. As a service, Minnow asks systemd for a scope for each of them (`Errand::leave_service()`), so that nobody who stops or starts it again waits for them. At its end it does the same for processes that were killed but still wait for a drive, such as one that was loading a picture. When the user logs out, systemd gives no scope any more: whatever still waits for a drive is stopped after 12 seconds. If their drive never comes back, they and later writes to the same file wait until it is unmounted by force or they are killed.
+- **Nothing blocks.** D-Bus, files on slow disks and helpers are all asynchronous. The only exceptions are reading the config and the font list. A network drive that is gone never answers, so a file that a person can choose goes through `src/base/errand.hpp`. What the kernel remembers about it is read in the shell, and for everything else a process of its own asks the drive. Use `read_file_in_time()` or `Errand::find_out()` if the answer is needed at once: they fail after 0.1 seconds, or after one second for a disk of this computer and while the first config loads. The error tells a disk that is only asleep from a drive that is gone. Use an `Inquiry` for what is on the screen: its answer may come later. `FileWriter` saves in processes that outlive Minnow if they have to, and those of the next Minnow take their turn after them. If the kernel does not remember which file a path leads to, the process finds out first, and later writes wait for that, so a slow computer never changes their order. As a service, Minnow asks systemd for a scope for each of them (`Errand::leave_service()`), so that nobody who stops or starts it again waits for them. At its end it does the same for processes that were killed but still wait for a drive, such as one that was loading a picture. When the user logs out, systemd gives no scope any more: whatever still waits for a drive is stopped after 12 seconds. If their drive never comes back, they and later writes to the same file wait until it is unmounted by force or they are killed.
 - **No `dynamic_cast` or `typeid`.** Minnow is built without type information, because every process would pay for it. Where the kind of an object matters, add a virtual function, such as `Window::parent()`.
 - **Limits on everything from outside.** Titles, notification text, image sizes, reply sizes and list lengths all have a maximum in `base/limits.hpp`.
 - **Free what is hidden.** A hidden window has no buffers. Caches have a size limit and shrink when Minnow has been quiet for a while.
@@ -83,6 +83,36 @@ window.request_frame();                   // calls both once the monitor is read
 - **The keyboard costs memory**, about 400 KiB for the layout, so it is only loaded while one of our windows has the focus.
 
 Other parts bind their own protocols with `connection.bind<T>()`.
+
+## The GPU
+
+A graphics driver costs more memory than the rest of a small bar, so Minnow draws on the CPU and only loads a driver for what a config asks for: a shader, blur inside a window, or a live picture of another window.
+
+| In `src/gpu` | Job |
+|---|---|
+| `gpu` | Loads and unloads the module, and remembers why |
+| `window` | `WindowBuffers`, for windows that draw with the GPU |
+| `live_window` | `LiveWindow`, what another window shows while it changes |
+| `module/` | `minnow-gpu.so`, opened with `dlopen`. Nothing else may link EGL, OpenGL or GBM |
+
+- **There is always a reason.** Whoever needs the GPU holds a `Gpu::Use` with a feature and a place in the config. `Gpu::reasons()` and `explain()` answer why the driver is loaded: "a shader (bar.lua:12)".
+- **It comes with the first frame and goes when it is quiet.** A few seconds after the last change, `WindowBuffers` lets go of everything except the picture on the screen, which the compositor keeps. A `LiveWindow` that nobody has looked at for as long keeps only its pixels. The driver follows 30 seconds later. If it is needed again soon after that, it stays longer the next time, up to an hour.
+- **Not everything can be unloaded.** AMD's driver takes 20 to 32 MiB. After unloading, about 4 MiB stay, mostly LLVM. After 16 times the module stays as well, which is 3 MiB more, and only the driver in it is closed. Each time takes a little of a reserve that a process has only once.
+- **The CPU can always take over.** Without a driver, after three resets of the GPU, or with a broken shader, the window is drawn without the effect and `Connection::on_problem` says why. If the compositor cannot use pictures of the GPU, it gets copies.
+- **Shaders are limited to what compiles quickly,** because everything waits for it: 64 KiB, and 20,000 words and signs once macros and functions are where they are used. `macros.hpp` counts them first.
+- **A frame can be given up.** The owner may hide a window while it paints and go on drawing. Nothing that it draws from then on has an effect.
+- **Everything from a `Device` goes before its `Use`,** because its code is gone after unloading. The module exports a single name, see `module/exports.map`. Others could keep it from being unloaded.
+- **Blur reaches further than its box.** The result depends on `blur_reach()` pixels around it, so either all of that is damaged or nothing in it.
+
+The shaders repeat the formulas of `shade.hpp`, and every test picture is within 2 of 255 levels of `Raster`. Lines and arcs use the same code as `Raster`, which draws a mask for them. Images that get more than 64 times smaller are only sampled here and there.
+
+On a Radeon 8060S with Mesa 26.3.3, two neighbouring pixels of an image stay undrawn in about one of a thousand pictures. The shader is right, and more of them are lost with `AMD_DEBUG=notiling`, so it is probably the driver or the card, but that is not proven. The tests that compare exactly on a card accept four such pixels.
+
+Tests use the software renderer of the driver, which works everywhere and never disturbs what is on the screen. With `MINNOW_TEST_GPU=1` they use the graphics card:
+
+```sh
+MINNOW_TEST_GPU=1 meson test -C build gpu gpu-desktop
+```
 
 ## Text
 

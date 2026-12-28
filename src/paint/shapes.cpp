@@ -2,6 +2,7 @@
 
 #include "paint/shade.hpp"
 
+#include <array>
 #include <cstring>
 #include <limits>
 
@@ -163,7 +164,8 @@ Span RoundedBox::row(const Kernels &kernels, const Row &row, std::uint8_t *mask)
         CornerRow corner{sides.x0, sides.x1, height, 0, 0, side, 0, 0};
         int which = above;
         corner.y = sides.y0 + radii.y[above] - middle;
-        if (!(corner.y > 0)) {
+        // A sharp one leaves its row to the other, which can be as high as the box.
+        if (!(corner.y > 0 && radii.x[above] > 0)) {
             which = below;
             corner.y = middle - (sides.y1 - radii.y[below]);
         }
@@ -218,17 +220,28 @@ Span RoundedBox::row(const Kernels &kernels, const Row &row, std::uint8_t *mask)
     };
     edge(span.begin, span.even_begin, left);
     edge(span.even_end, span.end, right);
+    // Large corners across from each other, such as those inside of a thick border, can
+    // both reach the same pixels. Until now these have only the one on the left.
+    const int both_end = std::min(even_begin, span.end);
+    for (int x = std::max(even_end, span.begin); right.ix > 0 && x < both_end;) {
+        std::array<std::uint8_t, 64 + spare> other;
+        const int count = std::min(both_end - x, 64);
+        kernels.corner(other.data(), x, count, right);
+        for (int i = 0; i < count; i++, x++) {
+            std::uint8_t &level = mask[x - row.left];
+            level = std::min(level, other[static_cast<std::size_t>(i)]);
+        }
+    }
     return span;
 }
 
-BorderShape::BorderShape(const RoundedBox &box, const Edges &width, Scratch &scratch)
-    : outer_(box), scratch_(scratch) {
+RoundedBox inside_of(const RoundedBox &box, const Edges &width) {
     const float left = tame(width.left, 0, far_away), right = tame(width.right, 0, far_away);
     const float top = tame(width.top, 0, far_away), bottom = tame(width.bottom, 0, far_away);
     const Sides inner{box.sides.x0 + left, box.sides.y0 + top, box.sides.x1 - right,
                       box.sides.y1 - bottom};
     if (inner.empty()) {
-        return;
+        return {};
     }
     Radii radii = box.radii;
     for (const int i : {top_left, top_right, bottom_right, bottom_left}) {
@@ -237,8 +250,11 @@ BorderShape::BorderShape(const RoundedBox &box, const Edges &width, Scratch &scr
         radii.x[i] = std::max(0.0F, radii.x[i] - (on_left ? left : right));
         radii.y[i] = std::max(0.0F, radii.y[i] - (on_top ? top : bottom));
     }
-    inner_ = RoundedBox(inner, radii);
+    return {inner, radii};
 }
+
+BorderShape::BorderShape(const RoundedBox &box, const Edges &width, Scratch &scratch)
+    : outer_(box), inner_(inside_of(box, width)), scratch_(scratch) {}
 
 Span BorderShape::row(const Kernels &kernels, const Row &row, std::uint8_t *mask) const {
     Span span = outer_.row(kernels, row, mask);
@@ -259,7 +275,7 @@ namespace {
 
 // How far a blurred edge reaches, in standard deviations. Beyond this less than
 // half a level is left.
-constexpr float blur_reach = 3;
+constexpr float shadow_reach = 3;
 // Which rows count for another one. Many of them add up, so this is further.
 constexpr float row_reach = 3.5F;
 
@@ -268,12 +284,20 @@ float settled(float x) {
     return x >= row_reach ? 1 : x <= -row_reach ? 0 : shade::normal(x);
 }
 
-// The box that casts the shadow. Growing makes round corners rounder but keeps
-// sharp ones sharp, as in CSS.
-RoundedBox caster_of(const RoundedBox &box, const Shadow &shadow, float grow) {
+} // namespace
+
+float deviation_of(const Shadow &shadow) {
+    const float blur = tame(shadow.blur, 0, far_away);
+    return blur > 0 ? std::max(blur / 2, shade::least_deviation) : 0;
+}
+
+RoundedBox caster_of(const RoundedBox &box, const Shadow &shadow) {
+    const float spread = tame(shadow.spread, -far_away, far_away);
+    const float grow = shadow.inside ? -spread : spread;
     const float x = tame(shadow.x, -far_away, far_away), y = tame(shadow.y, -far_away, far_away);
     const Sides sides{box.sides.x0 + x - grow, box.sides.y0 + y - grow, box.sides.x1 + x + grow,
                       box.sides.y1 + y + grow};
+    // Growing makes round corners rounder but keeps sharp ones sharp, as in CSS.
     float radius[4];
     for (int i = 0; i < 4; i++) {
         const float r = box.radii.x[i];
@@ -286,15 +310,11 @@ RoundedBox caster_of(const RoundedBox &box, const Shadow &shadow, float grow) {
     return {sides, radii_of(sides, {radius[0], radius[1], radius[2], radius[3]})};
 }
 
-} // namespace
-
 ShadowShape::ShadowShape(const RoundedBox &box, const Shadow &shadow, Scratch &scratch)
     : box_(box), inside_(shadow.inside), scratch_(scratch) {
-    const float spread = tame(shadow.spread, -far_away, far_away);
-    const float blur = tame(shadow.blur, 0, far_away);
-    caster_ = caster_of(box, shadow, inside_ ? -spread : spread);
-    sharp_ = blur <= 0;
-    deviation_ = std::max(blur / 2, shade::least_deviation);
+    caster_ = caster_of(box, shadow);
+    deviation_ = deviation_of(shadow);
+    sharp_ = deviation_ <= 0;
     scratch_.samples.clear();
     if (caster_.sides.empty() || sharp_) {
         return;
@@ -309,7 +329,7 @@ ShadowShape::ShadowShape(const RoundedBox &box, const Shadow &shadow, Scratch &s
     add_corners(sides.y0, above, false);
     add_corners(sides.y1, below, true);
 
-    const float reach = blur_reach * deviation_;
+    const float reach = shadow_reach * deviation_;
     float inner_left = sides.x0, inner_right = sides.x1;
     for (const ShadowSample &sample : scratch_.samples) {
         inner_left = std::max(inner_left, sample.left);
@@ -347,17 +367,21 @@ void ShadowShape::add_corners(float outermost, float radius, bool below) {
     }
 }
 
-Area ShadowShape::pixels() const {
-    if (inside_) {
-        return box_.sides.pixels();
+Area shadow_area(const RoundedBox &box, const RoundedBox &caster, float deviation, bool inside) {
+    if (inside) {
+        return box.sides.pixels();
     }
-    Sides sides = caster_.sides;
+    Sides sides = caster.sides;
     if (sides.empty()) {
         return {};
     }
-    const float more = sharp_ ? 0 : blur_reach * deviation_;
+    const float more = shadow_reach * deviation;
     sides = {sides.x0 - more, sides.y0 - more, sides.x1 + more, sides.y1 + more};
     return sides.pixels();
+}
+
+Area ShadowShape::pixels() const {
+    return shadow_area(box_, caster_, deviation_, inside_);
 }
 
 int ShadowShape::alike(int y) const {
@@ -390,7 +414,9 @@ float ShadowShape::find_nearby(int y) const {
             const float away = (middle - sample.y) * scale;
             sample.now = std::fabs(away) < row_reach ? sample.weight * shade::gaussian(away) : 0;
         }
-        if (sample.now > 1e-4F) {
+        // With a large corner above on one side and one below on the other, both count
+        // the rows in between, and the middle takes one of them away again.
+        if (std::fabs(sample.now) > 1e-4F) {
             total += sample.now;
             scratch_.nearby.push_back(static_cast<int>(i));
         }
@@ -447,7 +473,7 @@ Span ShadowShape::blurred(const Kernels &kernels, const Row &row, int first, int
     if (sharp_) {
         return caster_.row(kernels, {row.y, first, last}, mask + (first - row.left));
     }
-    const float reach = blur_reach * deviation_;
+    const float reach = shadow_reach * deviation_;
     float left = caster_.sides.x0, right = caster_.sides.x1;
     for (const int i : scratch_.nearby) {
         left = std::max(left, scratch_.samples[static_cast<std::size_t>(i)].left);
