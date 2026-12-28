@@ -176,6 +176,26 @@ TEST_F(GpuWindowTest, TakesNewSizes) {
     }
 }
 
+// More room for a shadow comes with the next picture, which has to wait for the
+// compositor to agree to its size. Until then nothing else may reach it.
+TEST_F(GpuWindowTest, TakesNewRoomAroundTheContent) {
+    Owner owner;
+    auto options = bar();
+    options.margins = {.top = 20, .left = 20};
+    options.anchors.right = false;
+    options.size = {200, 30};
+    const auto window = show(owner, options);
+    for (const int room : {7, 20, 0, 12}) {
+        options.around = {room, room, room, room};
+        EXPECT_TRUE(window->change(options));
+        settle();
+        EXPECT_EQ(surface().pixels, (Size{200 + 2 * room, 30 + 2 * room}));
+        EXPECT_EQ(window->content_size(), (Size{200, 30}));
+        EXPECT_TRUE(owner.with_gpu);
+        expect_picture(surface(), owner);
+    }
+}
+
 // The picture stays on the screen without the driver.
 TEST_F(GpuWindowTest, LetsGoOfTheGpuWhenItIsQuiet) {
     begin({.module = FAKE_MODULE, .quiet = 1ms});
@@ -704,7 +724,7 @@ TEST_F(LiveWindowTest, NothingThatFailsIsAMistake) {
         std::vector<Item> items(3);
         bool painting = false;
         const auto act = [&](Item &item) {
-            const int what = roll(painting ? 2 : 6);
+            const int what = roll(painting ? 2 : 7);
             if (item.window == nullptr || what == 5) {
                 if (painting) {
                     return;
@@ -735,6 +755,10 @@ TEST_F(LiveWindowTest, NothingThatFailsIsAMistake) {
             } else if (what == 3) {
                 item.owner.window = nullptr;
                 item.window.reset();
+            } else if (what == 6) {
+                auto options = item.window->options();
+                options.around = {.bottom = roll(9), .left = roll(9)};
+                EXPECT_TRUE(item.window->change(std::move(options)));
             } else if (item.window->pixel_size().height >= 30) {
                 item.owner.draw({roll(100), roll(20), 5, 5}, 0xff00ff00);
             }
