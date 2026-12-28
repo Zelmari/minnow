@@ -483,6 +483,7 @@
 ---@field shadow? table For the entries of `shadow`.
 ---@field gradient? table For the entries of a gradient.
 ---@field change? table For the entries of `transition`.
+---@field gpu? table For how Minnow uses the graphics card.
 
 ---An element on screen, from `ui.find`.
 ---@class minnow.element

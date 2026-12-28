@@ -1,5 +1,6 @@
 #pragma once
 
+#include "base/gpu_reason.hpp"
 #include "base/loop.hpp"
 #include "script/binding.hpp"
 #include "script/problem.hpp"
@@ -25,12 +26,16 @@ struct Check {
     std::vector<Problem> problems; // sorted by their place, errors and warnings
     std::string output;            // what the config printed
     int windows = 0, elements = 0;
+    // What needs the graphics card, in the order in which it was found. Empty if the
+    // config forbids to use it.
+    std::vector<gpu::Reason> gpu;
+    bool lock_screen = false; // which never uses it
 
     bool failed() const noexcept;
     // One paragraph for each problem, and a last line that sums it up.
     std::string text() const;
     // {"ok": false, "problems": [{"severity", "file", "line", "column", "message",
-    // "suggestion", "trace"}], "output": "..."}
+    // "suggestion", "trace"}], "gpu": [{"file", "line", "need"}], "output": "..."}
     std::string json() const;
 };
 

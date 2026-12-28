@@ -238,6 +238,8 @@ class Engine {
     // Pushes a file as a function, or raises an error.
     void push_file(lua_State *state, const std::string &name);
     std::string_view file_name(std::uint16_t number) const noexcept;
+    // "bar.lua:12"
+    std::string place_name(std::uint16_t file, std::uint32_t line) const;
     const std::vector<std::string> &files() const noexcept { return files_; }
     // The place in the config that is calling a binding right now.
     std::pair<std::uint16_t, std::uint32_t> place(lua_State *state);

@@ -616,6 +616,18 @@ All defaults of Minnow are in these tables. To change one for everything, write 
 | --- | --- |
 | `easing` | `"ease"` |
 | `delay` | `0` |
+
+#### How Minnow uses the graphics card: `gpu`
+
+| Option | If you say nothing |
+| --- | --- |
+| `enabled` | `true` |
+| `unload_after` | `30` |
+| `unload_after_at_most` | `3600` |
+| `rest_after` | `5` |
+| `resets` | `3` |
+| `texture_memory` | `64` |
+| `shader_size` | `20000` |
 <!-- /defaults -->
 
 ## The graphics card

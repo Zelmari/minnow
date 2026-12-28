@@ -474,6 +474,7 @@ class PropertyEffect final : public Effect {
         } else if (node) {
             auto value = read_value(state, -1, prop_, From::function);
             if (value) {
+                elements_.note_gpu(*node, prop_, *value, place_.file, place_.line);
                 node->set(prop_, std::move(*value), state_);
                 drop_handlers();
             } else {
@@ -1799,6 +1800,7 @@ void Builder::apply(ui::Node &node, Prop prop, ui::State state, int value, const
         if (prop == Prop::id && engine_.simulated()) {
             elements_.seen_ids.emplace_back(read->text());
         }
+        elements_.note_gpu(node, prop, *read, place.file, place.line);
         node.set(prop, std::move(*read), state);
         return;
     }
@@ -2036,6 +2038,29 @@ class TooltipBlock final : public Block {
 };
 
 } // namespace
+
+void Elements::note_gpu(gpu::Reason reason) {
+    if (engine_.simulated() && !std::ranges::contains(gpu_reasons, reason)) {
+        gpu_reasons.push_back(std::move(reason));
+    }
+}
+
+void Elements::note_gpu(ui::Node &node, Prop prop, const ui::Value &value, std::uint16_t file,
+                        std::uint32_t line) {
+    std::optional<gpu::Feature> feature;
+    if (prop == Prop::code) {
+        feature = gpu::Feature::shader;
+    } else if (prop == Prop::blur && value.number() > 0) {
+        feature = gpu::Feature::blur;
+    } else if (prop == Prop::source && value.text().starts_with(ui::live_prefix)) {
+        feature = gpu::Feature::live_window;
+    }
+    if (feature) {
+        auto place = engine_.place_name(file, line);
+        node.set(Prop::place, ui::Value::text(place));
+        note_gpu({*feature, std::move(place)});
+    }
+}
 
 ui::Defaults &Elements::change_defaults() {
     if (!defaults_) {

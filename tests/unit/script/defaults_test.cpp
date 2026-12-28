@@ -125,6 +125,43 @@ TEST_F(DefaultsTest, ReachAClosedWindowWhenItOpens) {
     EXPECT_EQ(all_problems(), "");
 }
 
+TEST_F(DefaultsTest, SayHowTheGraphicsCardIsUsed) {
+    ASSERT_TRUE(
+        show_content(R"(
+        shared = minnow.state { blur = 0 }
+        ui.defaults {
+          gpu = { enabled = false, unload_after = 5, shader_size = 99 },
+          box = { blur = function() return shared.blur end },
+        })",
+                     R"(ui.row { ui.box { id = "box" }, ui.box { id = "own", blur = 2 } })"))
+        << all_problems();
+    const auto &settings = engine->elements()->settings_for_gpu();
+    EXPECT_FALSE(settings.enabled);
+    EXPECT_EQ(settings.unload_after, 5);
+    EXPECT_EQ(settings.shader_size, 99);
+    EXPECT_EQ(settings.resets, 3);
+    ui::Tree &tree = *node("box").tree();
+    update();
+    EXPECT_FALSE(tree.needs_gpu());
+    then("ui.defaults { gpu = { enabled = true } }");
+    update();
+    EXPECT_TRUE(tree.needs_gpu());
+    then("shared.blur = 3");
+    update();
+    EXPECT_EQ(number("box", Prop::blur), 3);
+    ASSERT_EQ(tree.gpu_reasons().size(), 2U);
+    EXPECT_EQ(explain(tree.gpu_reasons()),
+              "blur inside a window (config.lua:8) and blur inside a window (config.lua:4)");
+    EXPECT_EQ(all_problems(), "");
+    then("ui.defaults { gpu = { resets = 0 } }");
+    EXPECT_TRUE(all_problems().contains("'gpu' has a wrong 'resets', which must be from 1 to 1000"))
+        << all_problems();
+    then("ui.defaults { gpu = { enable = false } }");
+    EXPECT_TRUE(all_problems().contains("'gpu' has an unknown entry 'enable'. Did you mean "
+                                        "'enabled'?"))
+        << all_problems();
+}
+
 TEST_F(DefaultsTest, PartsOfValues) {
     ASSERT_TRUE(show_content(R"(
         ui.defaults {

@@ -493,6 +493,35 @@ std::optional<ValueError> read_parts(lua_State *state, int index, std::string_vi
             parts.angle = plain_angle(parts.gradient);
         }
         reader.number("angle", parts.angle);
+    } else if (table == "gpu") {
+        struct Entry {
+            const char *name;
+            float &value;
+            float low, high;
+        };
+        constexpr float day = 86400;
+        const std::array entries{
+            Entry{"unload_after", parts.gpu.unload_after, 0, day},
+            Entry{"unload_after_at_most", parts.gpu.unload_after_at_most, 0, day},
+            Entry{"rest_after", parts.gpu.rest_after, 0, day},
+            Entry{"resets", parts.gpu.resets, 1, 1000},
+            Entry{"texture_memory", parts.gpu.texture_memory, 1, 65536},
+            Entry{"shader_size", parts.gpu.shader_size, 1, 1e6F},
+        };
+        std::string names = "enabled|";
+        for (const Entry &entry : entries) {
+            names += std::string(entry.name) + "|";
+            reader.number(entry.name, entry.value);
+            if (!(entry.value >= entry.low && entry.value <= entry.high)) {
+                std::array<char, 100> message;
+                std::snprintf(message.data(), message.size(),
+                              "has a wrong '%s', which must be from %g to %g", entry.name,
+                              static_cast<double>(entry.low), static_cast<double>(entry.high));
+                reader.fail(message.data(), entry.name);
+            }
+        }
+        reader.boolean("enabled", parts.gpu.enabled);
+        reader.only(names);
     } else {
         reader.only("easing|delay|");
         read_easing(reader, parts.easing);
