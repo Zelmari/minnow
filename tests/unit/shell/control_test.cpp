@@ -139,6 +139,41 @@ TEST_F(ControlTest, TellsWhyTheGraphicsDriverIsLoaded) {
     says(R"({"loaded":true,"reasons":[]})");
 }
 
+// A blur that goes away slowly is still the element's own, also without ui.defaults.
+class BlurPlaceTest : public ControlTest {
+  protected:
+    std::string reasons_after_hover(const std::string &defaults) {
+        gpu = {.module = FAKE_MODULE, .quiet = 1h};
+        start(R"(
+        local ui = require("minnow.ui")
+        ui.bar { id = "main", height = 30, content = function()
+          return ui.row { ui.box { width = 50, height = 30, hover = { blur = 8 }, transition = { blur = 50 } },
+                          ui.button { width = 50, height = 30 } }
+        end }
+        )" + defaults);
+        listen();
+        auto &bar = window("minnow-main");
+        seat().enter(bar, 10, 10);
+        settle();
+        seat().leave(bar);
+        settle();
+        const auto status = ask("status");
+        const auto start = std::min(status.find(R"("reasons":)"), status.size());
+        return status.substr(start, status.find(']', start) + 1 - start);
+    }
+};
+
+TEST_F(BlurPlaceTest, WithoutDefaults) {
+    EXPECT_EQ(reasons_after_hover(""),
+              R"("reasons":[{"need":"blur inside a window","place":"init.lua:4"}])");
+}
+
+TEST_F(BlurPlaceTest, WithDefaults) {
+    EXPECT_EQ(reasons_after_hover("ui.defaults { button = { blur = 4 } }"),
+              R"("reasons":[{"need":"blur inside a window","place":"init.lua:4"},)"
+              R"({"need":"blur inside a window","place":"init.lua:7"}])");
+}
+
 TEST_F(ControlTest, AnswersQuestions) {
     start(config);
     listen();
