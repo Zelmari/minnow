@@ -322,6 +322,20 @@ TEST_F(AudioTest, SurvivesARestart) {
         until([&] { return run("wpctl get-volume @DEFAULT_AUDIO_SINK@") == "Volume: 0.25\n"; }));
 }
 
+TEST_F(AudioTest, KeepsTheConnectionAfterARestart) {
+    read_all();
+    ASSERT_TRUE(until([&] { return all_ready(); }));
+    stop_server();
+    ASSERT_TRUE(until([&] { return !ready; }));
+    start_server();
+    ASSERT_TRUE(until([&] { return all_ready(); }));
+    // Longer than the wait before another attempt, which is not needed any more.
+    int lost = 0;
+    const auto hook = loop->on_prepare([&] { lost += audio->get(output) ? 0 : 1; });
+    run_for(500ms);
+    EXPECT_EQ(lost, 0);
+}
+
 TEST_F(AudioTest, WaitsForPipeWire) {
     stop_server();
     read_all();

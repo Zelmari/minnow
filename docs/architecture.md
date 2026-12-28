@@ -32,7 +32,7 @@ Each folder in `src/` is a library with a narrow job. A part may use only the pa
 - **Nothing starts by itself.** A service starts when a config first reads it and stops after its last reader is gone. No timers run for something nobody shows.
 - **No polling.** Use the event that exists: D-Bus signals, `inotify`, `poll` on `/proc/pressure`, udev or netlink. If there is truly none, such as processor load, sample only while it is visible, and only as often as the config asks.
 - **Errors are values.** Functions that can fail return `std::expected<T, Error>`. An `Error` has a message a user can act on. No exceptions leave a part, and none cross a C callback.
-- **Nothing blocks.** D-Bus, files on slow disks and helpers are all asynchronous. The only exceptions are reading the config and the font list. A network drive that is gone never answers, so a file that a person can choose goes through `src/base/errand.hpp`. What the kernel remembers about it is read in the shell, and for everything else a process of its own asks the drive. Use `read_file_in_time()` or `Errand::find_out()` if the answer is needed at once: they fail after 0.1 seconds, or after one second for a disk of this computer and while the first config loads. The error tells a disk that is only asleep from a drive that is gone. Use an `Inquiry` for what is on the screen: its answer may come later. `FileWriter` saves in processes that outlive Minnow if they have to, and those of the next Minnow take their turn after them. As a service, Minnow asks systemd for a scope for each of them (`Errand::leave_service()`), so that nobody who stops or starts it again waits for them. At its end it does the same for processes that were killed but still wait for a drive, such as one that was loading a picture. When the user logs out, systemd gives no scope any more: whatever still waits for a drive is stopped after 12 seconds. If their drive never comes back, they and later writes to the same file wait until it is unmounted by force or they are killed.
+- **Nothing blocks.** D-Bus, files on slow disks and helpers are all asynchronous. The only exceptions are reading the config and the font list. A network drive that is gone never answers, so a file that a person can choose goes through `src/base/errand.hpp`. What the kernel remembers about it is read in the shell, and for everything else a process of its own asks the drive. Use `read_file_in_time()` or `Errand::find_out()` if the answer is needed at once: they fail after 0.1 seconds, or after one second for a disk of this computer and while the first config loads. The error tells a disk that is only asleep from a drive that is gone. Use an `Inquiry` for what is on the screen: its answer may come later. `FileWriter` saves in processes that outlive Minnow if they have to, and those of the next Minnow take their turn after them. If the kernel does not remember which file a path leads to, the process finds out first, and later writes wait for that, so a slow computer never changes their order. As a service, Minnow asks systemd for a scope for each of them (`Errand::leave_service()`), so that nobody who stops or starts it again waits for them. At its end it does the same for processes that were killed but still wait for a drive, such as one that was loading a picture. When the user logs out, systemd gives no scope any more: whatever still waits for a drive is stopped after 12 seconds. If their drive never comes back, they and later writes to the same file wait until it is unmounted by force or they are killed.
 - **No `dynamic_cast` or `typeid`.** Minnow is built without type information, because every process would pay for it. Where the kind of an object matters, add a virtual function, such as `Window::parent()`.
 - **Limits on everything from outside.** Titles, notification text, image sizes, reply sizes and list lengths all have a maximum in `base/limits.hpp`.
 - **Free what is hidden.** A hidden window has no buffers. Caches have a size limit and shrink when Minnow has been quiet for a while.
@@ -48,6 +48,7 @@ timer.start(5s);              // one shot; start again to repeat
 timer.start(60s, 2s);         // may be up to 2 s late, so it can share a wakeup
 loop.defer([] { ... });       // once, before the loop sleeps again
 loop.on_prepare([] { ... });  // every time before it sleeps, for example to flush Wayland
+loop.on_sleep([](bool asleep) { ... });  // only for minnow-lock, which must notice when it hangs
 ```
 
 Timers need no file descriptor. `WallTimer` follows the clock on the wall, including changes and suspend, and is meant for clocks.
@@ -185,7 +186,7 @@ The shell never decodes a file. `image::Cache` sends requests to `minnow-image`,
 
 - **No drive can hold up the shell.** `Cache` only asks the kernel what it remembers about a file, to notice changes. Everything that may wait for a disk or a network drive, such as opening the file or looking into the icon folder of an app, happens in the process for that picture. If its file does not come within 0.1 seconds, the next picture starts without waiting for it. After ten seconds the picture fails. At most about eight processes wait for the same drive, because not even `SIGKILL` ends them while it is gone. Other pictures from there start when one of the eight has its file. The helper runs on until such processes are gone, so that no later helper adds more. It searches icon themes itself only if all of their folders are on disks of this computer. Otherwise each icon has a process for that, too.
 - **The process that decodes** has read the file before. From then on it can compute and read fonts, and nothing else: no other files, no network, no new programs.
-- **Large pictures take turns.** Up to three pictures are decoded at once, each with 128 MiB of memory and 0.3 seconds of processor time, which is enough for nearly all. One that needs more starts again when no other such picture is at work, with 640 MiB and 2 seconds. So files that are made to unpack to a gigabyte neither fill the memory nor hold up the others. A picture whose file comes late waits for its turn as well, so this also holds when many arrive in the same moment.
+- **Large pictures take turns.** Up to three pictures are decoded at once, each with 128 MiB of memory and 0.3 seconds of processor time, which is enough for nearly all. One that needs more starts again when no other such picture is at work, with 640 MiB and 6 seconds, which the largest pictures need on a slow computer. So files that are made to unpack to a gigabyte neither fill the memory nor hold up the others. A picture whose file comes late waits for its turn as well, so this also holds when many arrive in the same moment.
 - **librsvg gets no address** for the drawing, so it refuses references to other files.
 - **Drawn icons are kept** in `~/.cache/minnow/images`, at most 16 MiB. Then even librsvg is not needed. If the kernel still has such an icon in memory, the helper returns it without starting a process. If the folder is on a network drive, nothing is kept.
 - **Raw pixels** from tray icons and notifications need no decoder. `image::from_raw` checks them inside the shell.
@@ -372,6 +373,26 @@ Looks, layout, times that can be seen and formats belong to the config: `src/ui/
 | How long a program may take to answer: 2 to 90 seconds | One that hangs must not hold up the others. `on_done` gets `"timed_out"`, `"no_answer"` or `"unavailable"` |
 | Changes of other programs are collected for 10 to 150 milliseconds | One that changes something all the time must not keep the processor busy |
 | A list keeps 4 rows out of sight, and letters are made 64 pixels before they are seen | It saves work and does not change the picture |
+
+## The lock screen
+
+Three processes, each with as little as possible to do:
+
+| Process | Job |
+| --- | --- |
+| `minnow-lock`, the supervisor | Starts the one below, and starts it again if it crashes or hangs. Does nothing else |
+| its child, the lock screen | Asks the compositor to lock, draws, takes the keys and keeps the password in a `ui::Secret` |
+| `minnow-auth`, one for each attempt | Gets the password through a pipe and asks PAM. Its modules can be anything, so they get a process that is gone a moment later |
+
+- **Hidden first.** The request to lock is sent before the config, the fonts or a picture are read.
+- **It stays locked.** Compositors keep the session locked when a lock screen goes away. So the supervisor does not have to be fast, only certain: once a run has asked for the lock and ended without an answer, it always starts another one. After the first crash there is only the plain look of `built_in_look.cpp`, never `lock.lua` again.
+- **A look that hangs is replaced.** The lock screen sets a timer (`Run::busy`) when it wakes up and stops it before it sleeps, and only the supervisor waits for that timer. If one turn of the loop takes longer than 5 seconds, the supervisor kills the lock screen. Nothing wakes up for this. A process that waits for a network drive cannot even be killed, so the supervisor keeps a copy of the connection to the compositor and shuts that down. If the plain look hangs as well, the next one leaves out everything from the home folder, such as fonts and compose sequences. That one has no limit, because nothing could take its place.
+- **The config only sees `Status`**: how many letters there are, never which. It gets no keys and no clicks. What it draws is made opaque.
+- **Nobody is waited for.** Messages that nobody reads are lost (`complain.hpp`).
+- **PAM decides how fast somebody can try.** Its delay after a wrong password must not be skipped, so an attempt that has the password goes on after Escape, and only its answer is ignored. An attempt without one ends at once, and no module hears of it, because `pam_faillock` would count it.
+- **Closed to other programs.** Both programs are installed with mode 0711, so that the kernel lets nobody else of the same user look into them, and switch off core dumps. Libwayland still has the codes of the last keys in its buffer, and PAM modules make copies of their own.
+
+Tests never use the PAM files or accounts of the computer: `tests/support/fake_auth.cpp` takes the place of `minnow-auth`, and `test-minnow-auth` reads PAM files from a folder of the test.
 
 ## Tests
 

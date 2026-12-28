@@ -176,6 +176,16 @@ TEST_F(LoopTest, TheNewestHookRunsFirst) {
     EXPECT_EQ(order, "draw flush ");
 }
 
+TEST_F(LoopTest, SaysWhenItSleeps) {
+    std::string order;
+    const auto hook = loop->on_prepare([&] { order += "prepare "; });
+    Loop::Timer timer(*loop, [&] { order += "timer "; });
+    loop->on_sleep([&](bool asleep) { order += asleep ? "asleep " : "awake "; });
+    timer.start(1ms);
+    loop->turn();
+    EXPECT_EQ(order, "prepare asleep awake timer ");
+}
+
 TEST_F(LoopTest, QuitEndsRunWithItsCode) {
     loop->defer([&] { loop->quit(3); });
     EXPECT_EQ(loop->run(), 3);

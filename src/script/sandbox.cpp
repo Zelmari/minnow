@@ -267,7 +267,7 @@ std::optional<Error> reason_against(const char *path, bool writing = false) {
     std::string found;
     const auto where = reach(path);
     // Where a new file would be, also if a link leads there.
-    const auto target = writing && where == Reach::nothing ? remembered_path(path) : "";
+    const auto target = writing && where == Reach::nothing ? destination(path).path : "";
     const bool makes_far = !target.empty() && needs_drive(target);
     if (where != Reach::away && !makes_far) {
         found = regular() ? "" : "no";

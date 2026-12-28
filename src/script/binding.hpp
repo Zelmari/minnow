@@ -63,6 +63,11 @@ class Modules {
   public:
     // more: modules besides those in api/, for tests.
     explicit Modules(Loop &loop, std::span<const Type *const> more = {});
+    // Only these, so that a program need not have all of them.
+    struct Only {
+        std::span<const Type *const> types;
+    };
+    Modules(Loop &loop, Only only);
     ~Modules();
     // For a module that needs more than a loop to be created. on_require: what has
     // to happen before its first use, which may be as late as in a click.

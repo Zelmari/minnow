@@ -84,6 +84,8 @@ class WindowOwner {
     // Whether keys go to this window. The compositor may send them to a window it
     // is a popup of, see Popup::Options::keyboard.
     virtual void keyboard_focus(bool) {}
+    // Comes after the focus, and whenever something in it changes.
+    virtual void keyboard_state(const KeyboardState &) {}
     virtual void key(const KeyEvent &) {}
     virtual void edit_text(const TextEdit &) {}
 
@@ -105,6 +107,8 @@ class Window {
     void hide() noexcept;
     // From show() until hide() or closed().
     bool visible() const noexcept { return surface_ != nullptr; }
+    // Whether the compositor has shown the newest frame.
+    bool up_to_date() const noexcept { return mapped_ && frame_callback_ == nullptr; }
 
     // Calls prepare() and paint() as soon as the compositor is ready, at most
     // once for each time the monitor refreshes. Costs nothing to call again.
@@ -157,6 +161,8 @@ class Window {
     virtual void destroy_role() noexcept = 0;
     virtual void acknowledge(std::uint32_t serial) = 0;
     virtual bool wants_keyboard() const noexcept = 0;
+    // Whether dead keys and compose sequences make characters.
+    virtual bool composes() const noexcept { return text_field_.has_value(); }
     virtual bool can_have_popups() const noexcept { return true; }
     // Whether keys for the window it belongs to are for this one.
     virtual bool takes_keys_of_parent() const noexcept { return false; }

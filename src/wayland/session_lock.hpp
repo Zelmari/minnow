@@ -70,6 +70,8 @@ class LockWindow final : public Window {
     void destroy_role() noexcept override;
     void acknowledge(std::uint32_t serial) override;
     bool wants_keyboard() const noexcept override { return true; }
+    // Without a text field, because an input method should not see passwords.
+    bool composes() const noexcept override { return true; }
     // The protocol has no way to put a popup on one, and forbids asking first.
     bool can_have_popups() const noexcept override { return false; }
     bool asks_first() const noexcept override { return false; }
