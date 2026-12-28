@@ -243,6 +243,8 @@ void PolkitHelper::read(Attempt &attempt) {
     std::array<char, 4096> buffer;
     // Whoever hears of a line may stop this attempt, or destroy the whole object.
     while (!attempt.over) {
+        // weak_ptr::lock() is no mutex, and this does not wait.
+        // NOLINTNEXTLINE(clang-analyzer-unix.BlockInCriticalSection)
         const auto size = recv(attempt.socket.get(), buffer.data(), buffer.size(), MSG_DONTWAIT);
         if (size < 0 && errno == EINTR) {
             continue;
