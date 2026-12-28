@@ -28,7 +28,7 @@ using Clock = std::chrono::steady_clock;
 constexpr int most_refusals = 8;
 // Before it was ever locked, whoever started it can deal with the problem.
 constexpr int most_starts = 3;
-constexpr int longest_pause = 10; // seconds
+constexpr int longest_pause = 10; // times Job::pause
 constexpr auto long_enough = std::chrono::minutes(1);
 // For a process that was killed. More only helps if a file system comes back.
 constexpr int end_wait = 1000; // milliseconds
@@ -114,6 +114,7 @@ int supervise(const Job &job) {
     // Once a run has asked for the lock and ended without the answer.
     bool may_be_locked = false;
     int failures = 0;
+    int refusals = 0; // in a row
     int hangs = 0;
     const auto locked = [&] {
         if (!std::exchange(was_locked, true)) {
@@ -170,12 +171,12 @@ int supervise(const Job &job) {
         const bool refused = code && *code != exit_lost;
         may_be_locked = may_be_locked || was_locked || (outcome.asked && !refused);
         failures = Clock::now() - started > long_enough ? 1 : failures + 1;
-        const int most = !may_be_locked ? (refused ? 1 : most_starts) : most_refusals;
-        if ((refused || !may_be_locked) && failures >= most) {
+        refusals = refused ? refusals + 1 : 0;
+        if (may_be_locked ? refusals >= most_refusals : refused || failures >= most_starts) {
             return refused ? *code : exit_failed;
         }
         complain("the lock screen has ended, starting it again");
-        std::this_thread::sleep_for(std::chrono::seconds(std::min(failures - 1, longest_pause)));
+        std::this_thread::sleep_for(job.pause * std::min(failures - 1, longest_pause));
     }
 }
 

@@ -43,6 +43,8 @@ struct Job {
     std::function<void()> locked;
     // For how long a run may be busy.
     Loop::Duration patience = std::chrono::seconds(5);
+    // Before a new run, longer after each one that did not end well.
+    Loop::Duration pause = std::chrono::seconds(1);
 };
 
 // Runs the lock screen in a child process and starts it again when it crashes,

@@ -55,7 +55,8 @@ class SupervisorTest : public ::testing::Test {
                               _exit(screen(++shared->runs, run));
                           },
                           .locked = [this] { ++locked; },
-                          .patience = 200ms});
+                          .patience = 200ms,
+                          .pause = 100ms});
     }
     int run(const std::function<int(int number, const Report &report)> &screen) {
         return run_with([&](int number, OneRun &run) { return screen(number, run.report); });
@@ -277,6 +278,33 @@ TEST_F(SupervisorTest, GivesUpWhatWasNeverLocked) {
               exit_failed);
     EXPECT_EQ(shared->runs, 3);
     EXPECT_EQ(locked, 0);
+}
+
+// Crashes say nothing about whether somebody else shows a lock screen.
+TEST_F(SupervisorTest, OneRefusalAfterManyCrashesIsNotTheEnd) {
+    EXPECT_EQ(run([](int run, const Report &report) {
+                  if (run < 10) {
+                      report(Progress::locked);
+                      std::raise(SIGKILL);
+                  } else if (run == 10) {
+                      return exit_refused;
+                  }
+                  report(Progress::locked);
+                  report(Progress::unlocked);
+                  return exit_unlocked;
+              }),
+              exit_unlocked);
+    EXPECT_EQ(shared->runs, 11);
+    shared->runs = 0;
+    EXPECT_EQ(run([](int run, const Report &report) {
+                  if (run == 1) {
+                      report(Progress::locked);
+                      std::raise(SIGKILL);
+                  }
+                  return exit_refused;
+              }),
+              exit_refused);
+    EXPECT_EQ(shared->runs, 9) << "somebody else has it";
 }
 
 TEST_F(SupervisorTest, TriesAgainWhenTheOldOneIsStillThere) {
