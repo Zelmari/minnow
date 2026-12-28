@@ -62,6 +62,24 @@ TEST_F(LoopTest, StartingAgainMovesATimer) {
     EXPECT_EQ(runs, 1);
 }
 
+TEST_F(LoopTest, SkippedTimeCountsForEveryTimer) {
+    std::string order;
+    Loop::Timer late(*loop, [&] { order += "late "; });
+    Loop::Timer early(*loop, [&] { order += "early "; });
+    Loop::Timer never(*loop, [&] { order += "never "; });
+    late.start(2h, 1h);
+    early.start(1h);
+    never.start(1000h);
+    loop->skip(50min);
+    loop->turn(0ms);
+    EXPECT_EQ(order, "");
+    loop->skip(3h);
+    loop->turn();
+    EXPECT_EQ(order, "early late ");
+    never.stop();
+    EXPECT_FALSE(never.running());
+}
+
 TEST_F(LoopTest, SlackLetsTimersShareAWakeup) {
     std::string order;
     Loop::Timer flexible(*loop, [&] { order += "flexible "; });

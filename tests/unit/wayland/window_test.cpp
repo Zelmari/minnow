@@ -576,7 +576,7 @@ class CountingBuffers final : public Buffers {
     explicit CountingBuffers(Connection &connection, std::string &log)
         : inner_(shared_memory_buffers(connection)), log_(log) {}
     ~CountingBuffers() override { log_ += "destroy "; }
-    bool ready(Size size) const noexcept override { return !blocked && inner_->ready(size); }
+    bool ready(Size size) override { return !blocked && inner_->ready(size); }
     Result<void> begin(Frame &frame) override {
         if (fail) {
             return failure("no memory");
@@ -588,6 +588,9 @@ class CountingBuffers final : public Buffers {
     void commit(wl_surface *surface, const Damage &changed) override {
         log_ += "commit ";
         inner_->commit(surface, changed);
+        if (lose) {
+            lost();
+        }
     }
     bool has_spare() const noexcept override { return false; }
     void trim() noexcept override {}
@@ -597,6 +600,7 @@ class CountingBuffers final : public Buffers {
     }
     bool fail = false;
     bool blocked = false; // like a GPU that is still busy
+    bool lose = false;    // like a GPU that breaks
 
   private:
     std::unique_ptr<Buffers> inner_;
@@ -628,6 +632,44 @@ TEST_F(WindowTest, BuffersCanBeReplaced) {
     settle();
     EXPECT_EQ(log, "begin commit begin commit destroy ");
     expect_picture(surface(), owner);
+}
+
+TEST_F(WindowTest, PaintsEverythingAgainWhenThePictureIsLost) {
+    Owner owner;
+    std::string log;
+    const auto window = show(owner, bar());
+    auto mine = std::make_unique<CountingBuffers>(*connection, log);
+    auto *buffers = mine.get();
+    window->set_buffers(std::move(mine));
+    settle();
+    const int before = owner.painted;
+    // Nobody has to ask for a frame.
+    buffers->lost();
+    settle();
+    EXPECT_EQ(owner.painted, before + 1);
+    EXPECT_TRUE(owner.repainted.contains({0, 0, 1920, 30}));
+    // The same if it turns out while the picture is on its way.
+    buffers->lose = true;
+    owner.draw({0, 0, 1, 1}, 0xffffffff);
+    until([&] { return owner.painted == before + 2; });
+    EXPECT_TRUE(owner.repainted.contains({0, 0, 1, 1}));
+    EXPECT_FALSE(owner.repainted.contains({0, 0, 1920, 30}));
+    buffers->lose = false;
+    settle();
+    EXPECT_EQ(owner.painted, before + 3);
+    EXPECT_TRUE(owner.repainted.contains({0, 0, 1920, 30}));
+    // It does not wait for the next try after a failure either.
+    buffers->fail = true;
+    owner.draw({0, 0, 1, 1}, 0xff000000);
+    settle();
+    expected_problems = {"no memory"};
+    buffers->fail = false;
+    buffers->lost();
+    settle();
+    EXPECT_EQ(owner.painted, before + 4);
+    window->hide();
+    settle();
+    EXPECT_EQ(owner.painted, before + 4);
 }
 
 // An animation asks for the next frame whether or not this one can be painted.

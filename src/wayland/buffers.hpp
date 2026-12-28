@@ -34,7 +34,7 @@ class Buffers {
 
     // Whether begin() would find a buffer of this size that the compositor does
     // not use. After false, available() is called when that changes.
-    virtual bool ready(Size size) const noexcept = 0;
+    virtual bool ready(Size size) = 0;
     // Starts a frame. frame.size and frame.repaint are filled in with the wanted
     // size and what changed since the last frame. This adds the pixels, and more
     // to repaint if the buffer holds an older picture.
@@ -52,6 +52,9 @@ class Buffers {
 
     // Set by the window. Call it whenever the compositor gives a buffer back.
     std::function<void()> available;
+    // Set by the window. Call it when the last picture is worthless, for example
+    // because the GPU was reset. The next frame follows soon and paints everything.
+    std::function<void()> lost;
 };
 
 // Pixels in memory shared with the compositor. There are two buffers while the

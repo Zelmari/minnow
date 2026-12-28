@@ -1,0 +1,6 @@
+/* Only this name is visible to others. The rest must be local: names that the
+   compiler marks as unique would keep the module from ever being unloaded. */
+{
+  global: minnow_gpu_module;
+  local: *;
+};

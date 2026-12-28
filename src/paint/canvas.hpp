@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <span>
 
@@ -130,5 +131,13 @@ class Canvas {
     virtual void arc(Point center, float radius, float width, float from, float sweep,
                      bool round_ends, Color color) = 0;
 };
+
+// Blur needs the GPU. This says what it depends on, so that everybody can tell
+// what has to be drawn again. The largest deviation: more looks the same.
+inline constexpr float most_blur = 1000;
+// How far a blurred pixel looks around.
+inline int blur_reach(float deviation) noexcept {
+    return static_cast<int>(std::ceil(4 * std::fmin(std::fmax(deviation, 0.0F), most_blur))) + 4;
+}
 
 } // namespace minnow::paint

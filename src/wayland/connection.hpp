@@ -90,6 +90,8 @@ class Connection {
     Signal<const Error &> on_lost;
     // Something is wrong but Minnow goes on, for example with a broken keymap.
     Signal<const Error &> on_problem;
+    // For parts that build on this one. on_problem runs later, from the loop.
+    void report(Error problem);
 
     // Whether something can be used. This may change while running.
     bool supports(Protocol protocol) const noexcept;

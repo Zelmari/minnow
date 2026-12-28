@@ -4,6 +4,7 @@ base = declare_dependency(
     'minnow-base',
     'errand.cpp',
     'files.cpp',
+    'gpu_reason.cpp',
     'loop.cpp',
     'picture.cpp',
     'process.cpp',
