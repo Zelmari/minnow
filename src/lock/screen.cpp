@@ -220,7 +220,8 @@ Screen::Screen(wayland::Connection &connection, Options options)
     : loop_(connection.loop()), options_(std::move(options)), connection_(connection),
       unlocker_(loop_, options_.auth_program,
                 {.changed = [this] { show_status(); },
-                 .unlock = [this] { lock_->unlock([this] { end(End::unlocked); }); }},
+                 .unlock = [this] { lock_->unlock([this] { end(End::unlocked); }); },
+                 .stuck = [this] { use_built_in_look(); }},
                 options_.patience),
       quiet_(loop_,
              [this] {
@@ -235,7 +236,11 @@ Screen::Screen(wayland::Connection &connection, Options options)
         listeners_.push_back(std::make_shared<decltype(listener)>(std::move(listener)));
     };
     keep(connection.on_ready.listen([this] { lock(); }));
-    keep(connection.on_problem.listen([this](const Error &error) { report(error); }));
+    keep(connection.on_problem.listen([this](const Error &error) {
+        report(error);
+        // The look may have used up all files or memory. Without it, they are free.
+        use_built_in_look();
+    }));
     keep(connection.on_lost.listen([this](const Error &error) {
         report(error);
         end(End::lost);
@@ -284,6 +289,7 @@ void Screen::lock() {
         }
         if (look_ == nullptr) {
             look_ = built_in_look(loop_);
+            plain_ = true;
         }
         look_->update(unlocker_.status());
     } else {
@@ -355,11 +361,13 @@ void Screen::show_status() {
 }
 
 void Screen::use_built_in_look() {
-    replace_.start({});
+    if (!plain_) {
+        replace_.start({});
+    }
 }
 
 void Screen::replace_look() {
-    if (look_ == nullptr) {
+    if (look_ == nullptr || std::exchange(plain_, true)) {
         return;
     }
     for (const auto &monitor : monitors_) {

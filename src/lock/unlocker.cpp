@@ -188,6 +188,9 @@ void Unlocker::check() {
     status_.checking = true;
     patience_.start(limits_.slow);
     if (const auto started = checker_.start(); !started) {
+        if (events_.stuck) {
+            events_.stuck();
+        }
         ended(Checker::Outcome::failed, started.error().message);
     }
 }

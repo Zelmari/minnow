@@ -254,6 +254,15 @@ TEST_F(CuriousTest, CanBeReplaced) {
     EXPECT_EQ(ended, Screen::End::unlocked);
 }
 
+// It may be the reason, for example with files that it has never closed.
+TEST_F(CuriousTest, IsReplacedWhenNothingCanBeChecked) {
+    auth = "/nowhere/minnow-auth";
+    lock();
+    type({KEY_A, KEY_ENTER});
+    until([&] { return seen.views == 0; });
+    EXPECT_FALSE(ended);
+}
+
 // Pauses while its monitor is off, and comes back with it.
 TEST_F(CuriousTest, RestsWhileNobodyCanSeeIt) {
     lock();

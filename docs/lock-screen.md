@@ -82,7 +82,7 @@ Two times are fixed, because they decide when you can type again, and a mistake 
 
 Everybody may start `minnow-auth` and `minnow-lock`, but only root may read the files (mode 0711). This keeps other programs of yours from looking into them and copying the password. If you make a package, keep these permissions. In a folder of your own, such as `~/.local`, the files belong to you, so there this protection is missing.
 
-`minnow-lock` does not lock the screen if `minnow-auth` is missing, because nothing could unlock it again.
+`minnow-lock` does not lock the screen if `minnow-auth` is missing, or if fewer than 64 files may be open (`ulimit -n`), because nothing could unlock it again.
 
 ## If something goes wrong
 

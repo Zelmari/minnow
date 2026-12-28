@@ -137,6 +137,18 @@ void leave_home() {
     }
 }
 
+// Whoever started this may have set a limit with which the screen can be locked, but
+// no password checked.
+bool enough_files() {
+    constexpr rlim_t enough = 64;
+    rlimit files{};
+    if (getrlimit(RLIMIT_NOFILE, &files) != 0 || files.rlim_cur >= enough) {
+        return true;
+    }
+    files.rlim_cur = enough;
+    return files.rlim_max >= enough && setrlimit(RLIMIT_NOFILE, &files) == 0;
+}
+
 int run_screen(const Options &options, Run run) {
     // One that hangs keeps the password from being typed, and then the supervisor
     // starts another one that needs less. The last one has no such limit, because
@@ -338,6 +350,11 @@ int main(int count, char **arguments) {
     if (access(auth_program(), X_OK) != 0) {
         complain(std::string("The screen stays unlocked, because nothing could unlock it again. ") +
                  auth_program() + ": " + std::strerror(errno));
+        return exit_failed;
+    }
+    if (!enough_files()) {
+        complain("The screen stays unlocked, because too few files may be open to unlock it again. "
+                 "Raise the limit (ulimit -n)");
         return exit_failed;
     }
     if (ui::Secret secret; !secret.insert(0, "x")) {

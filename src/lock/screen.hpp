@@ -77,6 +77,7 @@ class Screen {
     std::size_t focus_tries_ = 0;
     bool waiting_ = false; // for the keyboard
     bool told_ = false;    // that the desktop is hidden
+    bool plain_ = false;   // it has the built-in look
     bool ended_ = false;
     std::vector<std::shared_ptr<void>> listeners_;
 };

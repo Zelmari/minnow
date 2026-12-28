@@ -55,7 +55,7 @@ class ScreenTest : public LoopTest {
         ASSERT_TRUE(connected);
         connection = std::move(*connected);
         Screen::Options options{
-            .auth_program = MINNOW_FAKE,
+            .auth_program = auth,
             .locked = [this] { ++locked; },
             .ended =
                 [this](Screen::End end) {
@@ -107,6 +107,7 @@ class ScreenTest : public LoopTest {
     test::Compositor compositor{*loop};
     std::unique_ptr<wayland::Connection> connection;
     std::function<std::unique_ptr<Look>(shell::Toolkit &)> look;
+    std::string auth = MINNOW_FAKE;
     std::unique_ptr<Screen> screen;
     int locked = 0;
     std::optional<Screen::End> ended;

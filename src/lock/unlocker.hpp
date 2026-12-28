@@ -42,6 +42,7 @@ class Unlocker {
     struct Events {
         std::function<void()> changed; // the status
         std::function<void()> unlock;  // minnow-auth has accepted the password
+        std::function<void()> stuck{}; // minnow-auth cannot even start
     };
 
     Unlocker(Loop &loop, std::string auth_program, Events events, Patience patience = {});

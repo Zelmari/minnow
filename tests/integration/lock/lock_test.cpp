@@ -18,6 +18,7 @@
 #include <map>
 #include <set>
 #include <stdexcept>
+#include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <utility>
@@ -41,6 +42,7 @@ struct Launch {
     bool unread = false; // it writes messages into a pipe that nobody reads
     int ready = 0;       // the number for --ready-fd, or any
     std::vector<std::pair<std::string, std::string>> environment{};
+    rlim_t files = 1024, most_files = 4096; // how many may be open
 };
 
 // A minnow-lock in its own process.
@@ -84,6 +86,8 @@ class Program {
                 arguments.push_back(option.data());
             }
             arguments.push_back(nullptr);
+            const rlimit files{.rlim_cur = how.files, .rlim_max = how.most_files};
+            setrlimit(RLIMIT_NOFILE, &files);
             execv(MINNOW_LOCK, arguments.data());
             _exit(127);
         }
@@ -626,6 +630,40 @@ TEST_P(LockTest, AConfigCannotKeepItBusy) {
         const auto now = program->screens();
         return now.size() == 1 && now != before && shows_lock("HEADLESS-1");
     });
+    enter("secret");
+    expect_unlocked();
+}
+
+// A look that opens files and never closes them leaves none for the pictures of the
+// windows and for minnow-auth.
+TEST_P(LockTest, AConfigCannotUseUpAllFiles) {
+    configure(R"(
+        local files = {}
+        ui.lock_screen { content = function()
+            return ui.box { width = 200, height = 200, background = function()
+                if lock_screen.typed < 3 then return "#ffff00" end
+                for i = 1, 300 do
+                    files[i] = io.open(")" +
+              auth() + R"(")
+                end
+                return "#0000ff" end }
+        end })");
+    lock({.files = 256});
+    until([&] { return count(0xffffff00) > 10 * 1000; });
+    const auto before = program->screens();
+    desktop->type("sec");
+    until([&] { return shows_lock("HEADLESS-1") && shows_lock("HEADLESS-2"); });
+    EXPECT_EQ(program->screens(), before) << "what was typed is still there";
+    enter("ret");
+    expect_unlocked();
+}
+
+TEST_P(LockTest, NeedsEnoughFiles) {
+    start({.files = 24, .most_files = 24});
+    until([&] { return program->ended().has_value(); });
+    EXPECT_EQ(program->ended(), 1);
+    EXPECT_TRUE(shows(green, "HEADLESS-1")) << "nobody could unlock it";
+    lock({.files = 24});
     enter("secret");
     expect_unlocked();
 }
