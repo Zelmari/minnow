@@ -298,7 +298,7 @@ ui.text { "Hello", size = 16, weight = 700, color = "#ffd080" }
 
 Shows an icon from the icon theme. Icons with a name that ends in `-symbolic` have the color of the text.
 
-If the theme has no such icon, its place stays empty, and a message names it. These are in nearly every theme: `audio-volume-high-symbolic`, `audio-volume-muted-symbolic`, `network-wireless-symbolic`, `battery-good-symbolic`, `media-playback-start-symbolic`, `system-shutdown-symbolic`, `edit-find-symbolic`, `window-close-symbolic`, `go-next-symbolic`. A letter or symbol in `ui.text` always works.
+If the theme has no such icon, its place stays empty, and a message names it. Give a list to have others to fall back to: `name = { "airplane-mode-symbolic", "network-wireless-offline-symbolic" }`. These are in nearly every theme: `audio-volume-high-symbolic`, `audio-volume-muted-symbolic`, `network-wireless-symbolic`, `battery-good-symbolic`, `media-playback-start-symbolic`, `system-shutdown-symbolic`, `edit-find-symbolic`, `window-close-symbolic`, `go-next-symbolic`. A letter or symbol in `ui.text` always works.
 
 More that Adwaita and Breeze both have, each with `-symbolic` at the end:
 
@@ -525,7 +525,7 @@ Except for `text`, `max_lines`, `shorten` and `shorten_text`, elements inside us
 
 Icons are as high and wide as their `size`.
 
-- `name`: string. The name of an icon, such as `"firefox"`, or the path of a picture, which starts with `/` or `~`. For `icon`.
+- `name`: string, list of strings. The name of an icon, such as `"firefox"`, or the path of a picture, which starts with `/` or `~`. Of a list, it shows the first that exists: `{ app.icon, "application-x-executable" }`. `nil`, `false` and empty names in it are skipped. For `icon`.
 - `source`: string. The path of a picture, or a picture from another program, such as `item.icon` of a tray icon. `~` is your home folder. For `image`.
 - `fit`: `"contain"`, `"cover"`, `"fill"`, `"none"`, default `"contain"`. `"contain"` shows all of it, `"cover"` fills the space and cuts off the rest, `"fill"` stretches it. For `image`.
 

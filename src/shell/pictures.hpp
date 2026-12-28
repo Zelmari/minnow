@@ -30,6 +30,11 @@ class Pictures final : public ui::Pictures {
 
   private:
     class Shown;
+    // Loads the first of these names, or one of the next if that is not there. Only
+    // names counts, and not the source of the request.
+    void load(Shown &shown, const Request &request, std::string_view names, ui::Handle element);
+    void ask(Shown &shown, const Request &request, std::string_view name,
+             std::function<void()> changed);
     void complain(std::string_view source, const Shown &shown, bool icon);
 
     image::Cache cache_;

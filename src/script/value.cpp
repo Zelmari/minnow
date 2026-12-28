@@ -524,6 +524,26 @@ Read read_string(std::string_view text, const ui::PropInfo &info) {
     return wrong({});
 }
 
+// Names of icons, the best one first. They become one text with a line for each. A
+// config need not check whether an app has an icon, so entries without a name are skipped.
+Read read_names(lua_State *state, int index) {
+    constexpr std::size_t most = 16;
+    TableReader reader(state, index);
+    std::string names;
+    for (std::size_t i = 1; i <= std::min(reader.size(), most); ++i) {
+        const int entry = reader.entry(i);
+        if (lua_type(state, entry) == LUA_TSTRING) {
+            std::size_t size = 0;
+            const char *text = lua_tolstring(state, entry, &size);
+            names += (names.empty() || size == 0 ? "" : "\n") + std::string(text, size);
+        } else if (lua_toboolean(state, entry) != 0) {
+            return wrong("must have names of icons, got " + shown_value(state, entry));
+        }
+        lua_pop(state, 1);
+    }
+    return ui::Value::text(names);
+}
+
 Read read_table(lua_State *state, int index, const ui::PropInfo &info, From from) {
     if (info.accepts(Kind::edges)) {
         return read_edges(state, index);
@@ -590,7 +610,7 @@ std::string accepted_values(ui::Prop prop) {
     add(Kind::automatic, "\"auto\"");
     add(Kind::boolean, "true or false");
     add(Kind::color, "a color such as \"#ff8800\"");
-    add(Kind::text, "a string");
+    add(Kind::text, prop == ui::Prop::name ? "the name of an icon or a list of names" : "a string");
     add(Kind::edges, "a list such as { 4, 8 }");
     add(Kind::corners, "a list of 4 numbers");
     add(Kind::gradient, "a gradient");
@@ -650,7 +670,8 @@ Read read_value(lua_State *state, int index, ui::Prop prop, From from) {
         const char *text = lua_tolstring(state, index, &size);
         result = read_string({text, size}, info);
     } else if (type == LUA_TTABLE) {
-        result = read_table(state, index, info, from);
+        result = prop == ui::Prop::name ? read_names(state, index)
+                                        : read_table(state, index, info, from);
     }
     if (!result && result.error().message.empty()) {
         auto &error = result.error();

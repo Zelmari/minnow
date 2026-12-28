@@ -254,7 +254,7 @@
 ---@field shorten_text? (string|fun(): any) What stands for the part that is not shown, up to 16 letters. `""` only cuts it off.
 
 ---@class minnow.icon_options: minnow.style
----@field name? (string|fun(): any) The name of an icon, such as `"firefox"`, or the path of a picture, which starts with `/` or `~`.
+---@field name? (string|string[]|fun(): any) The name of an icon, such as `"firefox"`, or the path of a picture, which starts with `/` or `~`. Of a list, it shows the first that exists: `{ app.icon, "application-x-executable" }`. `nil`, `false` and empty names in it are skipped.
 
 ---@class minnow.image_options: minnow.style
 ---@field source? (string|fun(): any) The path of a picture, or a picture from another program, such as `item.icon` of a tray icon. `~` is your home folder.

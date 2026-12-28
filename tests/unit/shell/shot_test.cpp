@@ -428,6 +428,58 @@ TEST_F(ShotTest, WarnsWhenElementsCoverEachOther) {
     }
 }
 
+TEST_F(ShotTest, ModulesCanBeMissing) {
+    const auto samples = (folder / "samples.lua").string();
+    std::ofstream(samples) << R"(return {
+        audio = { available = false }, battery = { available = false }, media = { available = false },
+        network = { available = false }, notifications = { available = false, waiting = 1 },
+    })";
+    EXPECT_EQ(problems_of(take(asserting(R"(
+        assert(not all.audio.available and all.audio.output.percent == nil)
+        assert(all.audio.output.name == "" and all.audio.input.percent == nil)
+        assert(all.battery.state == "unknown" and all.battery.plugged_in)
+        assert(all.media.active == nil and #all.media.players == 0)
+        assert(all.network.kind == "none" and all.network.state == "disconnected")
+        assert(not all.network.wifi_enabled and all.network.scan_interval == 15)
+        assert(all.notifications.waiting == 1 and not all.notifications.do_not_disturb)
+    )"),
+                               {.samples = samples})),
+              "");
+}
+
+TEST_F(ShotTest, ShowsTheFirstIconThatExists) {
+    for (const auto &[name, color] : {std::pair{"red", red}, std::pair{"blue", blue}}) {
+        std::ofstream(folder / (std::string(name) + ".png"), std::ios::binary)
+            << to_png(8, 8, std::vector<std::uint32_t>(64, color));
+    }
+    const auto show = [&](const std::string &name) {
+        return take("local ui = require('minnow.ui') local app = {}\n"
+                    "local folder = '" +
+                        folder.string() +
+                        "/'\n"
+                        "ui.bar { height = 8, content = function() return ui.row {\n"
+                        "  ui.icon { size = 8, name = " +
+                        name + " } } end }",
+                    {.images = {.helper = MINNOW_IMAGE}});
+    };
+    for (const auto *name : {
+             "folder .. 'blue.png'",
+             "{ folder .. 'blue.png', folder .. 'red.png' }",
+             "{ 'no-such-icon', folder .. 'none.png', folder .. 'blue.png', 'nor-this' }",
+             "{ app.icon, false, '', folder .. 'blue.png' }",
+             "function() return { 'no-such-icon', folder .. 'blue.png' } end",
+         }) {
+        const auto shot = show(name);
+        EXPECT_EQ(at(shot, 4, 4), blue) << name;
+        EXPECT_EQ(problems_of(shot), "") << name;
+    }
+    const auto none = show("{ 'no-such-icon', 'nor-this' }");
+    ASSERT_EQ(none.problems.size(), 1U);
+    EXPECT_TRUE(none.problems[0].message.contains("'nor-this'")) << none.problems[0].message;
+    EXPECT_TRUE(problems_of(show("{ {} }")).contains("must have names of icons"));
+    EXPECT_EQ(problems_of(show("{}")), "");
+}
+
 TEST_F(ShotTest, WaitsForPictures) {
     const std::vector<std::uint32_t> pixels(64, blue);
     std::ofstream(folder / "blue.png", std::ios::binary) << to_png(8, 8, pixels);

@@ -24,7 +24,7 @@ launcher = ui.panel {
         function(app)
           return ui.button {
             justify = "start", gap = 8,
-            ui.icon { name = app.icon },
+            ui.icon { name = { app.icon, "application-x-executable" } },
             ui.text { app.name },
             tooltip = app.description,
             on_click = function() apps.launch { id = app.id }; launcher:close() end,
@@ -144,7 +144,7 @@ local ui = require("minnow.ui")
 ui.icon {
   name = function()
     local app = apps.find("firefox")
-    return app and app.icon or "application-x-executable"
+    return { app and app.icon, "application-x-executable" }
   end,
 }
 '''
