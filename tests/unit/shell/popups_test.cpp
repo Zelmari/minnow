@@ -181,6 +181,65 @@ TEST_F(PopupTest, AShadowThatGrowsMovesNoPopup) {
     EXPECT_EQ(popup.configures.size(), 0U) << "each place was taken";
 }
 
+// The pointer rests on the element while the window gets more room above it.
+TEST_F(PopupTest, AShadowThatGrowsMovesNoTooltip) {
+    bool resting = false;
+    const auto tell = loop->on_prepare([&] {
+        if (resting) {
+            const auto content = window("minnow-main").input->at(0);
+            seat().motion(content.x + 105, content.y + 1);
+        }
+    });
+    start(R"(
+        local ui, minnow = require("minnow.ui"), require("minnow")
+        local state = minnow.state { active = false, hovered = false, left = 0 }
+        ui.defaults { tooltip = { delay = 0.01, distance = 4, padding = 0, radius = 0,
+                                  background = "#00ff00" } }
+        ui.bar { id = "main", height = 30, margin = 40, background = "#ff0000",
+                 shadow = function() return (state.active or state.hovered)
+                   and { blur = state.active and 20 or 14, color = "#000000" }
+                   or { y = 4, blur = 8, color = "#000000" } end,
+                 content = function() return ui.row {
+                   ui.box { margin_left = 100, width = 50, height = 30,
+                            on_enter = function() state.hovered = true end,
+                            on_leave = function() state.left = state.left + 1 end,
+                            tooltip = function() return ui.box { width = 60, height = 20 } end },
+                 } end }
+        minnow.command("grow", function() state.active = true end)
+        minnow.command("left", function() return tostring(state.left) end)
+    )");
+    auto &bar = window("minnow-main");
+    const auto room = bar.input->at(0).y;
+    seat().enter(bar, bar.input->at(0).x + 105, room + 1);
+    resting = true;
+    until([&] { return !popups().empty(); });
+    settle();
+    ASSERT_EQ(popups().size(), 1U);
+    const auto hovered = bar.input->at(0).y;
+    EXPECT_GT(hovered, room);
+    auto *tooltip = popups().at(0);
+    const auto on_monitor = [&] {
+        const auto [x, y, width, height] = tooltip->place;
+        return wayland::Area{x + bar.layer.left, y + bar.layer.top, width, height};
+    };
+    const wayland::Area below{40 + 100 - 5, 40 + 30 + 4, 60, 20};
+    EXPECT_EQ(on_monitor(), below);
+
+    int frames = 0;
+    compositor->on_frame = [&] {
+        ++frames;
+        EXPECT_EQ(on_monitor(), below) << "in frame " << frames;
+    };
+    command("grow");
+    settle();
+    compositor->on_frame = {};
+    EXPECT_GT(frames, 0);
+    EXPECT_GT(bar.input->at(0).y, hovered);
+    ASSERT_EQ(popups().size(), 1U);
+    EXPECT_EQ(popups().at(0), tooltip) << "it was not opened again";
+    EXPECT_EQ(command("left"), "0");
+}
+
 TEST_F(PopupTest, ShadowsFollowTheScale) {
     start(menu("top", R"(shadow = { y = 4, blur = 8, color = "#000000" }, blur = true, )"));
     click(window("minnow-main"), 120, 10);
