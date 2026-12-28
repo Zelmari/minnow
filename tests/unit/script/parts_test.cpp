@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <ctime>
 #include <gtest/gtest.h>
+#include <ranges>
 #include <string>
 #include <utility>
 #include <vector>
@@ -280,8 +281,12 @@ TEST_F(TextParts, HaveLimits) {
         show_text("text = made", text);
         update();
         EXPECT_LT(std::clock() - begin, 20 * CLOCKS_PER_SEC) << text;
-        ASSERT_EQ(problems.size(), 1U) << text << "\n" << problem_lines();
+        ASSERT_FALSE(problems.empty()) << text;
         EXPECT_TRUE(problems[0].message.contains(expected)) << text << "\n" << problem_lines();
+        // On a slow computer, the limit for the whole window can be reached as well.
+        for (const auto &other : problems | std::views::drop(1)) {
+            EXPECT_TRUE(other.message.contains("took too long")) << text << "\n" << problem_lines();
+        }
     }
 }
 
