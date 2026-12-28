@@ -66,6 +66,7 @@ class LiveWindow {
     void start_session();
     void capture();
     void add(Device &device);
+    template <class Which> void drop_buffers(const Which &which);
     void rest();
     bool open(Buffer &buffer);
     // After the pixels are lost. Only the first picture of a session comes at once.

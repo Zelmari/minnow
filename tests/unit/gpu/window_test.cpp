@@ -740,6 +740,24 @@ TEST_F(LiveWindowTest, ComesBackAfterAReset) {
     EXPECT_EQ(surface().pixel(100, 0), 0xffffffff);
 }
 
+// The compositor refuses a picture right after the GPU was lost.
+TEST_F(LiveWindowTest, CanFailWhileTheGpuIsLost) {
+    compositor->add_program({.identifier = "mail", .size = {64, 48}, .color = red});
+    settle();
+    compositor->dmabufs.refuse = true;
+    LiveWindow live(*sharing, "mail", mail, [] {});
+    live.picture();
+    until([&] { return gpu->loaded() && fake().pictures > 0; });
+    // The compositor refuses it now, and that is heard before anybody hears of the loss.
+    loop->turn(1s);
+    fake().lost = true;
+    gpu->check();
+    expected_problems = {"Minnow leaves out a live picture of a window (tasks.lua:7): The "
+                         "compositor does not take pictures from the GPU"};
+    until([&] { return !problems.empty(); });
+    EXPECT_FALSE(gpu->loaded());
+}
+
 TEST_F(LiveWindowTest, IsLeftOutIfItIsNotPossible) {
     const std::string start = "Minnow leaves out a live picture of a window (tasks.lua:7): ";
     for (const char *interface :
