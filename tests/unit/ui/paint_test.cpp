@@ -618,5 +618,34 @@ TEST(Paint, RealTextLooksTheSameWhenItScrolls) {
     }
 }
 
+TEST(Damage, PartsOfRealTextLeaveNothingBehind) {
+    const auto engine = text::Engine::create();
+    ASSERT_TRUE(engine) << engine.error().message;
+    for (const float scale : {1.0F, 1.25F, 1.5F}) {
+        for (const float padding : {2.0F, 2.5F, 5.0F}) {
+            SCOPED_TRACE("scale " + std::to_string(scale) + ", padding " + std::to_string(padding));
+            RealWindow window(**engine, 200, 120, scale);
+            Node *text = window.add(Type::text);
+            text->set(Prop::align_self, Value::choice(Align::start));
+            text->set(Prop::wrap, Value::boolean(true));
+            text->set(Prop::max_width, px(90));
+            text->set(Prop::padding, px(padding));
+            StyledPart part;
+            part.begin = 4;
+            part.end = 13;
+            for (int look = 0; look < 6; ++look) {
+                part.background =
+                    look % 2 == 0 ? std::optional(paint::Color{90, 0, 0, 255}) : std::nullopt;
+                part.italic = look % 3 == 0;
+                part.size = look > 3 ? std::optional(22.F) : std::nullopt;
+                text->set(Prop::text, Value::parts("one fjord two three four", {&part, 1}));
+                EXPECT_TRUE(window.frame()) << "look " << look;
+            }
+            text->remove();
+            EXPECT_TRUE(window.frame());
+        }
+    }
+}
+
 } // namespace
 } // namespace minnow::ui
