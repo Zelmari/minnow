@@ -4,7 +4,6 @@
 #include "script/state.hpp"
 #include "script/suggest.hpp"
 #include "script/types.hpp"
-#include "script/watchdog.hpp"
 #include "ui/props.hpp"
 
 #include <algorithm>
@@ -333,10 +332,7 @@ bool PartsReader::call(int index, const std::string &role) {
     auto origin = origin_;
     origin.role = role;
     const Engine::ReadOnly read_only(engine_);
-    const bool done = engine_.call(0, 1, origin);
-    // Each function that is left would say the same.
-    stopped_ = stopped_ || watchdog::expired();
-    return done;
+    return engine_.call(0, 1, origin);
 }
 
 // "part 2.1 ('world'): ..."

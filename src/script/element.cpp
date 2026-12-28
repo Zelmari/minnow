@@ -437,9 +437,7 @@ class PropertyEffect final : public Effect {
     }
     void drop_handlers() noexcept {
         if (std::exchange(has_handlers_, false)) {
-            const auto found = elements_.part_handlers.find(this);
-            found->second->clear(); // one of them may be running
-            elements_.part_handlers.erase(found);
+            elements_.part_handlers.erase(this);
         }
     }
     // The table on top of the stack, which stays there.
