@@ -23,11 +23,11 @@
     "cpu_ms_per_minute": 0
   },
   "lock-clock": {
-    "private_kib": 8508,
+    "private_kib": 4724,
     "threads": 2,
     "open_files": 16,
     "wakeups_per_minute": 4,
-    "cpu_ms_per_minute": 3
+    "cpu_ms_per_minute": 6
   },
   "bar": {
     "private_kib": 464,
