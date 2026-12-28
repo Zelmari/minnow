@@ -13,6 +13,11 @@ paint::Rect box(float x, float y, float width, float height) {
     return {x, y, width, height};
 }
 
+paint::Rect content(Window &window, float max_width, float max_height) {
+    const paint::Point size = window.tree.content_size(max_width, max_height);
+    return {0, 0, size.x, size.y};
+}
+
 // Expected boxes are worked out by hand from the CSS flexbox specification.
 
 TEST(Layout, RowPlacesChildrenNextToEachOther) {
@@ -401,6 +406,103 @@ TEST(Layout, ContentSizeFollowsTheContent) {
     window.tree.show();
     window.frame();
     EXPECT_EQ(text->box(), box(5.3333335F, 5.3333335F, 20, 12.666667F));
+}
+
+// A text with several lines is as high as it is going to be at its final width.
+TEST(Layout, ContentSizeCountsTheLinesNextToOtherElements) {
+    for (const bool shares : {false, true}) {
+        Window window(100, 100);
+        window.hide();
+        Node *row = window.add(Type::row);
+        Node *icon = window.add(Type::icon, row);
+        icon->set(Prop::size, px(20));
+        Node *column = window.add(Type::column, row);
+        column->set(Prop::grow, px(1));
+        if (shares) {
+            column->set(Prop::basis, px(0));
+            column->set(Prop::min_width, px(0));
+        }
+        Node *text = window.add(Type::text, column);
+        text->set(Prop::size, px(10));
+        text->set(Prop::wrap, Value::boolean(true));
+        text->set(Prop::text, Value::text("aaaa bbbb cccc dddd")); // 95 pixels
+        Node *button = window.add(Type::button, row);
+        button->set(Prop::size, px(10));
+        button->set(Prop::shrink, px(0));
+        button->set(Prop::text, Value::text("ok"));
+        EXPECT_EQ(content(window, 200, 0), box(0, 0, 125, 20)) << shares;
+        // 70 pixels are left, which is enough for 14 letters.
+        EXPECT_EQ(content(window, 100, 0), box(0, 0, 100, 25)) << shares;
+        window.tree.resize(100, 25, 1);
+        window.tree.show();
+        window.frame();
+        EXPECT_EQ(text->box(), box(20, 0, 70, 25)) << shares;
+        EXPECT_EQ(button->box().x, 90) << shares;
+    }
+}
+
+// The same for a row that is not stretched. What cannot shrink sticks out at the
+// end, wherever the row puts its elements.
+TEST(Layout, RowsShrinkToTheRoomThereIs) {
+    Window window(100, 100);
+    Node *column = window.add(Type::column);
+    column->set(Prop::align, Value::choice(Align::start));
+    Node *row = window.add(Type::row, column);
+    row->set(Prop::justify, Value::choice(Justify::center));
+    Node *square = window.add(Type::box, row);
+    square->set(Prop::width, px(80));
+    square->set(Prop::height, px(10));
+    square->set(Prop::shrink, px(0));
+    Node *text = window.add(Type::text, row);
+    text->set(Prop::size, px(10));
+    text->set(Prop::text, Value::text("a long text"));
+    window.frame();
+    EXPECT_EQ(row->box(), box(0, 0, 100, 13));
+    EXPECT_EQ(text->box().width, 20);
+    square->set(Prop::width, px(140));
+    window.frame();
+    EXPECT_EQ(row->box().width, 140);
+    EXPECT_EQ(square->box().x, 0);
+}
+
+TEST(Layout, ContentSizeHasRoomForEqualShares) {
+    Window window;
+    window.hide();
+    Node *row = window.add(Type::row);
+    row->set(Prop::gap, px(4));
+    std::vector<Node *> buttons;
+    for (const char *label : {"ab", "abcdef", "abcd"}) {
+        buttons.push_back(window.add(Type::button, row));
+        buttons.back()->set(Prop::size, px(10));
+        buttons.back()->set(Prop::text, Value::text(label));
+        buttons.back()->set(Prop::grow, px(1));
+        buttons.back()->set(Prop::basis, px(0));
+    }
+    // Every one is as wide as the widest, however the size is asked for.
+    EXPECT_EQ(content(window, 0, 0), box(0, 0, 98, 13));
+    EXPECT_EQ(content(window, 500, 500), box(0, 0, 98, 13));
+    EXPECT_EQ(content(window, 68, 0), box(0, 0, 68, 13));
+    window.tree.resize(98, 13, 1);
+    window.tree.show();
+    window.frame();
+    for (const Node *button : buttons) {
+        EXPECT_EQ(button->box().width, 30);
+    }
+    // The same in a column, in a window that is higher than its content.
+    window.tree.resize(98, 60, 1);
+    row->set(Prop::align, Value::choice(Align::start));
+    Node *column = window.add(Type::column, row);
+    std::vector<Node *> parts;
+    for (const float height : {5.F, 9.F}) {
+        parts.push_back(window.add(Type::box, column));
+        parts.back()->set(Prop::grow, px(1));
+        parts.back()->set(Prop::basis, px(0));
+        window.add(Type::box, parts.back())->set(Prop::height, px(height));
+    }
+    window.frame();
+    EXPECT_EQ(column->box().height, 18);
+    EXPECT_EQ(parts[0]->box().height, 9);
+    EXPECT_EQ(parts[1]->box().height, 9);
 }
 
 TEST(Layout, TheRootCanSayHowLargeItIs) {
