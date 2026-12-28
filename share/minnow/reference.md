@@ -35,7 +35,7 @@ ui.bar {
 
 - **A window** is `ui.bar`, `ui.panel`, `ui.popup` or `ui.window`. Its `content` is a function that returns one element. It runs once for each monitor. Bars are open from the start, the others are closed until `open = true`, `:open()` or `:toggle()`.
 - **An element** is made with one table. Entries with a name are options. Entries without a name are what is inside, in order. `nil` and `false` are skipped, so `condition and ui.text { "x" }` works.
-- **What changes is a function.** `ui.text { time.format("%H:%M") }` shows the time once and `ui.text { function() return time.format("%H:%M") end }` keeps it up to date. Every option works like this, except handlers: `visible = function() return battery.available end`. Minnow runs the function again when something it read has changed.
+- **What changes is a function.** `ui.text { function() return time.format("%H:%M") end }` stays up to date. Without the function, the whole `content` is made again for each new value, and what is read outside of `content` never changes. `minnow check` warns about both. Every option works like this, except handlers: `visible = function() return battery.available end`. Minnow runs the function again when something it read has changed.
 - **Your own values** that change belong in `minnow.state { ... }`. A plain local variable does not update anything on screen.
 - **Lists** are `ui.each { items = function() return list end, key = "id", function(item) return ui.text { ... } end }`. A `for` loop builds a list only once.
 - **Handlers** start with `on_`. They may change state, call functions and open windows. Functions for other options may only read.
@@ -46,7 +46,7 @@ ui.bar {
 ## Popups, keys and monitors
 
 - **A popup** appears at the element whose handler opens it. To open it from an event, timer or `minnow.command`, give it `attach_to`. The menu of a tray icon needs this: copy the example of `minnow doc tray`.
-- **Typing** needs a `ui.panel` with `keyboard = "always"`, and `autofocus = true` in the entry. Not every compositor gives the keyboard to a popup, so use popups for what only needs the mouse. `close_on_click_outside = true` makes a panel go away like a popup.
+- **Typing** needs a `ui.panel` or `ui.bar` with a `keyboard`: `"always"` for a launcher, with `autofocus = true` in the entry, and `"on_click"` for something that stays open. Not every compositor gives the keyboard to a popup, so use popups for what only needs the mouse. `close_on_click_outside = true` makes a panel go away like a popup.
 - **Keys of the desktop** belong to the compositor. Add `minnow.command("launcher", function() launcher:toggle() end)`, and let the compositor run `minnowctl call launcher`. `minnow doc "Keys, and starting with the session"` has the lines for each compositor.
 - **Several monitors:** a bar is on all of them, and `monitor = "DP-1"` puts it on one. Sizes are logical pixels, so the scale of a monitor needs no work. An `id` that exists once for each monitor should contain `monitor.name`.
 - **The CPU draws everything:** elements, shadows, gradients, pictures and animations. Loading a graphics driver would cost more memory than the whole bar. Only shaders, blur inside a window and live previews of windows will need the GPU, and this version does not have them yet. `blur = true` on a window is done by the compositor and does not load it.
@@ -58,10 +58,11 @@ ui.bar {
 - Times are seconds, and levels such as volume are `percent`, whole numbers from 0 to 100. Colors are `"#rrggbb"` or `"#rrggbbaa"`. Color names such as `"red"` do not work.
 - A function that cannot do its work raises an error, which ends the handler and appears as a message. To go on, use `local ok, message = pcall(window.focus, window)`. Functions that take longer tell `on_done` instead.
 - Windows, networks and other objects have `exists`, which is false once they are gone. You only need it for those you keep.
+- An icon that the theme does not have stays empty. Name others to fall back to: `name = { app.icon, "application-x-executable" }`.
 - Things that may be missing have `available`, or are `nil`. Check that before you use them: `(battery.percent or 0) .. "%"`.
 - `string.format("%d", x)` fails if `x` has a fraction. Use `math.floor(x)`.
 - Use the modules instead of running programs again and again. They update by themselves and cost nothing while nobody looks.
-- `os.execute`, `io.popen` and C modules do not exist. `os.date()` does not update, so use `minnow.time`.
+- `os.execute`, `io.popen` and C modules do not exist. For the current time use `minnow.time`, because `os.date()` and `os.time()` do not update. With a time of your own, such as `os.date("%H:%M", entry.time)`, they are fine.
 - To read or write files, prefer `minnow.files` to `io.open`: what you show updates, and a network drive that is gone cannot hold up Minnow.
 - A file that is loaded with `require` returns a table, like any Lua module.
 
