@@ -2,6 +2,10 @@
 
 #include "script/binding.hpp"
 
+#include <algorithm>
+#include <cstdlib>
+#include <utility>
+
 namespace minnow::shell {
 
 int push_monitor(lua_State *state, const wayland::Monitor &monitor) {
@@ -39,6 +43,15 @@ void ConfigScene::fill_row(ui::Node &list, std::uint32_t callback, std::size_t i
 
 std::shared_ptr<script::Content> ConfigScene::fill_tooltip(std::uint32_t callback, ui::Node &box) {
     return content_ ? engine_->elements()->fill_tooltip(callback, box) : nullptr;
+}
+
+void ConfigScene::complain(std::string_view place, std::string message) {
+    if (content_) {
+        const auto end = std::min(place.rfind(':'), place.size());
+        engine_->report({.file = std::string(place.substr(0, end)),
+                         .line = std::atoi(std::string(place.substr(end)).c_str() + 1),
+                         .message = std::move(message)});
+    }
 }
 
 } // namespace minnow::shell

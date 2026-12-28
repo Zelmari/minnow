@@ -342,7 +342,7 @@ TEST_F(GpuWindowTest, UsesTheCpuWhenDrawingFails) {
         compositor->dmabufs.modifiers.assign(copies ? 0 : 1, 0);
         begin();
         int given_up = 0;
-        const auto listener = sharing->on_given_up.listen([&] { ++given_up; });
+        const auto listener = sharing->on_given_up.listen([&](const Error &) { ++given_up; });
         expected_problems.push_back(problem); // the same for all windows, so only once
         for (bool FakeModule::*const when : {&FakeModule::cannot_draw, &FakeModule::no_memory}) {
             Owner owner;

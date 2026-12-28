@@ -2,6 +2,8 @@
 
 #include "script/element.hpp"
 
+#include <utility>
+
 namespace minnow::shell {
 namespace {
 
@@ -34,7 +36,10 @@ std::uint32_t callback_of(const ui::Node &element) {
 
 class Tooltip::Content final : public Scene {
   public:
-    using Scene::Scene;
+    Content(Toolkit &toolkit, View &parent) : Scene(toolkit), parent_(parent) {}
+    void complain(std::string_view place, std::string message) override {
+        parent_.scene()->complain(place, std::move(message));
+    }
     void fill_row(ui::Node &list, std::uint32_t callback, std::size_t index,
                   ui::Node &row) override {
         if (made) {
@@ -42,11 +47,14 @@ class Tooltip::Content final : public Scene {
         }
     }
     std::shared_ptr<script::Content> made; // keeps up to date what a function made
+
+  private:
+    View &parent_;
 };
 
 Tooltip::Tooltip(Screen &screen, View &parent, const ui::Node &element)
     : View(screen), parent_(parent), element_(element.handle()), callback_(callback_of(element)) {
-    auto scene = std::make_unique<Content>(screen.toolkit());
+    auto scene = std::make_unique<Content>(screen.toolkit(), parent);
     auto &content = *scene;
     auto popup =
         std::make_unique<wayland::Popup>(parent.window(), *this, wayland::Popup::Options{});

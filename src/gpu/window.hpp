@@ -62,7 +62,7 @@ class Sharing {
     void report(const Reason &reason, const std::string &problem, const char *effect = nullptr);
     // A window has to do without the GPU, so others probably have to as well. This can
     // come in the middle of a frame.
-    Signal<> on_given_up;
+    Signal<const Error &> on_given_up;
     // The config has changed, so everything may be tried again.
     void start_over();
     // How long windows keep what they need for the next frame.

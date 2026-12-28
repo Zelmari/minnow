@@ -428,7 +428,7 @@ void WindowBuffers::go_on_without(const Error &problem) {
     let_go();
     mode_ = Mode::cpu;
     sharing_.report(reason_, problem.message);
-    sharing_.on_given_up.emit();
+    sharing_.on_given_up.emit(problem);
 }
 
 void WindowBuffers::use_copies(const Error &problem) {

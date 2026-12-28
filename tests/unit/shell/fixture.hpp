@@ -75,6 +75,7 @@ class ShellTest : public testing::Test {
         connection = connected->get();
         auto created = Shell::create(*loop, std::move(*connected),
                                      {.config = {.folder = folder.string()},
+                                      .gpu = gpu,
                                       .program = program,
                                       .log = [this](script::Engine::Level, std::string_view line) {
                                           messages.emplace_back(line);
@@ -149,6 +150,9 @@ class ShellTest : public testing::Test {
     }
 
     std::filesystem::path folder;
+    // The graphics card belongs to whoever is using this computer, so nothing here loads
+    // the real module with its own options.
+    gpu::Gpu::Options gpu{.module = "/no/graphics/driver/in/tests"};
     std::string program; // that checks a config before a reload
     std::unique_ptr<Loop> loop = std::move(*Loop::create());
     std::unique_ptr<test::Compositor> compositor = std::make_unique<test::Compositor>(*loop);

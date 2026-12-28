@@ -121,6 +121,18 @@ void print_status(yyjson_val *status) {
                     yyjson_get_int(yyjson_obj_get(entry, "height")), monitor.empty() ? "" : " on ",
                     monitor.c_str());
     }
+    yyjson_val *gpu = yyjson_obj_get(status, "gpu");
+    std::string needs;
+    yyjson_arr_foreach(yyjson_obj_get(gpu, "reasons"), index, count, entry) {
+        needs += (needs.empty() ? " for " : ", ") + text(entry, "need") + " (" +
+                 text(entry, "place") + ")";
+    }
+    const auto problem = text(gpu, "problem");
+    print("Graphics driver: " + (!problem.empty() ? "not used. " + problem
+                                 : yyjson_get_bool(yyjson_obj_get(gpu, "loaded"))
+                                     ? "loaded" + (needs.empty() ? ", but not needed now" : needs)
+                                 : needs.empty() ? std::string("not loaded")
+                                                 : "not loaded now, but needed" + needs));
     yyjson_arr_foreach(yyjson_obj_get(status, "commands"), index, count, entry) {
         print("Command: " + std::string(text_of(entry)));
     }

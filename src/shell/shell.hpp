@@ -32,6 +32,7 @@ class Shell {
     struct Options {
         ConfigFile config{};
         image::CacheOptions images{};
+        gpu::Gpu::Options gpu{};
         // Minnow's own program, which checks a config before a reload.
         std::string program{};
         // Where messages go. Without it, to the standard error output.
@@ -53,6 +54,7 @@ class Shell {
 
     // Tests provide modules of their own here, before the config runs.
     script::Modules &modules() const noexcept { return *modules_; }
+    const Screen &screen() const noexcept { return *screen_; }
     // Null before the first config has worked.
     Config *config() const noexcept { return config_.get(); }
     // The compositor is gone or has thrown Minnow out, which has ended the loop.
@@ -87,6 +89,7 @@ class Shell {
                       bool own_content);
     script::Message mistakes() const;
     void describe(yyjson_mut_doc *doc, yyjson_mut_val *result) const;
+    void describe_gpu(yyjson_mut_doc *doc, yyjson_mut_val *result) const;
     static void describe(yyjson_mut_doc *doc, yyjson_mut_val *result, const Windows::Shown &shown);
     std::string problem_text() const;
 

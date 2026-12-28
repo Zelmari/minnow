@@ -31,6 +31,7 @@ class ConfigScene : public Scene {
     void fill_row(ui::Node &list, std::uint32_t callback, std::size_t index,
                   ui::Node &row) override;
     std::shared_ptr<script::Content> fill_tooltip(std::uint32_t callback, ui::Node &box) override;
+    void complain(std::string_view place, std::string message) override;
 
   protected:
     script::Engine *engine_;

@@ -116,6 +116,29 @@ TEST_F(ControlTest, TellsSizesWithoutTheRoomForShadows) {
     EXPECT_TRUE(ask("status").contains(R"("width":100,"height":50)")) << ask("status");
 }
 
+TEST_F(ControlTest, TellsWhyTheGraphicsDriverIsLoaded) {
+    gpu = {.module = FAKE_MODULE, .quiet = 1h};
+    start(R"(
+        local minnow, ui = require("minnow"), require("minnow.ui")
+        local state = minnow.state { on = false }
+        minnow.command("on", function() state.on = true end)
+        minnow.command("off", function() state.on = false end)
+        ui.bar { id = "main", height = 30, content = function()
+          return ui.shader { code = "yellow", visible = function() return state.on end }
+        end }
+    )");
+    listen();
+    const auto says = [&](std::string_view text) {
+        const auto status = ask("status");
+        EXPECT_TRUE(status.contains(R"("gpu":)" + std::string(text))) << status;
+    };
+    says(R"({"loaded":false,"reasons":[]})");
+    command("on");
+    says(R"({"loaded":true,"reasons":[{"need":"a shader","place":"init.lua:7"}]})");
+    command("off");
+    says(R"({"loaded":true,"reasons":[]})");
+}
+
 TEST_F(ControlTest, AnswersQuestions) {
     start(config);
     listen();
