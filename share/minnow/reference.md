@@ -366,6 +366,36 @@ ui.bar {
 
 A window without a title bar at a fixed place, for docks, launchers, notifications, volume popups and desktop widgets. Closed until you open it.
 
+**Opened by a button in a bar:** `monitor = "focused"` need not be the monitor of that button, so remember which one was clicked. With `close_on_click_outside`, pressing the button already closes the panel, and `toggle` in `on_click` opens it again. This one opens where the button is, and a second click closes it:
+
+```lua
+local place = minnow.state { monitor = "focused" }
+local closed = minnow.after(0.3, function() end) -- runs for a moment after it was closed
+
+local search = ui.panel {
+  id = "search", position = "top_right", background = "#181820", padding = 16,
+  keyboard = "always", close_on_click_outside = true,
+  monitor = function() return place.monitor end,
+  on_close = function() closed:restart() end,
+  content = function() return ui.entry { width = 300, autofocus = true } end,
+}
+
+ui.bar {
+  content = function(monitor)
+    return ui.button {
+      "Search",
+      on_click = function()
+        if closed.running and place.monitor == monitor.name then return end
+        place.monitor = monitor.name
+        search:open()
+      end,
+    }
+  end,
+}
+```
+
+A `ui.popup` needs none of this, but it does not get the keyboard everywhere.
+
 ```lua
 local launcher = ui.panel {
   id = "launcher", position = "center", keyboard = "always",
@@ -386,7 +416,7 @@ minnow.command("launcher", function() launcher:toggle() end)
 - `keyboard`: one of `"none"`, `"on_click"`, `"always"`. When it gets the keyboard. Default: `"none"`.
 - `click_through`: true or false. Clicks go to what is behind it. Default: `false`.
 - `close_on_escape`: true or false. Whether Escape closes it. Without `keyboard`, it never gets that key. Say `false` for something that stays on the desktop. Default: `true`.
-- `close_on_click_outside`: true or false. Whether it closes when the user clicks somewhere else. It needs `keyboard`. The whole window counts as inside, also where it is transparent. Default: `false`.
+- `close_on_click_outside`: true or false. Whether it closes when the user clicks somewhere else. It needs `keyboard`. The whole window counts as inside, also where it is transparent. A button in your bar is outside, see above. Default: `false`.
 
 ### ui.popup
 
@@ -398,7 +428,7 @@ With `menu:toggle()`, a second click on the button closes it. Several buttons ca
 
 It has no background until you give it one.
 
-**The keyboard:** on Seaside, a popup that a click opened gets the keyboard at once. On Sway, no popup ever gets it, so nobody can type in one or close it with Escape. For something to type into, use a `ui.panel` with `keyboard = "always"` and `close_on_click_outside = true`, for example with `position = "top_right"`. That works everywhere, also if a command opens it.
+**The keyboard:** on Seaside, a popup that a click opened gets the keyboard at once. On Sway, no popup ever gets it, so nobody can type in one or close it with Escape. For something to type into, use a `ui.panel` with `keyboard = "always"` and `close_on_click_outside = true`, for example with `position = "top_right"`. That works everywhere, also if a command opens it. If a button opens it, see `ui.panel`.
 
 Functions inside of the table that use the popup itself, such as `menu:close()`, need a `local menu` on a line before it.
 

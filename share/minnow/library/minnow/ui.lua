@@ -404,7 +404,7 @@
 ---@field keyboard? (minnow.keyboard_mode|fun(): any) When it gets the keyboard.
 ---@field click_through? (boolean|fun(): any) Clicks go to what is behind it.
 ---@field close_on_escape? (boolean|fun(): any) Whether Escape closes it. Without `keyboard`, it never gets that key. Say `false` for something that stays on the desktop.
----@field close_on_click_outside? (boolean|fun(): any) Whether it closes when the user clicks somewhere else. It needs `keyboard`. The whole window counts as inside, also where it is transparent.
+---@field close_on_click_outside? (boolean|fun(): any) Whether it closes when the user clicks somewhere else. It needs `keyboard`. The whole window counts as inside, also where it is transparent. A button in your bar is outside, see above.
 
 ---@class minnow.popup_options: minnow.shared_window_options
 ---@field attach_to? (string|fun(): any) The `id` of the element it belongs to. If a bar is on several monitors, put `monitor.name` into the `id`, and remember in a state which one was clicked.
