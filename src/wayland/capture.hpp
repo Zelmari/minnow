@@ -1,0 +1,44 @@
+#pragma once
+
+#include "wayland/connection.hpp"
+#include "wayland/geometry.hpp"
+
+#include <cstdint>
+#include <functional>
+#include <memory>
+
+struct ext_foreign_toplevel_handle_v1;
+
+namespace minnow::wayland {
+
+// Takes one picture of a window, also of one that is hidden behind others.
+// Destroy it when the picture is there, or to stop waiting: the compositor may
+// never answer.
+class Capture {
+  public:
+    struct Image {
+        // Premultiplied ARGB, row by row. Valid only during the call.
+        const std::uint32_t *pixels = nullptr;
+        Size size;
+        // The alpha channel holds nothing useful.
+        bool opaque = false;
+        // How the picture was turned, as in wl_output::transform.
+        std::uint32_t transform = 0;
+    };
+    // Called at most once, never before window() returns. It may destroy the capture.
+    using Done = std::function<void(Result<Image>)>;
+
+    static bool supported(const Connection &connection) noexcept;
+    static Result<std::unique_ptr<Capture>>
+    window(Connection &connection, ext_foreign_toplevel_handle_v1 *toplevel, Done done);
+    ~Capture();
+    Capture(const Capture &) = delete;
+    Capture &operator=(const Capture &) = delete;
+
+  private:
+    struct State;
+    explicit Capture(std::unique_ptr<State> state) noexcept;
+    std::unique_ptr<State> state_;
+};
+
+} // namespace minnow::wayland

@@ -12,6 +12,8 @@
 #include "ext-background-effect-v1-client.h"
 #include "ext-data-control-v1-client.h"
 #include "ext-idle-notify-v1-client.h"
+#include "ext-image-capture-source-v1-client.h"
+#include "ext-image-copy-capture-v1-client.h"
 #include "ext-session-lock-v1-client.h"
 #include "fractional-scale-v1-client.h"
 #include "single-pixel-buffer-v1-client.h"
@@ -59,11 +61,13 @@ MINNOW_PROTOCOL(wp_cursor_shape_manager_v1, cursor_shape);
 MINNOW_PROTOCOL(zxdg_decoration_manager_v1, decoration);
 MINNOW_PROTOCOL(wp_fractional_scale_manager_v1, fractional_scale);
 MINNOW_PROTOCOL(ext_idle_notifier_v1, idle_notify);
+MINNOW_PROTOCOL(ext_image_copy_capture_manager_v1, image_capture);
 MINNOW_PROTOCOL(zwlr_layer_shell_v1, layer_shell);
 MINNOW_PROTOCOL(ext_session_lock_manager_v1, session_lock);
 MINNOW_PROTOCOL(wp_single_pixel_buffer_manager_v1, single_pixel);
 MINNOW_PROTOCOL(zwp_text_input_manager_v3, text_input);
 MINNOW_PROTOCOL(wp_viewporter, viewporter);
+MINNOW_PROTOCOL(ext_foreign_toplevel_image_capture_source_manager_v1, window_source);
 MINNOW_PROTOCOL(zxdg_output_manager_v1, xdg_output);
 MINNOW_PROTOCOL(xdg_wm_base, xdg_shell);
 #undef MINNOW_PROTOCOL

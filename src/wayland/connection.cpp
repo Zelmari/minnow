@@ -32,11 +32,13 @@ constexpr std::array<Known, protocol_count> known{{
     {&zxdg_decoration_manager_v1_interface, 1},
     {&wp_fractional_scale_manager_v1_interface, 1},
     {&ext_idle_notifier_v1_interface, 2},
+    {&ext_image_copy_capture_manager_v1_interface, 1},
     {&zwlr_layer_shell_v1_interface, 4},
     {&ext_session_lock_manager_v1_interface, 1},
     {&wp_single_pixel_buffer_manager_v1_interface, 1},
     {&zwp_text_input_manager_v3_interface, 1},
     {&wp_viewporter_interface, 1},
+    {&ext_foreign_toplevel_image_capture_source_manager_v1_interface, 1},
     {&zxdg_output_manager_v1_interface, 3},
     {&xdg_wm_base_interface, 6},
 }};
