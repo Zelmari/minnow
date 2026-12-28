@@ -12,6 +12,7 @@ pam_actor = shared_module('pam_actor', '../../support/pam_actor.cpp',
 )
 test('auth', executable('test-auth', 'auth_test.cpp',
     dependencies: [base, gtest],
+    include_directories: test_include,
     cpp_args: ['-DMINNOW_AUTH="@0@"'.format(test_auth.full_path()),
       '-DMINNOW_PAM_ACTOR="@0@"'.format(pam_actor.full_path())],
   ),

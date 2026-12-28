@@ -1,5 +1,6 @@
 #include "auth/protocol.hpp"
 #include "base/fd.hpp"
+#include "support/memory_search.hpp"
 
 #include <array>
 #include <cstdlib>
@@ -274,6 +275,9 @@ TEST_F(AuthTest, RefusesAnotherUser) {
 }
 
 TEST_F(AuthTest, OverwritesThePassword) {
+    if (!test::can_search_memory) {
+        GTEST_SKIP() << "the address sanitizer has memory that cannot be read";
+    }
     // malloc itself overwrites the beginning of what is freed, so look for the end.
     const std::string password = "a long password with open-sesame";
     // While a module has it, it can be found.
