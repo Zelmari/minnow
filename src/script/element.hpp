@@ -63,7 +63,7 @@ bool accepts(ui::Prop prop, ui::Type type, ui::State state) noexcept;
 
 class Elements {
   public:
-    Elements(Engine &engine, ui::Context &context) noexcept : engine_(engine), context_(context) {}
+    Elements(Engine &engine, ui::Context &context);
     ~Elements();
     Elements(const Elements &) = delete;
     Elements &operator=(const Elements &) = delete;
@@ -76,6 +76,8 @@ class Elements {
     std::unique_ptr<Content> fill_tooltip(std::uint32_t callback, ui::Node &box);
     // The element whose handler is running.
     ui::Handle current() const noexcept { return current_; }
+    // The same until the end of the loop turn, when what it changed has an effect.
+    ui::Handle recent() const noexcept { return recent_; }
     bool in_handler() const noexcept { return current_ || rehearsing_; }
     // Acts as if one were running. Returns whether it did before.
     bool set_rehearsing(bool rehearsing) noexcept { return std::exchange(rehearsing_, rehearsing); }
@@ -148,7 +150,8 @@ class Elements {
     } message_content_;
     std::vector<std::unique_ptr<api::Element>> found_;
     std::uint32_t generation_ = 0;
-    ui::Handle current_;
+    ui::Handle current_, recent_;
+    Loop::Hook turn_ends_;
     bool rehearsing_ = false;
 };
 

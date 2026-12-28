@@ -46,6 +46,8 @@ class Window final : public api::WindowHandle, public Owned {
 
     // Popups: the element it belongs to, or null if there is none now.
     ui::Node *anchor() const;
+    // The element whose handler opened it, or null if something else did.
+    ui::Node *opener() const;
     // Puts the content into the root of a tree, and keeps it up to date for as
     // long as the result exists. push_monitor: pushes the argument of the
     // function for the content and returns 1.
@@ -86,7 +88,7 @@ class Window final : public api::WindowHandle, public Owned {
     std::string id_;
     Reference table_, content_, open_function_, on_open_, on_close_;
     std::vector<Dynamic> dynamic_;
-    ui::Handle opened_at_;
+    ui::Handle opened_at_; // the element whose handler did it
     std::uint32_t line_ = 0;
     std::uint16_t file_ = 0;
     bool open_ = false;

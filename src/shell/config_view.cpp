@@ -12,6 +12,14 @@ namespace {
 using script::WindowKind;
 using wayland::Size;
 
+// Whether a node is an element or inside of it.
+bool within(const ui::Node *node, const ui::Node *element) {
+    while (node && node != element) {
+        node = node->parent();
+    }
+    return node && element;
+}
+
 // Bars and panels.
 class LayerView final : public ConfigView {
   public:
@@ -67,14 +75,19 @@ class LayerView final : public ConfigView {
             described()->dismiss();
         }
     }
+    bool moves_to_click() const override {
+        const auto *panel =
+            described() ? std::get_if<api::PanelOptions>(&described()->options()) : nullptr;
+        return panel && panel->monitor.kind == api::MonitorChoice::focused;
+    }
     bool closes_outside() const {
         const auto *panel =
             described() ? std::get_if<api::PanelOptions>(&described()->options()) : nullptr;
         return panel && panel->close_on_click_outside;
     }
-    void clicked_outside(View & /*where*/, const ui::Node * /*element*/) override {
+    void clicked_outside(View &where, const ui::Node *element) override {
         if (closes_outside()) {
-            described()->dismiss();
+            close_for_click(where, element);
         }
     }
     void keyboard_lost() override {
@@ -85,14 +98,6 @@ class LayerView final : public ConfigView {
 
     wayland::LayerWindow *layer_ = nullptr;
 };
-
-// Whether a node is an element or inside of it.
-bool within(const ui::Node *node, const ui::Node *element) {
-    while (node && node != element) {
-        node = node->parent();
-    }
-    return node && element;
-}
 
 class PopupView final : public ConfigView {
   public:
@@ -132,18 +137,14 @@ class PopupView final : public ConfigView {
     // Clicks in other programs end the grab. Those in our own windows arrive as
     // usual, so they are looked at here.
     void clicked_outside(View &where, const ui::Node *element) override {
-        for (const auto *view = &where; view;) {
-            if (view == this) {
-                return; // in a popup of this one
-            }
-            const auto *popup = dynamic_cast<const PopupView *>(view);
-            view = popup ? &popup->parent_ : nullptr;
-        }
-        // A click on the button that opened it closes it by itself.
         if (described() && !within(element, described()->anchor())) {
-            dismiss();
+            close_for_click(where, element);
         }
     }
+    bool moves_to_click() const override {
+        return described() && std::get<api::PopupOptions>(described()->options()).attach_to.empty();
+    }
+    const View *parent_view() const override { return &parent_; }
 
     View &parent_;
     paint::Rect element_{};
@@ -219,6 +220,31 @@ void ConfigView::take_over(ConfigViewOwner &owner, script::Window &window) {
 void ConfigView::check(const Result<void> &result) {
     if (!result) {
         owner_->view_failed(*this, result.error());
+    }
+}
+
+// The handler of a button that opens and closes this window has to find it as it
+// was at the click, or it would open it again.
+void ConfigView::close_for_click(const View &where, const ui::Node *element) {
+    const auto *opener = described()->opener();
+    if (within(element, opener)) {
+        return; // it closes the window by itself
+    }
+    if (opener && (opener->tree() == &where.scene()->tree() || moves_to_click())) {
+        described()->dismiss(); // another button, which may open it for itself
+        return;
+    }
+    // Any button could be the one, so the window closes after the click.
+    closes_after_click_ = true;
+    opened_before_click_ = opener ? opener->handle() : ui::Handle{};
+}
+
+void ConfigView::click_ended() {
+    if (std::exchange(closes_after_click_, false) && described_) {
+        const auto *opener = described_->opener();
+        if ((opener ? opener->handle() : ui::Handle{}) == opened_before_click_) {
+            described_->dismiss();
+        }
     }
 }
 

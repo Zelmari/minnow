@@ -61,6 +61,14 @@ class Screen {
   private:
     friend View;
     void acted(const View &view, const wayland::UserAction &action);
+    // A mouse button or finger goes down in a window, on this element or none.
+    void pressed(View &view, const ui::Node *element);
+    // It went up, and the handlers for that have run.
+    void released();
+    void keyboard_left();
+    void follow_click();
+    // Runs when the compositor has said everything it had to say until now.
+    void after_answers(std::function<void()> callback);
     bool open_clipboard();
     void read_clipboard();
     void hide_tooltip();
@@ -79,6 +87,10 @@ class Screen {
     ActivationTokens activation_;
     std::unique_ptr<wayland::Clipboard> clipboard_;
     View *pasting_ = nullptr;
+    // Clicks in our windows, and those that cannot move the keyboard any more.
+    unsigned clicks_ = 0, settled_clicks_ = 0;
+    bool released_ = false;
+    bool keyboard_leaving_ = false;
     bool clipboard_known_ = false;
     std::unique_ptr<Tooltip> tooltip_;
     Loop::Hook hook_;
@@ -111,6 +123,8 @@ class View : public wayland::WindowOwner {
     virtual std::string monitor() const { return {}; }
     // The side that leads away from the edge of the monitor it is at.
     virtual Side inward() const { return Side::bottom; }
+    // The window it is a popup of, or null.
+    virtual const View *parent_view() const { return nullptr; }
     // What its content may be as large as, in logical pixels.
     wayland::Size room() const;
 
@@ -122,7 +136,13 @@ class View : public wayland::WindowOwner {
     virtual bool arrange() = 0;
     // The user wants it to go away: with Escape, or with a click elsewhere.
     virtual void escaped() {}
+    // In another window of ours, but not in a popup of this one. The handlers of
+    // the element run later.
     virtual void clicked_outside(View & /*where*/, const ui::Node * /*element*/) {}
+    // They have run, and what they changed had its effect.
+    virtual void click_ended() {}
+    // It had the keyboard, and now another program has it. Not because of a click
+    // in a window of ours.
     virtual void keyboard_lost() {}
     // It is hidden, because it has faded out or the compositor has closed it.
     virtual void gone(bool /*by_compositor*/) {}
@@ -165,6 +185,7 @@ class View : public wayland::WindowOwner {
     } shape_;
     std::shared_ptr<View *> self_; // for answers that may come too late
     bool has_keyboard_ = false;
+    bool had_keyboard_ = false;
     bool composing_ = false;
     bool resized_ = false;
     bool holding_ = false;  // waits for the answer to a new size

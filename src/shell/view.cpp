@@ -50,6 +50,7 @@ Screen::Screen(Toolkit &toolkit, wayland::Connection &connection)
           if (tooltip_ && tooltip_->empty()) {
               hide_tooltip(); // its function returns nothing any more
           }
+          follow_click();
           retired_.clear();
       })) {}
 
@@ -84,6 +85,63 @@ void Screen::acted(const View &view, const wayland::UserAction &action) {
     if (auto monitor = view.monitor(); !monitor.empty()) {
         action_monitor_ = std::move(monitor);
     }
+}
+
+void Screen::after_answers(std::function<void()> callback) {
+    // Some compositors answer when they have handled everything else.
+    connection_.after_sync([this, callback = std::move(callback)]() mutable {
+        connection_.after_sync(std::move(callback));
+    });
+}
+
+void Screen::pressed(View &view, const ui::Node *element) {
+    after_answers([this, click = ++clicks_] { settled_clicks_ = click; });
+    const auto belongs_to = [&](const View *other) {
+        const View *window = &view;
+        while (window && window != other) {
+            window = window->parent_view();
+        }
+        return window != nullptr;
+    };
+    for (auto *other : std::vector(views_)) {
+        if (!belongs_to(other)) {
+            other->clicked_outside(view, element);
+        }
+    }
+}
+
+void Screen::released() {
+    after_answers([this, click = ++clicks_] { settled_clicks_ = click; });
+    released_ = true;
+    toolkit_.loop.defer([] {}); // the hook runs after the effects
+}
+
+void Screen::follow_click() {
+    if (std::exchange(released_, false)) {
+        for (auto *view : std::vector(views_)) {
+            view->click_ended();
+        }
+    }
+}
+
+// Usually the user has clicked in another program. But a click in our own
+// windows can take the keyboard away too, and the compositor may tell so before
+// or after the click itself.
+void Screen::keyboard_left() {
+    if (std::exchange(keyboard_leaving_, true)) {
+        return;
+    }
+    after_answers([this, clicks = settled_clicks_] {
+        keyboard_leaving_ = false;
+        if (clicks != clicks_ || std::ranges::any_of(views_, &View::has_keyboard_)) {
+            return;
+        }
+        for (auto *view : std::vector(views_)) {
+            if (std::exchange(view->had_keyboard_, false)) {
+                view->keyboard_lost();
+            }
+        }
+    });
 }
 
 bool Screen::open_clipboard() {
@@ -278,7 +336,7 @@ void View::left() noexcept {
     pointer_.reset();
     text_field_ = {};
     shape_ = {};
-    has_keyboard_ = composing_ = resized_ = holding_ = false;
+    has_keyboard_ = had_keyboard_ = composing_ = resized_ = holding_ = false;
     screen_.tidy_later();
 }
 
@@ -298,14 +356,10 @@ void View::hold() {
     if (!self_) {
         self_ = std::make_shared<View *>(this);
     }
-    auto &connection = screen_.connection_;
-    connection.after_sync([&connection, self = self_] {
-        // Some compositors answer when they have handled everything else.
-        connection.after_sync([self] {
-            if (auto *view = *self; view && std::exchange(view->holding_, false)) {
-                view->window_->request_frame();
-            }
-        });
+    screen_.after_answers([self = self_] {
+        if (auto *view = *self; view && std::exchange(view->holding_, false)) {
+            view->window_->request_frame();
+        }
     });
 }
 
@@ -394,18 +448,14 @@ void View::pointer(const wayland::PointerEvent &event) {
         break;
     case Kind::press: {
         screen_.acted(*this, event.action);
-        const auto *element = tree.hit(position);
-        for (auto *view : std::vector(screen_.views_)) {
-            if (view != this) {
-                view->clicked_outside(*this, element);
-            }
-        }
+        screen_.pressed(*this, tree.hit(position));
         tree.pointer_button(to_button(event.button), true, modifiers_, now);
         break;
     }
     case Kind::release:
         screen_.acted(*this, event.action);
         tree.pointer_button(to_button(event.button), false, modifiers_, now);
+        screen_.released();
         break;
     case Kind::scroll:
         tree.pointer_scroll(to_scroll(event), modifiers_, now);
@@ -421,12 +471,7 @@ void View::touch(const wayland::TouchEvent &event) {
     switch (event.kind) {
     case Kind::down: {
         screen_.acted(*this, event.action);
-        const auto *element = tree.hit(position);
-        for (auto *view : std::vector(screen_.views_)) {
-            if (view != this) {
-                view->clicked_outside(*this, element);
-            }
-        }
+        screen_.pressed(*this, tree.hit(position));
         tree.touch_down(event.id, position, now);
         break;
     }
@@ -436,9 +481,11 @@ void View::touch(const wayland::TouchEvent &event) {
     case Kind::up:
         screen_.acted(*this, event.action);
         tree.touch_up(event.id, now);
+        screen_.released();
         break;
     case Kind::cancel:
         tree.touch_cancel();
+        screen_.released();
         break;
     }
 }
@@ -447,11 +494,12 @@ void View::keyboard_focus(bool focused) {
     has_keyboard_ = focused;
     auto &tree = scene_->tree();
     if (focused) {
+        had_keyboard_ = true;
         tree.keyboard_enter();
     } else {
         modifiers_ = {};
         tree.keyboard_leave();
-        keyboard_lost();
+        screen_.keyboard_left();
     }
 }
 
