@@ -5,14 +5,20 @@
 #include "support/slow_folder.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cerrno>
 #include <csignal>
+#include <cstddef>
 #include <fcntl.h>
 #include <filesystem>
+#include <linux/filter.h>
+#include <linux/seccomp.h>
 #include <optional>
 #include <sys/file.h>
+#include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
@@ -341,6 +347,7 @@ TEST_F(ReadWriteTest, EveryTextIsWrittenEvenIfItTakesLongerThanTheEnd) {
     }
     EXPECT_EQ(text_of(path("a")), "old");
     EXPECT_TRUE(still_written(path("a")));
+    EXPECT_FALSE(fs::exists(path("b"))); // now the kernel knows that, too
     EXPECT_FALSE(still_written(path("b")));
     // The next one knows other names of the file.
     fs::create_symlink("a", path("link"));
@@ -492,8 +499,8 @@ TEST_F(ReadWriteTest, OnePathIsAlwaysOneFile) {
             path("link/a"),
             [&, text](const Result<std::string> &old) {
                 std::ofstream(path("begun" + text)).flush();
-                while (text == "1" && access(path("go").c_str(), F_OK) != 0) {
-                    std::this_thread::sleep_for(1ms);
+                if (text == "1") {
+                    wait_for_go();
                 }
                 return *old + text;
             },
@@ -519,6 +526,127 @@ TEST_F(ReadWriteTest, OnePathIsAlwaysOneFile) {
     ASSERT_TRUE(until([&] { return text_of(path("two/a")).ends_with('3'); }));
     EXPECT_EQ(text_of(path("two/a")), "123") << "the older text went where the link leads now";
     ASSERT_TRUE(until([&] { return fs::is_empty(path("minnow/writing")); }));
+}
+
+// From now on, the kernel remembers no path in this process and those it starts, as if
+// all of them were new to it. There is no way back.
+void remember_nothing() {
+    std::array<sock_filter, 4> steps{{
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(seccomp_data, nr)),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_openat2, 0, 1),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EAGAIN),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+    }};
+    const sock_fprog program{.len = steps.size(), .filter = steps.data()};
+    ASSERT_EQ(prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0), 0);
+    ASSERT_EQ(prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &program), 0);
+}
+
+// Runs a part of a test in a process of its own. Returns whether it went well.
+bool apart(const std::function<void()> &action) {
+    const bool failed = ::testing::Test::HasFailure();
+    const pid_t child = fork();
+    if (child == 0) {
+        alarm(50);
+        action();
+        _exit(!failed && ::testing::Test::HasFailure() ? 1 : 0);
+    }
+    int status = 0;
+    return waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+
+TEST_F(ReadWriteTest, WaitsForItsTurnBeforeItKnowsTheFile) {
+    setenv("XDG_RUNTIME_DIR", folder.c_str(), 1);
+    put("a", "old");
+    fs::create_symlink("a", path("link"));
+    const auto add = [&](FileWriter &writer, const char *name, const std::string &text) {
+        writer.update(
+            path(name),
+            [&, text](const Result<std::string> &old) {
+                if (text == "+1") {
+                    wait_for_go();
+                }
+                return *old + text;
+            },
+            limits::file);
+    };
+    std::optional<FileWriter> first(std::in_place, *loop);
+    add(*first, "a", "+1");
+    EXPECT_TRUE(apart([&] {
+        remember_nothing();
+        EXPECT_TRUE(still_written(path("link")));
+        FileWriter writer(*loop);
+        add(writer, "link", "+2");
+        run_for(200ms);
+        EXPECT_EQ(text_of(path("a")), "old");
+    }));
+    put("go", "");
+    ASSERT_TRUE(until([&] { return fs::is_empty(path("minnow/writing")); }));
+    EXPECT_EQ(text_of(path("a")), "old+1+2");
+}
+
+TEST_F(ReadWriteTest, OthersWaitForOneThatDoesNotKnowItsFile) {
+    setenv("XDG_RUNTIME_DIR", folder.c_str(), 1);
+    fs::create_symlink("a", path("link"));
+    const auto add = [&](FileWriter &writer, const char *name, const char *text) {
+        writer.update(
+            path(name), [text](const Result<std::string> &old) { return *old + text; },
+            limits::file);
+    };
+    const auto searches = [&] {
+        return std::ranges::any_of(
+            fs::directory_iterator(path("minnow/writing")), [](const auto &entry) {
+                return entry.path().filename().string().starts_with("not-yet-known");
+            });
+    };
+    bool caught = false;
+    for (int attempt = 0; attempt < 100 && !caught; ++attempt) {
+        put("a", "old");
+        fs::remove(path("stopped"));
+        ASSERT_TRUE(apart([&] {
+            remember_nothing();
+            FileWriter writer(*loop);
+            add(writer, "link", "+1");
+            pid_t pid = 0;
+            std::ifstream("/proc/self/task/" + std::to_string(getpid()) + "/children") >> pid;
+            if (pid > 0 && kill(pid, SIGSTOP) == 0) {
+                std::ofstream(path("stopped")) << pid;
+            }
+            _exit(0);
+        }));
+        pid_t pid = 0;
+        std::ifstream(path("stopped")) >> pid;
+        ASSERT_GT(pid, 0);
+        caught = searches();
+        FileWriter writer(*loop);
+        add(writer, "a", "+2");
+        if (caught) {
+            EXPECT_TRUE(still_written(path("a")));
+            run_for(200ms);
+            EXPECT_EQ(text_of(path("a")), "old");
+        }
+        kill(pid, SIGCONT);
+        ASSERT_TRUE(until([&] { return fs::is_empty(path("minnow/writing")); }));
+        EXPECT_EQ(text_of(path("a")), "old+1+2");
+    }
+    EXPECT_TRUE(caught) << "it was always faster";
+}
+
+TEST_F(ReadWriteTest, ANewerTextDoesNotOvertakeOthers) {
+    setenv("XDG_RUNTIME_DIR", folder.c_str(), 1);
+    put("a", "old");
+    fs::create_symlink("a", path("link"));
+    EXPECT_TRUE(apart([&] {
+        remember_nothing();
+        FileWriter writer(*loop);
+        writer.write(path("b"), "0");
+        writer.write(path("a"), "1");
+        writer.write(path("link"), "2");
+        // It replaces the first one, but must not take its place.
+        writer.write(path("a"), "3");
+    }));
+    ASSERT_TRUE(until([&] { return fs::is_empty(path("minnow/writing")); }));
+    EXPECT_EQ(text_of(path("a")), "3");
 }
 
 // A text that waits must not be written by the shell itself before the older one.

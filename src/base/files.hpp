@@ -44,7 +44,8 @@ Result<void> update_file(const std::string &path, const FileChange &change,
                          Loop::Duration patience = std::chrono::seconds(5));
 
 // Whether a FileWriter still writes this file, maybe one of an earlier Minnow that
-// has ended. This never waits for a drive.
+// has ended. This never waits for a drive. It also says so if it cannot know, because
+// the kernel does not remember which file somebody writes; wait_for_writers() finds out.
 bool still_written(const std::string &path);
 // Waits until that is over. For use in an errand.
 void wait_for_writers(const std::string &path);
@@ -53,7 +54,9 @@ void wait_for_writers(const std::string &path);
 // process does the waiting and ends when the file is written. One that takes
 // long, such as on a dead network drive, does not hold up other files. Several
 // writes to one file always happen in their order, also after a new start of
-// Minnow. Those to different files may overtake each other after a second.
+// Minnow and under different names. Only if a link on a network drive leads to the
+// file and that drive does not answer within half a second, nobody can know that in
+// time. Those to different files may overtake each other after a second.
 class FileWriter {
   public:
     using Done = std::function<void(Result<void>)>;
