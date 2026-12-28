@@ -264,10 +264,10 @@ TEST_F(AdminTest, APasswordWaitsForAHiddenQuestion) {
     EXPECT_EQ(helper.lines.size(), 2U);
     EXPECT_TRUE(admin.answer(prompt->id, std::string_view("123"), true));
     until([&] { return helper.lines.size() == 3; });
-    EXPECT_EQ(helper.lines[2], "123");
+    EXPECT_EQ(helper.lines.back(), "123");
     helper.say(password_question);
     until([&] { return helper.lines.size() == 4; });
-    EXPECT_EQ(helper.lines[3], "password");
+    EXPECT_EQ(helper.lines.back(), "password");
     // It is used only once.
     question_again("PAM_PROMPT_ECHO_OFF PIN: \n");
     EXPECT_EQ(helper.lines.size(), 4U);
