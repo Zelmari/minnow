@@ -18,6 +18,15 @@ if host_machine.system() != 'linux'
   error('Minnow requires Linux.')
 endif
 
+# Existing build folders keep the value they were made with.
+if 'undefined' in get_option('b_sanitize')
+  if not get_option('cpp_rtti')
+    warning('Casts between classes are not checked. Turn it on with meson configure -Dcpp_rtti=true')
+  endif
+elif get_option('cpp_rtti')
+  warning('Minnow uses more memory than it needs. Change it with meson configure -Dcpp_rtti=false')
+endif
+
 cpp = meson.get_compiler('cpp')
 # Unused code and symbols cost memory in every process.
 add_project_arguments('-fvisibility=hidden', '-ffunction-sections', '-fdata-sections',
