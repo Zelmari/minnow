@@ -124,7 +124,11 @@ Parts of it can have a style of their own. Write each of these parts as a table 
 
 A part can also be a function that returns a text, a part or a list of parts, and so can the whole text. Inside of a part there can be others, which take over its options. `nil` and `false` are skipped, and nothing is put between the parts, so write the spaces yourself. A plain table such as `{ text = "Hello", weight = 700 }` is a part too, so `n.body_parts` of a notification can be used as it is.
 
-Options for the whole text, such as `wrap`, `max_lines` and `text_align`, stay outside of the parts. In a `ui.button`, parts go into `text = { ... }`, because its other entries are elements. A `ui.entry` and tooltips have none. Only a pointer or a finger reaches a link in a text: for the keyboard, make a `ui.button`.
+Options for the whole text, such as `wrap`, `max_lines` and `text_align`, stay outside of the parts. In a `ui.button`, parts go into `text = { ... }`, because its other entries are elements. A `ui.entry` and tooltips have none.
+
+Two things a part cannot do. It has no `hover` or other states: `hover = { link_style = { ... } }` on the whole text changes all of its links when the pointer is anywhere on the text. And the keyboard does not reach it, only a pointer or a finger: for the keyboard, make a `ui.button`.
+
+If a text comes from another program, its links can lead anywhere, whatever they say. Show the address, for example in a `tooltip`, and open only what you expect, such as `if link:find("^https?://") then ... end`. The links in `n.body_parts` are already only web pages and mail addresses. Give a link to a program as an entry of `command`, as below, and never put it into `shell`.
 """
 example = '''
 local process = require("minnow.process")
