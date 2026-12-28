@@ -14,6 +14,7 @@ namespace {
 using Words = std::span<const std::string_view>;
 
 constexpr int most_depth = 100;
+constexpr double endless = std::numeric_limits<double>::infinity();
 
 bool is_letter(char c) {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
@@ -59,10 +60,10 @@ void split(std::string_view text, std::vector<std::string_view> &words) {
 }
 
 // The end of what is in the brackets that open at `begin`.
-std::size_t closing(Words words, std::size_t begin) {
+std::size_t closing(Words words, std::size_t begin, std::string_view from, std::string_view to) {
     int open = 0;
     for (std::size_t i = begin; i < words.size(); i++) {
-        open += words[i] == "(" ? 1 : words[i] == ")" ? -1 : 0;
+        open += words[i] == from ? 1 : words[i] == to ? -1 : 0;
         if (open == 0) {
             return i;
         }
@@ -89,7 +90,7 @@ class Macros {
         macro.takes_arguments =
             line.substr(line.find(words[0])).substr(words[0].size()).starts_with('(');
         if (macro.takes_arguments) {
-            const std::size_t end = closing(words, 1);
+            const std::size_t end = closing(words, 1, "(", ")");
             macro.parameters.assign(words.begin() + 2,
                                     words.begin() +
                                         static_cast<std::ptrdiff_t>(std::max<std::size_t>(end, 2)));
@@ -99,9 +100,49 @@ class Macros {
         macros_.emplace(words[0], std::move(macro));
     }
 
-    Size measure(Words words, Words parameters, int depth) {
+    // From then on, the body of a function counts wherever it is called, because that is
+    // where drivers put it. `words` is what is outside of macros.
+    void find_functions(Words words) {
+        for (auto &[name, macro] : macros_) {
+            macro.size.reset();
+        }
+        int open = 0;
+        for (std::size_t i = 0; i < words.size(); i++) {
+            open += words[i] == "{" ? 1 : words[i] == "}" ? -1 : 0;
+            if (open > 0 || i + 1 >= words.size() || words[i + 1] != "(") {
+                continue;
+            }
+            const std::size_t body = closing(words, i + 1, "(", ")") + 1;
+            if (body < words.size() && words[body] == "{") {
+                const std::size_t end = closing(words, body, "{", "}");
+                functions_.push_back({words[i], words.subspan(body, end - body)});
+                i = end;
+            }
+        }
+        // Most of them only call those before.
+        for (; measured_ < functions_.size(); measured_++) {
+            size_of(functions_[measured_], 0);
+        }
+    }
+
+    // The largest one with this name. Those that come later only count if there is none
+    // before, because a function has to be known before it is used.
+    double size_of_function(std::string_view name, int depth) {
+        double largest = 0;
+        bool found = false;
+        for (std::size_t i = 0; i < functions_.size() && (i < measured_ || !found); i++) {
+            if (functions_[i].name == name && !functions_[i].busy) {
+                largest = std::max(largest, size_of(functions_[i], depth + 1));
+                found = true;
+            }
+        }
+        return largest;
+    }
+
+    // `nested` for what is inside of a macro or of its arguments.
+    Size measure(Words words, Words parameters, int depth, bool nested = false) {
         if (depth > most_depth) {
-            return {.own = std::numeric_limits<double>::infinity()};
+            return {.own = endless};
         }
         Size total;
         for (std::size_t i = 0; i < words.size(); i++) {
@@ -109,6 +150,7 @@ class Macros {
                 total.arguments++;
                 continue;
             }
+            const bool called = i + 1 < words.size() && words[i + 1] == "(";
             const auto [first, last] = macros_.equal_range(words[i]);
             Size largest{.own = 1};
             bool takes_arguments = false;
@@ -118,11 +160,18 @@ class Macros {
                            std::max(largest.arguments, size.arguments)};
                 takes_arguments = takes_arguments || found->second.takes_arguments;
             }
+            if (first == last && (called || nested)) {
+                largest.own += size_of_function(words[i], depth);
+            }
+            if (takes_arguments && nested && !called) {
+                // Whoever gets its name can use it in ways that are not counted here.
+                largest.own = endless;
+            }
             total.own += largest.own;
-            if (takes_arguments && i + 1 < words.size() && words[i + 1] == "(") {
-                const std::size_t end = closing(words, i + 1);
+            if (takes_arguments && called) {
+                const std::size_t end = closing(words, i + 1, "(", ")");
                 const Size inside = measure(words.subspan(i + 2, std::max(end, i + 2) - (i + 2)),
-                                            parameters, depth + 1);
+                                            parameters, depth + 1, true);
                 if (largest.arguments > 0) {
                     total.own += largest.arguments * inside.own;
                     total.arguments += largest.arguments * inside.arguments;
@@ -134,26 +183,49 @@ class Macros {
     }
 
   private:
+    struct Function {
+        std::string_view name;
+        Words body;
+        bool busy = false;
+        std::optional<double> size{};
+    };
+
     struct Macro {
         std::vector<std::string_view> parameters, body;
         bool takes_arguments = false;
         bool busy = false;
+        int depth = 0; // where it is being measured
         std::optional<Size> size;
     };
 
+    double size_of(Function &function, int depth) {
+        if (!function.size) {
+            function.busy = true;
+            const double size = measure(function.body, {}, depth).own;
+            function.busy = false;
+            function.size = size;
+        }
+        return *function.size;
+    }
+
     Size measure(Macro &macro, int depth) {
         if (macro.busy) {
-            return {.own = 1}; // A macro is not expanded inside of itself.
+            // A macro is not expanded inside of itself. Those that contain each other are
+            // of no use, and hard to measure.
+            return {.own = macro.depth == depth - 1 ? 1 : endless};
         }
         if (!macro.size) {
             macro.busy = true;
-            macro.size = measure(macro.body, macro.parameters, depth);
+            macro.depth = depth;
+            macro.size = measure(macro.body, macro.parameters, depth, true);
             macro.busy = false;
         }
         return *macro.size;
     }
 
     std::unordered_multimap<std::string_view, Macro> macros_;
+    std::vector<Function> functions_;
+    std::size_t measured_ = 0; // functions from the start on
 };
 
 } // namespace
@@ -178,7 +250,11 @@ double expanded_size(std::string_view source) {
             macros.define(line);
         }
     }
-    return macros.measure(words, {}, 0).own;
+    const double written = macros.measure(words, {}, 0).own;
+    macros.find_functions(words);
+    // The driver reads and checks a function only once, so more of them are as quick.
+    constexpr double advantage = 4;
+    return std::max(written, macros.size_of_function("color", 0) / advantage);
 }
 
 } // namespace minnow::gpu

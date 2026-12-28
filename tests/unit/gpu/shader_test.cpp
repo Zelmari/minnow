@@ -207,7 +207,8 @@ TEST_P(ShaderTest, MacrosCannotBlockEverything) {
         }
         return source + "vec4 color(vec2 p) { return vec4(A" + std::to_string(levels) + "(p.x)); }";
     };
-    const std::string refused = "wave.glsl is too large for a shader once its macros are expanded";
+    const std::string refused =
+        "wave.glsl is too large for a shader once macros and functions are where they are used";
     EXPECT_TRUE(compile(doubling(5)));
     EXPECT_EQ(mistake(doubling(40)), refused);
 
@@ -219,14 +220,53 @@ TEST_P(ShaderTest, MacrosCannotBlockEverything) {
     const std::string end = "\nvec4 color(vec2 p) { return vec4(" + nested + "); }";
     EXPECT_EQ(mistake("#define D(x) (x+x)" + end), refused);
     EXPECT_TRUE(compile("#define D(x) (x + 0.1) // (x+x)" + end));
-    EXPECT_EQ(mistake("vec4 color(vec2 p) { return vec4(" + std::string(30'000, '(')),
-              "wave.glsl is too large for a shader once its macros are expanded");
+    EXPECT_EQ(
+        mistake("vec4 color(vec2 p) { return vec4(" + std::string(30'000, '(')),
+        "wave.glsl is too large for a shader once macros and functions are where they are used");
+
+    // Handed on to another one.
+    EXPECT_EQ(mistake("#define G(x) sin(x)+cos(x)+sin(x)+cos(x)+sin(x)+cos(x)+sin(x)+cos(x)\n"
+                      "#define F(f) f(f(f(f(f(f(f(f(p.x))))))))\n"
+                      "vec4 color(vec2 p) { return vec4(F(G)); }"),
+              refused);
+    // Inside of each other.
+    std::string more = "#define A B", many = "\n#define B A";
+    for (int i = 0; i < 3000; i++) {
+        more += "+p.x";
+        many += i % 10 == 0 ? "+A" : "";
+    }
+    EXPECT_EQ(mistake(more + many + "\nvec4 color(vec2 p) { return vec4(A+B); }"), refused);
+    EXPECT_TRUE(compile("#define sin(x) sin(x)\nvec4 color(vec2 p) { return vec4(sin(p.x)); }"));
 
     // Odd ones are left to the driver.
     for (const char *odd : {"#define", "#define A(", "#define A(x", "#define A A\nA", "/*", "\\",
                             "#define A(x) x\nA(", "#define A()\nA()", "#"}) {
         EXPECT_TRUE(mistake(odd).starts_with("wave.glsl:")) << odd;
     }
+}
+
+// Drivers put the body of a function wherever it is called.
+TEST_P(ShaderTest, FunctionsCannotBlockEverything) {
+    const auto doubling = [](int levels) {
+        std::string source = "float f0(float x) { return sin(x); }\n";
+        for (int i = 1; i <= levels; i++) {
+            const std::string call = "f" + std::to_string(i - 1);
+            source += "float f" + std::to_string(i) + "(float x) { return " + call + "(x) + " +
+                      call + "(x + 1.1); }\n";
+        }
+        return source + "vec4 color(vec2 p) { return vec4(f" + std::to_string(levels) + "(p.x)); }";
+    };
+    EXPECT_TRUE(compile(doubling(8)));
+    EXPECT_EQ(mistake(doubling(40)),
+              "wave.glsl is too large for a shader once macros and functions are where they are "
+              "used");
+    // Many that are only called once are no problem.
+    std::string chain = "float f0(float x) { return x; }\n";
+    for (int i = 1; i < 300; i++) {
+        chain += "float f" + std::to_string(i) + "(float x) { return f" + std::to_string(i - 1) +
+                 "(x) * 0.99 + 0.01; }\n";
+    }
+    EXPECT_TRUE(compile(chain + "vec4 color(vec2 p) { return vec4(f299(p.x)); }"));
 }
 
 MINNOW_ON_EVERY_DEVICE(ShaderTest);
