@@ -92,7 +92,7 @@ ui.bar {
 - `minnow.apps`: Installed apps: search them and start them.
 - `minnow.audio`: The volume of speakers, microphones and programs.
 - `minnow.battery`: The battery of this computer, and those of mice, headsets and other devices.
-- `minnow.bluetooth`: The Bluetooth radio and the devices that are paired with it.
+- `minnow.bluetooth`: The Bluetooth radio, its devices, and pairing with new ones.
 - `minnow.brightness`: The brightness of built-in monitors and of keyboards.
 - `minnow.clipboard`: What was copied: text and pictures, with a history.
 - `minnow.files`: Read, write and watch files.
