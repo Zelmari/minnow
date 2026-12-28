@@ -112,6 +112,8 @@ class Shell {
     bool telling_ = false;
     bool message_shown_ = false;   // about mistakes, and not about to go
     bool asked_by_user_ = true;    // the reload that is running
+    bool checking_ = false;        // the config, before a reload
+    bool asked_again_ = false;     // by the config, during the check
     bool running_command_ = false; // of the config, for minnowctl
     bool own_message_ = true;      // false once the content of the config has failed
     int reloads_ = 0;
