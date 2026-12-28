@@ -4,13 +4,16 @@
 #include "base/files.hpp"
 #include "base/pack.hpp"
 #include "support/drives.hpp"
+#include "support/mounting.hpp"
 #include "support/slow_folder.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <csignal>
 #include <cstdlib>
 #include <fcntl.h>
+#include <sys/mount.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <thread>
@@ -72,6 +75,76 @@ TEST_F(ErrandTest, FindsTheFileBehindANewLink) {
         ASSERT_EQ(found.path, file) << i;
         ASSERT_TRUE(found.certain) << i;
     }
+}
+
+// While another program mounts something, the kernel follows no path for a moment.
+// Then the name of the link must not count as the file.
+TEST_F(ErrandTest, FindsTheFileBehindANewLinkWhileOthersMountSomething) {
+    const auto file = put("a", "");
+    std::filesystem::create_directory(path("mounted"));
+    const testing::Mounting mounting(path("mounted"));
+    const auto end = Loop::Clock::now() + 20s;
+    int disturbed = 0;
+    for (int i = 0; (i < 20000 || disturbed < 2000) && Loop::Clock::now() < end; ++i) {
+        std::filesystem::remove(path("link"));
+        std::filesystem::create_symlink("a", path("link"));
+        disturbed += testing::Mounting::disturbs(file.c_str()) ? 1 : 0;
+        const auto found = destination(folder + "/./link");
+        ASSERT_EQ(found.path, file) << i;
+        ASSERT_TRUE(found.certain) << i;
+    }
+    if (disturbed == 0 && !mounting.running()) {
+        GTEST_SKIP() << "This needs user namespaces";
+    }
+}
+
+// Or Minnow takes a dead drive for a folder of this computer, and waits for it.
+TEST_F(ErrandTest, KnowsDrivesWhileOthersMountSomething) {
+    std::filesystem::create_directory(path("mounted"));
+    testing::with_drives(folder, [&](testing::Drives &drives) {
+        const testing::Mounting mounting(path("mounted"));
+        const auto dead = destination(drives.dead);
+        ASSERT_EQ(dead.path, drives.dead);
+        ASSERT_FALSE(dead.drive.empty());
+        const auto end = Loop::Clock::now() + 20s;
+        for (int disturbed = 0; disturbed < 2000 && Loop::Clock::now() < end;) {
+            disturbed += testing::Mounting::disturbs(drives.dead.c_str()) ? 1 : 0;
+            const auto found = destination(drives.dead);
+            ASSERT_EQ(found.drive, dead.drive) << disturbed;
+            ASSERT_TRUE(found.certain) << disturbed;
+        }
+    });
+}
+
+// Between two looks at the same folder, a dead drive can be mounted there.
+TEST_F(ErrandTest, NeverAsksADriveThatIsMountedMeanwhile) {
+    testing::with_drives(folder, [&](testing::Drives &drives) {
+        const auto memory = path("memory");
+        const auto place = memory + "/place";
+        std::filesystem::create_directory(memory);
+        ASSERT_EQ(mount("none", memory.c_str(), "tmpfs", 0, nullptr), 0);
+        std::filesystem::create_directory(place);
+        std::atomic<bool> stop = false;
+        std::atomic<int> mounted = 0;
+        std::thread other([&] {
+            while (!stop &&
+                   mount(drives.dead.c_str(), place.c_str(), nullptr, MS_BIND, nullptr) == 0) {
+                umount2(place.c_str(), MNT_DETACH);
+                ++mounted;
+            }
+        });
+        // If it does ask, it waits until it is stopped.
+        const auto end = Loop::Clock::now() + 20s;
+        for (int i = 0; (i < 5000 || mounted < 5000) && Loop::Clock::now() < end; ++i) {
+            for (const auto &file : {place, place + "/nothing"}) {
+                static_cast<void>(destination(file));
+                static_cast<void>(reach(file));
+            }
+        }
+        stop = true;
+        other.join();
+        EXPECT_GT(mounted, 0);
+    });
 }
 
 TEST_F(ErrandTest, BringsAnswers) {
