@@ -946,6 +946,8 @@ void Audio::connect() {
         return;
     }
     connection_ = std::move(connection);
+    // The socket may have changed before the time for another attempt had come.
+    retry_.stop();
     connected_at_ = Loop::Clock::now();
 }
 
