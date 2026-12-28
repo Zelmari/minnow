@@ -161,6 +161,7 @@ TEST_F(AppScopeTest, MovesAProgramAndWhatItHasStarted) {
         launch("sleep 1000 & echo $! > " + runtime + "/child; (setsid sh -c 'echo $$ > " + runtime +
                "/other; exec sleep 1000') & wait");
     const auto child = number_in("child"), other = number_in("other");
+    started.push_back(other);
     scopes.add(program, "org.example.App");
     // The stand-in moves nothing, so it is asked until Minnow gives up.
     until([&] { return wishes.size() == 3; });
