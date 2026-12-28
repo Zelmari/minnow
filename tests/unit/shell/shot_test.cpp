@@ -104,6 +104,52 @@ TEST_F(ShotTest, TellsWhatIsWrong) {
     EXPECT_EQ(at(partly, 5, 5), red) << "the rest is drawn";
 }
 
+TEST_F(ShotTest, WarnsWhenElementsCoverEachOther) {
+    const auto warnings = [&](std::string_view elements) {
+        const auto shot = take(R"(
+            local ui = require("minnow.ui")
+            local function square(more) return ui.progress { style = more, width = 60, shrink = 0 } end
+            ui.bar { id = "bar", height = 30, content = function() return )" +
+                                   std::string(elements) + " end }",
+                               {.monitor = {200, 100}});
+        std::string all;
+        for (const auto &problem : shot.problems) {
+            all += problem.message;
+        }
+        return all;
+    };
+    const auto sides = warnings(R"(ui.row {
+        ui.row { grow = 1, basis = 0, square() },
+        ui.text { "A long title that takes all of the room there is" },
+        ui.row { grow = 1, basis = 0, ui.text { "" }, square { id = "second" } },
+    })");
+    EXPECT_TRUE(sides.contains("in the window 'bar', the progress and the text 'A long title"))
+        << sides;
+    EXPECT_TRUE(sides.contains("shrink = 0")) << sides;
+    const auto later = warnings(R"(ui.column { ui.row { ui.row { width = 20, square { id = "a" } },
+                                                        ui.row { square { id = "b" } } } })");
+    EXPECT_TRUE(later.contains("the progress with the id 'a' and the progress with the id 'b'"))
+        << later;
+
+    for (const auto *fine : {
+             "ui.row { ui.row { grow = 1, basis = 0, shrink = 0, square() }, "
+             "ui.text { 'A long title that takes all of the room there is' }, square() }",
+             "ui.box { square(), square() }",
+             "ui.row { square(), square { margin_left = -20 } }",
+             "ui.row { square(), ui.row { square { margin = { x = -20 } } } }",
+             "ui.row { square(), square { translate_x = -20 } }",
+             "ui.row { square(), square { position = 'absolute', left = 10 } }",
+             "ui.row { square(), square { left = -10 } }",
+             "ui.row { ui.row { width = 20, overflow = 'hidden', square() }, square() }",
+             "ui.row { ui.scroll { width = 20, horizontal = true, square() }, square() }",
+             "ui.row { ui.row { width = 20, opacity = 0, square() }, square() }",
+             "ui.row { ui.row { width = 20, square() }, ui.spacer(), ui.text { '' } }",
+             "ui.row { square(), square(), square(), square(), square() }",
+         }) {
+        EXPECT_EQ(warnings(fine), "") << fine;
+    }
+}
+
 TEST_F(ShotTest, WaitsForPictures) {
     const std::vector<std::uint32_t> pixels(64, blue);
     std::ofstream(folder / "blue.png", std::ios::binary) << to_png(8, 8, pixels);

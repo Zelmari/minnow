@@ -116,7 +116,7 @@ Three things may look odd. The first two save memory:
 | `control` | The socket for `minnowctl` |
 | `ending` | SIGTERM ends Minnow, by force if something hangs |
 | `activation` | Tokens that let a program bring its window to the front after a click |
-| `shot` | `minnow shot`: draws a config into a file, with the sample values from `api/` |
+| `shot`, `overlap` | `minnow shot`: draws a config into a file, with the sample values from `api/`, and warns if elements cover each other by accident |
 
 **Modules** that need more than the event loop, such as the open windows, are handed to the scripts in `Shell::start()`. They are made when a config requires them for the first time. See [adding a module](adding-a-module.md#a-module-that-needs-more-than-a-loop).
 

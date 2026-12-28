@@ -1,6 +1,7 @@
 #include "shell/shot.hpp"
 
 #include "shell/config_scene.hpp"
+#include "shell/overlap.hpp"
 #include "shell/placement.hpp"
 
 #include <algorithm>
@@ -69,6 +70,15 @@ class Studio final : public script::WindowHost {
             draw_monitor();
         } else if (auto drawn = draw_window(); !drawn) {
             return std::unexpected(std::move(drawn.error()));
+        }
+        for (const auto &drawn : drawn_) {
+            if (const auto found = find_overlap(drawn->scene->tree().root())) {
+                shot_.problems.push_back(
+                    {.severity = script::Problem::Severity::warning,
+                     .message = "in the window '" + drawn->window->id() + "', " + *found +
+                                " are on top of each other. A row or column around one of them "
+                                "is smaller than its content, which 'shrink = 0' prevents"});
+            }
         }
         return std::move(shot_);
     }
