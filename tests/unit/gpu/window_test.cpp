@@ -294,6 +294,15 @@ TEST_F(GpuWindowTest, CopiesIfSharingFails) {
     draw_a_lot(owner);
 }
 
+TEST_F(GpuWindowTest, SurvivesAListOfFormatsThatIsTooShort) {
+    compositor->dmabufs.missing = 1 << 20;
+    begin();
+    Owner owner;
+    const auto window = show(owner);
+    EXPECT_EQ(compositor->dmabufs.accepted, 1);
+    expect_picture(surface(), owner);
+}
+
 TEST_F(GpuWindowTest, UsesTheCpuWithoutADriver) {
     expected_problems = {"Minnow leaves out a shader (bar.lua:12): There is no graphics card"};
     begin({.module = FAKE_MODULE, .device = {.texture_limit = 0}});

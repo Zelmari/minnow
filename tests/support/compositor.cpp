@@ -1168,8 +1168,8 @@ struct Compositor::Binder {
         if (write(file.get(), table.data(), bytes) != static_cast<ssize_t>(bytes)) {
             std::abort();
         }
-        zwp_linux_dmabuf_feedback_v1_send_format_table(feedback, file.get(),
-                                                       static_cast<std::uint32_t>(bytes));
+        zwp_linux_dmabuf_feedback_v1_send_format_table(
+            feedback, file.get(), static_cast<std::uint32_t>(bytes) + compositor.dmabufs.missing);
         auto number = compositor.dmabufs.device;
         wl_array device{.size = sizeof number, .alloc = 0, .data = &number};
         zwp_linux_dmabuf_feedback_v1_send_main_device(feedback, &device);

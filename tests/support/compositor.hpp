@@ -260,6 +260,7 @@ class Compositor {
     struct {
         std::uint64_t device = 0;
         std::vector<std::uint64_t> modifiers{0}; // that are accepted
+        std::uint32_t missing = 0;               // bytes that the list of formats should have
         bool refuse = false;
         bool stall = false; // do not answer
         int accepted = 0;

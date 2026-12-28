@@ -7,7 +7,7 @@
 #include <cerrno>
 #include <cstddef>
 #include <cstring>
-#include <sys/mman.h>
+#include <unistd.h>
 #include <utility>
 
 namespace minnow::gpu {
@@ -24,20 +24,16 @@ struct Sharing::Events {
             std::uint64_t modifier;
         };
         self.table_.clear();
-        void *memory = mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd.get(), 0);
-        if (memory == MAP_FAILED) {
-            return;
-        }
-        const std::size_t count = std::min<std::size_t>(size / sizeof(Format), 65536);
+        // Reading it as mapped memory would end Minnow if the file is shorter.
+        std::vector<Format> formats(std::min<std::size_t>(size / sizeof(Format), 65536));
+        const ssize_t length = pread(fd.get(), formats.data(), formats.size() * sizeof(Format), 0);
+        const std::size_t count =
+            static_cast<std::size_t>(std::max<ssize_t>(length, 0)) / sizeof(Format);
         for (std::size_t i = 0; i < count; i++) {
-            Format format{};
-            std::memcpy(&format, static_cast<const std::byte *>(memory) + i * sizeof format,
-                        sizeof format);
-            if (format.format == argb8888) {
-                self.table_.push_back({static_cast<std::uint16_t>(i), format.modifier});
+            if (formats[i].format == argb8888) {
+                self.table_.push_back({static_cast<std::uint16_t>(i), formats[i].modifier});
             }
         }
-        munmap(memory, size);
     }
 
     static void main_device(Sharing &self, wl_array *device) {
