@@ -98,6 +98,8 @@ ui.bar {
 
 A `ui.popup` always opens at its button.
 
+**Clicks in other programs** close a panel with `close_on_click_outside` only if the compositor tells Minnow about them. On labwc and niri, it does not for `keyboard = "always"`, so the panel stays open. If your compositor gives the focus to the window under the pointer, a panel with `"on_click"` that has the keyboard closes as soon as the pointer moves to a window of another program.
+
 ```lua
 local launcher = ui.panel {
   id = "launcher", position = "center", keyboard = "always",

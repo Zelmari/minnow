@@ -703,11 +703,25 @@ class PanelTest : public KeyboardTest {
         std::filesystem::permissions(other / "run", std::filesystem::perms::owner_all);
         std::ofstream(other / "minnow" / "init.lua") << R"(
             local ui = require("minnow.ui")
+            local typed = ""
             for _, name in ipairs { "first", "second" } do
               local window = ui.window { id = name, width = 800, height = 400,
-                background = "#00ff00", content = function() return ui.text { name } end }
+                background = "#00ff00", content = function()
+                  return ui.entry { width = 200, autofocus = true,
+                                    on_change = function(text) typed = text end }
+                end }
               require("minnow").command(name, function() window:toggle() end)
             end
+            local launcher = ui.panel { id = "launcher", keyboard = "always", content = function()
+              return ui.entry { width = 200, autofocus = true,
+                                on_change = function(text) typed = text end }
+            end }
+            require("minnow").command("launcher", function() launcher:toggle() end)
+            require("minnow").command("typed", function()
+              local text = typed
+              typed = ""
+              return text
+            end)
         )";
         in_other([&] {
             const int log = open((other / "log").c_str(), O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
@@ -818,6 +832,95 @@ class PanelTest : public KeyboardTest {
         EXPECT_EQ(log(), "");
     }
 
+    // The panel and the menu have an entry, and below it a button that makes them
+    // higher and lower again, from 100 to 160 pixels.
+    void start_growing(const std::string &keyboard, bool closes = true) {
+        auto config = windows("none", keyboard);
+        const auto replace = [&](std::string_view from, const std::string &to) {
+            config.replace(config.find(from), from.size(), to);
+        };
+        replace("function() return entry(name) end", R"(function()
+            return ui.column { gap = 0, entry(name),
+              ui.button { width = 200, height = 40,
+                          on_click = function() state.more = not state.more end },
+              ui.box { width = 200, height = function() return state.more and 60 or 0 end } }
+          end)");
+        replace("over = false", "more = false");
+        if (!closes) {
+            replace("close_on_click_outside = true", "close_on_click_outside = false");
+        }
+        start(config + R"(
+            minnow.command("more", function() state.more = not state.more end))");
+        toggle_window("first");
+        expect_color(monitor(), 600, 400, green);
+    }
+    // Whether the window reaches down or up to this place.
+    void expect_blue(int x, int y, bool expected) const {
+        until([&] { return similar(desktop->screenshot(monitor()).at(x, y), blue) == expected; });
+    }
+    void open_growing() {
+        click(150, 20);
+        expect_log("panel ");
+        expect_blue(1064, 335, true);
+        // The first click in it already changes the size.
+        click(1160, 385); // where the button is in both sizes
+        expect_blue(1064, 305, true);
+        desktop->type(KEY_A);
+        expect_log("panel=a ");
+        ctl({"call", "more"});
+        expect_blue(1064, 305, false);
+        desktop->type(KEY_B);
+        expect_log("panel=ab ");
+        ctl({"call", "more"});
+        expect_blue(1064, 305, true);
+        desktop->type(KEY_C);
+        expect_log("panel=abc ");
+    }
+    void type_into_other() const {
+        in_other([&] {
+            ctl({"call", "typed"}); // forgets what came before
+            until([&] {
+                desktop->type(KEY_X);
+                return ctl({"call", "typed"}).output.starts_with("x");
+            });
+        });
+    }
+
+    void try_growing() {
+        for (const std::string keyboard : {"on_click", "always"}) {
+            SCOPED_TRACE(keyboard);
+            start_growing(keyboard);
+            open_growing();
+            click(600, 400);
+            if (keyboard == "on_click" || on_sway()) {
+                expect_log("no-panel ");
+                type_into_other();
+            } else {
+                close_panel();
+            }
+            EXPECT_EQ(ctl({"call", "log"}).output, "");
+            EXPECT_EQ(log(), "");
+            toggle_window("first");
+            stop();
+        }
+        // It stays open, but the click still gives the keyboard away.
+        start_growing("on_click", false);
+        open_growing();
+        click(600, 400);
+        type_into_other();
+        // Neither does it keep it from a launcher.
+        toggle_window("launcher");
+        type_into_other();
+        toggle_window("launcher");
+        click(1160, 385); // where the button is in both sizes
+        expect_blue(1064, 305, false);
+        toggle_window("launcher");
+        type_into_other();
+        ctl({"call", "log"}); // the first letters may have come before that
+        close_panel();
+        EXPECT_EQ(log(), "");
+    }
+
     std::filesystem::path other;
     pid_t program = -1;
 };
@@ -849,6 +952,31 @@ TEST_P(PanelMouseFocusTest, APanelClosesWhenAnotherProgramGetsTheKeyboard) {
 
 TEST_P(PanelMouseFocusTest, OnlyAClickElsewhereClosesAPanelThatAlwaysHasTheKeyboard) {
     try_panel("always");
+}
+
+TEST_P(PanelTest, APanelKeepsTheKeyboardWhenItsSizeChanges) {
+    try_growing();
+}
+
+TEST_P(PanelMouseFocusTest, APanelKeepsTheKeyboardWhenItsSizeChanges) {
+    try_growing();
+}
+
+TEST_P(PanelTest, AMenuKeepsTheKeyboardWhenItsSizeChanges) {
+    start_growing("none");
+    click(50, 20);
+    expect_popup("menu");
+    click(110, 110);
+    expect_blue(5, 195, true);
+    desktop->type(KEY_A);
+    expect_log("menu=a ");
+    ctl({"call", "more"});
+    expect_blue(5, 195, false);
+    desktop->type(KEY_B);
+    expect_log("menu=ab ");
+    desktop->type(KEY_ESC);
+    expect_log("no-menu ");
+    EXPECT_EQ(log(), "");
 }
 
 INSTANTIATE_TEST_SUITE_P(Compositor, KeyboardTest, testing::Values("sway", "labwc", "niri"),
