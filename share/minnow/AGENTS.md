@@ -64,7 +64,7 @@ ui.bar {
 - **Typing** needs `autofocus = true` in the entry and a window with the keyboard. A popup with an entry has it if a click opened it. A `ui.panel`, and a popup that a command opens, need `keyboard = "always"`, and `"on_click"` is for something that stays on the desktop. `close_on_click_outside = true` makes a panel go away like a popup.
 - **Keys of the desktop** belong to the compositor. Add `minnow.command("launcher", function() launcher:toggle() end)`, and let the compositor run `minnowctl call launcher`. `minnow doc "Keys, and starting with the session"` has the lines for each compositor.
 - **Several monitors:** a bar is on all of them, and `monitor = "DP-1"` puts it on one. Sizes are logical pixels, so the scale of a monitor needs no work. An `id` that exists once for each monitor should contain `monitor.name`.
-- **The CPU draws everything:** elements, shadows, gradients, pictures and animations. Loading a graphics driver would cost more memory than the whole bar. Only shaders, blur inside a window and live previews of windows will need the GPU, and this version does not have them yet. `blur = true` on a window is done by the compositor and does not load it.
+- **The CPU draws everything:** elements, shadows, gradients, pictures and animations. A graphics driver costs more memory than the whole bar, so it is loaded only while one of three things is shown: `ui.shader`, `blur = 12` of an element, or `window.live_picture` in `ui.image`. Use them only if the user wants such an effect, and always with a `fallback` for computers without a graphics card. `minnow check` lists the lines that load the driver, and `minnow shot` shows the `fallback`. `blur = true` on a window is done by the compositor and loads nothing. `minnow doc drawing` has the costs.
 
 ## Rules
 
@@ -114,6 +114,7 @@ ui.bar {
 
 - `minnow doc values`: state, lists, and showing something only sometimes.
 - `minnow doc layout`: rows, columns, the middle of a bar, long texts, scrolling.
+- `minnow doc drawing`: what loads the graphics driver, what that costs, and how to forbid it.
 - `minnow doc styling`: colors, shared styles, defaults, animations, themes that change.
 - `minnow doc "Splitting a config into files"`.
 - `minnow doc recipes`: calendar, taskbar, launcher, volume popups, notifications, power menu, music, a bar that hides itself, a to-do list, and what the modules of Waybar are called here.
