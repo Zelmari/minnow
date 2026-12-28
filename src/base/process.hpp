@@ -54,7 +54,7 @@ struct Exit {
     bool ok() const noexcept { return code == 0; }
 };
 
-// A program that belongs to Minnow. Destroying this stops the program and
+// A program that belongs to Minnow, unless it stays. Destroying this stops the program and
 // everything it started, also what it left in the background when it ended.
 // Before Linux 6.9, that part stays.
 class Process {
@@ -75,6 +75,9 @@ class Process {
         std::size_t output_limit = limits::command_output;
         // Allows write(). Without it the program reads an empty file.
         bool input = false;
+        // It keeps running when the Process is destroyed or Minnow ends. Then nobody
+        // reads what it writes any more.
+        bool stays = false;
         // The program is stopped after this time. Zero means never.
         Loop::Duration time_limit{};
     };
