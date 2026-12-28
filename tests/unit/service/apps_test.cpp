@@ -221,6 +221,16 @@ TEST_F(AppsTest, SurvivesABrokenHistory) {
         create();
         EXPECT_EQ(ids(), (Lines{"a.desktop", "b.desktop"})) << text.substr(0, 40);
     }
+    // Times as far in the past as a number can go are long ago, not now.
+    for (const auto *time : {"-9223372036854775808", "9223372036854775808"}) {
+        put("state/apps.json", std::format(R"({{"a.desktop": {{"score": 9, "time": {}}},
+                            "b.desktop": {{"score": 1, "time": {}}}}})",
+                                           time, std::time(nullptr)));
+        create();
+        EXPECT_EQ(ids(), (Lines{"b.desktop", "a.desktop"})) << time;
+    }
+    std::filesystem::remove(options.history);
+    create();
     ASSERT_TRUE(apps->launch("b.desktop"));
     EXPECT_EQ(ids(), (Lines{"b.desktop", "a.desktop"}));
     ASSERT_TRUE(until([&] { return text_of(options.history).contains("b.desktop"); }));

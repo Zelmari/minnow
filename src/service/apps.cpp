@@ -729,8 +729,9 @@ Result<void> Apps::launch(std::string_view id, const LaunchOptions &how) {
 }
 
 double Apps::Uses::now(std::int64_t time_now) const noexcept {
-    // The clock may have been wrong when it was written.
-    const auto age = static_cast<double>(std::max<std::int64_t>(time_now - time, 0));
+    // The clock may have been wrong when it was written. In doubles, because the
+    // difference of two times from the file may not fit.
+    const double age = std::max(static_cast<double>(time_now) - static_cast<double>(time), 0.0);
     return score * std::exp2(-age / half_life);
 }
 
