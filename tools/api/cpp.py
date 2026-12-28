@@ -225,6 +225,8 @@ def without_value(field):
         return "lua_pushnil(state)"
     if field.name == "available":
         return "lua_pushboolean(state, 0)"
+    if "missing" in field.table:
+        return api_name(field.type, sample_value(field.type, field.table["missing"]))
     return "lua_newtable(state)" if field.type.kind == "list" else None
 
 
@@ -253,6 +255,12 @@ def cases(entries):
 
 
 def binding_call(owner, member):
+    if member.table.get("changes"):
+        return "note_read(state);\n" + binding_code(owner, member)
+    return binding_code(owner, member)
+
+
+def binding_code(owner, member):
     if member.custom:
         call = getattr(member, "call", f"custom::{owner.name}_{member.name}(state)")
         return f"return {call};\n"

@@ -1260,6 +1260,7 @@ launcher = ui.panel {
         key = "id",
         function(app)
           return ui.button {
+            justify = "start", gap = 8,
             ui.icon { name = app.icon },
             ui.text { app.name },
             tooltip = app.description,
@@ -1291,7 +1292,12 @@ Returns list of `app`. The apps that fit.
 It ignores accents and capital letters, and understands parts of words, first letters such as `vsc`, and missing letters. Without text it gives the first apps of `all`.
 
 ```lua
-for _, app in ipairs(apps.search("web")) do print(app.name) end
+-- minnowctl call find-app web
+minnow.command("find-app", function(text)
+  local names = {}
+  for i, app in ipairs(apps.search(text or "", 5)) do names[i] = app.name end
+  return table.concat(names, "\n")
+end)
 ```
 
 ## `apps.find(id)`
@@ -1303,8 +1309,12 @@ Looks up one app, for example to show the icon of a window.
 Returns `app` or `nil`. The app, or nil if none has this name.
 
 ```lua
-local app = apps.find("firefox")
-if app then print(app.name, app.icon) end
+ui.icon {
+  name = function()
+    local app = apps.find("firefox")
+    return app and app.icon or "application-x-executable"
+  end,
+}
 ```
 
 ## `apps.launch { ... }`
@@ -1415,7 +1425,7 @@ Something with a volume: a device, or a program that uses one.
 Makes it louder, or quieter with a negative number.
 
 - `percent`: number, -150 to 150. How much to add.
-- `most`: number, 0 to 150. Where to stop. Default: `100`.
+- `most`: number, 0 to 150. Where to stop. Say 150 to go above 100. Default: `100`.
 
 Fails if: There is no device, or it is gone.
 
@@ -2921,8 +2931,8 @@ Fails if: The format has an unknown part, or there is no such time zone.
 A `-` after the percent sign leaves out the zero in front: `%-d` gives `5`. Names are in the language of the system. For another one, use the fields `weekday` and `month` with a list of names.
 
 ```lua
-print(time.format("%A, %-d %B %Y"))
-print(time.format("%H:%M", "America/New_York"))
+minnow.command("date", function() return time.format("%A, %-d %B %Y") end)
+minnow.command("new-york", function() return time.format("%H:%M", "America/New_York") end)
 ```
 
 ## `time.now()`
@@ -3347,9 +3357,11 @@ The workspaces of one monitor, in their order and without hidden ones.
 Returns list of `workspace`. Empty if there is no such monitor.
 
 ```lua
-for _, workspace in ipairs(workspaces.on("DP-1")) do
-  print(workspace.name, workspace.active)
-end
+minnow.watch(function()
+  for _, workspace in ipairs(workspaces.on("DP-1")) do
+    print(workspace.name, workspace.active)
+  end
+end)
 ```
 
 ## workspace

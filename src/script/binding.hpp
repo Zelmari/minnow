@@ -124,6 +124,8 @@ void push_sample_object(lua_State *state, const Type &type, unsigned which);
 // sample of the field "all" of the module, or nil, and then the arguments from
 // the index first on.
 int call_sample(lua_State *state, const Type &type, const char *code, int first);
+// For functions whose result changes: a check warns if it would not stay up to date.
+void note_read(lua_State *state);
 // For a picture of a config, where clicks are real but no program is there to answer:
 // keeps the function at an index for an event of a module, and calls all of them with
 // the object at index 1.

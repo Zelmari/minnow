@@ -59,6 +59,7 @@ name = "color"
 type = "lamp_color"
 summary = "The color of its light."
 sample = "warm"
+missing = "cold"
 
 [[function]]
 name = "blink"
@@ -97,8 +98,8 @@ Read [the style of the API](architecture.md#style-of-the-api) before you pick na
 | Table | What it describes | Must have | Can have |
 |---|---|---|---|
 | top level | The module | `name`, `summary`, `example` | `description`, `always_real`, `provided_by_shell` |
-| `[[field]]` | A value to read | `name`, `type`, `summary` | `unit`, `absent`, `writable`, `default`, `low`, `high`, `sample`, `synonyms` |
-| `[[function]]` | Something to call | `name`, `summary`, `example` | `description`, `parameters` or `options`, `returns`, `returns_summary`, `errors`, `sample`, `sample_code`, `synonyms` |
+| `[[field]]` | A value to read | `name`, `type`, `summary` | `unit`, `absent`, `writable`, `default`, `low`, `high`, `sample`, `missing`, `synonyms` |
+| `[[function]]` | Something to call | `name`, `summary`, `example` | `description`, `parameters` or `options`, `returns`, `returns_summary`, `errors`, `sample`, `sample_code`, `changes`, `raises`, `synonyms` |
 | `[[event]]` | Something to listen to. The name starts with `on_` | `name`, `summary`, `example` | `parameters`, `synonyms` |
 | `[[enum]]` | Words that a value can be | `name`, `summary`, `value` | |
 | `[[object]]` | A thing the module has many of, such as a window | `name`, `summary` | `field`, `function`, `event`, `samples`. Its functions need no example of their own |
@@ -112,7 +113,10 @@ Read [the style of the API](architecture.md#style-of-the-api) before you pick na
 - `synonyms` are words people may try first, such as `"brightness"`. They do not work, but the error suggests the right one.
 - A field with `writable = true` and a `default` is a setting: a wish of the config, not the state of something. When a reload brings a config that does not set it, Minnow calls your `set_...` with the default. The generated class has it as a constant, such as `limit_default`, to start with. A volume or a switch that the user operates has no default.
 - `sample` is what `minnow check` and `minnow shot` show instead of the real value. Pick something typical that fits the other samples: the sample window is on the sample monitor `DP-1`. `false` means `nil` for a field that is not a boolean. For objects it is their number from 0, such as `[0, 2]` for a list of them. For a list of records it is a list of tables with the fields that differ.
+- `missing` is what a field has when `available` is false. Fields that can be `nil`, lists and settings need none. `minnow check` uses it to see whether a config also works without the thing.
 - `sample_code` is for a function whose answer depends on its arguments, such as a search. It is a Lua function that gets the sample of the module's field `all`, or `nil`, and then the arguments.
+- `changes = true` is for a function whose result changes by itself, such as `time.format`. `minnow check` warns if a config calls it where the result would not stay up to date.
+- `raises` names an event of the module that a function of an object causes, such as the click on a tray icon. `minnow shot` calls its listeners, so that a click shows something.
 
 ### Types
 

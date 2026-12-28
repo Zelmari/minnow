@@ -42,6 +42,7 @@ name = "color"
 type = "lamp_color"
 summary = "The color of its light."
 sample = "warm"
+missing = "cold"
 
 [[function]]
 name = "blink"

@@ -227,7 +227,21 @@ class Module:
                              if member.options and not member.custom]
         if self.interface:
             self.interface.resolve(Parameter)
+        self.check_missing()
         self.check_examples()
+
+    def check_missing(self):
+        """With available = false, no field may still look as if everything was there."""
+        fields = [member for member in self.members if member.kind == "field"]
+        if not any(field.name == "available" for field in fields):
+            return
+        for field in fields:
+            plain = (field.name != "available" and not field.type.optional
+                     and field.type.kind != "list" and "default" not in field.table)
+            if plain != ("missing" in field.table):
+                raise Mistake(f"{field.where}: 'missing' says what this is if the module is not "
+                              "available. A field needs it if it is always there, is no list and "
+                              "has no default")
 
     def check_examples(self):
         """Everything must be used in an example of its own module."""

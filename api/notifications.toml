@@ -155,6 +155,7 @@ writable = true
 summary = "Set it to true to keep new notifications off the screen. They still arrive in `all`. Critical ones are shown anyway. This is up to the user, so it stays as it is after a reload, unless your config sets it. After a restart it is false, unless you save it."
 synonyms = ["dnd", "muted", "silent", "inhibited"]
 sample = false
+missing = false
 example = '''
 local minnow = require("minnow")
 local settings = require("minnow.settings")
@@ -210,6 +211,7 @@ name = "waiting"
 type = "integer"
 summary = "How many popups wait because there are `popup_limit` already."
 sample = 2
+missing = 0
 
 [[field]]
 name = "timeout"

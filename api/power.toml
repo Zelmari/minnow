@@ -50,6 +50,7 @@ name = "can_suspend"
 type = "boolean"
 summary = "Whether `suspend` can work."
 sample = true
+missing = false
 
 [[field]]
 name = "can_hibernate"
@@ -63,6 +64,7 @@ type = "boolean"
 summary = "Whether `restart` can work."
 synonyms = ["can_reboot"]
 sample = true
+missing = false
 
 [[field]]
 name = "can_shut_down"
@@ -70,6 +72,7 @@ type = "boolean"
 summary = "Whether `shut_down` can work."
 synonyms = ["can_poweroff"]
 sample = true
+missing = false
 
 [[field]]
 name = "lid_closed"

@@ -122,7 +122,7 @@ Something with a volume: a device, or a program that uses one.
 Makes it louder, or quieter with a negative number.
 
 - `percent`: number, -150 to 150. How much to add.
-- `most`: number, 0 to 150. Where to stop. Default: `100`.
+- `most`: number, 0 to 150. Where to stop. Say 150 to go above 100. Default: `100`.
 
 Fails if: There is no device, or it is gone.
 

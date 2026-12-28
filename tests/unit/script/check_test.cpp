@@ -143,6 +143,22 @@ ui.bar { content = function() return ui.row {
 )");
 }
 
+TEST_F(CheckTest, WarnsAboutFunctionsWhoseResultChanges) {
+    const auto found = problems(std::string(start) + R"(
+local time = require("minnow.time")
+local windows = require("minnow.windows")
+local can = windows.supports("minimize")
+minnow.command("now", function() return time.format("%H:%M") end)
+ui.bar { content = function() return ui.row {
+  ui.text { time.format("%H:%M") },
+  ui.text { function() return time.format("%H:%M") end },
+  ui.button { "x", on_click = function() print(can, time.format("%H"), windows.supports("close")) end },
+} end })");
+    EXPECT_TRUE(found.starts_with("5:0 warning windows.supports is read only once here")) << found;
+    EXPECT_TRUE(found.contains("\n8:0 warning time.format is read while 'content' runs")) << found;
+    EXPECT_EQ(std::ranges::count(found, '\n'), 2) << found;
+}
+
 TEST_F(CheckTest, FindsMissingReturnsAndElements) {
     // One that a handler decides later may still be wrong now.
     EXPECT_EQ(problems(std::string(start) + R"(

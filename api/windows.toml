@@ -93,6 +93,7 @@ end)
 
 [[function]]
 name = "on"
+changes = true
 summary = "The windows on one workspace, in the order in which they opened."
 description = "Always empty if the compositor does not support `workspace`."
 parameters = [{ name = "workspace", type = "workspace", summary = "The workspace." }]
@@ -122,6 +123,7 @@ end)
 
 [[function]]
 name = "supports"
+changes = true
 summary = "Whether this compositor can do something. The answer updates what is shown."
 parameters = [{ name = "feature", type = "window_feature", summary = "What it should be able to do." }]
 returns = "boolean"

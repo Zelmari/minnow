@@ -551,6 +551,18 @@ std::string running_function(lua_State *state) {
                 : std::string{};
 }
 
+} // namespace
+
+void note_read(lua_State *state) {
+    if (auto &engine = Engine::from(state); engine.simulated()) {
+        auto name = running_function(state);
+        name.resize(name.size() - 2);
+        engine.check_read(state, name, true);
+    }
+}
+
+namespace {
+
 // "'authors'" or "entry 2 of 'authors'"
 std::string subject(const Expected &expected) {
     const auto name = "'" + std::string(expected.name) + "'";
