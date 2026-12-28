@@ -13,9 +13,13 @@
 #include "cursor-shape-v1-server.h"
 #include "ext-background-effect-v1-server.h"
 #include "ext-data-control-v1-server.h"
+#include "ext-foreign-toplevel-list-v1-server.h"
 #include "ext-idle-notify-v1-server.h"
+#include "ext-image-capture-source-v1-server.h"
+#include "ext-image-copy-capture-v1-server.h"
 #include "ext-session-lock-v1-server.h"
 #include "fractional-scale-v1-server.h"
+#include "linux-dmabuf-v1-server.h"
 #include "single-pixel-buffer-v1-server.h"
 #include "text-input-unstable-v3-server.h"
 #include "viewporter-server.h"
@@ -59,6 +63,34 @@ struct Pixels {
     std::vector<std::uint32_t> copy;
 };
 
+// A picture from a GPU.
+struct Dmabuf {
+    Compositor &compositor;
+    Fd file{};
+    Size size{};
+    std::uint32_t offset = 0, stride = 0;
+    std::uint64_t modifier = 0;
+};
+
+constexpr std::uint32_t argb8888 = 0x34325241, xrgb8888 = 0x34325258;
+const struct wl_buffer_interface dmabuf_impl{.destroy = destroy};
+
+Pixels pixels_of(const Dmabuf &dmabuf) {
+    Pixels result;
+    result.size = dmabuf.size;
+    const auto width = static_cast<std::size_t>(dmabuf.size.width);
+    result.copy.resize(width * static_cast<std::size_t>(dmabuf.size.height));
+    for (int y = 0; y < dmabuf.size.height; ++y) {
+        const auto row = static_cast<std::size_t>(y);
+        if (pread(dmabuf.file.get(), result.copy.data() + row * width, width * 4,
+                  static_cast<off_t>(dmabuf.offset + row * dmabuf.stride)) !=
+            static_cast<ssize_t>(width * 4)) {
+            std::abort();
+        }
+    }
+    return result;
+}
+
 bool is_solid(wl_resource *buffer) {
     return wl_resource_instance_of(buffer, &wl_buffer_interface, &solid_buffer_impl) != 0;
 }
@@ -69,6 +101,9 @@ Pixels pixels_of(wl_resource *buffer) {
         result.size = {1, 1};
         result.copy = {data_of<SolidBuffer>(buffer)->color};
         return result;
+    }
+    if (wl_resource_instance_of(buffer, &wl_buffer_interface, &dmabuf_impl) != 0) {
+        return pixels_of(*data_of<Dmabuf>(buffer));
     }
     auto *memory = wl_shm_buffer_get(buffer);
     result.size = {wl_shm_buffer_get_width(memory), wl_shm_buffer_get_height(memory)};
@@ -400,6 +435,75 @@ void Surface::commit() {
         finish_frame();
     }
 }
+
+// Pictures of other programs
+
+// What a client has of a program: an entry of the list, or a source of pictures.
+struct Compositor::ProgramObject {
+    Compositor &compositor;
+    Program *program; // null after its end
+};
+
+struct Compositor::Capture {
+    Compositor &compositor;
+    Program *program; // null after its end
+    wl_resource *session;
+    wl_resource *frame = nullptr, *buffer = nullptr;
+    bool asked = false;
+    bool changed = true; // since the last picture
+
+    // Says what kind of buffer is needed.
+    void describe() const {
+        if (program == nullptr) {
+            ext_image_copy_capture_session_v1_send_stopped(session);
+            return;
+        }
+        auto modifiers = compositor.dmabufs.modifiers;
+        ext_image_copy_capture_session_v1_send_buffer_size(
+            session, static_cast<std::uint32_t>(program->size.width),
+            static_cast<std::uint32_t>(program->size.height));
+        ext_image_copy_capture_session_v1_send_shm_format(session, WL_SHM_FORMAT_ARGB8888);
+        if (!modifiers.empty()) {
+            wl_array array{.size = modifiers.size() * 8, .alloc = 0, .data = modifiers.data()};
+            ext_image_copy_capture_session_v1_send_dmabuf_format(session, program->format, &array);
+        }
+        ext_image_copy_capture_session_v1_send_done(session);
+    }
+
+    // Copies the picture once there is something new.
+    void go_on() {
+        if (!asked || !changed || program == nullptr) {
+            return;
+        }
+        asked = false;
+        const auto &dmabuf = *data_of<Dmabuf>(buffer);
+        const auto fault = std::exchange(program->fault, Program::Fault::none);
+        if (fault == Program::Fault::unknown) {
+            ext_image_copy_capture_frame_v1_send_failed(frame, 0);
+            return;
+        }
+        if (fault == Program::Fault::wrong_buffer || dmabuf.size != program->size) {
+            ext_image_copy_capture_frame_v1_send_failed(frame, 1);
+            return;
+        }
+        const std::vector<std::uint32_t> row(static_cast<std::size_t>(program->size.width),
+                                             program->color);
+        for (int y = 0; y < program->size.height; ++y) {
+            if (pwrite(dmabuf.file.get(), row.data(), row.size() * 4,
+                       static_cast<off_t>(dmabuf.offset +
+                                          static_cast<std::size_t>(y) * dmabuf.stride)) < 0) {
+                std::abort();
+            }
+        }
+        changed = false;
+        ++program->captures;
+        ext_image_copy_capture_frame_v1_send_transform(frame, 0);
+        ext_image_copy_capture_frame_v1_send_damage(frame, 0, 0, program->size.width,
+                                                    program->size.height);
+        ext_image_copy_capture_frame_v1_send_presentation_time(frame, 0, 0, 0);
+        ext_image_copy_capture_frame_v1_send_ready(frame);
+    }
+};
 
 // What each protocol does.
 
@@ -926,6 +1030,233 @@ struct Compositor::Binder {
         wl_resource_set_implementation(resource, &impl, data, nullptr);
     }
 
+    static wl_resource *program_object(Compositor &compositor, wl_client *client,
+                                       const wl_interface &interface, std::uint32_t id,
+                                       const void *impl, Program *program) {
+        auto &object = *compositor.program_objects_.emplace_back(
+            std::make_unique<ProgramObject>(compositor, program));
+        auto *resource = wl_resource_create(client, &interface, 1, id);
+        wl_resource_set_implementation(resource, impl, &object, [](wl_resource *resource) {
+            auto *object = data_of<ProgramObject>(resource);
+            std::erase_if(object->compositor.program_objects_,
+                          [&](const auto &item) { return item.get() == object; });
+        });
+        return resource;
+    }
+
+    static void bind_program_list(wl_client *client, void *data, std::uint32_t, std::uint32_t id) {
+        static const struct ext_foreign_toplevel_handle_v1_interface handle_impl{.destroy =
+                                                                                     destroy};
+        static const struct ext_foreign_toplevel_list_v1_interface impl{
+            .stop =
+                [](wl_client *, wl_resource *resource) {
+                    ext_foreign_toplevel_list_v1_send_finished(resource);
+                },
+            .destroy = destroy,
+        };
+        auto &self = *static_cast<Compositor *>(data);
+        auto *list = wl_resource_create(client, &ext_foreign_toplevel_list_v1_interface, 1, id);
+        wl_resource_set_implementation(list, &impl, data, nullptr);
+        for (const auto &program : self.programs) {
+            auto *handle = program_object(self, client, ext_foreign_toplevel_handle_v1_interface, 0,
+                                          &handle_impl, program.get());
+            ext_foreign_toplevel_list_v1_send_toplevel(list, handle);
+            ext_foreign_toplevel_handle_v1_send_identifier(handle, program->identifier.c_str());
+            ext_foreign_toplevel_handle_v1_send_done(handle);
+        }
+    }
+
+    static void bind_program_source(wl_client *client, void *data, std::uint32_t,
+                                    std::uint32_t id) {
+        static const struct ext_image_capture_source_v1_interface source_impl{.destroy = destroy};
+        static const struct ext_foreign_toplevel_image_capture_source_manager_v1_interface impl{
+            .create_source =
+                [](wl_client *client, wl_resource *manager, std::uint32_t id,
+                   wl_resource *toplevel) {
+                    program_object(*data_of<Compositor>(manager), client,
+                                   ext_image_capture_source_v1_interface, id, &source_impl,
+                                   data_of<ProgramObject>(toplevel)->program);
+                },
+            .destroy = destroy,
+        };
+        auto *resource = wl_resource_create(
+            client, &ext_foreign_toplevel_image_capture_source_manager_v1_interface, 1, id);
+        wl_resource_set_implementation(resource, &impl, data, nullptr);
+    }
+
+    static void bind_capture(wl_client *client, void *data, std::uint32_t, std::uint32_t id) {
+        static const struct ext_image_copy_capture_frame_v1_interface frame_impl{
+            .destroy = destroy,
+            .attach_buffer =
+                [](wl_client *, wl_resource *resource, wl_resource *buffer) {
+                    data_of<Capture>(resource)->buffer = buffer;
+                },
+            .damage_buffer = [](wl_client *, wl_resource *, int, int, int, int) {},
+            .capture =
+                [](wl_client *, wl_resource *resource) {
+                    auto *capture = data_of<Capture>(resource);
+                    if (capture->buffer == nullptr || capture->asked) {
+                        wl_resource_post_error(resource, 1, "a capture without a buffer");
+                        return;
+                    }
+                    capture->asked = true;
+                    capture->go_on();
+                },
+        };
+        static const struct ext_image_copy_capture_session_v1_interface session_impl{
+            .create_frame =
+                [](wl_client *client, wl_resource *resource, std::uint32_t id) {
+                    auto *capture = data_of<Capture>(resource);
+                    if (capture->frame != nullptr) {
+                        wl_resource_post_error(resource, 1, "a second frame");
+                        return;
+                    }
+                    capture->frame = wl_resource_create(
+                        client, &ext_image_copy_capture_frame_v1_interface, 1, id);
+                    wl_resource_set_implementation(
+                        capture->frame, &frame_impl, capture, [](wl_resource *resource) {
+                            if (auto *capture = data_of<Capture>(resource)) {
+                                capture->frame = capture->buffer = nullptr;
+                                capture->asked = false;
+                            }
+                        });
+                },
+            .destroy = destroy,
+        };
+        static const struct ext_image_copy_capture_manager_v1_interface impl{
+            .create_session =
+                [](wl_client *client, wl_resource *manager, std::uint32_t id, wl_resource *source,
+                   std::uint32_t) {
+                    auto &self = *data_of<Compositor>(manager);
+                    auto *resource = wl_resource_create(
+                        client, &ext_image_copy_capture_session_v1_interface, 1, id);
+                    auto &capture = *self.captures_.emplace_back(std::make_unique<Capture>(
+                        self, data_of<ProgramObject>(source)->program, resource));
+                    wl_resource_set_implementation(
+                        resource, &session_impl, &capture, [](wl_resource *resource) {
+                            auto *capture = data_of<Capture>(resource);
+                            if (capture->frame != nullptr) {
+                                wl_resource_set_user_data(capture->frame, nullptr);
+                            }
+                            std::erase_if(capture->compositor.captures_,
+                                          [&](const auto &item) { return item.get() == capture; });
+                        });
+                    capture.describe();
+                },
+            .create_pointer_cursor_session = nullptr,
+            .destroy = destroy,
+        };
+        auto *resource =
+            wl_resource_create(client, &ext_image_copy_capture_manager_v1_interface, 1, id);
+        wl_resource_set_implementation(resource, &impl, data, nullptr);
+    }
+
+    static void send_feedback(const Compositor &compositor, wl_resource *feedback) {
+        struct Format {
+            std::uint32_t format, unused;
+            std::uint64_t modifier;
+        };
+        // Something else comes first, so that the numbers of the entries matter.
+        std::vector<Format> table{{argb8888 + 7, 0, 77}};
+        std::vector<std::uint16_t> indices{0};
+        for (const auto modifier : compositor.dmabufs.modifiers) {
+            indices.push_back(static_cast<std::uint16_t>(table.size()));
+            table.push_back({argb8888, 0, modifier});
+        }
+        const Fd file(memfd_create("formats", MFD_CLOEXEC));
+        const auto bytes = table.size() * sizeof(Format);
+        if (write(file.get(), table.data(), bytes) != static_cast<ssize_t>(bytes)) {
+            std::abort();
+        }
+        zwp_linux_dmabuf_feedback_v1_send_format_table(
+            feedback, file.get(), static_cast<std::uint32_t>(bytes) + compositor.dmabufs.missing);
+        auto number = compositor.dmabufs.device;
+        wl_array device{.size = sizeof number, .alloc = 0, .data = &number};
+        zwp_linux_dmabuf_feedback_v1_send_main_device(feedback, &device);
+        zwp_linux_dmabuf_feedback_v1_send_tranche_target_device(feedback, &device);
+        wl_array formats{.size = indices.size() * 2, .alloc = 0, .data = indices.data()};
+        zwp_linux_dmabuf_feedback_v1_send_tranche_flags(feedback, 0);
+        zwp_linux_dmabuf_feedback_v1_send_tranche_formats(feedback, &formats);
+        zwp_linux_dmabuf_feedback_v1_send_tranche_done(feedback);
+        zwp_linux_dmabuf_feedback_v1_send_done(feedback);
+    }
+
+    static void bind_dmabuf(wl_client *client, void *data, std::uint32_t version,
+                            std::uint32_t id) {
+        static const struct zwp_linux_dmabuf_feedback_v1_interface feedback_impl{.destroy =
+                                                                                     destroy};
+        // Newer versions have more requests, which nobody uses.
+        static const auto params_impl = [] {
+            struct zwp_linux_buffer_params_v1_interface impl{};
+            impl.destroy = destroy;
+            impl.add = [](wl_client *, wl_resource *resource, int file, std::uint32_t plane,
+                          std::uint32_t offset, std::uint32_t stride, std::uint32_t high,
+                          std::uint32_t low) {
+                auto *dmabuf = data_of<Dmabuf>(resource);
+                dmabuf->file.reset(file);
+                dmabuf->offset = offset;
+                dmabuf->stride = stride;
+                dmabuf->modifier = std::uint64_t{high} << 32 | low;
+                if (plane != 0) {
+                    wl_resource_post_error(resource, 1, "too many planes");
+                }
+            };
+            impl.create = [](wl_client *client, wl_resource *resource, int width, int height,
+                             std::uint32_t format, std::uint32_t) {
+                auto *dmabuf = data_of<Dmabuf>(resource);
+                auto &dmabufs = dmabuf->compositor.dmabufs;
+                dmabuf->size = {width, height};
+                if (dmabufs.stall) {
+                    return;
+                }
+                if (dmabufs.refuse || (format != argb8888 && format != xrgb8888) ||
+                    !std::ranges::contains(dmabufs.modifiers, dmabuf->modifier)) {
+                    zwp_linux_buffer_params_v1_send_failed(resource);
+                    return;
+                }
+                auto *buffer = wl_resource_create(client, &wl_buffer_interface, 1, 0);
+                ++dmabufs.accepted;
+                ++dmabufs.alive;
+                wl_resource_set_implementation(
+                    buffer, &dmabuf_impl, new Dmabuf(std::move(*dmabuf)),
+                    [](wl_resource *resource) {
+                        --data_of<Dmabuf>(resource)->compositor.dmabufs.alive;
+                        delete data_of<Dmabuf>(resource);
+                    });
+                zwp_linux_buffer_params_v1_send_created(resource, buffer);
+            };
+            impl.create_immed = [](wl_client *, wl_resource *resource, std::uint32_t, int, int,
+                                   std::uint32_t, std::uint32_t) {
+                wl_resource_post_error(resource, 7, "this may end the connection");
+            };
+            return impl;
+        }();
+        static const struct zwp_linux_dmabuf_v1_interface impl{
+            .destroy = destroy,
+            .create_params =
+                [](wl_client *client, wl_resource *manager, std::uint32_t id) {
+                    auto *resource =
+                        wl_resource_create(client, &zwp_linux_buffer_params_v1_interface,
+                                           wl_resource_get_version(manager), id);
+                    wl_resource_set_implementation(
+                        resource, &params_impl, new Dmabuf{*data_of<Compositor>(manager)},
+                        [](wl_resource *resource) { delete data_of<Dmabuf>(resource); });
+                },
+            .get_default_feedback =
+                [](wl_client *client, wl_resource *manager, std::uint32_t id) {
+                    auto *resource =
+                        wl_resource_create(client, &zwp_linux_dmabuf_feedback_v1_interface,
+                                           wl_resource_get_version(manager), id);
+                    wl_resource_set_implementation(resource, &feedback_impl, nullptr, nullptr);
+                    send_feedback(*data_of<Compositor>(manager), resource);
+                },
+            .get_surface_feedback = nullptr,
+        };
+        auto *resource = wl_resource_create(client, &zwp_linux_dmabuf_v1_interface,
+                                            static_cast<int>(version), id);
+        wl_resource_set_implementation(resource, &impl, data, nullptr);
+    }
+
     static void bind_background_effect(wl_client *client, void *data, std::uint32_t version,
                                        std::uint32_t id) {
         static const struct ext_background_effect_surface_v1_interface effect_impl{
@@ -1377,7 +1708,7 @@ Compositor::Compositor(Loop &loop, Options options)
           "zxdg_decoration_manager_v1", "wp_single_pixel_buffer_manager_v1",
           "ext_background_effect_manager_v1", "wp_cursor_shape_manager_v1",
           "zwp_text_input_manager_v3", "xdg_activation_v1", "ext_idle_notifier_v1",
-          "ext_session_lock_manager_v1", "ext_data_control_manager_v1"}) {
+          "ext_session_lock_manager_v1", "ext_data_control_manager_v1", "zwp_linux_dmabuf_v1"}) {
         if (!std::ranges::contains(options_.without, interface)) {
             announce(interface);
         }
@@ -1474,6 +1805,11 @@ void Compositor::announce(std::string_view interface) {
         {&ext_idle_notifier_v1_interface, 2, Binder::bind_idle},
         {&ext_session_lock_manager_v1_interface, 1, Binder::bind_session_lock},
         {&ext_data_control_manager_v1_interface, 1, Binder::bind_clipboard},
+        {&zwp_linux_dmabuf_v1_interface, 4, Binder::bind_dmabuf},
+        {&ext_foreign_toplevel_list_v1_interface, 1, Binder::bind_program_list},
+        {&ext_foreign_toplevel_image_capture_source_manager_v1_interface, 1,
+         Binder::bind_program_source},
+        {&ext_image_copy_capture_manager_v1_interface, 1, Binder::bind_capture},
         {&zwlr_data_control_manager_v1_interface, 2, Binder::bind_clipboard},
     };
     for (const auto &offer : offers) {
@@ -1601,6 +1937,47 @@ void Compositor::surface_destroyed(Surface &surface) {
         release_buffer(surface.buffer);
     }
     std::erase_if(surfaces, [&](const auto &item) { return item.get() == &surface; });
+}
+
+Program &Compositor::add_program(Program program) {
+    for (const auto *interface :
+         {"ext_foreign_toplevel_list_v1", "ext_foreign_toplevel_image_capture_source_manager_v1",
+          "ext_image_copy_capture_manager_v1"}) {
+        if (!globals_.contains(interface) && !std::ranges::contains(options_.without, interface)) {
+            announce(interface);
+        }
+    }
+    return *programs.emplace_back(std::make_unique<Program>(std::move(program)));
+}
+
+void Compositor::change_program(Program &program, std::uint32_t color, Size size) {
+    const bool resized = program.size != size;
+    program.color = color;
+    program.size = size;
+    for (const auto &capture : captures_) {
+        if (capture->program == &program) {
+            capture->changed = true;
+            if (resized) {
+                capture->describe();
+            }
+            capture->go_on();
+        }
+    }
+}
+
+void Compositor::remove_program(Program &program) {
+    for (const auto &object : program_objects_) {
+        if (object->program == &program) {
+            object->program = nullptr;
+        }
+    }
+    for (const auto &capture : captures_) {
+        if (capture->program == &program) {
+            capture->program = nullptr;
+            ext_image_copy_capture_session_v1_send_stopped(capture->session);
+        }
+    }
+    std::erase_if(programs, [&](const auto &item) { return item.get() == &program; });
 }
 
 void Compositor::hold_buffer(wl_resource *buffer, std::vector<std::uint32_t> copy) {

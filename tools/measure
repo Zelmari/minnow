@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measure what an idle program costs: memory, threads, open files and wakeups.
+"""Measure what an idle program costs: memory, threads, files, wakeups and drivers.
 
 Starts the command, waits until it has settled, watches it for a while and
 prints one JSON object. With --budget it compares the result with the accepted
@@ -51,6 +51,15 @@ def mappings(pid):
     return found
 
 
+def gpu_libraries(pid):
+    """How many files of a graphics driver are in its memory. A simple bar needs none."""
+    names = ("libEGL", "libGL", "libOpenGL", "libgbm", "libdrm", "libgallium", "libLLVM",
+             "libvulkan", "libnvidia", "minnow-gpu")
+    files = {line.split(maxsplit=5)[5] for line in Path(f"/proc/{pid}/maps").read_text().splitlines()
+             if "/" in line}
+    return sum(Path(file).name.startswith(names) for file in files)
+
+
 def written_by_loader(pid):
     """KiB of its constant tables that the loader had to write addresses into.
 
@@ -97,6 +106,7 @@ def measure(pids, seconds):
         "loader_kib": total(written_by_loader),
         "threads": total(lambda pid: len(list(Path(f"/proc/{pid}/task").iterdir()))),
         "open_files": total(lambda pid: len(list(Path(f"/proc/{pid}/fd").iterdir()))),
+        "gpu_libraries": total(gpu_libraries),
         "wakeups_per_minute": round((total(wakeups) - before) * 60 / took, 1),
         "cpu_ms_per_minute": round((total(cpu_ms) - cpu) * 60 / took, 2),
     }
@@ -104,8 +114,8 @@ def measure(pids, seconds):
 
 # How much worse a number may get before it counts. Memory varies a little
 # from run to run, because it is counted in whole pages.
-SLACK = {"private_kib": 24, "loader_kib": 4, "threads": 0, "open_files": 0, "wakeups_per_minute": 0,
-         "cpu_ms_per_minute": 2}
+SLACK = {"private_kib": 24, "loader_kib": 4, "threads": 0, "open_files": 0, "gpu_libraries": 0,
+         "wakeups_per_minute": 0, "cpu_ms_per_minute": 2}
 
 
 def compare(result, budget):
@@ -117,6 +127,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--settle", type=float, default=1, help="seconds to wait first")
     parser.add_argument("--seconds", type=float, default=5, help="seconds to watch")
+    parser.add_argument("--minute-after", type=float, metavar="SECONDS",
+                        help="start so that a full minute, when clocks change, comes after "
+                             "this time")
     parser.add_argument("--pid", type=int, help="measure a running program instead")
     parser.add_argument("--children", action="store_true",
                         help="add up the program and all that it has started")
@@ -138,6 +151,8 @@ def main():
         time.sleep(options.settle)
         if process and process.poll() is not None:
             sys.exit(f"measure: the program ended by itself with code {process.returncode}")
+        if options.minute_after is not None:
+            time.sleep(-(time.time() + options.minute_after) % 60)
         result = measure(with_children(pid) if options.children else [pid], options.seconds)
     finally:
         if process and process.poll() is None:

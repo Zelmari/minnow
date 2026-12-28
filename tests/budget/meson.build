@@ -9,7 +9,10 @@ notifications_cost = executable('notifications-cost', 'notifications.cpp',
   dependencies: [service, systemd, gtest])
 
 # To try it: with-desktop sway bar, or just bar in a Wayland session.
-bar = executable('bar', 'bar.cpp', dependencies: [wayland])
+bar = executable('bar', 'bar.cpp',
+  dependencies: [gpu],
+  cpp_args: '-DGPU_MODULE="@0@"'.format(gpu_module.full_path()),
+)
 
 if get_option('buildtype') == 'release'
   budget = [files('../../tools/measure'), '--budget', files('budget.json'), '--name']
@@ -21,13 +24,14 @@ if get_option('buildtype') == 'release'
     )
   endforeach
   # The keeper and the lock screen itself. A good part is the picture that the
-  # compositor shows, 3600 KiB on this monitor, and twice that after a change.
-  # The clock changes at most once in 45 seconds. That is three wakeups: the
-  # time, the end of the frame, and letting go of the second picture.
+  # compositor shows, 3600 KiB on this monitor. After a change there are two for
+  # some seconds, so the clock always changes at the same moment here, once in 45
+  # seconds. That is three wakeups: the time, the end of the frame, and letting go
+  # of the second picture.
   # 'lock-clock' has no config on purpose, which shows the plain lock screen.
-  foreach name, seconds : {'lock': '10', 'lock-clock': '45'}
+  foreach name, times : {'lock': ['--seconds', '10'], 'lock-clock': ['--seconds', '45', '--minute-after', '15']}
     test('budget-' + name, with_desktop,
-      args: ['sway', python] + budget + [name, '--children', '--settle', '20', '--seconds', seconds,
+      args: ['sway', python] + budget + [name, '--children', '--settle', '20'] + times + [
         '--', test_minnow_lock],
       env: {
         'MINNOW_TEST_AUTH': fake_auth.full_path(),
@@ -35,7 +39,7 @@ if get_option('buildtype') == 'release'
       },
       depends: fake_auth,
       suite: 'budget', is_parallel: false,
-      timeout: 120,
+      timeout: 180,
     )
   endforeach
   text_memory = executable('text-memory', 'text_memory.cpp', dependencies: text)

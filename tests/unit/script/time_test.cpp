@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <random>
+#include <thread>
 
 namespace minnow::script {
 namespace {
@@ -193,6 +194,18 @@ TEST_F(ClockTest, WakesOnlyAsOftenAsNeeded) {
     loop->turn(std::chrono::milliseconds(0));
     // One last second may come.
     EXPECT_LE(wakeups(std::chrono::seconds(3)), 5);
+}
+
+TEST_F(ClockTest, OsDateIsRightAtAFullSecond) {
+    using std::chrono::system_clock;
+    const auto next = std::chrono::ceil<std::chrono::seconds>(system_clock::now());
+    std::this_thread::sleep_until(next - std::chrono::milliseconds(20));
+    ASSERT_TRUE(run("local time = require('minnow.time')\n"
+                    "local next = math.floor(time.now() + 0.5)\n"
+                    "repeat until time.now() >= next\n"
+                    "print(os.time() >= next, os.time(nil) >= next, "
+                    "os.date('%S') == os.date('%S', next), #os.date() > 0)"));
+    EXPECT_EQ(printed, "true\ttrue\ttrue\ttrue\n");
 }
 
 TEST_F(ClockTest, OsDateSaysThatItDoesNotUpdate) {

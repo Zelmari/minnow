@@ -1,0 +1,5 @@
+/* See src/gpu/module/exports.map. */
+{
+  global: minnow_gpu_module; fake_module;
+  local: *;
+};

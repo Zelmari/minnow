@@ -377,6 +377,10 @@ void Window::draw() {
             ask_for_callback();
             commit_wanted_ = true;
         }
+        // Getting ready may have loaded something that nobody used.
+        if (buffers_->has_spare() && !quiet_.running()) {
+            quiet_.start(quiet_time, quiet_slack);
+        }
         return;
     }
     if (changes.solid && viewport_ != nullptr) {
@@ -426,6 +430,9 @@ void Window::commit(const Damage &damage, std::optional<std::uint32_t> solid) {
     }
     ask_for_callback();
     send_state();
+    solid_ = solid;
+    failing_ = around_resized_ = false;
+    drawn_size_ = pixel_size();
     if (solid && solid_buffer_ != nullptr) {
         wl_surface_attach(surface_.get(), solid_buffer_.get(), 0, 0);
         wl_surface_damage_buffer(surface_.get(), 0, 0, 1, 1);
@@ -437,9 +444,6 @@ void Window::commit(const Damage &damage, std::optional<std::uint32_t> solid) {
             quiet_.start(quiet_time, quiet_slack);
         }
     }
-    solid_ = solid;
-    failing_ = around_resized_ = false;
-    drawn_size_ = pixel_size();
     if (!std::exchange(mapped_, true)) {
         for (auto *popup : popups_) {
             popup->attach_to_parent();
@@ -558,11 +562,16 @@ void Window::set_text_field(std::optional<TextField> field) {
 void Window::set_buffers(std::unique_ptr<Buffers> buffers) {
     buffers_ = buffers != nullptr ? std::move(buffers) : shared_memory_buffers(connection_);
     buffers_->available = [this] { buffer_available(); };
+    buffers_->lost = [this] { start_over(); };
+    start_over();
+}
+
+void Window::start_over() {
     drawn_size_ = {};
     retry_.stop();
     failing_ = false;
     if (visible()) {
-        // A frame may be waiting for the old ones already, which will never call.
+        // A frame may be waiting already, for buffers that will never call or to try again.
         frame_wanted_ = true;
         connection_.internal().schedule(*this);
     }

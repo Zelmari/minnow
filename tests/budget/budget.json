@@ -4,6 +4,7 @@
     "loader_kib": 44,
     "threads": 1,
     "open_files": 8,
+    "gpu_libraries": 0,
     "wakeups_per_minute": 0,
     "cpu_ms_per_minute": 0
   },
@@ -12,6 +13,7 @@
     "loader_kib": 44,
     "threads": 1,
     "open_files": 8,
+    "gpu_libraries": 0,
     "wakeups_per_minute": 0,
     "cpu_ms_per_minute": 0
   },
@@ -23,16 +25,17 @@
     "cpu_ms_per_minute": 0
   },
   "lock-clock": {
-    "private_kib": 8508,
+    "private_kib": 4724,
     "threads": 2,
     "open_files": 16,
     "wakeups_per_minute": 4,
-    "cpu_ms_per_minute": 3
+    "cpu_ms_per_minute": 6
   },
   "bar": {
     "private_kib": 464,
     "threads": 1,
     "open_files": 6,
+    "gpu_libraries": 0,
     "wakeups_per_minute": 0,
     "cpu_ms_per_minute": 0
   },
@@ -41,6 +44,7 @@
     "loader_kib": 28,
     "threads": 1,
     "open_files": 6,
+    "gpu_libraries": 0,
     "wakeups_per_minute": 0,
     "cpu_ms_per_minute": 0
   },
@@ -48,6 +52,7 @@
     "private_kib": 660,
     "threads": 1,
     "open_files": 7,
+    "gpu_libraries": 0,
     "wakeups_per_minute": 0,
     "cpu_ms_per_minute": 0
   },
@@ -55,6 +60,7 @@
     "private_kib": 756,
     "threads": 1,
     "open_files": 6,
+    "gpu_libraries": 0,
     "wakeups_per_minute": 0,
     "cpu_ms_per_minute": 0
   },
@@ -62,6 +68,7 @@
     "private_kib": 352,
     "threads": 1,
     "open_files": 5,
+    "gpu_libraries": 0,
     "wakeups_per_minute": 0,
     "cpu_ms_per_minute": 0
   }
