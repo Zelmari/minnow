@@ -50,6 +50,13 @@ TEST(Doc, FindsPartsByName) {
     EXPECT_TRUE(find("battery").ends_with("Stops charging.\n")) << find("battery");
 }
 
+TEST(Doc, PrefersTheSameLetters) {
+    constexpr std::string_view text = "# minnow.ui\n## Windows\nHow.\n# minnow.windows\nAll.\n";
+    EXPECT_EQ(find_in_reference(text, "windows").value(), "# minnow.windows\nAll.\n");
+    EXPECT_EQ(find_in_reference(text, "Windows").value(), "## Windows\nHow.\n");
+    EXPECT_EQ(find_in_reference(text, "WINDOWS").value(), "## Windows\nHow.\n");
+}
+
 TEST(Doc, FindsLinesAndSaysWhereTheyAre) {
     EXPECT_EQ(find("battery.percent"),
               "Minnow > minnow.battery\n- `percent`: number. How full it is.\n");
@@ -72,6 +79,8 @@ TEST(Doc, KnowsTheRealReference) {
         EXPECT_FALSE(found->empty());
     }
     EXPECT_FALSE(find_doc("/nowhere", "ui"));
+    EXPECT_TRUE(find_doc(MINNOW_DATA, "")->contains(MINNOW_DATA "/reference.md"));
+    EXPECT_TRUE(find_doc(MINNOW_DATA, "windows")->starts_with("# minnow.windows"));
 }
 
 TEST(Doc, ListsWhatIsInLongParts) {

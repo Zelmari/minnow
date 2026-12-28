@@ -57,7 +57,7 @@ meson install -C "$build" --no-rebuild --quiet --destdir "$stage"
     guest 'sudo tar -C / --no-overwrite-dir --warning=no-timestamp -xf -'
 guest 'mkdir -p ~/minnow-test ~/.config/minnow'
 tar -cf - -C "$here" init.lua check.py uinput.py -C "$source/tools" measure \
-    -C "$build/tests/vm" tray-app |
+    -C "$build/tests/vm" tray-app dead-drive |
     guest 'tar -C ~/minnow-test --warning=no-timestamp -xf -
         mv ~/minnow-test/init.lua ~/.config/minnow/'
 guest 'sudo pacman -S --needed --noconfirm harfbuzz freetype2 yyjson libwebp libjpeg-turbo \

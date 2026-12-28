@@ -1,6 +1,10 @@
 #include "shell/shot.hpp"
 
+#include "base/files.hpp"
+#include "base/picture.hpp"
+#include "script/samples.hpp"
 #include "shell/config_scene.hpp"
+#include "shell/overlap.hpp"
 #include "shell/placement.hpp"
 
 #include <algorithm>
@@ -61,14 +65,30 @@ class Studio final : public script::WindowHost {
             return std::unexpected(std::move(engine.error()));
         }
         engine_ = std::move(*engine);
+        if (!options_.samples.empty()) {
+            const auto samples = read_file(options_.samples);
+            if (!samples) {
+                return std::unexpected(samples.error());
+            }
+            if (!script::use_samples(*engine_, *samples, options_.samples)) {
+                return std::move(shot_);
+            }
+        }
         if (!engine_->run_file(options_.config.name)) {
             return std::move(shot_); // the problems say why there is no picture
         }
         Reactor::run_effects();
-        if (options_.window.empty()) {
-            draw_monitor();
-        } else if (auto drawn = draw_window(); !drawn) {
+        if (auto drawn = options_.window.empty() ? draw_monitor() : draw_window(); !drawn) {
             return std::unexpected(std::move(drawn.error()));
+        }
+        for (const auto &drawn : drawn_) {
+            if (const auto found = find_overlap(drawn->scene->tree().root())) {
+                shot_.problems.push_back(
+                    {.severity = script::Problem::Severity::warning,
+                     .message = "in the window '" + drawn->window->id() + "', " + *found +
+                                " are on top of each other. A row or column around one of them "
+                                "is smaller than its content, which 'shrink = 0' prevents"});
+            }
         }
         return std::move(shot_);
     }
@@ -84,7 +104,25 @@ class Studio final : public script::WindowHost {
     struct Drawn {
         script::Window *window;
         std::unique_ptr<ConfigScene> scene;
-        Area place{}; // on the monitor, in logical pixels
+        Area place{}; // on the monitor, in logical pixels, without its shadow
+        // Room for the shadow.
+        wayland::Margins around() const {
+            return std::visit(
+                [&](const auto &options) {
+                    if constexpr (requires { options.shadow_room; }) {
+                        return shadow_room(options.shadow_room, scene->tree());
+                    } else {
+                        return wayland::Margins{};
+                    }
+                },
+                window->options());
+        }
+        // Everything that is drawn.
+        Area whole() const {
+            const auto [top, right, bottom, left] = around();
+            return {place.x - left, place.y - top, place.width + left + right,
+                    place.height + top + bottom};
+        }
     };
 
     Drawn &make(script::Window &window) {
@@ -122,10 +160,21 @@ class Studio final : public script::WindowHost {
                            "'. The config has: " + (names.empty() ? "none" : names));
         }
         auto &drawn = make(**found);
+        const auto lay_out_again = [&] {
+            const auto size = lay_out(drawn);
+            drawn.place = {0, 0, size.width, size.height};
+            update(drawn);
+        };
+        lay_out_again();
+        if (auto done = act(lay_out_again); !done) {
+            return done;
+        }
         draw_until_complete([&] {
             const auto size = lay_out(drawn);
-            start_picture(size);
-            drawn.place = {0, 0, size.width, size.height};
+            const auto room = drawn.around();
+            drawn.place = {room.left, room.top, size.width, size.height};
+            const auto whole = drawn.whole();
+            start_picture({whole.width, whole.height});
             draw(drawn);
         });
         return {};
@@ -151,27 +200,77 @@ class Studio final : public script::WindowHost {
         return window_size(std::get<api::WindowOptions>(options), room, measured);
     }
 
-    void draw_monitor() {
-        std::vector<script::Window *> popups;
-        // Content can open more windows.
-        for (std::size_t i = 0; i < windows_.size(); ++i) {
-            auto *window = windows_[i];
+    // Makes what is open, and puts everything where it belongs.
+    void show_open() {
+        std::erase_if(drawn_, [](const auto &drawn) { return !drawn->window->is_open(); });
+        for (const bool popups : {false, true}) {
+            // Content can open more windows.
+            for (std::size_t i = 0; i < windows_.size(); ++i) {
+                auto *window = windows_[i];
+                const bool shown = std::ranges::any_of(
+                    drawn_, [&](const auto &drawn) { return drawn->window == window; });
+                if (!shown && window->is_open() &&
+                    popups == (window->kind() == script::WindowKind::popup)) {
+                    make(*window);
+                }
+            }
+            arrange();
+        }
+    }
+    Result<void> draw_monitor() {
+        show_open();
+        if (auto done = act([this] { show_open(); }); !done) {
+            return done;
+        }
+        for (auto *window : windows_) {
             if (!window->is_open()) {
                 shot_.closed.push_back(window->id());
-            } else if (window->kind() == script::WindowKind::popup) {
-                popups.push_back(window);
-            } else {
-                make(*window);
             }
-        }
-        arrange();
-        for (auto *popup : popups) {
-            make(*popup);
         }
         draw_until_complete([this] {
             arrange();
             draw_all();
         });
+        return {};
+    }
+
+    // Does what a user would do. after: runs when something may have changed.
+    Result<void> act(const std::function<void()> &after) {
+        for (const auto &[kind, value] : options_.actions) {
+            auto done = kind == ShotOptions::Action::Kind::click ? click(value) : type(value);
+            if (!done) {
+                return done;
+            }
+            Reactor::run_effects();
+            after();
+        }
+        return {};
+    }
+    Result<void> click(const std::string &id) {
+        const auto *node = engine_->elements()->find(id);
+        if (!node || !node->tree()) {
+            return failure("There is no element with the id '" + id +
+                           "' in the windows that are open");
+        }
+        auto &tree = *node->tree();
+        const auto box = node->box();
+        const auto now = Loop::Clock::now() + 1h; // see update()
+        tree.pointer_move({box.x + box.width / 2, box.y + box.height / 2}, now);
+        for (const bool pressed : {true, false}) {
+            tree.pointer_button(ui::Button::left, pressed, {}, now);
+        }
+        return {};
+    }
+    Result<void> type(const std::string &text) {
+        for (auto drawn = drawn_.rbegin(); drawn != drawn_.rend(); ++drawn) {
+            auto &tree = (*drawn)->scene->tree();
+            if (const auto *entry = tree.focused(); entry && entry->type() == ui::Type::entry) {
+                tree.commit(text);
+                return {};
+            }
+        }
+        return failure("There is no entry with the focus to type into. Click on one first, or "
+                       "give it autofocus = true");
     }
     void draw_all() {
         start_picture(options_.monitor);
@@ -286,11 +385,13 @@ class Studio final : public script::WindowHost {
             return element && &other->scene->tree() == element->tree();
         });
         if (parent == drawn_.end()) {
-            shot_.problems.push_back(
-                {.severity = script::Problem::Severity::warning,
-                 .message = "the popup '" + drawn.window->id() +
-                            "' is not in the picture, because no element with the id '" +
-                            popup.attach_to + "' is"});
+            const auto message = "the popup '" + drawn.window->id() +
+                                 "' is not in the picture, because no element with the id '" +
+                                 popup.attach_to + "' is";
+            if (!std::ranges::contains(shot_.problems, message, &script::Problem::message)) {
+                shot_.problems.push_back(
+                    {.severity = script::Problem::Severity::warning, .message = message});
+            }
             return;
         }
         const auto *bar = std::get_if<api::BarOptions>(&(*parent)->window->options());
@@ -307,7 +408,7 @@ class Studio final : public script::WindowHost {
         } else {
             x = options.extend == To::left ? at.x - width : at.x + at.width;
         }
-        const auto &origin = (*parent)->place;
+        const auto origin = (*parent)->whole();
         const auto fit = [](int start, int size, int room) {
             return std::max(std::min(start, room - size), 0);
         };
@@ -322,8 +423,13 @@ class Studio final : public script::WindowHost {
     }
     void update(Drawn &drawn) const {
         auto &tree = drawn.scene->tree();
-        tree.resize(pixels(drawn.place.width), pixels(drawn.place.height),
-                    static_cast<float>(options_.scale));
+        const auto room = drawn.around();
+        const auto whole = drawn.whole();
+        const auto edge = [this](int length) {
+            return static_cast<float>(std::lround(length * options_.scale));
+        };
+        tree.resize(pixels(whole.width), pixels(whole.height), static_cast<float>(options_.scale),
+                    {edge(room.top), edge(room.right), edge(room.bottom), edge(room.left)});
         tree.show();
         // Far enough in the future for every animation to end, and often enough
         // for rows of lists, which are made while drawing.
@@ -360,7 +466,8 @@ class Studio final : public script::WindowHost {
     void draw(Drawn &drawn) {
         update(drawn);
         auto &tree = drawn.scene->tree();
-        const int width = pixels(drawn.place.width), height = pixels(drawn.place.height);
+        const auto whole = drawn.whole();
+        const int width = pixels(whole.width), height = pixels(whole.height);
         std::vector<std::uint32_t> content(static_cast<std::size_t>(width) *
                                            static_cast<std::size_t>(height));
         const std::array<paint::Area, 1> all{{{0, 0, width, height}}};
@@ -368,8 +475,8 @@ class Studio final : public script::WindowHost {
                       all);
         tree.paint(raster_, all);
         raster_.end();
-        const int left = static_cast<int>(std::lround(drawn.place.x * options_.scale));
-        const int top = static_cast<int>(std::lround(drawn.place.y * options_.scale));
+        const int left = static_cast<int>(std::lround(whole.x * options_.scale));
+        const int top = static_cast<int>(std::lround(whole.y * options_.scale));
         for (int y = std::max(-top, 0); y < std::min(height, shot_.height - top); ++y) {
             for (int x = std::max(-left, 0); x < std::min(width, shot_.width - left); ++x) {
                 const auto over =
@@ -398,6 +505,20 @@ class Studio final : public script::WindowHost {
     std::vector<std::unique_ptr<Drawn>> drawn_;
 };
 
+// Stripes in the colors of a sunset, as the cover of an album or a copied picture.
+std::shared_ptr<const Picture> sample_picture() {
+    constexpr int width = 96, height = 96, stripe = 16;
+    constexpr std::array<std::uint32_t, 6> colors{0xff2b2d5b, 0xff5a3d7a, 0xff9c4a7d,
+                                                  0xffd9626b, 0xfff28f5c, 0xfff9c86b};
+    std::vector<std::uint32_t> pixels;
+    pixels.reserve(std::size_t{width} * height);
+    for (std::size_t y = 0; y < height; ++y) {
+        pixels.insert(pixels.end(), width, colors.at(y / stripe));
+    }
+    return Picture::create({.pixels = std::make_shared<const Pixels>(Pixels{
+                                .width = width, .height = height, .data = std::move(pixels)})});
+}
+
 } // namespace
 
 Result<Shot> take_shot(Loop &loop, const ShotOptions &options) {
@@ -405,6 +526,8 @@ Result<Shot> take_shot(Loop &loop, const ShotOptions &options) {
     if (!text) {
         return std::unexpected(std::move(text.error()));
     }
+    // Sample values name it "memory:1".
+    const auto sample = sample_picture();
     const Reactor reactor(loop);
     return Studio(loop, **text, options).take();
 }

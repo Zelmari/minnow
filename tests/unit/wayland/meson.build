@@ -1,7 +1,7 @@
 foreach name : ['geometry', 'keyboard', 'cursor_image']
   test('wayland-' + name.replace('_', '-'),
     executable('test-wayland-' + name, name + '_test.cpp',
-      dependencies: [wayland, xkbcommon, gtest],
+      include_directories: test_include, dependencies: [wayland, xkbcommon, gtest],
     ),
     suite: 'unit',
   )

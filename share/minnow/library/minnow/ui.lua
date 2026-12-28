@@ -56,7 +56,7 @@
 
 ---What handlers for keys get.
 ---@class minnow.key_event
----@field key string The name of the key: a letter such as `"a"`, or `"enter"`, `"escape"`, `"tab"`, `"space"`, `"backspace"`, `"delete"`, `"left"`, `"right"`, `"up"`, `"down"`, `"home"`, `"end"`, `"page_up"`, `"page_down"`, `"f1"`.
+---@field key string The name of the key: a letter such as `"a"`, or `"enter"`, `"escape"`, `"tab"`, `"space"`, `"backspace"`, `"delete"`, `"left"`, `"right"`, `"up"`, `"down"`, `"home"`, `"end"`, `"page_up"`, `"page_down"`, `"f1"`. The Enter key of the number pad is `"enter"` too.
 ---@field text string What the key types. Empty for keys such as Escape.
 ---@field shift boolean Whether Shift is held down.
 ---@field control boolean Whether Ctrl is held down.
@@ -77,8 +77,8 @@
 ---@field max_height? (number|string|fun(): any) It never gets higher than this.
 ---@field aspect_ratio? (number|fun(): any) Width divided by height, such as `16 / 9`, if only one of them is set.
 ---@field grow? (number|fun(): any) How much of the room that is left it takes, compared to its neighbours. 0 takes none.
----@field shrink? (number|fun(): any) How much it gives up when there is not enough room. 0 gives up nothing.
----@field basis? (number|string|fun(): any) Its size in the direction of the row or column before growing and shrinking.
+---@field shrink? (number|fun(): any) How much it gives up when there is not enough room. 0 gives up nothing: then it is also with `basis = 0` at least as large as its content.
+---@field basis? (number|string|fun(): any) Its size in the direction of the row or column before growing and shrinking. With `basis = 0` and `grow = 1`, neighbours get equal shares.
 ---@field margin? (number|string|number[]|table|fun(): any) Empty space around it. `8`, `{ 4, 8 }` for top and bottom, then left and right, or `{ 1, 2, 3, 4 }` clockwise from the top. Or by name: `{ x = 8, y = 4 }`, `{ left = 8 }`.
 ---@field margin_top? (number|string|fun(): any) Only at the top.
 ---@field margin_right? (number|string|fun(): any) Only on the right.
@@ -125,11 +125,11 @@
 ---@field id? (string|fun(): any) A name for `ui.find` and for `attach_to` of a popup.
 ---@field style? table A table with options that several elements share, or a list of such tables. Options of the element itself win.
 ---@field enabled? (boolean|fun(): any) `false` makes it and everything inside ignore the user.
----@field focusable? (boolean|fun(): any) Whether the Tab key reaches it.
----@field autofocus? (boolean|fun(): any) It gets the keyboard when it appears, with its window or later.
+---@field focusable? (boolean|fun(): any) Whether the Tab key reaches it. It can be clicked either way.
+---@field autofocus? (boolean|fun(): any) It gets the keyboard when it appears, with its window or later, if nothing else in the window has it.
 ---@field cursor? ("default"|"none"|"pointer"|"text"|"vertical_text"|"crosshair"|"move"|"grab"|"grabbing"|"not_allowed"|"no_drop"|"copy"|"alias"|"wait"|"progress"|"help"|"context_menu"|"cell"|"all_scroll"|"zoom_in"|"zoom_out"|"ew_resize"|"ns_resize"|"nesw_resize"|"nwse_resize"|"col_resize"|"row_resize"|fun(): any) What the pointer looks like here. Without it, elements with `on_click` show a hand.
----@field tooltip? (string|table|fun(): any) A text that appears when the pointer stays here. If it is a function, it runs when the tooltip appears, and can return a text, any element, or `nil` for no tooltip.
----@field tooltip_side? ("auto"|"top"|"bottom"|"left"|"right"|fun(): any) Where the tooltip appears. `"auto"` is away from the edge the bar is at.
+---@field tooltip? (string|table|fun(): any) A text that appears when the pointer stays here. If it is a function, it runs when the tooltip appears, and can return a text, any element, or `nil` for no tooltip. It also appears if `enabled` is false.
+---@field tooltip_side? ("auto"|"top"|"bottom"|"left"|"right"|fun(): any) Where the tooltip appears. `"auto"` is away from the edge the bar is at, and below in other windows.
 ---@field tooltip_distance? (number|fun(): any) Space between the tooltip and the element.
 ---@field tooltip_delay? (number|fun(): any) How long the pointer has to stay, in seconds.
 ---@field long_press_time? (number|fun(): any) After how many seconds `on_long_press` runs.
@@ -154,9 +154,9 @@
 ---@field on_release? (fun(event: minnow.pointer_event)) It went up again.
 ---@field on_drag? (fun(event: minnow.pointer_event)) The pointer moves while the button is down.
 ---@field on_scroll? (fun(event: minnow.pointer_event): boolean?) The wheel or two fingers, see `delta_y` and `steps_y`. If the pointer is on an element inside, this one gets it as well. Return `true` so that nothing around it scrolls.
----@field on_enter? (fun()) The pointer came.
----@field on_leave? (fun()) The pointer went away.
----@field on_key? (fun(event: minnow.key_event): boolean?) A key went down while this or something inside has the focus. Return `true` if you used it.
+---@field on_enter? (fun()) The pointer came, to it or to something inside.
+---@field on_leave? (fun()) The pointer went away. Moving to a button inside does not count.
+---@field on_key? (fun(event: minnow.key_event): boolean?) A key went down while this or something inside has the focus. Return `true` if you used it. Letters for a password never come here.
 ---@field on_key_release? (fun(event: minnow.key_event)) A key went up.
 ---@field on_focus? (fun()) It got the keyboard.
 ---@field on_blur? (fun()) It lost the keyboard.
@@ -254,7 +254,7 @@
 ---@field shorten_text? (string|fun(): any) What stands for the part that is not shown, up to 16 letters. `""` only cuts it off.
 
 ---@class minnow.icon_options: minnow.style
----@field name? (string|fun(): any) The name of an icon, such as `"firefox"`, or the path of a picture.
+---@field name? (string|fun(): any) The name of an icon, such as `"firefox"`, or the path of a picture, which starts with `/` or `~`.
 
 ---@class minnow.image_options: minnow.style
 ---@field source? (string|fun(): any) The path of a picture, or a picture from another program, such as `item.icon` of a tray icon. `~` is your home folder.
@@ -375,9 +375,9 @@
 ---@field enter? minnow.style Where it starts when it appears, such as `{ opacity = 0 }`.
 ---@field leave? minnow.style Where it goes before it disappears.
 ---@field style? table A table with options that several elements share, or a list of such tables. Options of the element itself win.
----@field on_key? (fun(event: minnow.key_event): boolean?) A key went down while this or something inside has the focus. Return `true` if you used it.
+---@field on_key? (fun(event: minnow.key_event): boolean?) A key went down while this or something inside has the focus. Return `true` if you used it. Letters for a password never come here.
 ---@field id? string A name of its own, which appears in messages. Without it, `bar`, `bar-2` and so on.
----@field content? (fun(monitor: any): minnow.node?) Returns the element to show. It runs once for each monitor the window is on, and gets that monitor: a table with `name`, such as `"DP-1"`, `description`, `width` and `height` in logical pixels, and `scale`.
+---@field content? (fun(monitor: any): minnow.node?) Returns the element to show. It runs each time the window opens, once for each monitor the window is on, and gets that monitor: a table with `name`, such as `"DP-1"`, `description`, `width` and `height` in logical pixels, and `scale`.
 ---@field open? (boolean|fun(): any) Whether it is on screen. A bar is by default. If this is a function, it decides alone, and the functions `open` and `close` cannot be used.
 ---@field blur? (boolean|fun(): any) Blurs what is behind the window, if the compositor can. Use it with a background that is not quite opaque.
 ---@field on_open? (fun()) It appeared.
@@ -390,27 +390,30 @@
 ---@field width? (number|fun(): any) The width of a bar on the left or right. Without it, as wide as its content.
 ---@field margin? (number|number[]|table|fun(): any) Space between the bar and the edges of the monitor.
 ---@field reserve? (boolean|fun(): any) Whether other windows leave room.
+---@field shadow_room? (number|number[]|table|fun(): any) Room around it in which its `shadow` can be seen. Without this, as much as the shadow needs. The room costs memory, but it takes no clicks and no place from other windows.
 ---@field layer? (minnow.layer|fun(): any) What it is in front of.
 ---@field keyboard? (minnow.keyboard_mode|fun(): any) When it gets the keyboard.
 
 ---@class minnow.panel_options: minnow.shared_window_options
----@field position? (minnow.panel_position|fun(): any) Where on the monitor it is.
+---@field position? (minnow.panel_position|fun(): any) Where on the monitor it is. When its content grows, one at `"center"` grows up and down, and one at `"top"` only down.
 ---@field monitor? (string|string[]|fun(): any) Where to show it.
----@field width? (number|"fill"|fun(): any) Its width, or `"fill"` for the whole monitor. Without it, as wide as its content.
+---@field width? (number|"fill"|fun(): any) Its width, or `"fill"` for the whole monitor. With `"fill"` for the height too, it also covers the room of bars, and `layer = "overlay"` puts it in front of them. Without it, as wide as its content.
 ---@field height? (number|"fill"|fun(): any) Its height, or `"fill"`. Without it, as high as its content.
----@field margin? (number|number[]|table|fun(): any) Space between it and the edges it is at.
+---@field margin? (number|number[]|table|fun(): any) Space between it and the edges it is at. A bar at that edge counts as the edge.
 ---@field reserve? (boolean|fun(): any) Whether other windows leave room.
+---@field shadow_room? (number|number[]|table|fun(): any) Room around it in which its `shadow` can be seen. Without this, as much as the shadow needs. The room costs memory, but it takes no clicks and no place from other windows.
 ---@field layer? (minnow.layer|fun(): any) What it is in front of. Use `"overlay"` only for what should cover fullscreen windows too, and `"background"` for a wallpaper.
 ---@field keyboard? (minnow.keyboard_mode|fun(): any) When it gets the keyboard.
 ---@field click_through? (boolean|fun(): any) Clicks go to what is behind it.
 ---@field close_on_escape? (boolean|fun(): any) Whether Escape closes it. Without `keyboard`, it never gets that key.
----@field close_on_click_outside? (boolean|fun(): any) Whether it closes when the user clicks somewhere else. A click on the button that opened it is left to that button. It needs `keyboard`.
+---@field close_on_click_outside? (boolean|fun(): any) Whether it closes when the user clicks somewhere else. A click on the button that opened it is left to that button. It needs `keyboard`. The whole window counts as inside, also where it is transparent.
 
 ---@class minnow.popup_options: minnow.shared_window_options
 ---@field attach_to? (string|fun(): any) The `id` of the element it belongs to. If a bar is on several monitors, put `monitor.name` into the `id`, and remember in a state which one was clicked.
 ---@field side? (minnow.popup_side|fun(): any) On which side of the element it appears. `"auto"` is away from the edge the bar is at.
 ---@field distance? (number|fun(): any) Space between it and the element.
 ---@field keyboard? (minnow.keyboard_mode|fun(): any) When it gets the keyboard. `"on_click"` is when a click or a key in a window of Minnow opened it, and `"always"` also when a command did. With `"none"`, Minnow never asks for it, but some compositors give it to a popup that a click opened.
+---@field shadow_room? (number|number[]|table|fun(): any) Room around it in which its `shadow` can be seen. Without this, as much as the shadow needs. The room costs memory, but it takes no clicks and no place from other windows.
 ---@field width? (number|fun(): any) Its width. Without it, as wide as its content.
 ---@field height? (number|fun(): any) Its height. Without it, as high as its content.
 
@@ -462,11 +465,11 @@
 
 ---An element on screen, from `ui.find`.
 ---@class minnow.element
----@field text string What it shows, or what the user typed into an entry.
+---@field text string What it shows, or what the user typed into an entry. Always empty for a password, which only `on_submit` gets.
 ---@field exists boolean Whether it is still there.
 local element = {}
 
----Gives it the keyboard, if the window has it.
+---Gives it the keyboard, if the window has it. What a change of your state creates exists a moment later, so find it in `minnow.after(0, function() ... end)`.
 function element:focus() end
 
 ---Empties an entry.
@@ -489,7 +492,7 @@ function element:scroll_to_row(row) end
 ---What `ui.bar`, `ui.panel`, `ui.popup` and `ui.window` return.
 ---@class minnow.window_handle
 ---@field id string Its `id`.
----@field is_open boolean Whether it is on screen.
+---@field is_open boolean Whether it is on screen. What reads it updates when that changes.
 ---@field exists boolean Whether it is still there.
 local window_handle = {}
 
@@ -638,7 +641,7 @@ function ui.entry(options) end
 ---@return minnow.window_handle
 function ui.bar(options) end
 
----A window without a title bar at a fixed place, for launchers, notifications, volume popups and desktop widgets. Closed until you open it.
+---A window without a title bar at a fixed place, for docks, launchers, notifications, volume popups and desktop widgets. Closed until you open it.
 ---@param options minnow.panel_options
 ---@return minnow.window_handle
 function ui.panel(options) end

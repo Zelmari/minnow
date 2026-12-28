@@ -381,6 +381,13 @@ void Window::dismiss() {
     }
 }
 
+void Window::try_options() {
+    const Untracked untracked;
+    trying_ = true;
+    update();
+    trying_ = false;
+}
+
 bool Window::moves() const noexcept {
     return std::ranges::any_of(dynamic_, [this](const Dynamic &entry) {
         auto names = std::string_view(info(kind()).options);
@@ -425,7 +432,7 @@ void Window::update() {
     bool open = open_;
     {
         const Engine::ReadOnly read_only(engine);
-        if (open_function_) {
+        if (open_function_ && !trying_) {
             Source::read(dismissed_field);
             open_function_.push(state);
             if (engine.call(0, 1, origin("open"))) {
@@ -436,7 +443,7 @@ void Window::update() {
             Source::read(open_field);
         }
         // What a closed window shows may not exist any more.
-        if (open || engine.simulated()) {
+        if (open || trying_) {
             if (std::exchange(stale_, false)) {
                 next = initial(kind());
                 read_options(state, next);

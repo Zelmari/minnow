@@ -42,6 +42,11 @@ namespace minnow::wayland {
 class Seat;
 class Popup;
 
+struct Margins {
+    int top = 0, right = 0, bottom = 0, left = 0;
+    bool operator==(const Margins &) const = default;
+};
+
 // What is different in the next frame.
 struct Changes {
     // In real pixels. Nothing here means that no frame is needed. For the first
@@ -71,6 +76,8 @@ class WindowOwner {
     // The user wants to close a Toplevel. Nothing happens unless this hides it.
     virtual void close_requested() {}
 
+    // Positions count from the content, without around(). They stay the same
+    // when the room around it changes under a pointer that rests.
     // There is no leave when the window is hidden with the pointer in it.
     virtual void pointer(const PointerEvent &) {}
     virtual void touch(const TouchEvent &) {}
@@ -103,8 +110,14 @@ class Window {
     // once for each time the monitor refreshes. Costs nothing to call again.
     void request_frame();
 
-    // In logical pixels. Empty until the compositor has decided.
+    // In logical pixels, together with around(). Empty until the compositor has
+    // decided.
     Size size() const noexcept { return size_; }
+    // How much of that is only room around the content, for its shadow. Nothing
+    // is ever placed or sized by it, and it lets clicks through.
+    virtual Margins around() const noexcept { return {}; }
+    // The size without around().
+    Size content_size() const noexcept;
     Size pixel_size() const noexcept;
     // Real pixels for each logical one, for example 1.5.
     double scale() const noexcept { return scale_ / 120.0; }
@@ -117,7 +130,7 @@ class Window {
     void set_text_field(std::optional<TextField> field);
 
     // Where the window reacts to the pointer and touch, in logical pixels. The
-    // rest lets clicks through. Everywhere at first, and again with nullopt.
+    // rest lets clicks through. All of the content at first, and with nullopt.
     void set_input_area(std::optional<std::vector<Area>> areas);
     // Parts that are certain to be opaque, so what is behind them need not be drawn.
     void set_opaque_area(std::vector<Area> areas);
@@ -153,6 +166,8 @@ class Window {
     bool popups_need_keyboard() const noexcept;
     // Whether to ask for a size with a commit before the first frame.
     virtual bool asks_first() const noexcept { return true; }
+    // Whether it may take the size and place it was given last.
+    virtual bool may_confirm() const noexcept { return true; }
     virtual zwlr_layer_surface_v1 *layer_surface() const noexcept { return nullptr; }
     virtual xdg_surface *shell_surface() const noexcept { return nullptr; }
 
@@ -161,10 +176,17 @@ class Window {
     void set_size(Size size);
     // Something other than the picture changed and has to be sent.
     void changed();
+    // Sends it now, before anything that follows. If it has to wait for the next
+    // picture, it still does.
+    void send_changes();
+    void around_changed();
+    // Also if only that has changed, and not the size of the content.
+    void resize_around(const Margins &before);
     void close();
     // The window can only be on this monitor, and closes when it is removed.
     void stay_on(const Monitor &monitor) noexcept;
     WindowOwner &owner() const noexcept { return owner_; }
+    const std::vector<Popup *> &popups() const noexcept { return popups_; }
 
   private:
     friend class Connection;
@@ -196,6 +218,7 @@ class Window {
     Owned<wp_fractional_scale_v1> fractional_scale_;
     Owned<ext_background_effect_surface_v1> effect_;
     Owned<wl_callback> frame_callback_;
+    Owned<wl_callback> around_callback_;
     std::unique_ptr<Buffers> buffers_;
     Owned<wl_buffer> solid_buffer_;
     Loop::Timer quiet_;
@@ -209,6 +232,8 @@ class Window {
     std::vector<Area> blur_area_;
     std::optional<TextField> text_field_;
 
+    // around() as the compositor knows it, and as it counts in positions.
+    Margins sent_around_, placed_around_;
     Size size_;
     Size drawn_size_; // real pixels of the last frame, or empty to paint everything
     std::optional<std::uint32_t> solid_; // the color of the last frame, if it had only one
@@ -216,10 +241,11 @@ class Window {
     std::uint32_t serial_ = 0;
     Cursor cursor_ = Cursor::normal;
     bool configured_ = false;
-    bool unconfirmed_ = false; // serial_ has not been acknowledged
-    bool scale_known_ = false; // the compositor has sent one
-    bool news_ = false;        // the owner has not heard about the new size
-    bool resized_ = false;     // draw now, without waiting for the monitor
+    bool unconfirmed_ = false;    // serial_ has not been acknowledged
+    bool scale_known_ = false;    // the compositor has sent one
+    bool news_ = false;           // the owner has not heard about the new size
+    bool resized_ = false;        // draw now, without waiting for the monitor
+    bool around_resized_ = false; // what else changed waits for the next picture
     bool frame_wanted_ = false;
     bool commit_wanted_ = false;
     bool regions_changed_ = false;
@@ -238,11 +264,6 @@ struct Anchors {
     bool operator==(const Anchors &) const = default;
 };
 
-struct Margins {
-    int top = 0, right = 0, bottom = 0, left = 0;
-    bool operator==(const Margins &) const = default;
-};
-
 // A bar, panel, wallpaper or overlay: a window at a fixed place on one monitor.
 class LayerWindow final : public Window {
   public:
@@ -257,6 +278,9 @@ class LayerWindow final : public Window {
         Margins margins{};
         // A width or height of 0 fills the space between two anchored edges.
         Size size{};
+        // Room for a shadow. The content stays where it is, and reserves as much
+        // as without. What would be outside of the monitor is left out.
+        Margins around{};
         // How much room other windows leave, usually the height of a bar. -1
         // ignores the room that others have reserved.
         int reserve = 0;
@@ -268,9 +292,15 @@ class LayerWindow final : public Window {
     ~LayerWindow() override;
 
     const Options &options() const noexcept { return options_; }
+    Margins around() const noexcept override;
     // Changes a visible window in place, without drawing it again unless its size
     // changes. A new name or monitor takes effect with the next show().
     Result<void> change(Options options);
+    // If the room around the content grows at the top or left, popups would be at
+    // the wrong place for one frame. Call this before change(). When it returns
+    // true, the compositor has been asked for their new places. After its answer,
+    // call change(), and everything moves at once.
+    bool move_popups_first(const Options &options);
 
   private:
     struct Events;
@@ -282,12 +312,16 @@ class LayerWindow final : public Window {
     bool lend_keyboard() override;
     void take_keyboard_back() override;
     void send_keyboard();
+    // What the compositor is told, which knows nothing about the room around.
+    Options sent_options() const noexcept;
+    static Margins room_around(const Options &options) noexcept;
     void send_options(const Options *previous);
 
     Options options_;
     bool lent_ = false;      // has the keyboard for a popup
     bool returning_ = false; // still has it, but the compositor will take it back
     Owned<zwlr_layer_surface_v1> role_;
+    bool popups_asked_ = false; // move_popups_first() waits for the answer
 };
 
 // A menu, tooltip or anything else that belongs to another window and may reach
@@ -310,6 +344,8 @@ class Popup final : public Window {
 
     struct Options {
         Size size{};
+        // Room for a shadow. The popup is placed as if it was not there.
+        Margins around{};
         // The part of the parent it belongs to, such as a button. In logical
         // pixels, and inside the parent.
         Area anchor{};
@@ -337,6 +373,7 @@ class Popup final : public Window {
     // grab only counts for the next show().
     Result<void> change(Options options);
     const Options &options() const noexcept { return options_; }
+    Margins around() const noexcept override { return options_.around; }
     // Relative to the parent, once the compositor has decided.
     int x() const noexcept { return place_.x; }
     int y() const noexcept { return place_.y; }
@@ -345,25 +382,37 @@ class Popup final : public Window {
 
   private:
     struct Events;
+    friend class LayerWindow;
     friend class Window;
     Result<void> create_role() override;
     void destroy_role() noexcept override;
     void acknowledge(std::uint32_t serial) override;
+    void send_geometry(); // which part is the content
     bool wants_keyboard() const noexcept override;
     bool takes_keys_of_parent() const noexcept override { return options_.keyboard; }
     // Returns whether the compositor has to hear about it first.
     bool borrow_keyboard();
     bool asks_first() const noexcept override;
+    bool may_confirm() const noexcept override { return !waits_for_parent_; }
     xdg_surface *shell_surface() const noexcept override { return shell_surface_.get(); }
     Owned<xdg_positioner> make_positioner() const;
     void attach_to_parent();
     void create_popup();
+    void reposition();
+    // The content of the parent is about to move this far inside of its window.
+    // Returns false if this popup cannot get ready for that.
+    bool expect_parent(int x, int y);
+    // The parent sends the change, or has changed its mind and moves by nothing.
+    void follow_parent(int x, int y);
 
     Window *parent_; // null after it was destroyed
     Options options_;
     Area place_;
     bool attached_ = false;
     std::shared_ptr<bool> waiting_; // for the keyboard, before it appears
+    bool waits_for_parent_ = false;
+    int expected_x_ = 0, expected_y_ = 0;
+    bool has_geometry_ = false; // the compositor knows which part is the content
     Owned<xdg_surface> shell_surface_;
     Owned<xdg_popup> role_;
 };

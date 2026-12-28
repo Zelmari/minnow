@@ -1,5 +1,6 @@
 #include "service/system.hpp"
 
+#include "base/errand.hpp"
 #include "base/files.hpp"
 
 #include <algorithm>
@@ -7,6 +8,7 @@
 #include <cerrno>
 #include <charconv>
 #include <cmath>
+#include <cstring>
 #include <ctime>
 #include <dirent.h>
 #include <fcntl.h>
@@ -665,8 +667,28 @@ void System::measure_disks() {
         Disk disk{.folder = unescape(folder),
                   .device = unescape(device),
                   .file_system = std::string(file_system)};
+        // A drive that is gone hangs here, for example below a network folder.
+        const auto path = root_ + disk.folder;
+        const auto found = Errand::find_out(path, [&]() -> Found {
+            struct statvfs space{};
+            return statvfs(path.c_str(), &space) == 0
+                       ? std::string(reinterpret_cast<const char *>(&space), sizeof(space))
+                       : "";
+        });
+        if (!found) {
+            const auto old = std::ranges::find(now_.disks, disk.folder, &Disk::folder);
+            if (old != now_.disks.end() && old->device == disk.device) {
+                numbers.push_back(number);
+                disks.push_back(*old);
+            }
+            continue;
+        }
         struct statvfs space{};
-        if (statvfs((root_ + disk.folder).c_str(), &space) != 0 || space.f_blocks == 0) {
+        if (found->size() != sizeof(space)) {
+            continue;
+        }
+        std::memcpy(&space, found->data(), sizeof(space));
+        if (space.f_blocks == 0) {
             continue;
         }
         const std::uint64_t block = space.f_frsize;

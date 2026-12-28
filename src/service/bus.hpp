@@ -281,6 +281,10 @@ class Bus {
     static Message answer(const Message &call);
     void refuse(const Message &call, const char *name, const char *text);
 
+    // Handles what arrives without the loop, for the last words of a program that
+    // ends. Returns false after the deadline or without a connection.
+    bool wait(Loop::Clock::time_point deadline);
+
     // Hears about connecting (true) and losing the connection or failing to
     // connect (false). The first call says how things are now.
     [[nodiscard]] Handle on_connection(std::function<void(bool connected)> callback);

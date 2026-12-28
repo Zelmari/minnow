@@ -1,8 +1,12 @@
 #include "shell/shell.hpp"
 
+#include "base/errand.hpp"
 #include "desktop/clipboard.hpp"
 #include "desktop/modules.hpp"
+#include "service/apps_module.hpp"
 #include "service/notifications.hpp"
+#include "service/process_module.hpp"
+#include "service/settings_module.hpp"
 #include "service/tray.hpp"
 
 #include <algorithm>
@@ -91,15 +95,43 @@ Result<void> Shell::start() {
                       [this] { return desktop::make_workspaces(desktop()); });
     modules_->provide(script::Clipboard_type,
                       [this] { return std::make_unique<desktop::ClipboardHistory>(*connection_); });
-    modules_->provide(script::Tray_type, [this] {
-        auto tray = api::Tray::create(loop_);
-        static_cast<Tray &>(*tray).activation_token = activation_tokens();
-        return tray;
-    });
-    modules_->provide(script::Notifications_type, [this] {
-        auto notifications = api::Notifications::create(loop_);
-        static_cast<Notifications &>(*notifications).activation_token = activation_tokens();
-        return notifications;
+    // These tell programs about clicks. The token has to be asked for with the
+    // click, which may be what uses such a module for the first time.
+    const auto prepare_tokens = [this] { screen_->activation().enable(); };
+    const auto token = [this] { return screen_->activation().take(); };
+    modules_->provide(
+        script::Tray_type,
+        [this, token] {
+            auto tray = api::Tray::create(loop_);
+            static_cast<Tray &>(*tray).activation_token = token;
+            return tray;
+        },
+        prepare_tokens);
+    modules_->provide(
+        script::Notifications_type,
+        [this, token] {
+            auto notifications = api::Notifications::create(loop_);
+            static_cast<Notifications &>(*notifications).activation_token = token;
+            return notifications;
+        },
+        prepare_tokens);
+    modules_->provide(
+        script::Apps_type,
+        [this, token] {
+            auto apps = api::Apps::create(loop_);
+            static_cast<AppsModule &>(*apps).activation_token = token;
+            return apps;
+        },
+        prepare_tokens);
+    modules_->provide(
+        script::Process_type, [this, token] { return make_process_module(loop_, token); },
+        prepare_tokens);
+    modules_->provide(script::Settings_type, [this] {
+        auto module = std::make_unique<SettingsModule>(loop_);
+        settings_ = &module->file();
+        // The config may have taken a default for something that is there.
+        settings_->on_late = [this] { reload_.start({}); };
+        return module;
     });
     toolkit_ = std::make_unique<Toolkit>(
         loop_, *text_, options_.images,
@@ -131,11 +163,6 @@ desktop::Desktop &Shell::desktop() {
         desktop_backend_ = std::make_unique<desktop::WaylandBackend>(*desktop_, *connection_);
     }
     return *desktop_;
-}
-
-std::function<std::string()> Shell::activation_tokens() {
-    screen_->activation().enable();
-    return [this] { return screen_->activation().take(); };
 }
 
 void Shell::ready() {
@@ -198,6 +225,8 @@ void Shell::load() {
     config_reload_.stop(); // this is what it was for
     asked_again_ = false;
     watcher_.add_folder(options_.config.folder);
+    const auto patience = std::exchange(drive_patience, config_ ? drive_patience : disk_patience);
+    auto missed = settings_ ? settings_->start_again() : Settings::Missed();
     auto loaded = Config::load(
         *screen_, *modules_, options_.config,
         {
@@ -219,8 +248,21 @@ void Shell::load() {
             .quit = [this] { loop_.quit(); },
         },
         config_.get());
+    drive_patience = patience;
+    const auto keep_old = [&] {
+        if (settings_ && config_) {
+            settings_->go_on(std::move(missed));
+        }
+    };
+    const auto could_not_save = [&] {
+        if (settings_) {
+            settings_->failed_to_start();
+        }
+    };
     if (!loaded) {
         log(Level::error, loaded.error().message);
+        keep_old();
+        could_not_save();
         if (asked_by_user_ && !message_shown_) {
             show_problems();
         }
@@ -243,9 +285,13 @@ void Shell::load() {
         }
         config_ = std::move(next);
         own_message_ = true;
+    } else {
+        keep_old();
     }
     if (fine) {
         watcher_.complete(files);
+    } else {
+        could_not_save();
     }
     if (news) {
         show_problems();
@@ -548,8 +594,8 @@ void Shell::describe(yyjson_mut_doc *doc, yyjson_mut_val *result, const Windows:
     add_text(doc, result, "id", shown.window.id());
     yyjson_mut_obj_add_str(doc, result, "kind", name(shown.window.kind()));
     add_text(doc, result, "monitor", shown.view.monitor());
-    yyjson_mut_obj_add_int(doc, result, "width", window.size().width);
-    yyjson_mut_obj_add_int(doc, result, "height", window.size().height);
+    yyjson_mut_obj_add_int(doc, result, "width", window.content_size().width);
+    yyjson_mut_obj_add_int(doc, result, "height", window.content_size().height);
     yyjson_mut_obj_add_real(doc, result, "scale", window.scale());
 }
 

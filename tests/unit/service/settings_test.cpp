@@ -2,11 +2,14 @@
 
 #include "../support/loop_fixture.hpp"
 #include "base/fd.hpp"
+#include "support/drives.hpp"
+#include "support/slow_folder.hpp"
 
 #include <fcntl.h>
 #include <filesystem>
 #include <sys/file.h>
 #include <sys/stat.h>
+#include <thread>
 
 namespace minnow {
 namespace {
@@ -56,7 +59,7 @@ TEST_F(SettingsTest, KeepsValues) {
     EXPECT_EQ(value("size"), "[1,2.5,true]");
     EXPECT_EQ(value("a \"name\"\n"), "{\"b\":null}");
     EXPECT_EQ(settings->names(), (std::vector<std::string>{"theme", "size", "a \"name\"\n"}));
-    settings->remove("size");
+    ASSERT_TRUE(settings->remove("size"));
     EXPECT_EQ(value("size"), "nothing");
     restart();
     EXPECT_EQ(value("size"), "nothing");
@@ -71,6 +74,246 @@ TEST_F(SettingsTest, DoesNothingUntilItIsUsed) {
     EXPECT_TRUE(problems.empty());
     static_cast<void>(settings->get("x"));
     EXPECT_EQ(problems.size(), 1U);
+}
+
+TEST_F(SettingsTest, GoesOnWithoutADriveThatDoesNotAnswer) {
+    testing::with_drives(folder, [&](testing::Drives &drives) {
+        FileWatcher own_watcher(*loop);
+        const auto open_at = [&](const std::string &file) {
+            settings = std::make_unique<Settings>(*loop, *writer, own_watcher, file);
+            settings->on_problem = [&](const Error &error) { problems.push_back(error.message); };
+        };
+        const auto file = drives.live + "/settings.json";
+        std::ofstream(file) << R"({"theme": "dark", "size": 1, "old": 2})";
+        // It is there at once if the drive answers in time.
+        drive_patience = 20s;
+        open_at(file);
+        EXPECT_EQ(value("theme"), "\"dark\"");
+
+        // What is changed before the answer counts, also if it was removed.
+        drive_patience = 0ms;
+        open_at(file);
+        ASSERT_TRUE(settings->remove("old"));
+        ASSERT_TRUE(settings->set("size", "5"));
+        std::string seen;
+        Reactor reactor(*loop);
+        std::optional<Scope> scope(std::in_place);
+        scope->add<Reader>([&] { seen = value("theme"); });
+        ASSERT_TRUE(until([&] { return seen == "\"dark\""; }));
+        EXPECT_EQ(value("size") + value("old"), "5nothing");
+        ASSERT_TRUE(until(
+            [&] { return text_of(file) == "{\n  \"theme\": \"dark\",\n  \"size\": 5\n}\n"; }));
+
+        scope.reset();
+        open_at(drives.dead + "/settings.json");
+        ASSERT_TRUE(settings->set("theme", "\"light\""));
+        EXPECT_EQ(value("theme"), "\"light\"");
+        EXPECT_TRUE(problems.empty());
+        drive_patience = 100ms;
+        drives.connection.reset();
+        settings.reset();
+        writer.reset();
+    });
+}
+
+// "pins" is taken, changed and saved, as a config does it.
+class LateSettingsTest : public SettingsTest {
+  protected:
+    void with_late_file(const std::function<void(testing::SlowFolder &)> &action) {
+        testing::with_drives(folder, [&](testing::Drives &drives) {
+            drive_patience = disk_patience = 50ms;
+            put("real/settings.json", R"({"pins": [1,2], "other": 1})");
+            {
+                FileWatcher own_watcher(*loop);
+                testing::SlowFolder drive(drives.connection.get(), path("real"));
+                drive.hang();
+                open_at = [&] {
+                    settings = std::make_unique<Settings>(*loop, *writer, own_watcher,
+                                                          drives.dead + "/settings.json");
+                    settings->on_late = [&] { ++late; };
+                    settings->on_problem = [&](const Error &error) {
+                        problems.push_back(error.message);
+                    };
+                };
+                open_at();
+                action(drive);
+                settings.reset();
+                writer.reset();
+                EXPECT_EQ(text_of(path("real/settings.json")), expected);
+            }
+            drives.connection.reset();
+        });
+    }
+    std::string add_a_pin() {
+        auto pins = std::string(settings->get("pins").value_or("[]"));
+        pins.insert(pins.size() - 1, pins == "[]" ? "3" : ",3");
+        const auto result = settings->set("pins", pins);
+        return result ? "" : result.error().message;
+    }
+    std::function<void()> open_at;
+    int late = 0;
+    std::string expected = "{\n  \"pins\": [1,2,3],\n  \"other\": 1\n}\n";
+};
+
+TEST_F(LateSettingsTest, NobodySavesADefaultOverThem) {
+    with_late_file([&](testing::SlowFolder &drive) {
+        EXPECT_TRUE(add_a_pin().ends_with("their drive does not answer. Try again later"));
+        EXPECT_FALSE(settings->set("other", "2")) << "it could depend on what is missing";
+        EXPECT_FALSE(settings->remove("other"));
+        drive.go_on();
+        ASSERT_TRUE(until([&] { return late == 1; }));
+        // The config may still have its default somewhere.
+        EXPECT_TRUE(add_a_pin().contains("It has to be loaded again")) << add_a_pin();
+        EXPECT_EQ(value("pins"), "[1,2]");
+        // A new one did not work.
+        settings->go_on(settings->start_again());
+        EXPECT_FALSE(settings->set("other", "2"));
+        static_cast<void>(settings->start_again());
+        // Or it has read the file itself, but the old one stays.
+        settings->go_on({.names = {"unknown"}});
+        EXPECT_EQ(late, 1);
+        settings->go_on({.names = {"unknown", "pins"}});
+        EXPECT_EQ(late, 2);
+        EXPECT_FALSE(settings->set("other", "2"));
+        static_cast<void>(settings->start_again());
+        EXPECT_EQ(add_a_pin(), "");
+        EXPECT_EQ(late, 2);
+    });
+}
+
+TEST_F(LateSettingsTest, EffectsAndNamesCountToo) {
+    with_late_file([&](testing::SlowFolder &drive) {
+        {
+            Reactor reactor(*loop);
+            Scope scope;
+            scope.add<Reader>([&] { value("pins"); });
+        }
+        EXPECT_FALSE(settings->set("pins", "[3]"));
+        open_at();
+        EXPECT_TRUE(settings->names().empty());
+        EXPECT_FALSE(settings->set("pins", "[3]"));
+        // As if there was a new config each time.
+        drive.go_on();
+        ASSERT_TRUE(until([&] {
+            static_cast<void>(settings->start_again());
+            return value("pins") == "[1,2]";
+        }));
+        static_cast<void>(settings->start_again());
+        EXPECT_EQ(add_a_pin(), "");
+    });
+}
+
+TEST_F(LateSettingsTest, NothingWasMissed) {
+    expected = "{\n  \"pins\": [1,2],\n  \"other\": 1,\n  \"new\": 1\n}\n";
+    with_late_file([&](testing::SlowFolder &drive) {
+        EXPECT_EQ(value("new"), "nothing");
+        EXPECT_FALSE(settings->set("new", "1"));
+        drive.go_on();
+        ASSERT_TRUE(until([&] { return settings->set("new", "1").has_value(); }));
+        EXPECT_EQ(late, 0);
+    });
+}
+
+// Somebody else may have changed it since then.
+TEST_F(LateSettingsTest, SavesOnlyOnceWhatWasSavedLate) {
+    expected = R"({"pins": [1,2], "other": 3})";
+    const auto patience = std::exchange(FileWriter::give_up_after, 1500ms);
+    with_late_file([&](testing::SlowFolder &drive) {
+        drive.go_on();
+        ASSERT_TRUE(until([&] { return value("other") == "1"; }));
+        static_cast<void>(settings->start_again());
+        drive.hang();
+        ASSERT_TRUE(settings->set("other", "2"));
+        ASSERT_TRUE(until([&] { return !problems.empty(); }));
+        drive.go_on();
+        const auto file = folder + "/dead/settings.json";
+        ASSERT_TRUE(until([&] { return text_of(path("real/settings.json")).contains("2\n}"); }));
+        run_for(500ms);
+        std::ofstream(file) << expected;
+        EXPECT_TRUE(until([&] { return value("other") == "3"; }));
+    });
+    FileWriter::give_up_after = patience;
+}
+
+TEST_F(LateSettingsTest, RemembersOnlySoManyNames) {
+    with_late_file([&](testing::SlowFolder &drive) {
+        for (int i = 0; i < 100'000; ++i) {
+            settings->get("unknown" + std::to_string(i));
+        }
+        EXPECT_LE(settings->start_again().names.size(), 1000U);
+        settings->get("pins");
+        drive.go_on();
+        ASSERT_TRUE(until([&] { return late == 1; }));
+        static_cast<void>(settings->start_again());
+        EXPECT_EQ(add_a_pin(), "");
+    });
+}
+
+// Nothing can be missed then, so nothing may keep the config from saving.
+TEST_F(LateSettingsTest, AFileThatDoesNotExistCanBeWritten) {
+    expected = "{\n  \"pins\": [3]\n}\n";
+    with_late_file([&](testing::SlowFolder &drive) {
+        fs::remove(path("real/settings.json"));
+        EXPECT_NE(add_a_pin(), "");
+        drive.go_on();
+        ASSERT_TRUE(until([&] { return add_a_pin().empty(); }));
+        EXPECT_EQ(late, 0);
+    });
+}
+
+TEST_F(LateSettingsTest, AFileWithAMistakeCanBeWritten) {
+    expected = "{\n  \"pins\": [3]\n}\n";
+    with_late_file([&](testing::SlowFolder &drive) {
+        put("real/settings.json", "{\"pins\": [1,2");
+        EXPECT_NE(add_a_pin(), "");
+        drive.go_on();
+        ASSERT_TRUE(until([&] { return add_a_pin().empty(); }));
+        EXPECT_EQ(late, 0);
+        EXPECT_EQ(problems.size(), 1U);
+        settings.reset();
+        writer = std::make_unique<FileWriter>(*loop);
+        EXPECT_EQ(text_of(path("real/settings.json.broken")), "{\"pins\": [1,2");
+    });
+}
+
+TEST_F(SettingsTest, NobodySavesADefaultOverAFileThatFailsForAWhile) {
+    const auto file = put("config/settings.json", R"({"pins": [1,2]})");
+    chmod(file.c_str(), 0);
+    int late = 0;
+    settings->on_late = [&] { ++late; };
+    EXPECT_EQ(value("pins"), "nothing");
+    const auto refused = settings->set("pins", "[3]");
+    ASSERT_FALSE(refused);
+    EXPECT_TRUE(refused.error().message.contains("Permission denied. Correct that"))
+        << refused.error().message;
+    EXPECT_EQ(problems.size(), 1U);
+    chmod(file.c_str(), 0600);
+    EXPECT_FALSE(settings->set("pins", "[3]"));
+    EXPECT_EQ(late, 1);
+    static_cast<void>(settings->start_again());
+    EXPECT_EQ(value("pins"), "[1,2]");
+    EXPECT_TRUE(settings->set("pins", "[1,2,3]"));
+}
+
+// The next Minnow must not begin with what the last one was about to replace.
+TEST_F(SettingsTest, WaitsForWhatAnEarlierMinnowSaves) {
+    setenv("XDG_RUNTIME_DIR", folder.c_str(), 1);
+    const auto file = put("config/settings.json", R"({"a": 1})");
+    writer->update(
+        file,
+        [&](const Result<std::string> &) {
+            while (!fs::exists(path("go"))) {
+                std::this_thread::sleep_for(1ms);
+            }
+            return R"({"a": 2})";
+        },
+        limits::settings);
+    writer = std::make_unique<FileWriter>(*loop);
+    EXPECT_EQ(value("a"), "nothing");
+    EXPECT_FALSE(settings->set("a", "3"));
+    put("go", "");
+    ASSERT_TRUE(until([&] { return value("a") == "2"; }));
+    unsetenv("XDG_RUNTIME_DIR");
 }
 
 TEST_F(SettingsTest, WritesOnceSomeTimeAfterTheFirstChange) {
@@ -90,7 +333,7 @@ TEST_F(SettingsTest, SkipsWritingWhatIsTheSame) {
     restart();
     const auto before = fs::last_write_time(path("config/settings.json"));
     ASSERT_TRUE(settings->set("a", " 1 "));
-    settings->remove("missing");
+    ASSERT_TRUE(settings->remove("missing"));
     restart();
     EXPECT_EQ(fs::last_write_time(path("config/settings.json")), before);
 }
@@ -217,7 +460,7 @@ TEST_F(SettingsTest, LosesNothingWhenTwoProgramsSave) {
         const auto name = std::to_string(i);
         ASSERT_TRUE(settings->set("mine" + name, name));
         ASSERT_TRUE(other->set("other" + name, name));
-        // Both save in a thread of their own.
+        // Both save in a process of their own.
         settings.reset();
         other.reset();
         other_writer.reset();
@@ -256,6 +499,22 @@ TEST_F(SettingsTest, AcceptsAnEmptyFileCommentsAndTrailingCommas) {
     EXPECT_TRUE(problems.empty());
 }
 
+TEST_F(SettingsTest, ReportsAMistakeOnlyOnce) {
+    int looks = 0;
+    FileWatcher other(*loop);
+    put("config/settings.json", "{\"a\": 1");
+    EXPECT_EQ(value("a"), "nothing");
+    EXPECT_EQ(problems.size(), 1U);
+    // The file is read again, but it is the same.
+    const auto watch = other.file(path("config/settings.json"), [&] { ++looks; });
+    put("config/settings.json", "{\"a\": 1");
+    ASSERT_TRUE(until([&] { return looks > 0; }));
+    run_for(300ms);
+    EXPECT_EQ(problems.size(), 1U);
+    put("config/settings.json", "{\"b\": 1");
+    EXPECT_TRUE(until([&] { return problems.size() == 2; }));
+}
+
 TEST_F(SettingsTest, FollowsChangesToTheFile) {
     Reactor reactor(*loop);
     put("config/settings.json", R"({"a": 1, "b": 1, "c": 1})");
@@ -290,7 +549,7 @@ TEST_F(SettingsTest, FollowsChangesToTheFile) {
 TEST_F(SettingsTest, MergesWhatChangedOnBothSides) {
     put("config/settings.json", R"({"a": 1, "b": 1, "gone": 1})");
     ASSERT_TRUE(settings->set("a", "2"));
-    settings->remove("gone");
+    ASSERT_TRUE(settings->remove("gone"));
     put("config/settings.json", R"({"a": 3, "b": 3, "gone": 3, "new": 3})");
     restart();
     EXPECT_EQ(file(), "{\n  \"a\": 2,\n  \"b\": 3,\n  \"new\": 3\n}\n");

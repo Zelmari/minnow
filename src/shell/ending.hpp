@@ -17,9 +17,12 @@ class Ending {
     Ending(const Ending &) = delete;
     Ending &operator=(const Ending &) = delete;
 
+    // Whether a signal has come, even if the loop has not heard of it.
+    static bool asked() noexcept;
+
   private:
     explicit Ending(Loop &loop) noexcept : loop_(loop) {}
-    void asked();
+    void end();
     Loop &loop_;
     Loop::Watch watch_;
 };

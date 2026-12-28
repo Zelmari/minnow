@@ -19,6 +19,10 @@
 #include <string>
 #include <vector>
 
+namespace minnow {
+class Settings;
+}
+
 namespace minnow::shell {
 
 // Minnow while it runs: the connection to the compositor, what all windows
@@ -51,6 +55,8 @@ class Shell {
     script::Modules &modules() const noexcept { return *modules_; }
     // Null before the first config has worked.
     Config *config() const noexcept { return config_.get(); }
+    // The compositor is gone or has thrown Minnow out, which has ended the loop.
+    bool lost() const noexcept { return !connection_->display(); }
     // How many attempts to reload have ended.
     int reloads() const noexcept { return reloads_; }
     // What is wrong with the config, as far as the user has been told.
@@ -62,8 +68,6 @@ class Shell {
     void ready();
     void load();
     desktop::Desktop &desktop();
-    // For modules that tell programs about clicks.
-    std::function<std::string()> activation_tokens();
     void check();
     // The config wants a reload.
     void plan_reload();
@@ -95,6 +99,8 @@ class Shell {
     std::unique_ptr<desktop::Desktop> desktop_;
     std::unique_ptr<desktop::WaylandBackend> desktop_backend_;
     std::unique_ptr<script::Modules> modules_;
+    // What configs have saved. Null until one asks for it.
+    Settings *settings_ = nullptr;
     std::unique_ptr<text::Engine> text_;
     std::unique_ptr<Toolkit> toolkit_;
     std::unique_ptr<Screen> screen_;

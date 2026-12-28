@@ -28,11 +28,11 @@ Each folder in `src/` is a library with a narrow job. A part may use only the pa
 
 ## Rules for every part
 
-- **One thread.** A library that insists on its own thread hands results over through the event loop. PipeWire does not: its loop is a file descriptor in ours. The only thread of our own is in `FileWriter`, which waits for the disk and ends when everything is saved.
+- **One thread.** A library that insists on its own thread hands results over through the event loop. PipeWire does not: its loop is a file descriptor in ours. We have no thread of our own: `FileWriter` waits for the disk in a process that ends when the file is saved.
 - **Nothing starts by itself.** A service starts when a config first reads it and stops after its last reader is gone. No timers run for something nobody shows.
 - **No polling.** Use the event that exists: D-Bus signals, `inotify`, `poll` on `/proc/pressure`, udev or netlink. If there is truly none, such as processor load, sample only while it is visible, and only as often as the config asks.
 - **Errors are values.** Functions that can fail return `std::expected<T, Error>`. An `Error` has a message a user can act on. No exceptions leave a part, and none cross a C callback.
-- **Nothing blocks.** D-Bus, files on slow disks and helpers are all asynchronous. The only exceptions are reading the config and the font list.
+- **Nothing blocks.** D-Bus, files on slow disks and helpers are all asynchronous. The only exceptions are reading the config and the font list. A network drive that is gone never answers, so a file that a person can choose goes through `src/base/errand.hpp`. What the kernel remembers about it is read in the shell, and for everything else a process of its own asks the drive. Use `read_file_in_time()` or `Errand::find_out()` if the answer is needed at once: they fail after 0.1 seconds, or after one second for a disk of this computer and while the first config loads. The error tells a disk that is only asleep from a drive that is gone. Use an `Inquiry` for what is on the screen: its answer may come later. `FileWriter` saves in processes that outlive Minnow if they have to, and those of the next Minnow take their turn after them. As a service, Minnow asks systemd for a scope for each of them (`Errand::leave_service()`), so that nobody who stops or starts it again waits for them. At its end it does the same for processes that were killed but still wait for a drive, such as one that was loading a picture. When the user logs out, systemd gives no scope any more: whatever still waits for a drive is stopped after 12 seconds. If their drive never comes back, they and later writes to the same file wait until it is unmounted by force or they are killed.
 - **Limits on everything from outside.** Titles, notification text, image sizes, reply sizes and list lengths all have a maximum in `base/limits.hpp`.
 - **Free what is hidden.** A hidden window has no buffers. Caches have a size limit and shrink when Minnow has been quiet for a while.
 
@@ -71,6 +71,7 @@ window.request_frame();                   // calls both once the monitor is read
 
 - **Nothing changed, nothing sent.** Without damage there is no commit and no frame callback.
 - **One buffer when idle.** A second one exists only while a window changes, and goes a few seconds later. Old parts of a buffer are copied from the one on the screen, so owners only paint what they reported. With `Buffers` the GPU can take the place of shared memory. It may ask for a larger area.
+- **Room for shadows.** `around` in the options is room for a shadow outside of the content. Sizes, margins, reserved space and popups all count from the content, only `size()` and the picture include the room. If just the room changes, the window sends everything together with the next picture, without waiting for the compositor. Positions of the pointer and of fingers count from the content as well, so nothing changes for them. For that, the window notes when the compositor begins to count from the new place. While a button or finger is down, the room above and to the left stays as it is, because some compositors go on counting from the old place. If a layer window has popups, they ask for their new places first (`LayerWindow::move_popups_first()`), and then everything moves in the same frame. At fractional scales the room is rounded up to whole real pixels.
 - **Changes in any order.** The owner may hide or destroy windows in every call, except that `prepare()` and `paint()` may only hide. `closed()` always comes from the loop, never from inside `hide()`.
 - **Nothing blocks.** `Connection::connect` returns at once, and `on_ready` follows. If the compositor is gone, `on_lost` says why.
 - **Protocols, not names.** `connection.supports(Protocol::layer_shell)` tells what works. Nothing asks which compositor is running.
@@ -117,9 +118,9 @@ Three things may look odd. The first two save memory:
 | `control` | The socket for `minnowctl` |
 | `ending` | SIGTERM ends Minnow, by force if something hangs |
 | `activation` | Tokens that let a program bring its window to the front after a click |
-| `shot` | `minnow shot`: draws a config into a file, with the sample values from `api/` |
+| `shot`, `overlap` | `minnow shot`: draws a config into a file, with the sample values from `api/` or a file of the user, after clicking and typing. It warns if elements cover each other by accident |
 
-**Modules** that need more than the event loop, such as the open windows, are handed to the scripts in `Shell::start()`. They are made when a config requires them for the first time. See [adding a module](adding-a-module.md#a-module-that-needs-more-than-a-loop).
+**Modules** that need more than the event loop, such as the open windows, are handed to the scripts in `Shell::start()`. They are made when a config uses them for the first time. See [adding a module](adding-a-module.md#a-module-that-needs-more-than-a-loop).
 
 **A reload** happens when a file that the config has loaded changes, or with `minnowctl reload`:
 
@@ -131,7 +132,9 @@ If anything goes wrong before the third step, the old config stays as it is, and
 
 **Reloads do not leak, but the heap settles.** During the first 1000, Minnow grows by about 80 KiB, for example from 852 to 936 KiB, and after 2000 it is still at 936. For a moment the heap holds two configs, and the gaps that the old one leaves behind do not fit the next one exactly.
 
-**An activation token** proves to the compositor that a program may take the focus, because the user has just clicked. Minnow asks for one with each click and key press, so that it is already there when a handler starts a program or clicks a tray icon. The only exception is the first key press in a panel that has just opened: its token may come too late, and then the window of the program may open behind others.
+**A lost connection:** a compositor ends the connection of a program that sends one wrong request. Then `minnow` starts over by itself, but only once in a minute. If the compositor has quit, `minnow` ends as well. Crashes are left to systemd, which gives up after five of them in a minute.
+
+**An activation token** proves to the compositor that a program may take the focus, because the user has just clicked. If a config requires a module that starts or tells programs, Minnow asks for a token with each click and key press, so that it is already there when a handler starts a program or clicks a tray icon. The only exception is the first key press in a panel that has just opened: its token may come too late, and then the window of the program may open behind others.
 
 **`minnowctl`** writes a line of JSON to `$XDG_RUNTIME_DIR/minnow/$WAYLAND_DISPLAY.sock` and reads one back:
 
@@ -183,11 +186,12 @@ Good to know before changing something:
 - **Elements can go away while they are in use.** Hiding, removing or disabling one ends its presses and drags at once, and the first two also take the focus away. The handlers for that run with the next frame, because they can change anything and must not do so in the middle of another change.
 - **What is drawn depends only on whole pixels.** An element that keeps its box does not have to be drawn again. `tests/unit/ui/tree_test.cpp` changes elements at random and compares every partial redraw with a full one.
 - **A list only has the rows that can be seen,** and a few more. It guesses the height of the others. That also counts for a list inside of scroll areas, which is as high as all of its rows. `limits::list_rows` is the most that exist at once.
-- **A password** exists once, in memory that is never swapped out and is wiped after use. `text()` is empty and events do not contain it.
+- **A password** exists once, in memory that is never swapped out, is not copied to other processes and is wiped after use. `text()` is empty and events do not contain it.
 - **Elements can be nested 256 deep.**
-- **Yoga differs from browsers in one case:** with `aspect_ratio` and `min_width`, it computes the height before `min_width` applies.
+- **Yoga is not a browser:** with `aspect_ratio` and `min_width`, it computes the height before `min_width` applies.
+- **Our second patch for Yoga,** `content-sizes.patch`, brings it nearer to browsers where configs ran into the difference: a row that is as wide as its content has room for elements with a `basis`, its texts wrap as they will in the end, and an element with `shrink = 0` and `basis = 0` keeps its content. For other elements Yoga has no smallest size, as if browsers had `min-width: 0` everywhere.
 
-A button with its own style and a label takes about 900 bytes on screen and 300 in a hidden window. The largest part is Yoga's node with 416 bytes. That is after our patch in `subprojects/packagefiles/yoga`, which gives a node room for only the sizes it has measured. Another 100 bytes could be saved there by leaving out edges and callbacks that Minnow does not use, but the patch would be harder to carry to a new version. `tests/bench/ui_bench.cpp` measures memory and speed.
+A button with its own style and a label takes about 900 bytes on screen and 300 in a hidden window. The largest part is Yoga's node with 416 bytes. That is after `smaller-nodes.patch` in `subprojects/packagefiles/yoga`, which gives a node room for only the sizes it has measured. Another 100 bytes could be saved there by leaving out edges and callbacks that Minnow does not use, but the patch would be harder to carry to a new version. `tests/bench/ui_bench.cpp` measures memory and speed.
 
 ## Reactive values
 
@@ -211,9 +215,11 @@ A service in `src/service/` knows nothing about Lua. `NAME_module.cpp` connects 
 
 - **Load and temperatures** have no event to wait for. `System` measures each value only while someone reads it, and as slowly as its readers allow. It opens only the files it needs, and keeps them open.
 - **Sound**: `libpipewire` is loaded when a config first reads the volume, and unloaded afterwards. Programs that play are followed only while something reads the list of them.
-- **Apps** are read when a launcher opens and forgotten when it closes. This is faster than it sounds: 300 apps take 4 ms.
+- **Apps** are read when a launcher opens and forgotten when it closes. This is faster than it sounds: 300 apps take 4 ms. Each folder is listed by itself, so that one on a dead drive only hides its own apps.
+- **Settings** never let a default replace a saved value because their file came late. After `get` had nothing to tell, `set` fails until the file has been read. If something in it was missed, the shell loads the config again. It also does that if the config has not loaded because it could not save something.
 - **Brightness** writes to `/sys` if it may, and otherwise asks logind.
-- **Programs** that a config starts end with the scope they were started in, together with everything they started. An `Object` learns its scope through `belong_to()`. Apps from `apps.launch` are on their own.
+- **Programs** that a config starts end with the scope they were started in, together with everything they started. An `Object` learns its scope through `belong_to()`. They are also in the systemd service of Minnow, so nothing of them is left after a crash.
+- **Launched programs**, with `apps.launch` or `process.launch`, are on their own. `AppScopes` asks the systemd of the user to move each one into a scope of its own, `app-minnow-NAME-PID.scope`, once it runs. Nobody waits for that. Without such a systemd, the program stays where it is.
 
 ## Descriptions in `api/`
 
@@ -314,7 +320,7 @@ A C++ function that loops as often as a config says must have a limit too, becau
 - `Elements` turns the tables of the config into elements. Give it to `ui::Host`: `handle()` and `fill_row()` run the right function of the config.
 - `WindowHost` is implemented by the shell. It hears about every window that the config describes, and about changes once per loop turn. `Window::fill()` puts the content into a tree and keeps it up to date until the returned `Content` is destroyed.
 
-`script::check_file()` is `minnow check`. It runs the config with the sample values from `api/`, fills every window, and tries both sides of each condition and every handler. Nothing outside of Minnow changes. Then it does the same as if there was no battery, no network and so on, and warns about what fails then. All of this takes three seconds of processor time at most. The program runs it with `script::check_apart()`, in a process of its own: if a config still crashes that process or keeps it busy, the answer is an error with the line that was running. `script::find_doc()` and `script::init_config()` are `minnow doc` and `minnow init`.
+`script::check_file()` is `minnow check`. It runs the config with the sample values from `api/`, fills every window, and tries both sides of each condition and every handler. A closed window is filled when a handler opens it, because the handler may first set what the content shows. If none does, it is filled at the end. What handlers set before they open it is missing then, and nobody knows which values that are. An error stops a reload, so one that such a value can cause is only a warning: Lua or an option got `nil` or a boolean, or the config itself called `error` or `assert`. Everything else stays an error, such as unknown names, wrong options and errors of syntax. Nothing outside of Minnow changes. Then it does the same as if there was no battery, no network and so on, and warns about what fails then. All of this takes three seconds of processor time at most. The program runs it with `script::check_apart()`, in a process of its own: if a config still crashes that process or keeps it busy, the answer is an error with the line that was running. `script::use_samples()` replaces sample values for `minnow shot --samples`. `script::find_doc()` and `script::init_config()` are `minnow doc` and `minnow init`.
 
 ### What a config cannot change
 

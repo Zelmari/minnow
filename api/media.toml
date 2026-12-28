@@ -130,6 +130,8 @@ samples = ["The Four Seasons", ""]
 [[object.field]]
 name = "art"
 type = "string?"
+# The first picture of "minnow shot".
+sample = "memory:1"
 absent = "It has no picture."
 summary = "The address of a picture, such as an album cover, for `ui.image`. Some browsers and players give a web address, which `ui.image` cannot show: `art:match(\"^https?:\")` finds those."
 synonyms = ["art_url", "cover", "image"]

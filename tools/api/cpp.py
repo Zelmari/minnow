@@ -182,12 +182,21 @@ def expected(entry, option=False):
 
 
 def sample_value(kind, value, owner_samples=None):
-    """A C++ statement that pushes a sample."""
+    """A C++ statement that pushes a sample. false stands for nil, except for a boolean."""
+    if value is False and kind.optional and kind.base != "boolean":
+        return "lua_pushnil(state)"
     if kind.kind == "object":
         return f"push_sample_object(state, {camel(kind.base)}_type, {value or 0})"
     if kind.kind == "list" and kind.item.kind == "object":
-        count = kind.api.names[kind.item.base][1].get("samples", 2)
-        return f"push_samples(state, {camel(kind.item.base)}_type, {count})"
+        which = value or range(kind.api.names[kind.item.base][1].get("samples", 2))
+        return (f"push_samples(state, {camel(kind.item.base)}_type, "
+                f"{{{', '.join(map(str, which))}}})")
+    if kind.kind == "list" and kind.item.kind == "record" and value:
+        text = f"lua_createtable(state, {len(value)}, 0); "
+        for number, entry in enumerate(value):
+            text += (f"{sample_record(kind.item, entry)}; "
+                     f"lua_rawseti(state, -2, {number + 1}); ")
+        return f"[&] {{ {text}}}()"
     if value is None:
         if kind.kind == "enum":
             value = kind.api.names[kind.base][1]["value"][0]["name"]
@@ -196,6 +205,18 @@ def sample_value(kind, value, owner_samples=None):
     if kind.base == "data":
         return f"push_data(state, {{{data_value(value)}}})"
     return f"script::push(state, {kind.value().replace(' ', '')}({cpp_value(kind, value)}))"
+
+
+def sample_record(kind, values):
+    """The same for a table with these fields. What is missing has its usual sample."""
+    record = next(one for module in kind.api.modules for one in module.records
+                  if one.name == kind.base)
+    text = f"lua_createtable(state, 0, {len(record.fields)}); "
+    for field in record.fields:
+        value = values.get(field.name, field.table.get("sample"))
+        text += (f"{sample_value(field.type, value)}; "
+                 f"lua_setfield(state, -2, {quoted(field.name)}); ")
+    return f"[&] {{ {text}}}()"
 
 
 def without_value(field):
@@ -266,7 +287,10 @@ def binding_call(owner, member):
             text += f"auto {entry.cpp} = {get};\n"
             names.append(entry.cpp)
     text += "if (!self) {\n"
-    if member.returns:
+    if "sample_code" in member.table:
+        text += (f"    return call_sample(state, {owner.cpp}_type, "
+                 f"{quoted(member.table['sample_code'].strip())}, first);\n}}\n")
+    elif member.returns:
         text += f"    {api_name(member.returns, sample_value(member.returns, member.table.get('sample')))};\n    return 1;\n}}\n"
     else:
         text += "    return 0;\n}\n"
@@ -280,10 +304,10 @@ def binding_call(owner, member):
 
 def api_name(kind, text):
     """Adds the namespace to types from api/."""
-    names = [name for name in kind.api.names if re.search(rf"\b{camel(name)}\b", text)]
-    for name in names:
-        text = re.sub(rf"\b(?<!::){camel(name)}\b", "api::" + camel(name), text)
-    return text
+    names = {camel(name) for name in kind.api.names}
+    # Texts in quotes stay as they are.
+    return re.sub(r'"(?:\\.|[^"\\])*"|\b(?<!::)[A-Z]\w*\b',
+                  lambda word: ("api::" if word[0] in names else "") + word[0], text)
 
 
 def argument_type(kind):
@@ -461,7 +485,7 @@ def types(api):
 
 def bindings(api, entry_point, types_header):
     text = HEADER.format("") + f'#include "{types_header}"\n'
-    text += "\n#include <array>\n#include <utility>\n\nnamespace minnow::script {\n\n"
+    text += "\n#include <array>\n#include <initializer_list>\n#include <utility>\n\nnamespace minnow::script {\n\n"
     customs = [f"int {module.name}_{member.name}(lua_State *state);\n"
                for module in api.modules for member in module.members
                if member.custom and not hasattr(member, "call")]
@@ -472,11 +496,13 @@ def bindings(api, entry_point, types_header):
     if any(module.custom for module in api.modules):
         text += ("struct Nothing final : Service {\n    void start() override {}\n"
                  "    void stop() noexcept override {}\n};\n\n")
-    text += "[[maybe_unused]] void push_samples(lua_State *state, const Type &type, unsigned count) {\n"
-    text += ("    lua_createtable(state, static_cast<int>(count), 0);\n"
-             "    for (unsigned which = 0; which < count; ++which) {\n"
+    text += ("[[maybe_unused]] void push_samples(lua_State *state, const Type &type, "
+             "std::initializer_list<unsigned> all) {\n")
+    text += ("    lua_createtable(state, static_cast<int>(all.size()), 0);\n"
+             "    lua_Integer place = 0;\n"
+             "    for (const auto which : all) {\n"
              "        push_sample_object(state, type, which);\n"
-             "        lua_rawseti(state, -2, which + 1);\n    }\n}\n\n} // namespace\n\n")
+             "        lua_rawseti(state, -2, ++place);\n    }\n}\n\n} // namespace\n\n")
     records = [record for module in api.modules for record in module.records]
     for record in records:
         names = "|".join(field.name for field in record.fields)

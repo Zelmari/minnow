@@ -1,5 +1,6 @@
 #include "api/files.hpp"
 #include "base/files.hpp"
+#include "base/pack.hpp"
 
 #include <algorithm>
 #include <cerrno>
@@ -47,12 +48,40 @@ std::vector<std::string> names_in(const std::string &folder) {
     return names;
 }
 
+std::string pack_text(const std::string &path) {
+    const auto text = read_file(path, largest_text);
+    return Packer().add(text.has_value()).add(text.value_or("")).take();
+}
+
+void unpack(const std::string &found, std::optional<std::string> &text) {
+    Unpacker from(found);
+    text = from.number<bool>() ? std::optional(from.text()) : std::nullopt;
+}
+
+std::string pack_names(const std::string &folder) {
+    Packer names;
+    for (const auto &name : names_in(folder)) {
+        names.add(name);
+    }
+    return names.take();
+}
+
+void unpack(const std::string &found, std::vector<std::string> &names) {
+    names.clear();
+    for (Unpacker from(found); !from.empty();) {
+        names.push_back(from.text());
+    }
+}
+
 // One file or folder that a config reads. It is watched while someone does.
 template <typename Value> class Watched final : public Service {
   public:
-    using Load = Value (*)(const std::string &path);
-    Watched(FileWatcher &watcher, std::string path, bool folder, Load load)
-        : watcher_(watcher), path_(std::move(path)), load_(load), folder_(folder) {}
+    using Load = std::string (*)(const std::string &path);
+    Watched(Loop &loop, FileWatcher &watcher, const std::string &path, bool folder, Load load)
+        : watcher_(watcher), path_(path), inquiry_(
+                                              loop, path, [path, load] { return load(path); },
+                                              [this](const std::string &found) { take(found); }),
+          folder_(folder) {}
 
     const Value &get() {
         // It may run on for a while without readers. Files in /proc and /sys do
@@ -60,7 +89,7 @@ template <typename Value> class Watched final : public Service {
         const bool look_again = running_ && !used();
         read(0);
         if (look_again) {
-            value_ = load_(path_);
+            look_quietly();
         }
         return value_;
     }
@@ -70,45 +99,56 @@ template <typename Value> class Watched final : public Service {
     void start() override {
         running_ = true;
         // Watch first, so that no change is missed.
-        const auto look = [this] {
-            if (auto value = load_(path_); value != value_) {
-                value_ = std::move(value);
-                changed(0);
-            }
-        };
+        const auto look = [this] { inquiry_.look(); };
         if (auto watch = folder_ ? watcher_.folder(path_, look) : watcher_.file(path_, look)) {
             watch_ = std::move(*watch);
         }
-        value_ = load_(path_);
+        look_quietly();
     }
     void stop() noexcept override {
         running_ = false;
         watch_ = {};
+        inquiry_.stop();
         value_ = Value();
     }
 
   private:
+    // For a reader who is about to get the value.
+    void look_quietly() {
+        quiet_ = true;
+        inquiry_.look();
+        quiet_ = false;
+    }
+    void take(const std::string &found) {
+        Value value;
+        unpack(found, value);
+        if (value != value_) {
+            value_ = std::move(value);
+            if (!quiet_) {
+                changed(0);
+            }
+        }
+    }
+
     FileWatcher &watcher_;
     std::string path_;
-    Load load_;
+    Inquiry inquiry_;
     FileWatcher::Watch watch_;
     Value value_;
     bool folder_;
+    bool quiet_ = false;
     bool running_ = false;
 };
 
 class FilesModule final : public api::Files {
   public:
-    explicit FilesModule(Loop &loop) : watcher_(loop), writer_(loop) {}
+    explicit FilesModule(Loop &loop) : loop_(loop), watcher_(loop), writer_(loop) {}
 
     Result<std::optional<std::string>> read(std::string_view path) override {
-        return get(texts_, path, false, [](const std::string &file) {
-            auto text = read_file(file, largest_text);
-            return text ? std::optional(std::move(*text)) : std::nullopt;
-        });
+        return get(texts_, path, false, pack_text);
     }
     Result<std::vector<std::string>> list(std::string_view path) override {
-        return get(lists_, path, true, names_in);
+        return get(lists_, path, true, pack_names);
     }
     Result<void> write(const api::FilesWriteOptions &options) override {
         auto path = full_path(options.path);
@@ -145,21 +185,28 @@ class FilesModule final : public api::Files {
             return std::unexpected(path.error());
         }
         if (!Reactor::current()) {
-            // A handler or a timer wants to know what is in there right now.
-            return load(*path);
+            // A handler or a timer wants to know what is in there right now. If
+            // it got nothing, it might write over a file that is only far away.
+            return Errand::find_out(*path, [&] { return load(*path); })
+                .transform([](const std::string &found) {
+                    Value value;
+                    unpack(found, value);
+                    return value;
+                });
         }
         auto found = sources.find(*path);
         if (found == sources.end()) {
             // A good moment to forget those that nobody reads any more.
             std::erase_if(sources, [](const auto &entry) { return !entry.second->running(); });
-            found =
-                sources
-                    .emplace(*path, std::make_unique<Watched<Value>>(watcher_, *path, folder, load))
-                    .first;
+            found = sources
+                        .emplace(*path, std::make_unique<Watched<Value>>(loop_, watcher_, *path,
+                                                                         folder, load))
+                        .first;
         }
         return found->second->get();
     }
 
+    Loop &loop_;
     FileWatcher watcher_;
     FileWriter writer_;
     Sources<std::optional<std::string>> texts_;

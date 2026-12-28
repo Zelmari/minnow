@@ -162,13 +162,14 @@ void Tree::request_frame() {
     }
 }
 
-void Tree::resize(int width, int height, float scale) {
+void Tree::resize(int width, int height, float scale, const paint::Edges &around) {
     width = std::clamp(width, 0, 32768);
     height = std::clamp(height, 0, 32768);
     scale = std::isfinite(scale) ? std::clamp(scale, 0.25F, 16.F) : 1.F;
-    if (width == width_ && height == height_ && scale == scale_) {
+    if (width == width_ && height == height_ && scale == scale_ && around == around_) {
         return;
     }
+    around_ = around;
     if (scale != scale_) {
         scale_ = scale;
         // Every size and every font is another number of pixels now.
@@ -539,6 +540,14 @@ paint::Area Tree::drawn_area(const Node &node) const noexcept {
     return bounds(area, with_shadows(box, node.get(Prop::shadow).shadows(), scale_));
 }
 
+paint::Edges Tree::shadow_reach() const noexcept {
+    // Large enough that a shadow which is smaller than the box stays inside.
+    constexpr int side = 1 << 16;
+    const auto area = with_shadows({0, 0, side, side}, root_->target(Prop::shadow).shadows(), 1);
+    return {static_cast<float>(-area.y), static_cast<float>(area.x + area.width - side),
+            static_cast<float>(area.y + area.height - side), static_cast<float>(-area.x)};
+}
+
 // The node and everything inside it.
 paint::Area Tree::extent(const Node &node) const noexcept {
     if (!node.has(flag::placed)) {
@@ -602,7 +611,11 @@ void Tree::use_autofocus() {
         return nullptr;
     };
     if (Node *node = search(search, *root_)) {
+        const Handle handle = node->handle();
         set_focus(node, true);
+        if ((node = context_.find(handle)) != nullptr) {
+            node->scroll_into_view();
+        }
     }
 }
 

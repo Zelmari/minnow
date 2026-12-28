@@ -1,11 +1,16 @@
 #include "base/process.hpp"
 
+#include "base/errand.hpp"
+#include "base/fd.hpp"
+#include "base/files.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cerrno>
 #include <charconv>
 #include <csignal>
 #include <cstdio>
+#include <cstdlib>
 #include <dirent.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -13,6 +18,7 @@
 #include <sys/epoll.h>
 #include <sys/ioctl.h>
 #include <sys/pidfd.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -179,6 +185,54 @@ void end_now(pid_t pid) noexcept {
     }
 }
 
+bool is_program(const std::string &path) {
+    struct stat info{};
+    return stat(path.c_str(), &info) == 0 && S_ISREG(info.st_mode) &&
+           access(path.c_str(), X_OK) == 0;
+}
+
+// Fails if the drive does not answer.
+Result<bool> look_for_program(const std::string &path) {
+    if (reach(path) != Reach::away) {
+        return is_program(path);
+    }
+    return Errand::ask(path,
+                       [&] {
+                           // A drive may remember what a file is, but not what is in it.
+                           const Fd file(open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK));
+                           char byte = 0;
+                           static_cast<void>(!read(file.get(), &byte, 1));
+                           return std::string(is_program(path) ? "yes" : "");
+                       })
+        .transform([](const std::string &found) { return !found.empty(); });
+}
+
+// Starting a program holds up Minnow until the new process has found it. So this
+// looks first whether the drives of the folder and the program answer.
+Result<std::string> prepare(const Command &command) {
+    const auto &program = command.arguments.front();
+    if (const auto &folder = command.folder; !folder.empty()) {
+        const auto found = Errand::find_out(folder, [&]() -> Found {
+            static_cast<void>(access(folder.c_str(), X_OK));
+            return "";
+        });
+        if (!found) {
+            return failure("Could not start " + program + " in " + folder + ": " +
+                               found.error().message,
+                           found.error().code);
+        }
+    }
+    auto found = find_program(program, command.folder);
+    if (!found && found.error().code == ENOENT && program.contains('/')) {
+        return program; // the kernel knows best what is wrong with it
+    }
+    if (!found) {
+        return failure("Could not start " + program + ": " + found.error().message,
+                       found.error().code);
+    }
+    return found;
+}
+
 Result<Spawned> spawn(const Command &command, const Streams &streams) {
     if (command.arguments.empty() || command.arguments.front().empty()) {
         return failure("Could not start a program: the command is empty", EINVAL);
@@ -221,6 +275,11 @@ Result<Spawned> spawn(const Command &command, const Streams &streams) {
     }
     environment.push_back(nullptr);
 
+    const auto file = prepare(command);
+    if (!file) {
+        return std::unexpected(file.error());
+    }
+
     posix_spawnattr_t attributes;
     posix_spawn_file_actions_t actions;
     posix_spawnattr_init(&attributes);
@@ -252,8 +311,8 @@ Result<Spawned> spawn(const Command &command, const Streams &streams) {
     }
     pid_t pid = -1;
     if (error == 0) {
-        error = posix_spawnp(&pid, program.c_str(), &actions, &attributes, arguments.data(),
-                             environment.data());
+        error = posix_spawn(&pid, file->c_str(), &actions, &attributes, arguments.data(),
+                            environment.data());
     }
     posix_spawn_file_actions_destroy(&actions);
     posix_spawnattr_destroy(&attributes);
@@ -278,8 +337,49 @@ Result<Spawned> spawn(const Command &command, const Streams &streams) {
 
 } // namespace
 
+Result<std::string> find_program(const std::string &name, const std::string &folder) {
+    const auto look = [&](const std::string &path) {
+        return look_for_program(path.starts_with('/') || folder.empty() ? path
+                                                                        : folder + '/' + path);
+    };
+    Error problem{.message = "there is no such program", .code = ENOENT};
+    const char *const variable = std::getenv("PATH");
+    std::string_view folders = name.contains('/') ? "" : variable ? variable : "/bin:/usr/bin";
+    while (true) {
+        const auto end = std::min(folders.find(':'), folders.size());
+        // An empty name stands for the folder that the program runs in.
+        const auto path = name.contains('/') || end == 0
+                              ? name
+                              : std::string(folders.substr(0, end)) + '/' + name;
+        const auto found = look(path);
+        if (found && *found) {
+            return path.contains('/') ? path : "./" + path;
+        }
+        if (!found) {
+            problem = found.error();
+            if (problem.code != ETIMEDOUT) {
+                // This disk is only asleep. Another folder may have the wrong program.
+                return std::unexpected(std::move(problem));
+            }
+        }
+        if (end == folders.size()) {
+            return std::unexpected(std::move(problem));
+        }
+        folders.remove_prefix(end + 1);
+    }
+}
+
 Command Command::shell(std::string line) {
     return {.arguments = {"/bin/sh", "-c", std::move(line)}};
+}
+
+void Command::add_activation_token(const std::string &token) {
+    // The second one is for programs that use X11.
+    for (const auto *name : {"XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"}) {
+        if (!token.empty() && !std::ranges::contains(environment, name, &Variable::name)) {
+            environment.push_back({name, token});
+        }
+    }
 }
 
 struct Process::Child : std::enable_shared_from_this<Child> {
@@ -644,11 +744,6 @@ void Process::stop(Loop::Duration patience) noexcept {
     }
 }
 
-struct Commands::Launched {
-    Fd pidfd;
-    Loop::Watch watch;
-};
-
 Commands::Commands(Loop &loop) : loop_(loop) {
     std::signal(SIGPIPE, SIG_IGN);
     // Ignoring this, which can be inherited, would throw away exit codes.
@@ -748,26 +843,60 @@ Result<Process> Commands::start(const Command &command, Process::Options options
     return Process(std::move(child));
 }
 
-Result<void> Commands::launch(const Command &command) {
+Result<pid_t> Commands::launch(const Command &command) {
     auto spawned = spawn(command, {});
     if (!spawned) {
         return std::unexpected(std::move(spawned.error()));
     }
-    // It stays our child, so somebody has to notice its end. If Minnow ends
-    // first, the init process does.
-    auto launched = std::make_unique<Launched>(std::move(spawned->pidfd));
-    auto watch = loop_.watch(launched->pidfd.get(), EPOLLIN, [this, item = launched.get()](auto) {
-        siginfo_t info{};
-        waitid(P_PIDFD, static_cast<id_t>(item->pidfd.get()), &info, WEXITED | WNOHANG);
-        std::erase_if(launched_, [&](const auto &other) { return other.get() == item; });
-    });
-    if (!watch) {
-        end_now(spawned->pid);
-        return std::unexpected(std::move(watch.error()));
+    // It stays our child, so somebody has to notice its end, also after a restart
+    // of the shell. If Minnow ends first, the init process does.
+    const pid_t pid = spawned->pid;
+    auto watched = loop_.once(std::move(spawned->pidfd), [pid] { waitpid(pid, nullptr, 0); });
+    if (!watched) {
+        end_now(pid);
+        return std::unexpected(std::move(watched.error()));
     }
-    launched->watch = std::move(*watch);
-    launched_.push_back(std::move(launched));
-    return {};
+    return pid;
+}
+
+std::vector<pid_t> launched_processes(pid_t program) {
+    const auto groups = read_file("/proc/self/cgroup").value_or("");
+    constexpr std::string_view mark = "0::";
+    const auto start = groups.starts_with(mark) ? 0 : groups.find("\n0::") + 1;
+    if (!std::string_view(groups).substr(start).starts_with(mark)) {
+        return {};
+    }
+    const auto group =
+        groups.substr(start + mark.size(), groups.find('\n', start) - start - mark.size());
+    const auto list = read_file("/sys/fs/cgroup" + group + "/cgroup.procs").value_or("");
+    struct Entry {
+        pid_t pid;
+        Relatives relatives;
+    };
+    std::vector<Entry> others;
+    for (const char *at = list.data(), *const end = at + list.size(); at < end; ++at) {
+        pid_t pid = 0;
+        at = std::from_chars(at, end, pid).ptr;
+        others.push_back({pid, relatives_of(pid)});
+    }
+    std::vector<pid_t> found{program};
+    // The new ones may have children further up in the list.
+    for (std::size_t before = 0; before != found.size();) {
+        before = found.size();
+        std::erase_if(others, [&](const Entry &entry) {
+            const bool ours =
+                entry.pid != program && (entry.relatives.session == program ||
+                                         std::ranges::contains(found, entry.relatives.parent));
+            if (ours) {
+                found.push_back(entry.pid);
+            }
+            return ours;
+        });
+    }
+    if (!std::ranges::contains(others, program, &Entry::pid)) {
+        found.erase(found.begin());
+    }
+    return found;
 }
 
 } // namespace minnow

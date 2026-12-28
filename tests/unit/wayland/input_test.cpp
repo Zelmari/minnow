@@ -655,6 +655,66 @@ TEST_F(InputTest, AHeldKeyDoesNotRepeatInAnotherPopup) {
     EXPECT_TRUE(owner.keys.empty());
 }
 
+TEST_F(InputTest, ShadowsDoNotMoveTheCursorOfAnInputMethod) {
+    Owner owner, menu_owner, submenu_owner;
+    const auto window = show_focused(owner);
+    seat().text_enter(surface());
+    settle();
+    Popup menu(*window, menu_owner,
+               {.size = {10, 10}, .anchor = {100, 0, 10, 30}, .offset_y = 4, .keyboard = true});
+    menu_owner.window = &menu;
+    auto options = menu.options();
+    options.around = {.top = 6, .right = 1, .bottom = 1, .left = 5};
+    EXPECT_TRUE(menu.change(options));
+    // It counts from the corner of the shadow, like everything in a window.
+    menu.set_text_field(TextField{.text = "menu", .cursor = 4, .cursor_area = {6, 8, 1, 20}});
+    EXPECT_TRUE(menu.show());
+    settle();
+    const auto &text = seat().text;
+    EXPECT_EQ(text.area, (Area{101, 36, 1, 20}));
+
+    Popup submenu(menu, submenu_owner, {.size = {10, 10}, .anchor = {5, 6, 10, 10}});
+    submenu_owner.window = &submenu;
+    options = submenu.options();
+    options.keyboard = true;
+    options.around = {.top = 2, .right = 0, .bottom = 0, .left = 3};
+    EXPECT_TRUE(submenu.change(options));
+    submenu.set_text_field(TextField{.text = "more", .cursor = 4, .cursor_area = {4, 4, 1, 20}});
+    EXPECT_TRUE(submenu.show());
+    settle();
+    EXPECT_EQ(text.surrounding, "more");
+    EXPECT_EQ(text.area, (Area{101, 46, 1, 20}));
+    // The same if the compositor gives the input method to the first menu.
+    seat().text_leave(surface());
+    seat().text_enter(surface(1));
+    settle();
+    EXPECT_EQ(text.area, (Area{6, 18, 1, 20}));
+}
+
+// Or the old picture would be in a new place for a moment.
+TEST_F(InputTest, ABarAsksForTheKeyboardTogetherWithItsNewShadow) {
+    Owner owner, menu_owner;
+    const auto window = show(owner, bar());
+    Popup menu(*window, menu_owner, {.size = {10, 10}, .anchor = {0, 0, 10, 10}, .keyboard = true});
+    menu_owner.window = &menu;
+    const auto grow = [&, &panel = dynamic_cast<LayerWindow &>(*window)] {
+        auto options = panel.options();
+        options.around.bottom += 7;
+        EXPECT_TRUE(panel.change(options));
+    };
+    int commits = surface().commits;
+    grow();
+    settle();
+    const int usual = surface().commits - commits;
+    commits = surface().commits;
+    grow();
+    EXPECT_TRUE(menu.show());
+    settle();
+    EXPECT_EQ(surface().commits - commits, usual);
+    EXPECT_EQ(surface().layer.keyboard, 1U);
+    EXPECT_EQ(compositor->window_count(), 2U);
+}
+
 TEST_F(InputTest, InputMethodsWorkInAPopupOfTheirWindow) {
     Owner owner, menu_owner;
     const auto window = show_focused(owner);

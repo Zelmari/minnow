@@ -84,7 +84,7 @@ function notification:dismiss() end
 ---@field popups minnow.notification[] What to show on the screen now, newest first, at most `popup_limit`. A changed notification keeps its place.
 ---@field all minnow.notification[] Everything that was not removed yet, newest first. This includes `popups` and those that wait for room. Programs can still change them and hear of clicks, so `notify-send --wait` without a time also waits until its notification leaves this list. With `history_limit = 0`, that is when its popup goes.
 ---@field groups minnow.notification_group[] The same notifications, but those of one app together. The app with the newest one comes first.
----@field do_not_disturb boolean Set it to true to keep new notifications off the screen. They still arrive in `all`. Critical ones are shown anyway. This is up to the user, so it stays as it is after a reload, unless your config sets it.
+---@field do_not_disturb boolean Set it to true to keep new notifications off the screen. They still arrive in `all`. Critical ones are shown anyway. This is up to the user, so it stays as it is after a reload, unless your config sets it. After a restart it is false, unless you save it.
 ---@field paused boolean Set it to true to stop the time limits of all popups, for example while the user is away. To pause a single one, use its own `paused`.
 ---@field popup_limit integer How many popups to show at once. The others wait, and their time only starts when they get into `popups`. Critical ones come first, then the oldest. A popup that you have `paused` keeps its place.
 ---@field waiting integer How many popups wait because there are `popup_limit` already.

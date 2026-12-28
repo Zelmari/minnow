@@ -3,6 +3,9 @@ Description=Minnow desktop shell
 PartOf=graphical-session.target
 After=graphical-session.target
 ConditionEnvironment=WAYLAND_DISPLAY
+# If it fails again and again, stop trying after a few seconds.
+StartLimitIntervalSec=60
+StartLimitBurst=5
 
 [Service]
 ExecStart=@bindir@/minnow
@@ -10,6 +13,12 @@ ExecReload=@bindir@/minnowctl reload
 Restart=on-failure
 RestartSec=1
 Slice=session.slice
+# A program of the config that uses up the memory ends alone. Launched apps are not in
+# here: each has a scope of its own, and stays open when Minnow stops or crashes.
+OOMPolicy=continue
+# Minnow itself needs less. Processes that wait for a drive have left by then, unless
+# Minnow crashed or the user logs out. Systemd waits for those up to four times as long.
+TimeoutStopSec=12
 
 [Install]
 WantedBy=graphical-session.target

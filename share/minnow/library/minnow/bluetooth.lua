@@ -23,7 +23,7 @@
 ---@field name string Its name. If it has none, its address, which is the same as `id`.
 ---@field icon string The name of an icon for this kind of device, or empty.
 ---@field state minnow.bluetooth_state Whether it is connected.
----@field percent? number How full its battery is.
+---@field percent? number How full its battery is, if the device tells it over Bluetooth. `devices` of `minnow.battery` knows some more.
 ---@field exists boolean Whether it is still there.
 local bluetooth_device = {}
 

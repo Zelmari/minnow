@@ -9,6 +9,7 @@
 #include <cstring>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <tuple>
 
 namespace minnow::wayland {
 namespace {
@@ -61,16 +62,14 @@ struct Seat::Events {
                               wl_fixed_t y) {
         self.pointer_window_ = window_of(surface);
         self.pointer_serial_ = serial;
-        self.pointer_x_ = wl_fixed_to_double(x);
-        self.pointer_y_ = wl_fixed_to_double(y);
+        self.pointer_at(x, y);
         self.apply_cursor();
         PointerEvent event{.kind = PointerEvent::Kind::enter};
         self.tell_pointer(event);
     }
     static void pointer_leave(Seat &self, std::uint32_t, wl_surface *) { self.pointer_left(); }
     static void pointer_motion(Seat &self, std::uint32_t time, wl_fixed_t x, wl_fixed_t y) {
-        self.pointer_x_ = wl_fixed_to_double(x);
-        self.pointer_y_ = wl_fixed_to_double(y);
+        self.pointer_at(x, y);
         PointerEvent event{.kind = PointerEvent::Kind::move, .time = time};
         self.tell_pointer(event);
     }
@@ -152,8 +151,8 @@ struct Seat::Events {
             return;
         }
         std::erase_if(self.fingers_, [id](const Finger &finger) { return finger.id == id; });
-        const auto &finger =
-            self.fingers_.emplace_back(id, window, wl_fixed_to_double(x), wl_fixed_to_double(y));
+        const auto [left, top] = in_content(*window, x, y);
+        const auto &finger = self.fingers_.emplace_back(id, window, left, top);
         window->owner_.touch({.kind = TouchEvent::Kind::down,
                               .id = id,
                               .x = finger.x,
@@ -181,8 +180,7 @@ struct Seat::Events {
         if (found == self.fingers_.end()) {
             return;
         }
-        found->x = wl_fixed_to_double(x);
-        found->y = wl_fixed_to_double(y);
+        std::tie(found->x, found->y) = in_content(*found->window, x, y);
         found->window->owner_.touch(
             {.kind = TouchEvent::Kind::move, .id = id, .x = found->x, .y = found->y, .time = time});
     }
@@ -363,6 +361,17 @@ void Seat::leave() {
 }
 
 // Pointer
+
+std::pair<double, double> Seat::in_content(const Window &window, wl_fixed_t x, wl_fixed_t y) {
+    return {wl_fixed_to_double(x) - window.placed_around_.left,
+            wl_fixed_to_double(y) - window.placed_around_.top};
+}
+
+void Seat::pointer_at(wl_fixed_t x, wl_fixed_t y) {
+    if (pointer_window_ != nullptr) {
+        std::tie(pointer_x_, pointer_y_) = in_content(*pointer_window_, x, y);
+    }
+}
 
 void Seat::tell_pointer(PointerEvent &event) {
     if (pointer_window_ != nullptr) {
@@ -657,9 +666,13 @@ void Seat::send_text_field() {
     // It counts from the surface that has the input method.
     for (const auto *window = text_window_; window != text_surface_;) {
         const auto &popup = static_cast<const Popup &>(*window);
-        area.x += popup.x();
-        area.y += popup.y();
-        window = popup.parent();
+        const auto *parent = popup.parent();
+        // The place of a popup is that of its content, in the content of another
+        // popup or in the whole of a bar.
+        const auto from = parent->shell_surface() != nullptr ? parent->around() : Margins{};
+        area.x += from.left + popup.x() - popup.around().left;
+        area.y += from.top + popup.y() - popup.around().top;
+        window = parent;
     }
     zwp_text_input_v3_set_cursor_rectangle(input, area.x, area.y, area.width, area.height);
     zwp_text_input_v3_commit(input);

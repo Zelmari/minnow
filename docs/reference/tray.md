@@ -12,7 +12,8 @@ local ui = require("minnow.ui")
 local tray = require("minnow.tray")
 
 -- What the popup shows, and the `id` of the button it belongs to.
-local state = minnow.state { owner = nil, button = "tray" }
+-- `above` is the way back from menus inside of menus.
+local state = minnow.state { owner = nil, above = {}, button = "tray" }
 
 local menu
 menu = ui.popup {
@@ -20,6 +21,11 @@ menu = ui.popup {
   background = "#202028", radius = 8, padding = 6,
   content = function()
     return ui.column {
+      ui.button {
+        "‹ Back", visible = function() return #state.above > 0 end,
+        justify = "start", padding = { x = 8, y = 4 }, radius = 4, hover = { background = "#ffffff20" },
+        on_click = function() state.owner = table.remove(state.above) end,
+      },
       ui.each {
         items = function() return state.owner and state.owner.menu or {} end,
         key = "id",
@@ -37,7 +43,13 @@ menu = ui.popup {
             ui.text { function() return mark() .. entry.label .. (entry.has_menu and " ›" or "") end },
             on_click = function()
               -- An entry with a menu of its own shows that one instead.
-              if entry.has_menu then state.owner = entry else entry:click() menu:close() end
+              if entry.has_menu then
+                table.insert(state.above, state.owner)
+                state.owner = entry
+              else
+                entry:click()
+                menu:close()
+              end
             end,
           }
         end,
@@ -48,7 +60,7 @@ menu = ui.popup {
 
 -- Some programs answer a little later, so the click has to say which button it was.
 tray.on_menu(function(item)
-  state.owner = item
+  state.owner, state.above = item, {}
   menu:open()
 end)
 

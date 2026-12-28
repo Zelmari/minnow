@@ -44,6 +44,10 @@ class Window final : public api::WindowHandle, public Owned {
     // is a function, the config decides.
     void dismiss();
 
+    // While checking a config: works out the options that are functions, although
+    // it is closed.
+    void try_options();
+
     // Popups: the element it belongs to, or null if there is none now.
     ui::Node *anchor() const;
     // The element whose handler opened it, or null if something else did.
@@ -97,6 +101,7 @@ class Window final : public api::WindowHandle, public Owned {
     bool shown_ = false; // what the host was told
     bool added_ = false;
     bool dismissed_ = false; // on_close has already run
+    bool trying_ = false;    // in try_options()
     bool stale_ = false;     // the defaults have changed
     Scope scope_;
 };

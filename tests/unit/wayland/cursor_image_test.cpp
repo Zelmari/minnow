@@ -1,10 +1,13 @@
 #include "wayland/cursor_image.hpp"
 
+#include "base/files.hpp"
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
 #include <random>
+
+#include "support/drives.hpp"
 
 namespace minnow::wayland {
 namespace {
@@ -80,10 +83,10 @@ TEST(CursorImage, RefusesBrokenFiles) {
     }
 }
 
-class CursorThemeTest : public testing::Test {
+class CursorThemeTest : public ::testing::Test {
   protected:
     void SetUp() override {
-        std::string pattern = testing::TempDir() + "minnow-cursors-XXXXXX";
+        std::string pattern = ::testing::TempDir() + "minnow-cursors-XXXXXX";
         root = mkdtemp(pattern.data());
         setenv("XCURSOR_PATH", root.c_str(), 1);
         setenv("XCURSOR_SIZE", "24", 1);
@@ -130,6 +133,22 @@ TEST_F(CursorThemeTest, UsesTheSizeForTheScale) {
     EXPECT_EQ(find_cursor(Cursor::normal, 2)->size, (Size{48, 48}));
     setenv("XCURSOR_SIZE", "nonsense", 1);
     EXPECT_EQ(find_cursor(Cursor::normal, 1)->size, (Size{24, 24}));
+}
+
+TEST_F(CursorThemeTest, SkipsDrivesThatDoNotAnswer) {
+    minnow::testing::with_drives(root.string(), [&](minnow::testing::Drives &drives) {
+        inherit("live/mine", "second");
+        add("live/mine", "default", 1);
+        add("second", "text", 2);
+        setenv("XCURSOR_PATH", (drives.dead + ":" + drives.live + ":" + root.string()).c_str(), 1);
+        drive_patience = std::chrono::milliseconds(100);
+        EXPECT_FALSE(read_file_in_time(drives.dead + "/a"));
+        // The dead one is known now, and may not take more time.
+        drive_patience = std::chrono::seconds(20);
+        EXPECT_EQ(color(Cursor::normal), 1U);
+        EXPECT_EQ(color(Cursor::text), 2U);
+        EXPECT_EQ(color(Cursor::wait), 0U);
+    });
 }
 
 TEST(Cursor, HasTheNamesFromCss) {

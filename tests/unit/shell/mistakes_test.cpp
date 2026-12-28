@@ -72,6 +72,18 @@ TEST_F(MistakesTest, LookLikeTheLastConfigThatWorked) {
     take_messages();
 }
 
+TEST_F(MistakesTest, HaveShadows) {
+    start_and_break(R"(position = "top_left", margin = 30, background = "#0000ff", border_width = 0,
+                       radius = 0, width = 300,
+                       shadow = { y = 4, blur = 8, color = "#000000" })");
+    const auto &message = window(name);
+    EXPECT_EQ(message.pixels.width, 300 + 2 * 13);
+    EXPECT_EQ(message.layer.left, 30 - 13);
+    EXPECT_EQ(message.layer.top, 30 - 9);
+    EXPECT_EQ(message.pixel(13, 9), blue);
+    EXPECT_NE(message.pixel(12, 9), blue);
+}
+
 TEST_F(MistakesTest, CanBeReadWhateverTheColorOfOtherTextsIs) {
     start("require('minnow.ui').defaults { all = { color = '#202020' }, text = { color = '#202020' "
           "} }");

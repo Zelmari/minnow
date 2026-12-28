@@ -570,8 +570,7 @@ TEST_F(TrayTest, LoadsAMenuWhileItIsShown) {
 
     effects.remove(popup);
     Reactor::stop_unused_services();
-    settle();
-    EXPECT_EQ(app->log, "clicked(5) closed(4) closed(0) ");
+    until([&] { return app->log == "clicked(5) closed(4) closed(0) "; });
     EXPECT_EQ(app->layouts, 2);
 }
 

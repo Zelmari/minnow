@@ -4,7 +4,7 @@
 
 Installed apps: search them and start them.
 
-Apps that you start often and lately come first. New apps show up at once. The list exists only while something shows it.
+Apps that you start often and lately come first. New apps show up at once. The list exists only while something shows it. Apps on a network drive that is gone do not hold up the others, and join the list when the drive answers.
 
 ```lua
 local minnow = require("minnow")
@@ -96,7 +96,7 @@ for _, app in ipairs(apps.search("web")) do print(app.name) end
 
 Looks up one app, for example to show the icon of a window.
 
-- `id`: string. The `id` of an app, or the `app_id` of a window.
+- `id`: string. The `id` of an app, with or without `.desktop`, or the `app_id` of a window. `"Firefox"` finds `firefox.desktop` too.
 
 Returns [app](#app) or `nil`. The app, or nil if none has this name.
 
@@ -115,6 +115,8 @@ Starts an app. It keeps running when Minnow ends.
 - `open`: list of string. Files or URLs to open.
 
 Fails if: There is no such app, or it does not start.
+
+An app that starts with a click or a key may bring its window to the front. That works once for each click or key: if a function launches two apps, only the first one may.
 
 ```lua
 local minnow = require("minnow")

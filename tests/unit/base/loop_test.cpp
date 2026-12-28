@@ -7,6 +7,7 @@
 #include <optional>
 #include <string>
 #include <sys/epoll.h>
+#include <sys/eventfd.h>
 #include <unistd.h>
 
 namespace minnow {
@@ -152,6 +153,19 @@ TEST_F(LoopTest, DeferredWorkRunsBeforeSleeping) {
     EXPECT_EQ(order, "first prepare ");
     loop->turn(0ms);
     EXPECT_EQ(order, "first prepare second prepare ");
+}
+
+TEST_F(LoopTest, DeferredWorkRunsBeforeTimersOfTheSameEvent) {
+    std::string order;
+    Loop::Timer timer(*loop, [&] { order += "timer "; });
+    const Fd event(eventfd(1, EFD_CLOEXEC | EFD_NONBLOCK));
+    auto watch = loop->watch(event.get(), EPOLLIN, [&](std::uint32_t) {
+        loop->defer([&] { order += "deferred "; });
+        timer.start(0ms);
+    });
+    ASSERT_TRUE(watch);
+    loop->turn();
+    EXPECT_EQ(order, "deferred timer ");
 }
 
 TEST_F(LoopTest, TheNewestHookRunsFirst) {

@@ -10,7 +10,7 @@ They come from standard protocols, so a taskbar works on Seaside, Sway, labwc, n
 | `workspace`, `attention`, `move` | yes | yes | | yes | yes |
 | `sandbox` | yes | yes | | | |
 
-Titles and app names are chosen by the apps. An app can claim any name, so do not trust them. Minnow updates titles at most ten times a second.
+Titles and app names are chosen by the apps. An app can claim any name, so do not trust them. Minnow updates titles at most ten times a second. While a menu is open, there may be no `active` window. The example of `windows.active` keeps the title.
 """
 provided_by_shell = true
 example = '''
@@ -97,6 +97,15 @@ summary = "The windows on one workspace, in the order in which they opened."
 description = "Always empty if the compositor does not support `workspace`."
 parameters = [{ name = "workspace", type = "workspace", summary = "The workspace." }]
 returns = "window[]"
+sample_code = """
+function(all, workspace)
+  local found = {}
+  for _, window in ipairs(all) do
+    if window.workspace and window.workspace.id == workspace.id then found[#found + 1] = window end
+  end
+  return found
+end
+"""
 returns_summary = "Its windows."
 synonyms = ["on_workspace", "of"]
 example = '''
@@ -183,6 +192,7 @@ synonyms = ["class", "app", "app_name"]
 [[object.field]]
 name = "workspace"
 type = "workspace?"
+samples = [0, 0, 1]
 summary = "The workspace it is on."
 absent = "It is on none, such as in a scratchpad, or the compositor does not support `workspace`. For a moment also when windows look exactly the same, because Minnow does not guess."
 example = '''
@@ -199,12 +209,14 @@ end)
 [[object.field]]
 name = "monitors"
 type = "string[]"
-summary = "The names of the monitors on which it can be seen. Some compositors, such as Sway, name none for a window on a hidden workspace."
+sample = ["DP-1"]
+summary = "The names of the monitors on which it can be seen. Some compositors, such as Sway, name none for a window on a hidden workspace. A minimized window keeps its monitor."
 synonyms = ["monitor", "output", "outputs", "screen"]
 
 [[object.field]]
 name = "parent"
 type = "window?"
+sample = false
 summary = "The window it is a dialog of."
 absent = "It is not a dialog."
 
@@ -256,6 +268,7 @@ end)
 [[object.field]]
 name = "sandbox"
 type = "string?"
+sample = false
 summary = "The name by which a sandbox such as Flatpak knows the app. Unlike `app_id`, the app cannot fake it."
 absent = "No sandbox is known. That does not prove that there is none."
 example = '''
@@ -270,7 +283,7 @@ end)
 
 [[object.function]]
 name = "focus"
-summary = "Gives it the keyboard, and shows its workspace."
+summary = "Gives it the keyboard, and shows its workspace. This also brings a minimized window back."
 errors = "The compositor cannot do it."
 synonyms = ["activate", "raise", "show"]
 
