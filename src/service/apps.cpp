@@ -751,9 +751,14 @@ Result<void> Apps::take_history(const Result<std::string> &text) {
     }
     const std::unique_ptr<yyjson_doc, decltype([](yyjson_doc *doc) { yyjson_doc_free(doc); })>
         document(yyjson_read(text->data(), text->size(), 0));
+    // yyjson_obj_foreach does pointer arithmetic on what it gets, even on null.
+    yyjson_val *const root = yyjson_doc_get_root(document.get());
+    if (!yyjson_is_obj(root)) {
+        return {};
+    }
     std::size_t index = 0, count = 0;
     yyjson_val *key = nullptr, *value = nullptr;
-    yyjson_obj_foreach(yyjson_doc_get_root(document.get()), index, count, key, value) {
+    yyjson_obj_foreach(root, index, count, key, value) {
         const Uses uses{yyjson_get_num(yyjson_obj_get(value, "score")),
                         yyjson_get_sint(yyjson_obj_get(value, "time"))};
         if (std::isfinite(uses.score) && uses.score > 0 && history_->size() < most_remembered) {
