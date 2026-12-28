@@ -1,6 +1,6 @@
 # These talk to a compositor inside the test program.
-foreach name : ['windows', 'popups', 'reload', 'control', 'mistakes', 'modules', 'activation', 'services', 'start']
-  test('shell-' + name,
+foreach name : ['windows', 'popups', 'reload', 'control', 'mistakes', 'modules', 'activation', 'services', 'start', 'window_pictures']
+  test('shell-' + name.replace('_', '-'),
     executable('test-shell-' + name, name + '_test.cpp', libwayland_leak,
       dependencies: [shell, test_compositor, xkbcommon, systemd, gtest],
       cpp_args: fake_args + ['-DMINNOW="@0@"'.format(minnow.full_path())],

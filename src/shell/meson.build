@@ -22,6 +22,7 @@ shell = declare_dependency(
     'shot.cpp',
     'tooltip.cpp',
     'view.cpp',
+    'window_pictures.cpp',
     'windows.cpp',
     include_directories: include,
     dependencies: [script, desktop, gpu, control_protocol, zlib],
