@@ -126,7 +126,7 @@ struct Seat::Events {
     static void keyboard_enter(Seat &self, std::uint32_t, wl_surface *surface, wl_array *) {
         self.focus(window_of(surface));
     }
-    static void keyboard_leave(Seat &self, std::uint32_t, wl_surface *) { self.focus(nullptr); }
+    static void keyboard_leave(Seat &self, std::uint32_t, wl_surface *) { self.keyboard_left(); }
     static void key(Seat &self, std::uint32_t serial, std::uint32_t time, std::uint32_t key,
                     std::uint32_t state) {
         self.key(serial, time, key, state == WL_KEYBOARD_KEY_STATE_PRESSED);
@@ -341,6 +341,9 @@ void Seat::forget(const Window &window) noexcept {
         keyboard_surface_ = nullptr;
         keys_.reset();
     }
+    if (left_surface_ == &window) {
+        left_surface_ = nullptr;
+    }
     if (text_window_ == &window) {
         text_window_ = nullptr;
         preedit_shown_ = false;
@@ -493,7 +496,21 @@ bool Seat::has_keyboard(const Window &window) const noexcept {
     return at != nullptr;
 }
 
+// Owners hear of it before the loop sleeps. When the compositor moves the
+// keyboard to a popup that has the keys already, nothing changes for them.
+void Seat::keyboard_left() {
+    left_surface_ = std::exchange(keyboard_surface_, nullptr);
+    repeat_timer_.stop();
+    keys_.reset();
+    internal_.keyboards_changed();
+}
+
 void Seat::focus(Window *window) {
+    if (window != nullptr && window == left_surface_) {
+        route_keys(); // it was really gone for a moment
+        window = left_surface_;
+    }
+    left_surface_ = nullptr;
     if (std::exchange(keyboard_surface_, window) != window) {
         repeat_timer_.stop();
         if (window == nullptr) {

@@ -53,6 +53,7 @@ class Seat {
     void keymap(std::uint32_t format, Fd fd, std::uint32_t size);
     void load_keymap();
     void focus(Window *window);
+    void keyboard_left();
     void route_text();
     void key(std::uint32_t serial, std::uint32_t time, std::uint32_t key, bool pressed);
     void repeat();
@@ -81,6 +82,7 @@ class Seat {
 
     Owned<wl_keyboard> keyboard_;
     Window *keyboard_surface_ = nullptr; // where the compositor sends keys
+    Window *left_surface_ = nullptr;     // where it did before that
     Window *keyboard_window_ = nullptr;  // that or a popup of it, which gets them
     Fd keymap_;
     std::uint32_t keymap_size_ = 0;

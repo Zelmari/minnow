@@ -544,6 +544,14 @@ TEST_F(InputTest, KeysOfAPopupArriveOnce) {
     EXPECT_EQ(menu_owner.texts, (std::vector<std::string>{"a", ""}));
     EXPECT_TRUE(owner.keys.empty());
     EXPECT_FALSE(std::ranges::contains(owner.notes, "focus"));
+    EXPECT_EQ(std::ranges::count(menu_owner.notes, "focus"), 1);
+    EXPECT_FALSE(std::ranges::contains(menu_owner.notes, "no focus"));
+    // Gone and back again is something else.
+    seat().unfocus(surface(1));
+    seat().focus(surface(1));
+    settle();
+    EXPECT_EQ(std::ranges::count(menu_owner.notes, "no focus"), 1);
+    EXPECT_TRUE(focused(menu_owner));
 }
 
 TEST_F(InputTest, AMenuOnlyAsksForAKeyboardThatIsNotThere) {
