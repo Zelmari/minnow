@@ -195,6 +195,17 @@ void discard(int fd) {
     }
 }
 
+// Gives a descriptor with the number of the usual output one of its own, because that
+// output is replaced, and nothing else that is written there may get to the reader.
+int keep_apart(int fd) {
+    if (fd > STDERR_FILENO) {
+        return fd;
+    }
+    const int apart = fcntl(fd, F_DUPFD_CLOEXEC, STDERR_FILENO + 1);
+    discard(fd);
+    return apart;
+}
+
 // Those who wait until the screen is locked.
 class Waiting {
   public:
@@ -321,7 +332,7 @@ int main(int count, char **arguments) {
     }
     Waiting waiting;
     if (options->ready_fd) {
-        waiting.add(*options->ready_fd);
+        waiting.add(keep_apart(*options->ready_fd));
     }
     return options->background ? run_in_background(*options, waiting) : run(*options, waiting);
 }

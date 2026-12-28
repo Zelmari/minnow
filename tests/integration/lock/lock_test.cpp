@@ -107,15 +107,21 @@ class Program {
     Program(const Program &) = delete;
     Program &operator=(const Program &) = delete;
 
-    bool locked() {
+    // What came through the descriptor for --ready-fd so far.
+    const std::string &told() {
         char byte = 0;
-        locked_ = locked_ || (read(ready_, &byte, 1) == 1 && byte == '\n');
-        return locked_;
+        ssize_t size = 0;
+        while ((size = read(ready_, &byte, 1)) == 1) {
+            told_ += byte;
+        }
+        let_go_ = size == 0;
+        return told_;
     }
+    bool locked() { return told().contains('\n'); }
     // Nobody holds on to the descriptor, for those who read until its end.
-    bool let_go() const {
-        char byte = 0;
-        return read(ready_, &byte, 1) == 0;
+    bool let_go() {
+        told();
+        return let_go_;
     }
     // The exit code, or 1000 and the signal.
     std::optional<int> ended() {
@@ -144,7 +150,8 @@ class Program {
   private:
     pid_t process_ = -1;
     int ready_ = -1, messages_ = -1;
-    bool locked_ = false;
+    std::string told_;
+    bool let_go_ = false;
     std::optional<int> code_;
     std::filesystem::path log_;
 };
@@ -685,6 +692,35 @@ TEST_P(LockTest, WorksWithoutADriveThatDoesNotAnswer) {
         folder.go_on();
         program.reset();
     });
+}
+
+// Also one with the number of the usual output.
+TEST_P(LockTest, TellsAnyDescriptorThatItIsLocked) {
+    configure("print('hello') ui.lock_screen { content = function() return ui.entry {} end }");
+    for (const int number : {1, 2}) {
+        for (const bool background : {false, true}) {
+            SCOPED_TRACE(std::to_string(number) + (background ? " in the background" : ""));
+            std::vector<std::string> options;
+            if (background) {
+                options.emplace_back("--background");
+            }
+            start({.options = options, .ready = number});
+            until([&] { return program->let_go(); });
+            EXPECT_EQ(program->told(), "\n") << "and nothing else";
+            expect_hidden();
+            if (!background) {
+                const auto before = program->screens();
+                ASSERT_EQ(before.size(), 1U);
+                kill(*before.begin(), SIGKILL);
+                until([&] { return shows_lock("HEADLESS-1") && shows_lock("HEADLESS-2"); });
+            }
+            until([&] { return program->ended().has_value() == background; });
+            enter("secret");
+            until([&] { return shows(green, "HEADLESS-1") && shows(green, "HEADLESS-2"); });
+            until([&] { return program->ended().has_value(); });
+            EXPECT_EQ(program->ended(), 0);
+        }
+    }
 }
 
 INSTANTIATE_TEST_SUITE_P(Compositors, LockTest, ::testing::Values("sway", "labwc"),
