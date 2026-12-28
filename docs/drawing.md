@@ -84,11 +84,27 @@ What they are if you say nothing is in [the list of defaults](styling.md#what-mi
 `window.picture` shows what a window looked like when the element appeared. It suits window switchers and taskbars, where a picture that is a few seconds old is good enough:
 
 ```lua
-ui.image {
-  source = function() return window.picture or "" end,
-  width = 224, height = 126,
-  refresh_every = 5, -- a new one every 5 seconds while it is on the screen
-  fallback = { source = "icon:firefox" }, -- if the window gives no picture
+local ui = require("minnow.ui")
+local windows = require("minnow.windows")
+
+ui.panel {
+  id = "windows",
+  content = function()
+    return ui.row {
+      ui.each {
+        items = function() return windows.all end,
+        key = "id",
+        function(window)
+          return ui.image {
+            source = function() return window.picture or "" end,
+            width = 224, height = 126,
+            refresh_every = 5, -- a new one every 5 seconds while it is on the screen
+            fallback = { source = "icon:firefox" }, -- if the window gives no picture
+          }
+        end,
+      },
+    }
+  end,
 }
 ```
 
