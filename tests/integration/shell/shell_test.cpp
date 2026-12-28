@@ -205,36 +205,6 @@ TEST_P(ShellTest, ShowsTheBarAndReactsToClicks) {
     EXPECT_EQ(log(), "");
 }
 
-TEST_P(ShellTest, OpensLinksInATextThatWasClicked) {
-    // Backgrounds tell where the parts are.
-    start(R"(
-local minnow = require("minnow")
-local ui = require("minnow.ui")
-ui.bar { height = 30, background = "#00ff00", content = function() return ui.row {
-  ui.text { "see ", { "website", link = "there", background = "#ff0000" }, " or ",
-            { "stop", background = "#0000ff", on_click = function() print("stopped") end },
-            size = 20, color = "#00000000", on_link = function(link) print("to " .. link) end },
-} end }
-)");
-    const auto find = [&](std::uint32_t color) {
-        const auto picture = desktop->screenshot("HEADLESS-1");
-        for (int x = 0; x < 600; ++x) {
-            if (picture.at(x, 15) == color) {
-                return x;
-            }
-        }
-        return -1;
-    };
-    until([&] { return find(red) > 0 && find(blue) > 0; });
-    for (const auto &[x, expected] :
-         {std::pair{find(red) + 5, "to there"}, std::pair{find(blue) + 5, "stopped"}}) {
-        desktop->move_pointer(x, 15);
-        desktop->press(BTN_LEFT, true);
-        desktop->press(BTN_LEFT, false);
-        until([&] { return log().contains(expected); });
-    }
-}
-
 TEST_P(ShellTest, FollowsTheMonitors) {
     start(bar("#ff0000"));
     expect_color("HEADLESS-2", 500, 29, red);
@@ -689,6 +659,46 @@ TEST_P(KeyboardTest, ASecondClickClosesAPanelThatAlwaysHasTheKeyboard) {
 }
 
 // A panel with close_on_click_outside, next to windows of another program.
+TEST_P(KeyboardTest, OpensLinksInATextThatWasClicked) {
+    // Backgrounds tell where the parts are.
+    const std::string config = R"(
+local ui = require("minnow.ui")
+ui.bar { height = 30, background = "#ff0000", content = function() return ui.row {
+  ui.text { "see ", { "website", link = "there", background = "#00ff00" }, " or ",
+            { "stop", background = "#0000ff", on_click = function() print("stopped") end },
+            size = 20, color = "#00000000", on_link = function(link) print("to " .. link) end },
+} end }
+)";
+    start(config);
+    const auto find = [&](std::uint32_t color) {
+        const auto picture = desktop->screenshot(monitor());
+        for (int x = 0; x < 600; ++x) {
+            if (similar(picture.at(x, 15), color)) {
+                return x;
+            }
+        }
+        return -1;
+    };
+    until([&] { return find(green) > 0 && find(blue) > 0; });
+    const int website = find(green) + 5, stop = find(blue) + 5;
+    click(website, 15);
+    until([&] { return log().contains("to there"); });
+    click(stop, 15);
+    until([&] { return log().contains("stopped"); });
+    EXPECT_EQ(log(), "minnow: to there\nminnow: stopped\n");
+
+    // A click that began before a reload opens nothing after it.
+    desktop->press(BTN_LEFT, true);
+    auto changed = config;
+    changed.replace(changed.find("#ff0000"), 7, "#ff00ff");
+    write(changed);
+    expect_color(monitor(), 700, 20, 0xffff00ff);
+    desktop->press(BTN_LEFT, false);
+    click(website, 15);
+    until([&] { return log().ends_with("stopped\nminnow: to there\n"); });
+    EXPECT_EQ(log(), "minnow: to there\nminnow: stopped\nminnow: to there\n");
+}
+
 class PanelTest : public KeyboardTest {
   protected:
     void SetUp() override {
