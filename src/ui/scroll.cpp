@@ -82,16 +82,17 @@ paint::Rect Tree::scroll_thumb(const Node &node) const noexcept {
     if (track < width || (sideways ? box.height : box.width) < width + 2 * inset) {
         return {};
     }
+    // Whole pixels before anything else, so that it ends where the track does.
     const float length =
-        std::fmin(std::fmax(track * static_cast<float>(scroll.viewport / scroll.content),
-                            node.get(Prop::scrollbar_min_length).number() * scale_),
-                  track);
+        std::round(std::fmin(std::fmax(track * static_cast<float>(scroll.viewport / scroll.content),
+                                       node.get(Prop::scrollbar_min_length).number() * scale_),
+                             track));
     const float at =
         std::round(inset + (track - length) * static_cast<float>(scroll.position / scroll.limit()));
     if (sideways) {
-        return {box.x + at, box.y + box.height - inset - width, std::round(length), width};
+        return {box.x + at, box.y + box.height - inset - width, length, width};
     }
-    return {box.x + box.width - inset - width, box.y + at, width, std::round(length)};
+    return {box.x + box.width - inset - width, box.y + at, width, length};
 }
 
 void Tree::set_scroll(Node &node, double position, const Transition &glide) {

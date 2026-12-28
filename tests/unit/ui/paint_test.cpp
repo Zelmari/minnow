@@ -77,6 +77,7 @@ TEST(Damage, RingGoesWhenTheConfigSaysHowFocusLooks) {
     Card card;
     Window &window = card.window;
     card.node->set(Prop::on_click, window.note());
+    card.node->set(Prop::focus_offset, px(3));
     card.node->focus();
     window.frame();
     // It cannot be seen by itself, but there is no ring any more.
@@ -86,6 +87,83 @@ TEST(Damage, RingGoesWhenTheConfigSaysHowFocusLooks) {
     card.node->unset(Prop::radius, State::focused);
     window.frame();
     window.check_picture();
+}
+
+TEST(Damage, RingFollowsWhetherItsWidthIsGiven) {
+    Card card;
+    Window &window = card.window;
+    card.node->set(Prop::on_click, window.note());
+    card.node->set(Prop::focus_offset, px(3));
+    card.node->set(Prop::radius, px(3), State::focused);
+    card.node->focus();
+    window.frame();
+    window.check_picture();
+    // The same width as before, but now the config asks for it.
+    const Value width = card.node->get(Prop::focus_width);
+    card.node->set(Prop::focus_width, width);
+    window.frame();
+    window.check_picture();
+    card.node->unset(Prop::focus_width);
+    window.frame();
+    window.check_picture();
+    card.node->set(Prop::focus_width, width, State::hover);
+    window.move(30, 25);
+    window.frame();
+    window.check_picture();
+    window.tree.pointer_leave();
+    window.frame();
+    window.check_picture();
+}
+
+TEST(Damage, ScrollbarGoesWithTheLastChild) {
+    Window window(60, 60);
+    Node *scroll = window.add(Type::scroll);
+    scroll->set(Prop::height, px(30));
+    Node *child = window.add(Type::box, scroll);
+    child->set(Prop::height, px(90));
+    scroll->scroll_to(60);
+    window.settle();
+    EXPECT_FALSE(window.canvas.boxes.empty());
+    child->remove();
+    window.canvas.boxes.clear();
+    window.settle();
+    window.check_picture();
+    EXPECT_TRUE(window.canvas.boxes.empty());
+}
+
+TEST(Damage, ScrollbarMovesWithoutRoomForRows) {
+    Window window(60, 60);
+    Node *list = window.add(Type::list);
+    list->set(Prop::height, px(30));
+    list->set(Prop::padding_top, px(30));
+    list->set(Prop::count, px(20));
+    window.settle();
+    ASSERT_EQ(list->child_count(), 0U);
+    list->scroll_to(200);
+    window.settle();
+    window.check_picture();
+}
+
+TEST(Damage, ContentThatHidesDuringAFrameIsCleared) {
+    Window window(60, 60);
+    Node &root = window.tree.root();
+    root.set(Prop::background, Value::color({200, 0, 0, 255}));
+    window.settle();
+    // Under the pointer it hides and moves away, over and over, until the frame ends.
+    const auto hide_at = [&](float x) {
+        return window.on([x](Node &node, const Event &) {
+            node.set(Prop::translate_x, px(x));
+            node.set(Prop::visible, Value::boolean(true));
+            node.set(Prop::visible, Value::boolean(false));
+            return true;
+        });
+    };
+    root.set(Prop::on_enter, hide_at(100));
+    root.set(Prop::on_leave, hide_at(0));
+    window.move(30, 30);
+    window.frame();
+    ASSERT_EQ(root.box(), paint::Rect{});
+    EXPECT_EQ(window.canvas.at(30, 30).alpha, 0);
 }
 
 TEST(Damage, PictureOnePixelTooLargeStaysInside) {
@@ -476,6 +554,52 @@ class RealWindow final : public Host {
     std::vector<std::uint32_t> pixels_;
 };
 
+// Rounded to whole pixels, content must still end where its element does.
+TEST(Damage, MetersStayInsideWithHalfPixelsOfPadding) {
+    FakeText text;
+    for (const Prop side :
+         {Prop::padding_top, Prop::padding_right, Prop::padding_bottom, Prop::padding_left}) {
+        for (const Type type : {Type::progress, Type::slider, Type::ring}) {
+            for (const bool vertical : {false, true}) {
+                SCOPED_TRACE(std::string(info(side).name) + " of " + std::string(name(type)) +
+                             (vertical ? ", vertical" : ""));
+                RealWindow window(text, 60, 60, 1);
+                Node *node = window.add(type);
+                node->set(Prop::position, Value::choice(Position::absolute));
+                node->set(Prop::left, px(10));
+                node->set(Prop::top, px(10));
+                node->set(Prop::width, px(20));
+                node->set(Prop::height, px(20));
+                node->set(Prop::vertical, Value::boolean(vertical));
+                node->set(Prop::thickness, px(type == Type::ring ? 4 : 20));
+                node->set(Prop::track_color, Value::color({0, 0, 255, 255}));
+                node->set(Prop::value, px(100));
+                node->set(side, px(2.5F));
+                EXPECT_TRUE(window.frame());
+                node->remove();
+                EXPECT_TRUE(window.frame());
+            }
+        }
+    }
+}
+
+TEST(Damage, ScrollbarStaysInside) {
+    FakeText text;
+    RealWindow window(text, 60, 60, 1);
+    Node *scroll = window.add(Type::scroll);
+    scroll->set(Prop::width, px(20));
+    scroll->set(Prop::height, px(21));
+    scroll->set(Prop::scrollbar_margin, px(0));
+    scroll->set(Prop::scrollbar_min_length, px(0));
+    window.add(Type::box, scroll)->set(Prop::height, px(42));
+    EXPECT_TRUE(window.frame());
+    // At the end, 10.5 pixels of scrollbar come after 10.5 pixels of nothing.
+    scroll->scroll_to(21);
+    EXPECT_TRUE(window.frame());
+    scroll->remove();
+    EXPECT_TRUE(window.frame());
+}
+
 TEST(Paint, RealTextLooksTheSameWhenItScrolls) {
     const auto text = text::Engine::create();
     ASSERT_TRUE(text) << text.error().message;
@@ -512,6 +636,35 @@ TEST(Paint, RealTextLooksTheSameWhenItScrolls) {
                                                             Value::text("\tÅj other text, باي"));
             }
             ASSERT_TRUE(window.frame()) << "scale " << scale << ", frame " << i;
+        }
+    }
+}
+
+TEST(Damage, PartsOfRealTextLeaveNothingBehind) {
+    const auto engine = text::Engine::create();
+    ASSERT_TRUE(engine) << engine.error().message;
+    for (const float scale : {1.0F, 1.25F, 1.5F}) {
+        for (const float padding : {2.0F, 2.5F, 5.0F}) {
+            SCOPED_TRACE("scale " + std::to_string(scale) + ", padding " + std::to_string(padding));
+            RealWindow window(**engine, 200, 120, scale);
+            Node *text = window.add(Type::text);
+            text->set(Prop::align_self, Value::choice(Align::start));
+            text->set(Prop::wrap, Value::boolean(true));
+            text->set(Prop::max_width, px(90));
+            text->set(Prop::padding, px(padding));
+            StyledPart part;
+            part.begin = 4;
+            part.end = 13;
+            for (int look = 0; look < 6; ++look) {
+                part.background =
+                    look % 2 == 0 ? std::optional(paint::Color{90, 0, 0, 255}) : std::nullopt;
+                part.italic = look % 3 == 0;
+                part.size = look > 3 ? std::optional(22.F) : std::nullopt;
+                text->set(Prop::text, Value::parts("one fjord two three four", {&part, 1}));
+                EXPECT_TRUE(window.frame()) << "look " << look;
+            }
+            text->remove();
+            EXPECT_TRUE(window.frame());
         }
     }
 }

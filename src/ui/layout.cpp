@@ -799,10 +799,11 @@ paint::Point Tree::content_size(float max_width, float max_height) {
 
 // --- Places on screen ---
 
-// The room for text and pictures inside of a node. It comes from the box in
-// whole pixels, and not from the layout: whatever has the same box as before
-// also has to look the same.
-paint::Rect Tree::content_box(const Node &node) const noexcept {
+// The room for the text inside of a node. It comes from the box in whole pixels,
+// and not from the layout: whatever has the same box as before also has to look the
+// same. Its right and bottom can be up to half a pixel outside of the box, so that
+// a text has as much room as when it was measured.
+paint::Rect Tree::text_box(const Node &node) const noexcept {
     const auto extra = [&](YGEdge edge) {
         return finite(YGNodeLayoutGetPadding(node.yoga_, edge) +
                       YGNodeLayoutGetBorder(node.yoga_, edge));
@@ -813,6 +814,15 @@ paint::Rect Tree::content_box(const Node &node) const noexcept {
     return {box.x + static_cast<float>(to_pixel(left)), box.y + static_cast<float>(to_pixel(top)),
             std::fmax(box.width - left - extra(YGEdgeRight), 0.F),
             std::fmax(box.height - top - extra(YGEdgeBottom), 0.F)};
+}
+
+// The room for everything else, which never reaches out of the box.
+paint::Rect Tree::content_box(const Node &node) const noexcept {
+    const paint::Rect box = to_rect(node.box_);
+    paint::Rect inside = text_box(node);
+    inside.width = std::clamp(box.x + box.width - inside.x, 0.F, inside.width);
+    inside.height = std::clamp(box.y + box.height - inside.y, 0.F, inside.height);
+    return inside;
 }
 
 void Tree::arrange_stack(Node &node) {
@@ -894,7 +904,8 @@ void Tree::place_children(Node &node, double x, double y, const paint::Area &cli
     if (node.type_ == Type::list) {
         arrange_rows(node, y + static_cast<double>(content_box(node).y) - node.box_.y, clip);
     }
-    if (node.children_.empty()) {
+    // A scroll area without children may still have a scrollbar, or just have lost it.
+    if (node.children_.empty() && !is_scroller(node.type_)) {
         return;
     }
     paint::Area inner = clip;
