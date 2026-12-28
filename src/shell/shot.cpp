@@ -156,7 +156,7 @@ class Studio final : public script::WindowHost {
         monitor_.scale = options.scale;
     }
     ~Studio() override {
-        drawn_.clear();
+        drop([](const auto &) { return true; });
         engine_.reset();
         Reactor::run_effects();
     }
@@ -209,7 +209,7 @@ class Studio final : public script::WindowHost {
     void changed(script::Window & /*window*/) override {}
     void removed(script::Window &window) noexcept override {
         std::erase(windows_, &window);
-        std::erase_if(drawn_, [&](const auto &drawn) { return drawn->window == &window; });
+        drop([&](const auto &drawn) { return drawn->window == &window; });
     }
 
   private:
@@ -225,6 +225,17 @@ class Studio final : public script::WindowHost {
         Area place{}; // on the monitor, in logical pixels
     };
 
+    // What a window shows can have made other windows. They go with it, and removed()
+    // hears of them in the middle of this.
+    void drop(const auto &which) {
+        const auto [from, to] = std::ranges::stable_partition(drawn_, std::not_fn(which));
+        std::vector<std::unique_ptr<Drawn>> gone(std::make_move_iterator(from),
+                                                 std::make_move_iterator(to));
+        drawn_.erase(from, to);
+        while (!gone.empty()) {
+            gone.pop_back(); // the one that was made last goes first
+        }
+    }
     Drawn &make(script::Window &window) {
         auto drawn = std::make_unique<Drawn>(&window);
         drawn->scene = std::make_unique<ConfigScene>(toolkit_, *engine_, window, monitor_);
@@ -300,7 +311,7 @@ class Studio final : public script::WindowHost {
 
     // Makes what is open, and puts everything where it belongs.
     void show_open() {
-        std::erase_if(drawn_, [](const auto &drawn) { return !drawn->window->is_open(); });
+        drop([](const auto &drawn) { return !drawn->window->is_open(); });
         for (const bool popups : {false, true}) {
             // Content can open more windows.
             for (std::size_t i = 0; i < windows_.size(); ++i) {

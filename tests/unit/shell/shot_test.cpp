@@ -270,6 +270,24 @@ TEST_F(ShotTest, OpensTheMenuOfATrayIcon) {
     EXPECT_EQ(at(open, 20, 60), blue);
 }
 
+TEST_F(ShotTest, WindowsCanBeMadeByContent) {
+    constexpr const char *config = R"(
+        local ui = require("minnow.ui")
+        local outer
+        outer = ui.panel { id = "outer", open = true, content = function()
+          local inner = ui.popup { id = "inner", content = function()
+            return ui.button { id = "close", width = 20, height = 20, on_click = function() outer:close() end }
+          end }
+          return ui.button { id = "open", width = 20, height = 20, on_click = function() inner:open() end }
+        end }
+        ui.panel { id = "last", open = true, position = "top", content = function() return ui.row {} end }
+    )";
+    using enum ShotOptions::Action::Kind;
+    EXPECT_TRUE(take(config, {.actions = {{click, "open"}}}).closed.empty());
+    const auto closed = take(config, {.actions = {{click, "open"}, {click, "close"}}});
+    EXPECT_EQ(closed.closed, (std::vector<std::string>{"outer"}));
+}
+
 TEST_F(ShotTest, HoversAndPressesKeys) {
     constexpr const char *config = R"(
         local ui = require("minnow.ui")
