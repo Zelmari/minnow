@@ -300,6 +300,21 @@ TEST_F(GraphicsTest, ShowsAnotherWindowEvenIfItRestsAtOnce) {
     EXPECT_EQ(a().commits, commits);
 }
 
+// Another program decides how large its window is, and so how much graphics memory
+// a picture of it takes.
+TEST_F(GraphicsTest, AHugeWindowIsNotShown) {
+    auto &mail = compositor->add_program({.identifier = "mail", .size = {64, 32}, .color = blue});
+    start(bars(R"(ui.image { source = "window:mail", width = 40, height = 20,
+        fallback = { background = "#ff0000" } })"));
+    until([&] { return a().pixel(20, 10) == blue; });
+    compositor->change_program(mail, green, {9000, 8});
+    until([&] { return a().pixel(20, 10) == red; });
+    EXPECT_EQ(compositor->dmabufs.alive, 0);
+    ASSERT_EQ(messages.size(), 1U);
+    EXPECT_TRUE(messages[0].contains("larger than")) << messages[0];
+    expected = messages;
+}
+
 TEST_F(GraphicsTest, AnUnknownWindowShowsTheFallback) {
     compositor->add_program({.identifier = "mail", .size = {64, 32}, .color = blue});
     start(bars(R"(ui.image { source = "window:other", width = 40, height = 20,
