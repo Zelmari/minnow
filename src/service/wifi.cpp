@@ -137,17 +137,17 @@ std::string_view to_string(WifiSecurity security) noexcept {
 }
 
 std::string_view to_string(WifiProblem problem) noexcept {
-    constexpr std::array<std::string_view, 8> names = {"password_required", "password_rejected",
-                                                       "timed_out",         "not_found",
-                                                       "no_address",        "denied",
-                                                       "cancelled",         "failed"};
+    constexpr std::array<std::string_view, 9> names = {
+        "password_required", "password_rejected", "timed_out", "not_found", "no_address", "denied",
+        "cancelled",         "unavailable",       "failed"};
     return names.at(static_cast<std::size_t>(problem));
 }
 
 WifiProblem wifi_problem(const BusError &error) noexcept {
-    return error.timed_out() ? WifiProblem::timed_out
-           : error.denied()  ? WifiProblem::denied
-                             : WifiProblem::failed;
+    return error.timed_out()     ? WifiProblem::timed_out
+           : error.denied()      ? WifiProblem::denied
+           : error.unavailable() ? WifiProblem::unavailable
+                                 : WifiProblem::failed;
 }
 
 // One try to connect to one network.
@@ -704,6 +704,15 @@ void WifiNetworks::cancel() {
 }
 
 void WifiNetworks::forget(const std::string &id, Bus::Done done) {
+    if (owner_.empty()) {
+        bus_.loop().defer([done = std::move(done)] {
+            if (done) {
+                done(std::unexpected(
+                    BusError{{"NetworkManager is not running"}, SD_BUS_ERROR_SERVICE_UNKNOWN}));
+            }
+        });
+        return;
+    }
     std::vector<std::string> paths;
     for (const auto &[path, profile] : profiles_) {
         if (profile.wifi && id_of(profile.ssid, profile.security) == id) {

@@ -96,7 +96,7 @@ ui.defaults {
 }
 ```
 
-Every value can be a function, so a theme can change while Minnow runs. Call `ui.defaults` once at the top of `init.lua`. If you call it again, the new values are added.
+Every option can be a function, so a theme can change while Minnow runs. Only the tables `shadow`, `gradient` and `change` need plain values, because they are used when another value is read. For a shadow that changes, give `shadow` of an element or its kind a function that returns the whole shadow. Call `ui.defaults` once at the top of `init.lua`. If you call it again, the new values are added.
 
 **The nearest one counts.** Minnow looks for an option in this order and takes the first it finds:
 
@@ -107,6 +107,10 @@ Every value can be a function, so a theme can change while Minnow runs. Call `ui
 5. [What Minnow does if you say nothing](#what-minnow-does-if-you-say-nothing).
 
 So a `color` on your bar also counts for a text, whatever `ui.defaults` says. States such as `hover` in `ui.defaults` work as if they were written in each element.
+
+Tooltips and the message about mistakes in the config have a `color` and a `background` that go together. In there, these two do not come from `all` and `text`, so a dark text color for your light bar cannot make them unreadable. Change them in the tables `tooltip` and `mistakes`.
+
+`padding` and `padding_left` follow the same order: a `padding` in the element counts more than a `padding_left` in `ui.defaults`. If both are in the same place, the one for the side counts. An element and its `style` are one place.
 
 ## Hover, pressed, focused and disabled
 
@@ -255,7 +259,7 @@ If your colors never change, a plain table is simpler and does the same without 
 
 ## What Minnow does if you say nothing
 
-All defaults of Minnow are in these tables. To change one for everything, write it into the table of `ui.defaults` with the name in the heading. To change it in one place, give the option to that element or window.
+All defaults of Minnow are in these tables. To change one for everything, write it into the table of `ui.defaults` with the name in the heading. To change it in one place, give the option to that element or window. Options that say what one element shows or does, such as `text`, `value`, `checked` and `enabled`, have no place in `ui.defaults`. What they start with is in [the reference](reference/ui.md).
 
 <!-- defaults -->
 #### Every element: `all`
@@ -282,7 +286,7 @@ All defaults of Minnow are in these tables. To change one for everything, write 
 | `grow` | `0` |
 | `shrink` | `1` |
 | `basis` | `"auto"` |
-| `align_self` | `align` of what is around it |
+| `align_self` | `align` of what is around it. An icon, a ring or a switch does not stretch, so it is at the start then |
 | `position` | `"relative"` |
 | `top` | where the layout puts it |
 | `right` | where the layout puts it |
@@ -290,7 +294,6 @@ All defaults of Minnow are in these tables. To change one for everything, write 
 | `left` | where the layout puts it |
 | `translate_x` | `0` |
 | `translate_y` | `0` |
-| `visible` | `true` |
 | `gap` | `0` |
 | `row_gap` | `gap` |
 | `column_gap` | `gap` |
@@ -318,19 +321,18 @@ All defaults of Minnow are in these tables. To change one for everything, write 
 | `strikethrough` | `false` |
 | `letter_spacing` | `0` |
 | `line_height` | `0` |
+| `tab_width` | `8` |
 | `text_align` | `"start"` |
 | `wrap` | `false` |
 | `max_lines` | `0` |
 | `shorten` | `"end"` |
 | `shorten_text` | `"…"` |
 | `fit` | `"contain"` |
-| `value` | `0` |
 | `min` | `0` |
 | `max` | `100` |
 | `step` | `1` |
 | `key_step` | `"1%"` |
 | `vertical` | `false` |
-| `checked` | `false` |
 | `thickness` | `4` |
 | `track_color` | `"#ffffff30"` |
 | `fill_color` | the color of the text |
@@ -344,7 +346,6 @@ All defaults of Minnow are in these tables. To change one for everything, write 
 | `selection_color` | `"#5080d0a0"` |
 | `caret_color` | the color of the text |
 | `caret_width` | `1` |
-| `password` | `false` |
 | `password_character` | `"•"` |
 | `read_only` | `false` |
 | `max_length` | `4096` |
@@ -366,9 +367,7 @@ All defaults of Minnow are in these tables. To change one for everything, write 
 | `page_step` | `"90%"` |
 | `row_height` | `32` |
 | `row_height_varies` | `false` |
-| `enabled` | `true` |
 | `focusable` | `false` |
-| `autofocus` | `false` |
 | `cursor` | a hand on what can be clicked, a text cursor in an entry |
 | `tooltip_side` | `"bottom"` |
 | `tooltip_distance` | `4` |
@@ -432,6 +431,7 @@ All defaults of Minnow are in these tables. To change one for everything, write 
 | Option | If you say nothing |
 | --- | --- |
 | `shrink` | `0` |
+| `align_self` | `"stretch"` |
 | `thickness` | `1` |
 | `role` | `"separator"` |
 

@@ -89,13 +89,14 @@ Other parts bind their own protocols with `connection.bind<T>()`.
 | `finder` | Asks Fontconfig which font file fits a style or a character |
 | `font` | Opens font files and remembers which one shows which characters |
 | `shaper` | Splits text where font, script or direction change, and lets HarfBuzz turn it into glyphs |
-| `glyphs` | Draws glyphs with FreeType and keeps the pictures, up to 768 KiB |
+| `glyphs` | Draws glyphs with FreeType and keeps the pictures, up to 768 KiB. More only while it is on the screen, such as a grid of emoji |
 | `engine`, `layout` | Lines, shortening and alignment, then drawing and carets |
 
-Two things may look odd, and both save memory:
+Three things may look odd. The first two save memory:
 
-- **Fontconfig runs in a child process.** It leaves about 0.5 MiB behind when it is unloaded, and nothing when the process ends. The child starts when a font has to be found and ends at the next `draw()` or `shrink()`.
+- **Fontconfig runs in a child process.** It leaves about 0.5 MiB behind when it is unloaded, and nothing when the process ends. The child starts when a font has to be found and ends at the next `draw()` or `shrink()`. Only if it is needed again within two seconds, it stays a little longer. If it does not answer within two seconds, for example because a network drive is gone, texts are shown with the fonts that are known. When the answer comes, `Engine::on_outdated()` tells the shell, which lays out everything again.
 - **FreeType has its own small allocator.** What it needs while drawing would otherwise leave holes in the heap.
+- **Fonts are checked before they are used.** Their files are mapped, not read, so somebody who writes to one could end Minnow with a SIGBUS. `FontBook::check_files()` notices it before the next text and opens the font again. It asks once every few milliseconds, and again after waiting for Fontconfig, so only a font that is cut off at the very moment of drawing is still a danger. A signal handler would not help much there: HarfBuzz and FreeType trust what they checked before, and other bytes in the same place are as bad as missing ones. Texts that were already laid out lose letters then. They are laid out again as well.
 
 `tests/budget/text_memory.cpp` holds the accepted memory of each step, from a Latin bar to Chinese and Arabic.
 
@@ -148,11 +149,13 @@ To run `minnow` from a build folder, set `MINNOW_IMAGE` to `build/src/image/prog
 
 ## Icons and pictures
 
-The shell never decodes a file. `image::Cache` sends requests to `minnow-image`, which finds icons in the theme, starts one process for each file and returns the pixels in sealed memory files. It exits 200 ms after the last answer.
+The shell never decodes a file. `image::Cache` sends requests to `minnow-image`, which finds icons in the theme, starts one process for each picture and returns the pixels in sealed memory files. It exits 200 ms after the last answer.
 
-- **The process that decodes** can compute and read fonts, and nothing else: no other files, no network, no new programs, 2 seconds of processor time. Up to four run at once, so an endless file does not hold up the others.
+- **No drive can hold up the shell.** `Cache` only asks the kernel what it remembers about a file, to notice changes. Everything that may wait for a disk or a network drive, such as opening the file or looking into the icon folder of an app, happens in the process for that picture. If its file does not come within 0.1 seconds, the next picture starts without waiting for it. After ten seconds the picture fails. At most about eight processes wait for the same drive, because not even `SIGKILL` ends them while it is gone. Other pictures from there start when one of the eight has its file. The helper runs on until such processes are gone, so that no later helper adds more.
+- **The process that decodes** has read the file before. From then on it can compute and read fonts, and nothing else: no other files, no network, no new programs.
+- **Large pictures take turns.** Up to three pictures are decoded at once, each with 128 MiB of memory and 0.3 seconds of processor time, which is enough for nearly all. One that needs more starts again when no other such picture is at work, with 640 MiB and 2 seconds. So files that are made to unpack to a gigabyte neither fill the memory nor hold up the others. A picture whose file comes late waits for its turn as well, so this also holds when many arrive in the same moment.
 - **librsvg gets no address** for the drawing, so it refuses references to other files.
-- **Drawn icons are kept** in `~/.cache/minnow/images`, at most 16 MiB. Then even librsvg is not needed.
+- **Drawn icons are kept** in `~/.cache/minnow/images`, at most 16 MiB. Then even librsvg is not needed. If the kernel still has such an icon in memory, the helper returns it without starting a process.
 - **Raw pixels** from tray icons and notifications need no decoder. `image::from_raw` checks them inside the shell.
 - **Pictures from other programs** have names such as `memory:5`, see `src/base/picture.hpp`. A config uses them like any other icon or picture, and never sees the pixels. If one comes as a file, it goes to `minnow-image` in a memory file and is not kept on disk.
 
@@ -324,8 +327,11 @@ Looks, layout, times that can be seen and formats belong to the config: `src/ui/
 | The limits above, those in `base/limits.hpp` and the sizes of caches | No program and no config can use up the memory |
 | A click counts for 1 second as the reason to open a menu | Later, a menu could take the keyboard while the user types elsewhere |
 | 5 attempts, 1 second apart, to show a window that the compositor closed. They count anew after 60 seconds | Minnow and the compositor must not fight |
+| 1 to 64 seconds before a reload that the config asks for by itself, while something is wrong with it. The time doubles while new mistakes come up, and handlers, commands and changed files do not wait | The message about mistakes is made by the config too. If it asked for a reload, that would never end |
 | 8 moves of the focus by handlers that answer each other | They would never end |
 | A shortened text ends in at most 16 characters of `shorten_text` | It is made again for each text that does not fit |
+| At most 32 bytes of `password_character` | They are repeated for each letter of a password |
+| In the order of the apps, a start counts half as much after 14 days | It only decides which app comes first |
 | How long a program may take to answer: 2 to 90 seconds | One that hangs must not hold up the others. `on_done` gets `"timed_out"`, `"no_answer"` or `"unavailable"` |
 | Changes of other programs are collected for 10 to 150 milliseconds | One that changes something all the time must not keep the processor busy |
 | A list keeps 4 rows out of sight, and letters are made 64 pixels before they are seen | It saves work and does not change the picture |

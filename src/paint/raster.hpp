@@ -64,6 +64,7 @@ class Raster final : public Canvas {
     void push_clip(const Rect &rect, const Corners &corners) override;
     void push_opacity(const Rect &bounds, float opacity) override;
     void pop() override;
+    Area visible() const override;
 
     void clear(const Area &area, Color color) override;
     void box(const Rect &rect, const Corners &corners, const Fill &fill) override;
@@ -116,7 +117,7 @@ class Raster final : public Canvas {
     int clip(const Row &row, Span &span, bool soft);
 
     // Calls use(part) for each part of the area that is damaged and visible.
-    template <class Use> void each_part(const Area &area, const Use &use);
+    template <class Use> void each_part(const Area &area, const Use &use) const;
     void draw(const Shape &shape, const Area &area, const Paint &paint, bool soft = false);
     void draw_span(const Row &row, int rows, const Span &span, const Paint &paint);
     void draw_color(const Row &row, int rows, const Span &span, std::uint32_t color);

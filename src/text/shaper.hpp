@@ -32,6 +32,7 @@ struct ShapedRun {
     // How far the glyphs reach above and below the baseline. Only for fallback
     // fonts, whose glyphs may not fit into a line made for the main font.
     float ascent = 0, descent = 0;
+    float reach = 0; // how far glyphs are moved from their place, such as marks
     bool right_to_left = false;
 };
 

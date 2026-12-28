@@ -228,6 +228,26 @@ TEST(Raster, DrawsOnlyTheDamageAndAlwaysTheSame) {
     }
 }
 
+TEST(Raster, TellsWhatIsVisible) {
+    std::vector<std::uint32_t> pixels(100 * 50);
+    Raster raster;
+    EXPECT_EQ(raster.visible().width, 0);
+    const std::array<Area, 2> damage{{{10, 5, 10, 10}, {60, 20, 200, 10}}};
+    raster.begin({pixels.data(), 100, 50, 100}, damage);
+    EXPECT_EQ(raster.visible(), (Area{10, 5, 90, 25}));
+    raster.push_clip({0, 0, 30.5F, 12}, {});
+    EXPECT_EQ(raster.visible(), (Area{10, 5, 10, 7}));
+    raster.push_opacity({12, 0, 50, 50}, 0.5F);
+    EXPECT_EQ(raster.visible(), (Area{12, 5, 8, 7}));
+    raster.push_clip({30, 0, 10, 10}, {});
+    EXPECT_EQ(raster.visible().width, 0);
+    raster.pop();
+    raster.pop();
+    raster.pop();
+    EXPECT_EQ(raster.visible(), (Area{10, 5, 90, 25}));
+    raster.end();
+}
+
 TEST(Raster, DamageIsKeptWithoutOverlaps) {
     Picture picture(100, 100);
     Raster raster;

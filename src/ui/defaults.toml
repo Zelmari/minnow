@@ -49,6 +49,7 @@ underline = false
 strikethrough = false
 letter_spacing = 0
 line_height = 0
+tab_width = 8
 text_align = "start"
 wrap = false
 max_lines = 0
@@ -143,6 +144,7 @@ grow = 1
 
 [separator]
 shrink = 0
+align_self = "stretch"
 thickness = 1
 role = "separator"
 
@@ -282,7 +284,7 @@ padding_top = "`padding`"
 padding_right = "`padding`"
 padding_bottom = "`padding`"
 padding_left = "`padding`"
-align_self = "`align` of what is around it"
+align_self = "`align` of what is around it. An icon, a ring or a switch does not stretch, so it is at the start then"
 top = "where the layout puts it"
 right = "where the layout puts it"
 bottom = "where the layout puts it"

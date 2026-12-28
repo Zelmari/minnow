@@ -198,5 +198,5 @@ class Defaults:
             entries |= self.notes
             order = list(self.definitions.properties)
             entries = {option: entries[option] for option in order
-                       if option in entries and option != "count"}
+                       if option in entries and option not in self.definitions.single}
         return text + "".join(f"| `{option}` | {value} |\n" for option, value in entries.items())

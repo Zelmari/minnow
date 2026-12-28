@@ -72,6 +72,42 @@ TEST_F(WithDefaults, TheNearestOneCounts) {
     EXPECT_EQ(size(), 13);
 }
 
+TEST_F(WithDefaults, TooltipsAndTheMessageKeepColorsThatGoTogether) {
+    Node *text = window.add(Type::text);
+    Node *button = window.add(Type::button);
+    Node *inside = window.add(Type::text, button);
+    for (const Group group : {Group::all(), Group(Type::text)}) {
+        defaults.set(group, Prop::color, Value::color(red));
+        defaults.set(group, Prop::background, Value::color(red));
+        defaults.set(group, Prop::size, px(20));
+    }
+    defaults.set(Type::button, Prop::color, Value::color(blue));
+    for (const Surface surface : {Surface::tooltip, Surface::mistakes}) {
+        SCOPED_TRACE(name(surface));
+        use(surface);
+        const auto &root = window.tree.root();
+        EXPECT_EQ(root.get(Prop::background).color(),
+                  initial_value(surface, Prop::background).color());
+        EXPECT_EQ(text->get(Prop::color).color(), initial_value(surface, Prop::color).color());
+        EXPECT_FALSE(text->get(Prop::background));
+        EXPECT_FALSE(button->get(Prop::background));
+        EXPECT_EQ(inside->get(Prop::color).color(), blue);
+        EXPECT_EQ(text->get(Prop::size).number(), 20) << "only colors have to go together";
+        // Their own tables count, and so does what an element says.
+        const auto before = defaults;
+        defaults.set(surface, Prop::color, Value::color(green));
+        use(surface);
+        EXPECT_EQ(text->get(Prop::color).color(), green);
+        text->set(Prop::color, Value::color(blue));
+        EXPECT_EQ(text->get(Prop::color).color(), blue);
+        text->unset(Prop::color);
+        defaults = before;
+    }
+    use(Surface::bar);
+    EXPECT_EQ(text->get(Prop::color).color(), red);
+    EXPECT_EQ(text->get(Prop::background).color(), red);
+}
+
 TEST_F(WithDefaults, StatesCountAsIfTheElementSaidThem) {
     Node *button = window.add(Type::button);
     button->set(Prop::width, px(50));
@@ -156,6 +192,79 @@ TEST_F(WithDefaults, ReachTheLayoutAtOnce) {
     row->set(Prop::gap, px(0));
     window.frame();
     EXPECT_EQ(second->box().x, 14);
+}
+
+TEST_F(WithDefaults, TheNearestOneCountsForSidesToo) {
+    Node *row = window.add(Type::row);
+    Node *first = window.add(Type::box, row);
+    Node *second = window.add(Type::box, row);
+    for (Node *box : {first, second}) {
+        box->set(Prop::width, px(10));
+        box->set(Prop::height, px(10));
+    }
+    row->set(Prop::align, Value::choice(Align::start));
+    const auto places = [&] {
+        window.frame();
+        window.check_picture();
+        return std::pair(first->box().x, second->box().x);
+    };
+    using Places = std::pair<float, float>;
+    defaults.set(Group::all(), Prop::padding, px(1));
+    defaults.set(Type::row, Prop::padding_left, px(20));
+    defaults.set(Type::row, Prop::column_gap, px(30));
+    defaults.set(Type::box, Prop::margin_left, px(5));
+    use();
+    EXPECT_EQ(places(), Places(25, 70));
+    // What an element says for all sides beats a default for one of them.
+    row->set(Prop::padding, px(0));
+    EXPECT_EQ(places(), Places(5, 50));
+    row->set(Prop::gap, px(2));
+    EXPECT_EQ(places(), Places(5, 22));
+    first->set(Prop::margin, px(0));
+    EXPECT_EQ(places(), Places(0, 17));
+    // In the same place, the one for a side counts.
+    row->set(Prop::padding_left, px(3));
+    row->set(Prop::column_gap, px(4));
+    first->set(Prop::margin_left, px(1));
+    EXPECT_EQ(places(), Places(4, 23));
+    // The default for a kind is nearer than the one for everything.
+    row->unset(Prop::padding);
+    row->unset(Prop::padding_left);
+    defaults.set(Type::row, Prop::padding_left, {});
+    defaults.set(Type::row, Prop::padding, px(6));
+    defaults.set(Group::all(), Prop::padding_left, px(40));
+    defaults.set(Type::box, Prop::padding_left, px(0));
+    use();
+    EXPECT_EQ(places().first, 7);
+    // States in the defaults work as if the element had them.
+    defaults.set(Type::row, Prop::padding_left, px(9), State::disabled);
+    use();
+    row->set(Prop::padding, px(0));
+    EXPECT_EQ(places().first, 1);
+    row->set(Prop::enabled, Value::boolean(false));
+    EXPECT_EQ(places().first, 10);
+}
+
+TEST_F(WithDefaults, AValueThatChangesSlowlyIsNoNearer) {
+    Node *row = window.add(Type::row);
+    Node *box = window.add(Type::box, row);
+    box->set(Prop::width, px(10));
+    box->set(Prop::height, px(10));
+    row->set(Prop::transition, px(0.1F));
+    row->set(Prop::padding, px(11), State::disabled);
+    defaults.set(Type::row, Prop::padding_left, px(20));
+    defaults.set(Group::all(), Prop::padding, px(1));
+    use();
+    window.frame();
+    EXPECT_EQ(box->box().x, 20);
+    row->set(Prop::enabled, Value::boolean(false));
+    window.settle();
+    EXPECT_EQ(box->box().x, 11);
+    row->set(Prop::enabled, Value::boolean(true));
+    for (int i = 0; i < 4; ++i) {
+        window.frame(20ms);
+        EXPECT_EQ(box->box().x, 20);
+    }
 }
 
 TEST_F(WithDefaults, AppearAndDisappear) {
@@ -383,6 +492,30 @@ TEST_F(WithDefaults, StepsOfASliderWithoutASize) {
     slider->set(Prop::key_step, Value::percent(20));
     window.key(Key::right);
     EXPECT_FLOAT_EQ(slider->target(Prop::value).number(), 13.5F);
+}
+
+TEST_F(WithDefaults, TabsAreAsWideAsTheConfigLikes) {
+    window.add(Type::text)->set(Prop::text, Value::text("a\tb"));
+    window.frame();
+    EXPECT_EQ(window.text.tab_width, 8);
+    window.tree.root().set(Prop::tab_width, px(4));
+    window.frame();
+    EXPECT_EQ(window.text.tab_width, 4);
+}
+
+TEST_F(WithDefaults, SeparatorsStretchUnlessTheConfigSaysNo) {
+    Node *row = window.add(Type::row);
+    row->set(Prop::height, px(30));
+    Node *line = window.add(Type::separator, row);
+    window.frame();
+    EXPECT_EQ(line->box().height, 30);
+    ASSERT_TRUE(line->get(Prop::align_self)) << "it is in defaults.toml, not in the code";
+    EXPECT_EQ(line->get(Prop::align_self).choice<Align>(), Align::stretch);
+    defaults.set(Type::separator, Prop::align_self, Value::choice(Align::center));
+    defaults.set(Type::separator, Prop::height, px(10));
+    use();
+    window.frame();
+    EXPECT_EQ(line->box().y, 10);
 }
 
 TEST_F(WithDefaults, SizesOfControls) {

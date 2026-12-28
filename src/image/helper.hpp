@@ -13,7 +13,8 @@
 namespace minnow::image {
 
 // Runs minnow-image while there is something to decode. Requests that come
-// close together share one run, and the helper is gone soon after the last answer.
+// close together share one run, and the helper is gone soon after the last answer,
+// unless it has to keep an eye on processes that wait for a dead drive.
 class Helper {
   public:
     struct Answer {
@@ -52,8 +53,9 @@ class Helper {
         std::uint32_t id;
         std::string message;
         Fd file;
-        bool again = false; // a helper stopped while it had this
-        bool alone = false; // not together with others, because it may be the reason
+        bool again = false;   // a helper stopped while it had this
+        bool alone = false;   // not together with others, because it may be the reason
+        bool waiting = false; // for its drive, so it does not count for the limit
     };
     // What to do with the requests that a stopped helper had. None goes out more
     // than twice.

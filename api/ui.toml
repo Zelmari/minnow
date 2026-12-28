@@ -261,7 +261,7 @@ name = "Looks"
 summary = """
 Colors are `"#rrggbb"` or `"#rrggbbaa"`, where `aa` is how opaque it is, from `00` to `ff`.
 
-A gradient is a list of colors: `{ "#ff0000", "#0000ff", angle = 90 }`. An angle of 0 points up, and 90 to the right. Each color can be `{ "#ff0000", 25 }`, with its place in percent. `kind` can be `"linear"`, `"radial"` or `"conic"`.
+A gradient is a list of colors: `{ "#ff0000", "#0000ff", angle = 90 }`. An angle of 0 points up, and 90 to the right. Each color can be `{ "#ff0000", 25 }`, with its place in percent. `kind` can be `"linear"`, `"radial"` or `"conic"`. A conic one goes around the middle and begins at its `angle`, which is 0 if you do not say.
 """
 properties = [
   { name = "background", summary = "A color or a gradient.", synonyms = ["background_color", "bg", "bg_color", "fill"] },
@@ -292,6 +292,7 @@ properties = [
   { name = "strikethrough", summary = "A line through the text.", synonyms = ["strikeout", "line_through"] },
   { name = "letter_spacing", summary = "More or less space between letters.", synonyms = ["tracking"] },
   { name = "line_height", summary = "The height of a line as a multiple of the size, such as `1.5`. 0 leaves it to the font." },
+  { name = "tab_width", summary = "How far apart the places are where a text goes on after a tab, in spaces.", synonyms = ["tab_size", "tab_stops"] },
   { name = "text_align", summary = "Where lines are if there is room left. `\"start\"` is the right side for Arabic and Hebrew.", synonyms = ["halignment", "horizontal_alignment", "xalign"] },
   { name = "wrap", summary = "`true` or `\"word\"` starts a new line when the text is too wide, `\"anywhere\"` also inside of words.", synonyms = ["word_wrap", "wrap_mode", "white_space"] },
   { name = "max_lines", summary = "The most lines, and 0 for any number.", synonyms = ["lines", "line_clamp", "maximum_line_count"] },
@@ -560,7 +561,7 @@ There is one table for each kind of element or window, with the options it has: 
 - `mistakes`: the message that appears when a config has a mistake.
 - `shadow`, `gradient` and `change`: the entries of a `shadow`, of a gradient and of a `transition` that are left out.
 
-The nearest one counts: what an element says itself or gets from what is around it, then the default for its kind, then `all`, then what Minnow does. A value can be a function, as everywhere. If you call `ui.defaults` again, the new values are added to the ones before.
+The nearest one counts: what an element says itself or gets from what is around it, then the default for its kind, then `all`, then what Minnow does. An option can be a function, as everywhere, except in `shadow`, `gradient` and `change`. If you call `ui.defaults` again, the new values are added to the ones before.
 """
 parameters = [
   { name = "defaults", type = "data", summary = "One table with options for each kind of element or window." },
@@ -674,7 +675,7 @@ Windows also take the options from "Looks" and "Text", `padding`, `gap`, `enter`
 properties = [
   "background", "radius", "border_width", "border_color", "shadow", "opacity", "transition",
   "color", "font", "size", "weight", "italic", "underline", "strikethrough", "letter_spacing",
-  "line_height", "text_align", "wrap", "padding", "padding_top", "padding_right",
+  "line_height", "tab_width", "text_align", "wrap", "padding", "padding_top", "padding_right",
   "padding_bottom", "padding_left", "gap", "align", "justify", "overflow", "enter", "leave",
   "style", "on_key",
 ]

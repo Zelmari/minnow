@@ -244,6 +244,8 @@ class Engine {
     const std::vector<std::string> &files() const noexcept { return files_; }
     // The place in the config that is calling a binding right now.
     std::pair<std::uint16_t, std::uint32_t> place(lua_State *state);
+    // Where the function on top of the stack was written.
+    std::pair<std::uint16_t, std::uint32_t> place_of_function(lua_State *state);
 
     // The config has set a field that has a default.
     void remember_setting(const Type &type, unsigned member, Source &source);

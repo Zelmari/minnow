@@ -1,5 +1,7 @@
 #include "shell/tooltip.hpp"
 
+#include "script/element.hpp"
+
 namespace minnow::shell {
 namespace {
 
@@ -30,9 +32,22 @@ std::uint32_t callback_of(const ui::Node &element) {
 
 } // namespace
 
+class Tooltip::Content final : public Scene {
+  public:
+    using Scene::Scene;
+    void fill_row(ui::Node &list, std::uint32_t callback, std::size_t index,
+                  ui::Node &row) override {
+        if (made) {
+            made->fill_row(list, callback, index, row);
+        }
+    }
+    std::shared_ptr<script::Content> made; // keeps up to date what a function made
+};
+
 Tooltip::Tooltip(Screen &screen, View &parent, const ui::Node &element)
     : View(screen), parent_(parent), element_(element.handle()), callback_(callback_of(element)) {
-    auto scene = std::make_unique<Scene>(screen.toolkit());
+    auto scene = std::make_unique<Content>(screen.toolkit());
+    auto &content = *scene;
     auto popup =
         std::make_unique<wayland::Popup>(parent.window(), *this, wayland::Popup::Options{});
     popup_ = popup.get();
@@ -42,7 +57,7 @@ Tooltip::Tooltip(Screen &screen, View &parent, const ui::Node &element)
     auto &box = this->scene()->tree().root();
     follow(element);
     if (callback_ != 0) {
-        content_ = parent.scene()->fill_tooltip(callback_, box);
+        content.made = parent.scene()->fill_tooltip(callback_, box);
     } else {
         label_ = box.append(screen.toolkit().elements.create(ui::Type::text));
         label_->set(Prop::text, Value::text(element.get(Prop::tooltip).text()));

@@ -40,6 +40,7 @@ enum class WifiProblem : std::uint8_t {
     no_address,
     denied,
     cancelled,
+    unavailable,
     failed
 };
 std::string_view to_string(WifiProblem problem) noexcept;

@@ -117,6 +117,7 @@
 ---@field strikethrough? (boolean|fun(): any) A line through the text.
 ---@field letter_spacing? (number|fun(): any) More or less space between letters.
 ---@field line_height? (number|fun(): any) The height of a line as a multiple of the size, such as `1.5`. 0 leaves it to the font.
+---@field tab_width? (number|fun(): any) How far apart the places are where a text goes on after a tab, in spaces.
 ---@field text_align? ("start"|"center"|"end"|"left"|"right"|fun(): any) Where lines are if there is room left. `"start"` is the right side for Arabic and Hebrew.
 ---@field wrap? (boolean|"none"|"word"|"anywhere"|fun(): any) `true` or `"word"` starts a new line when the text is too wide, `"anywhere"` also inside of words.
 ---@field id? (string|fun(): any) A name for `ui.find` and for `attach_to` of a popup.
@@ -357,6 +358,7 @@
 ---@field strikethrough? (boolean|fun(): any) A line through the text.
 ---@field letter_spacing? (number|fun(): any) More or less space between letters.
 ---@field line_height? (number|fun(): any) The height of a line as a multiple of the size, such as `1.5`. 0 leaves it to the font.
+---@field tab_width? (number|fun(): any) How far apart the places are where a text goes on after a tab, in spaces.
 ---@field text_align? ("start"|"center"|"end"|"left"|"right"|fun(): any) Where lines are if there is room left. `"start"` is the right side for Arabic and Hebrew.
 ---@field wrap? (boolean|"none"|"word"|"anywhere"|fun(): any) `true` or `"word"` starts a new line when the text is too wide, `"anywhere"` also inside of words.
 ---@field padding? (number|string|number[]|table|fun(): any) Empty space inside, around its content. Written like `margin`.
@@ -537,7 +539,7 @@ function ui.when(options) end
 ---- `mistakes`: the message that appears when a config has a mistake.
 ---- `shadow`, `gradient` and `change`: the entries of a `shadow`, of a gradient and of a `transition` that are left out.
 ---
----The nearest one counts: what an element says itself or gets from what is around it, then the default for its kind, then `all`, then what Minnow does. A value can be a function, as everywhere. If you call `ui.defaults` again, the new values are added to the ones before.
+---The nearest one counts: what an element says itself or gets from what is around it, then the default for its kind, then `all`, then what Minnow does. An option can be a function, as everywhere, except in `shadow`, `gradient` and `change`. If you call `ui.defaults` again, the new values are added to the ones before.
 ---@type fun(defaults: minnow.defaults)
 ui.defaults = nil
 

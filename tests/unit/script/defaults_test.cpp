@@ -145,6 +145,73 @@ TEST_F(DefaultsTest, PartsOfValues) {
     EXPECT_EQ(transition.easing, ui::easing::linear);
 }
 
+TEST_F(DefaultsTest, PartsCountForEverythingInTheSameCall) {
+    // Lua gives the entries of a table in another order each time.
+    for (int i = 0; i < 20; ++i) {
+        restart_with_windows();
+        ASSERT_TRUE(show_content(R"(
+            ui.defaults {
+              shadow = { color = "#ff0000" }, gradient = { angle = 90 }, change = { delay = 1 },
+              box = { shadow = { y = 2 }, background = { "#000000", "#ffffff" },
+                      transition = { opacity = 0.5 } },
+            })",
+                                 "ui.box { id = 'box' }"))
+            << all_problems();
+        const auto &box = node("box");
+        ASSERT_EQ(box.get(Prop::shadow).shadows()[0].color, red);
+        ASSERT_EQ(box.get(Prop::background).fill().angle, 90);
+        ASSERT_EQ(box.get(Prop::transition).transitions()[0].delay, 1);
+    }
+}
+
+TEST_F(DefaultsTest, AnglesAreForTheirKindOfGradient) {
+    const auto angles =
+        [this](const std::string &gradient) {
+            restart_with_windows();
+            EXPECT_TRUE(show_content("ui.defaults { gradient = " + gradient + " }", R"(ui.row {
+            ui.box { id = "plain", background = { "#000000", "#ffffff" } },
+            ui.box { id = "linear", background = { "#000000", "#ffffff", kind = "linear" } },
+            ui.box { id = "conic", background = { "#000000", "#ffffff", kind = "conic" } },
+        })")) << all_problems();
+            std::vector<float> result;
+            for (const char *id : {"plain", "linear", "conic"}) {
+                result.push_back(node(id).get(Prop::background).fill().angle);
+            }
+            return result;
+        };
+    using Angles = std::vector<float>;
+    EXPECT_EQ(angles("{}"), (Angles{180, 180, 0}));
+    EXPECT_EQ(angles("{ angle = 90 }"), (Angles{90, 90, 0}));
+    EXPECT_EQ(angles("{ kind = 'conic' }"), (Angles{0, 180, 0}));
+    EXPECT_EQ(angles("{ kind = 'conic', angle = 90 }"), (Angles{90, 180, 90}));
+}
+
+TEST_F(DefaultsTest, ShadowsHaveLimits) {
+    ASSERT_TRUE(show(R"(
+        ui.defaults { shadow = { blur = -5 } }
+        ui.defaults { shadow = { x = 1e9 } }
+        ui.defaults { box = { shadow = { spread = -1e300 } } })"));
+    for (const std::string_view expected : {
+             "'shadow' has a wrong 'blur', which must be from 0 to 1000",
+             "'shadow' has a wrong 'x', which must be from -1000 to 1000",
+             "'shadow' of 'box' has a wrong 'spread', which must be from -1000 to 1000",
+         }) {
+        EXPECT_NE(all_problems().find(expected), std::string::npos) << expected << "\nis not in\n"
+                                                                    << all_problems();
+    }
+    // What a function works out may miss them by a little.
+    restart_with_windows();
+    ASSERT_TRUE(show_content("ui.defaults { shadow = { y = 2 } }", R"(ui.box { id = "box",
+        shadow = function() return { blur = -0.1, x = 1e300 } end })"))
+        << all_problems();
+    const auto shadows = node("box").get(Prop::shadow).shadows();
+    ASSERT_EQ(shadows.size(), 1U);
+    EXPECT_EQ(shadows[0].blur, 0);
+    EXPECT_EQ(shadows[0].x, 1000);
+    EXPECT_EQ(shadows[0].y, 2);
+    EXPECT_EQ(all_problems(), "");
+}
+
 TEST_F(DefaultsTest, SayWhatIsWrong) {
     ASSERT_TRUE(show(R"(
         ui.defaults {

@@ -22,7 +22,7 @@ const Value &initial_value(Surface surface, Prop prop) noexcept;
 struct Parts {
     paint::Shadow shadow;
     paint::Fill::Kind gradient;
-    float angle; // of linear gradients
+    float angle; // of gradients of this kind
     float delay;
     Easing easing;
 };

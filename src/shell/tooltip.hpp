@@ -19,6 +19,7 @@ class Tooltip final : public View {
     bool empty() const noexcept;
 
   private:
+    class Content;
     bool arrange() override;
     void follow(const ui::Node &element);
 
@@ -30,7 +31,6 @@ class Tooltip final : public View {
     std::uint32_t callback_ = 0; // 0 if it is a text
     ui::Node *label_ = nullptr;  // for a text
     wayland::Popup *popup_ = nullptr;
-    std::shared_ptr<void> content_; // keeps up to date what a function made
 };
 
 } // namespace minnow::shell

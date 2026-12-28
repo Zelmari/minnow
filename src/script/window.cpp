@@ -95,14 +95,18 @@ Window::Options Window::defaults(Elements *elements, WindowKind kind) {
     unsigned member = 0;
     for (std::string_view rest = info(kind).options; !rest.empty(); ++member) {
         const std::string name(next_word(rest));
-        const Origin origin{.role = name, .element = "ui.defaults"};
         const int type = lua_getfield(state, top + 1, name.c_str());
+        const auto [file, line] = type == LUA_TFUNCTION ? engine.place_of_function(state)
+                                                        : std::pair<std::uint16_t, std::uint32_t>();
+        const Origin origin{
+            .role = name, .element = "ui.defaults", .file = file, .line = line, .repeats = true};
         if (type == LUA_TFUNCTION && !engine.call(0, 1, origin)) {
             continue;
         }
         if (!lua_isnil(state, -1)) {
             if (auto fault = read_member(engine, member, options)) {
                 fault->word = name;
+                fault->call.clear(); // the function can be far below the call
                 engine.complain(origin, std::move(*fault));
             }
         }

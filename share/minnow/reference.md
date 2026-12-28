@@ -231,6 +231,8 @@ Loads the config again. If the new one has a mistake, the old one keeps running.
 
 You rarely need this: Minnow reloads by itself when a file of the config changes.
 
+In a command or in a handler of an element, such as `on_click`, it always works at once. Anywhere else, such as in a timer or `minnow.watch`, it waits for a second or longer after a mistake in the config, so that Minnow does not reload without an end. It then says nothing about mistakes that it has shown before.
+
 ```lua
 minnow.command("reload", function() minnow.reload() end)
 ```
@@ -710,7 +712,7 @@ Sizes are logical pixels. A size can also be a part of what is around the elemen
 - `padding_right`: number, `"50%"`. Only on the right.
 - `padding_bottom`: number, `"50%"`. Only at the bottom.
 - `padding_left`: number, `"50%"`. Only on the left.
-- `align_self`: `"stretch"`, `"start"`, `"center"`, `"end"`, `"baseline"`. Like `align` of the row or column around it, only for this element.
+- `align_self`: `"stretch"`, `"start"`, `"center"`, `"end"`, `"baseline"`, default `"stretch"` for `separator`. Like `align` of the row or column around it, only for this element.
 - `position`: `"relative"`, `"absolute"`, default `"relative"`. `"absolute"` takes it out of the row or column. It is then placed with `top`, `right`, `bottom` and `left`.
 - `top`: number, `"50%"`. Distance from the top. With `"relative"`, it moves by this much.
 - `right`: number, `"50%"`. Distance from the right.
@@ -735,7 +737,7 @@ How the elements inside are placed. For `row`, `column`, `box`, `button`, `scrol
 
 Colors are `"#rrggbb"` or `"#rrggbbaa"`, where `aa` is how opaque it is, from `00` to `ff`.
 
-A gradient is a list of colors: `{ "#ff0000", "#0000ff", angle = 90 }`. An angle of 0 points up, and 90 to the right. Each color can be `{ "#ff0000", 25 }`, with its place in percent. `kind` can be `"linear"`, `"radial"` or `"conic"`.
+A gradient is a list of colors: `{ "#ff0000", "#0000ff", angle = 90 }`. An angle of 0 points up, and 90 to the right. Each color can be `{ "#ff0000", 25 }`, with its place in percent. `kind` can be `"linear"`, `"radial"` or `"conic"`. A conic one goes around the middle and begins at its `angle`, which is 0 if you do not say.
 
 - `background`: color, gradient. A color or a gradient.
 - `radius`: number, list of 4, `"auto"`, default `"auto"` for `progress`, `slider`, `switch`. How round the corners are. `8`, or `{ 8, 8, 0, 0 }` clockwise from the top left. `"auto"` makes the ends of a slider, progress bar or switch round.
@@ -764,6 +766,7 @@ Except for `text`, `max_lines`, `shorten` and `shorten_text`, elements inside us
 - `strikethrough`: true or false. A line through the text.
 - `letter_spacing`: number, -100 to 1000. More or less space between letters.
 - `line_height`: number, 0 to 100. The height of a line as a multiple of the size, such as `1.5`. 0 leaves it to the font.
+- `tab_width`: number, 0 to 100, default `8`. How far apart the places are where a text goes on after a tab, in spaces.
 - `text_align`: `"start"`, `"center"`, `"end"`, `"left"`, `"right"`, default `"start"`. Where lines are if there is room left. `"start"` is the right side for Arabic and Hebrew.
 - `wrap`: true or false, `"none"`, `"word"`, `"anywhere"`. `true` or `"word"` starts a new line when the text is too wide, `"anywhere"` also inside of words.
 - `max_lines`: number. The most lines, and 0 for any number. For `button`, `text`.
@@ -977,7 +980,7 @@ There is one table for each kind of element or window, with the options it has: 
 - `mistakes`: the message that appears when a config has a mistake.
 - `shadow`, `gradient` and `change`: the entries of a `shadow`, of a gradient and of a `transition` that are left out.
 
-The nearest one counts: what an element says itself or gets from what is around it, then the default for its kind, then `all`, then what Minnow does. A value can be a function, as everywhere. If you call `ui.defaults` again, the new values are added to the ones before.
+The nearest one counts: what an element says itself or gets from what is around it, then the default for its kind, then `all`, then what Minnow does. An option can be a function, as everywhere, except in `shadow`, `gradient` and `change`. If you call `ui.defaults` again, the new values are added to the ones before.
 
 ```lua
 ui.defaults {
@@ -2118,6 +2121,7 @@ Why something with a network did not work.
 - `"no_address"`: It gave the computer no address.
 - `"denied"`: The user may not do this.
 - `"cancelled"`: Another attempt or the user ended it.
+- `"unavailable"`: NetworkManager is not running.
 - `"failed"`: Anything else. See the message.
 
 # minnow.notifications
