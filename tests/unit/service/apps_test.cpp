@@ -403,6 +403,53 @@ TEST_F(AppsTest, WaitsForSlowProgramsThatAppsNeed) {
     });
 }
 
+TEST_F(AppsTest, WaitsForProgramsOnADriveThatIsGoneForLong) {
+    testing::with_drives(folder, [&](testing::Drives &drives) {
+        chmod(put("real/there", "#!/bin/sh\n").c_str(), 0755);
+        add("system/a.desktop", "Alpha", "TryExec=there\n");
+        add("system/b.desktop", "Beta");
+        setenv("PATH", (std::getenv("PATH") + (":" + drives.dead)).c_str(), 1);
+        {
+            testing::SlowFolder drive(drives.connection.get(), path("real"));
+            drive.hang();
+            drive_patience = disk_patience = errand_patience = 50ms;
+            create();
+            Lines seen;
+            Scope readers;
+            readers.add<Reader>([&] { seen = ids(); });
+            run_for(1s);
+            EXPECT_EQ(seen, Lines{"b.desktop"});
+            drive.go_on();
+            EXPECT_TRUE(until([&] { return seen.size() == 2; }));
+        }
+        drives.connection.reset();
+    });
+}
+
+TEST_F(AppsTest, OrderFollowsWhenTheHistoryComesLate) {
+    testing::with_drives(folder, [&](testing::Drives &drives) {
+        put("real/apps.json", R"({"b.desktop": {"score": 5, "time": 4000000000}})");
+        add("system/a.desktop", "Alpha");
+        add("system/b.desktop", "Beta");
+        options.history = drives.dead + "/apps.json";
+        {
+            testing::SlowFolder drive(drives.connection.get(), path("real"));
+            drive.hang();
+            drive_patience = disk_patience = 50ms;
+            create();
+            Lines seen;
+            Scope readers;
+            readers.add<Reader>([&] { seen = ids(); });
+            ASSERT_TRUE(until([&] { return seen.size() == 2; }));
+            EXPECT_EQ(seen[0], "a.desktop");
+            drive.go_on();
+            EXPECT_TRUE(until([&] { return seen[0] == "b.desktop"; }));
+            apps.reset();
+        }
+        drives.connection.reset();
+    });
+}
+
 TEST_F(AppsTest, NeverStartsAnotherVersionThanTheUsersOwn) {
     testing::with_drives(folder, [&](testing::Drives &) {
         // The kernel does not remember where these lead, like after a new start.
