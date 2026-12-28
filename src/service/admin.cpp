@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cstdlib>
 #include <pwd.h>
 #include <string_view>
@@ -55,6 +56,20 @@ std::string user_name(uid_t uid) {
     return found->pw_name;
 }
 
+// Whether this user started it, also if it runs with other rights now.
+bool is_ours(const std::string &folder) {
+    const auto status = read_file(folder + "/status").value_or("");
+    constexpr std::string_view label = "\nUid:\t";
+    const auto found = status.find(label);
+    uid_t uid = 0;
+    if (found == std::string::npos ||
+        std::from_chars(status.data() + found + label.size(), status.data() + status.size(), uid)
+                .ec != std::errc{}) {
+        return true;
+    }
+    return uid == getuid();
+}
+
 // The path is what the kernel says. A program picks its other name itself, so that
 // one only counts for programs of other users, whose path nobody may see.
 void describe_program(std::string_view pid, AdminPrompt &prompt) {
@@ -70,13 +85,17 @@ void describe_program(std::string_view pid, AdminPrompt &prompt) {
         if (constexpr std::string_view mark = " (deleted)"; path.ends_with(mark)) {
             path.remove_suffix(mark.size());
         }
-        prompt.path = clean_line(path, limits::text);
-        prompt.program = clean_line(prompt.path.substr(prompt.path.rfind('/') + 1), limits::name);
+        prompt.path = clean_honest_line(path, limits::text);
+        prompt.program =
+            clean_honest_line(prompt.path.substr(prompt.path.rfind('/') + 1), limits::name);
+        return;
+    }
+    if (is_ours(folder)) {
         return;
     }
     std::string name = read_file(folder + "/comm").value_or("");
     name.resize(std::min(name.find('\n'), name.size()));
-    prompt.program = clean_line(name, limits::name);
+    prompt.program = clean_honest_line(name, limits::name);
 }
 
 void add_subject(Message &message, const std::string &session) {
@@ -224,7 +243,7 @@ void Admin::add(const Message &call) {
         if (key == "polkit.subject-pid") {
             pid = text;
         } else if (key == "command_line") {
-            prompt.command = clean_line(text, limits::text);
+            prompt.command = clean_honest_line(text, limits::text);
         }
     });
     complete = complete && reader.read(request.cookie) && !request.cookie.empty();
@@ -256,9 +275,9 @@ void Admin::add(const Message &call) {
         return;
     }
     prompt.id = std::to_string(++last_id_);
-    prompt.message = clean_line(message, limits::text);
-    prompt.action = clean_line(action, limits::name);
-    prompt.icon = clean_line(icon, limits::name);
+    prompt.message = clean_honest_line(message, limits::text);
+    prompt.action = clean_honest_line(action, limits::name);
+    prompt.icon = clean_honest_line(icon, limits::name);
     prompt.user = std::ranges::contains(prompt.users, own_user) ? own_user : prompt.users.front();
     describe_program(pid, prompt);
     requests_.push_back(std::move(request));

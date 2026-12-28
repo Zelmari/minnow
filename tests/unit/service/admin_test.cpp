@@ -307,6 +307,47 @@ TEST_F(AdminTest, KeepsAllLinesOfAnAttempt) {
     admin.cancel(prompt->id);
 }
 
+// A program of the same user can hide its path and pick its name.
+TEST_F(AdminTest, AHiddenProgramCannotPickItsName) {
+    std::array<int, 2> ends{};
+    ASSERT_EQ(pipe2(ends.data(), O_CLOEXEC), 0);
+    const pid_t child = fork();
+    if (child == 0) {
+        prctl(PR_SET_PDEATHSIG, SIGKILL);
+        prctl(PR_SET_NAME, "pacman");
+        prctl(PR_SET_DUMPABLE, 0);
+        static_cast<void>(write(ends[1], "x", 1));
+        pause();
+        _exit(0);
+    }
+    char byte = 0;
+    ASSERT_EQ(read(ends[0], &byte, 1), 1);
+    start();
+    ask({.pid = std::to_string(child)});
+    EXPECT_EQ(prompt->program, "");
+    EXPECT_EQ(prompt->path, "");
+    kill(child, SIGKILL);
+    waitpid(child, nullptr, 0);
+    close(ends[0]);
+    close(ends[1]);
+    admin.cancel(prompt->id);
+    EXPECT_EQ(outcome(), cancelled);
+    until([&] { return !prompt; });
+    // The name is all there is for programs of other users.
+    ask({.pid = "1"});
+    std::string name = read_file("/proc/1/comm").value_or("");
+    name.resize(std::min(name.find('\n'), name.size()));
+    EXPECT_EQ(prompt->program, name);
+    EXPECT_EQ(prompt->path, "");
+}
+
+TEST_F(AdminTest, TextsCannotChangeTheirDirection) {
+    start();
+    ask({.message = "a\u202eb\u2066c\u2028d", .command = "/bin/\u202els"});
+    EXPECT_EQ(prompt->message, "a\ufffdb\ufffdc d");
+    EXPECT_EQ(prompt->command, "/bin/\ufffdls");
+}
+
 TEST_F(AdminTest, ShowsWhoAsksAndForWhat) {
     admin.set_asks_at_once(true);
     start();

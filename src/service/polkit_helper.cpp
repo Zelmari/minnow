@@ -272,8 +272,8 @@ void PolkitHelper::read(Attempt &attempt) {
 void PolkitHelper::take_line(Attempt &attempt, std::string_view line) {
     const auto word = line.substr(0, line.find(' '));
     const auto text = [&] {
-        return clean_line(unescape(line.substr(std::min(word.size() + 1, line.size()))),
-                          limits::text);
+        return clean_honest_line(unescape(line.substr(std::min(word.size() + 1, line.size()))),
+                                 limits::text);
     };
     const auto events = events_;
     if (word == "PAM_PROMPT_ECHO_OFF" || word == "PAM_PROMPT_ECHO_ON") {
