@@ -4,7 +4,7 @@
 
 Installed apps: search them and start them.
 
-Apps that you start often and lately come first. New apps show up at once. The list exists only while something shows it.
+Apps that you start often and lately come first. New apps show up at once. The list exists only while something shows it. Apps on a network drive that is gone do not hold up the others, and join the list when the drive answers.
 
 ```lua
 local minnow = require("minnow")

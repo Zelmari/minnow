@@ -1,14 +1,11 @@
 #include "wayland/cursor_image.hpp"
 
-#include "base/fd.hpp"
+#include "base/files.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cstdlib>
-#include <cstring>
-#include <fcntl.h>
 #include <string>
-#include <sys/stat.h>
 
 namespace minnow::wayland {
 namespace {
@@ -67,27 +64,6 @@ std::string variable(const char *name, std::string_view otherwise) {
     return std::string(value != nullptr && *value != '\0' ? value : otherwise);
 }
 
-std::vector<std::uint8_t> read_file(const std::string &path) {
-    std::vector<std::uint8_t> data;
-    const Fd fd(open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK));
-    struct stat info{};
-    if (!fd || fstat(fd.get(), &info) != 0 || !S_ISREG(info.st_mode) || info.st_size <= 0 ||
-        static_cast<std::size_t>(info.st_size) > file_limit) {
-        return data;
-    }
-    data.resize(static_cast<std::size_t>(info.st_size));
-    std::size_t done = 0;
-    while (done < data.size()) {
-        const auto count = read(fd.get(), data.data() + done, data.size() - done);
-        if (count <= 0) {
-            break;
-        }
-        done += static_cast<std::size_t>(count);
-    }
-    data.resize(done);
-    return data;
-}
-
 std::vector<std::string> split(std::string_view text, std::string_view separators) {
     std::vector<std::string> parts;
     while (!text.empty()) {
@@ -102,8 +78,7 @@ std::vector<std::string> split(std::string_view text, std::string_view separator
 
 // The themes named after "Inherits =" in an index.theme file.
 std::vector<std::string> parents(const std::string &index) {
-    const auto file = read_file(index);
-    const std::string_view text(reinterpret_cast<const char *>(file.data()), file.size());
+    const auto text = read_file_in_time(index, file_limit).value_or("");
     for (const auto &line : split(text, "\r\n")) {
         const auto equals = line.find('=');
         if (line.starts_with("Inherits") && equals != std::string::npos) {
@@ -199,8 +174,12 @@ std::optional<CursorImage> find_cursor(Cursor cursor, int scale) {
                 if (file.empty()) {
                     continue;
                 }
-                const auto data = read_file(theme + "/cursors/" + std::string(file));
-                if (auto image = read_cursor(data, size * scale)) {
+                const auto data =
+                    read_file_in_time(theme + "/cursors/" + std::string(file), file_limit)
+                        .value_or("");
+                if (auto image = read_cursor(
+                        {reinterpret_cast<const std::uint8_t *>(data.data()), data.size()},
+                        size * scale)) {
                     return image;
                 }
             }

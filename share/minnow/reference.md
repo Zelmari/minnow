@@ -62,6 +62,7 @@ ui.bar {
 - `string.format("%d", x)` fails if `x` has a fraction. Use `math.floor(x)`.
 - Use the modules instead of running programs again and again. They update by themselves and cost nothing while nobody looks.
 - `os.execute`, `io.popen` and C modules do not exist. `os.date()` does not update, so use `minnow.time`.
+- To read or write files, prefer `minnow.files` to `io.open`: what you show updates, and a network drive that is gone cannot hold up Minnow.
 - A file that is loaded with `require` returns a table, like any Lua module.
 
 # Modules
@@ -1237,7 +1238,7 @@ When a window gets the keyboard.
 
 Installed apps: search them and start them.
 
-Apps that you start often and lately come first. New apps show up at once. The list exists only while something shows it.
+Apps that you start often and lately come first. New apps show up at once. The list exists only while something shows it. Apps on a network drive that is gone do not hold up the others, and join the list when the drive answers.
 
 ```lua
 local minnow = require("minnow")
@@ -1786,6 +1787,10 @@ Read, write and watch files.
 
 Paths start with `/` or with `~/` for your home folder. What you show updates when the file changes, also if it did not exist before.
 
+A network drive that is gone does not hold up Minnow. What you show appears as soon as the drive answers. Handlers and timers wait 0.1 seconds for it, and then `read` and `list` fail with an error. For a disk of this computer it is one second, because it may be asleep: then try again a little later. Code that runs while your config loads waits like a handler, and when Minnow starts, it gives every drive one second. Changes that other computers make on a network drive go unnoticed.
+
+Lua's own `io.open`, `io.lines`, `os.remove` and `os.rename` work too. They wait just as long, and then return an error. In that case `os.remove` and `os.rename` have changed nothing, unless the message says otherwise. But if a drive goes away while a file from `io.open` is in use, Minnow stands still until it is back. So use this module for files on a network drive.
+
 ```lua
 local ui = require("minnow.ui")
 local files = require("minnow.files")
@@ -1807,9 +1812,9 @@ The text of a file. What reads it updates when the file changes.
 
 - `path`: string. Which file.
 
-Returns string or `nil`. The text, or nil if the file does not exist, is too large or may not be read.
+Returns string or `nil`. The text, or nil if the file does not exist, is too large or may not be read. In what you show, also nil until its drive has answered.
 
-Fails if: The path starts with something else.
+Fails if: The path starts with something else, or a handler asks a drive that does not answer in time.
 
 Handlers and timers get what is in the file at that moment.
 
@@ -1825,9 +1830,9 @@ The names in a folder, in alphabetical order. What reads it updates when somethi
 
 - `path`: string. Which folder.
 
-Returns list of string. The names, without those that start with a dot. Empty if there is no such folder.
+Returns list of string. The names, without those that start with a dot. Empty if there is no such folder. In what you show, also empty until its drive has answered.
 
-Fails if: The path starts with something else.
+Fails if: The path starts with something else, or a handler asks a drive that does not answer in time.
 
 ```lua
 for _, name in ipairs(files.list("~/Pictures")) do print(name) end
@@ -1843,7 +1848,7 @@ Replaces a file, or creates it and the folders it is in.
 
 Fails if: The path starts with something else.
 
-Other programs see the old text or the new one, never half of it. The file is written shortly after the call.
+Other programs see the old text or the new one, never half of it. The file is written shortly after the call, also if Minnow ends in that moment. Several texts for one file are written in their order. Those for different files may overtake each other if a drive is slow. If its drive does not answer for 30 seconds, `on_done` hears about a problem. The file is still written if the drive comes back before you log out.
 
 ```lua
 files.write {
@@ -2698,6 +2703,8 @@ Values that your config remembers after a restart.
 
 They are saved in `~/.local/state/minnow/settings.json`, which you can edit while Minnow is running. If the file has a mistake, Minnow keeps a copy of it and starts without saved values.
 
+Your config need not care whether the drive with the file is slow. Until the file can be read, `get` returns the fallback. If your config has asked for something that turns out to be in the file, Minnow loads the config again once it can. Before that, `set` and `remove` fail, because they might replace saved values with fallbacks. If this keeps your config from loading, Minnow also tries again as soon as the file can be read.
+
 ```lua
 local ui = require("minnow.ui")
 local settings = require("minnow.settings")
@@ -2740,7 +2747,7 @@ Saves a value: text, a number, true or false, or a table of these.
 - `name`: string. A name of your choice.
 - `value`: any value. The value.
 
-Fails if: All values together are larger than 1 MiB.
+Fails if: All values together are larger than 1 MiB, or the file could not be read yet. Then nothing is changed. Try again later.
 
 ```lua
 settings.set("theme", "light")
@@ -2752,6 +2759,8 @@ settings.set("favorites", { "firefox", "kitty" })
 Forgets a value.
 
 - `name`: string. Its name.
+
+Fails if: The file could not be read yet. Then nothing is changed. Try again later.
 
 ```lua
 settings.remove("theme")

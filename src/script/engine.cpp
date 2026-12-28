@@ -596,7 +596,8 @@ std::string Engine::source(const std::string &file) const {
         }
     }
     return file.empty() ? std::string{}
-                        : read_file(options_.folder + "/" + file, file).value_or(std::string{});
+                        : read_file_in_time(options_.folder + "/" + file, max_file_size)
+                              .value_or(std::string{});
 }
 
 namespace {

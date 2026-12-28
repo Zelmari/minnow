@@ -28,11 +28,11 @@ Each folder in `src/` is a library with a narrow job. A part may use only the pa
 
 ## Rules for every part
 
-- **One thread.** A library that insists on its own thread hands results over through the event loop. PipeWire does not: its loop is a file descriptor in ours. The only thread of our own is in `FileWriter`, which waits for the disk and ends when everything is saved.
+- **One thread.** A library that insists on its own thread hands results over through the event loop. PipeWire does not: its loop is a file descriptor in ours. We have no thread of our own: `FileWriter` waits for the disk in a process that ends when the file is saved.
 - **Nothing starts by itself.** A service starts when a config first reads it and stops after its last reader is gone. No timers run for something nobody shows.
 - **No polling.** Use the event that exists: D-Bus signals, `inotify`, `poll` on `/proc/pressure`, udev or netlink. If there is truly none, such as processor load, sample only while it is visible, and only as often as the config asks.
 - **Errors are values.** Functions that can fail return `std::expected<T, Error>`. An `Error` has a message a user can act on. No exceptions leave a part, and none cross a C callback.
-- **Nothing blocks.** D-Bus, files on slow disks and helpers are all asynchronous. The only exceptions are reading the config and the font list.
+- **Nothing blocks.** D-Bus, files on slow disks and helpers are all asynchronous. The only exceptions are reading the config and the font list. A network drive that is gone never answers, so a file that a person can choose goes through `src/base/errand.hpp`. What the kernel remembers about it is read in the shell, and for everything else a process of its own asks the drive. Use `read_file_in_time()` or `Errand::find_out()` if the answer is needed at once: they fail after 0.1 seconds, or after one second for a disk of this computer and while the first config loads. The error tells a disk that is only asleep from a drive that is gone. Use an `Inquiry` for what is on the screen: its answer may come later. `FileWriter` saves in processes that outlive Minnow if they have to, and those of the next Minnow take their turn after them. As a service, Minnow asks systemd for a scope for each of them (`Errand::leave_service()`), so that nobody who stops or starts it again waits for them. At its end it does the same for processes that were killed but still wait for a drive, such as one that was loading a picture. When the user logs out, systemd gives no scope any more: whatever still waits for a drive is stopped after 12 seconds. If their drive never comes back, they and later writes to the same file wait until it is unmounted by force or they are killed.
 - **Limits on everything from outside.** Titles, notification text, image sizes, reply sizes and list lengths all have a maximum in `base/limits.hpp`.
 - **Free what is hidden.** A hidden window has no buffers. Caches have a size limit and shrink when Minnow has been quiet for a while.
 
@@ -182,7 +182,7 @@ Good to know before changing something:
 - **Elements can go away while they are in use.** Hiding, removing or disabling one ends its presses and drags at once, and the first two also take the focus away. The handlers for that run with the next frame, because they can change anything and must not do so in the middle of another change.
 - **What is drawn depends only on whole pixels.** An element that keeps its box does not have to be drawn again. `tests/unit/ui/tree_test.cpp` changes elements at random and compares every partial redraw with a full one.
 - **A list only has the rows that can be seen,** and a few more. It guesses the height of the others. That also counts for a list inside of scroll areas, which is as high as all of its rows. `limits::list_rows` is the most that exist at once.
-- **A password** exists once, in memory that is never swapped out and is wiped after use. `text()` is empty and events do not contain it.
+- **A password** exists once, in memory that is never swapped out, is not copied to other processes and is wiped after use. `text()` is empty and events do not contain it.
 - **Elements can be nested 256 deep.**
 - **Yoga is not a browser:** with `aspect_ratio` and `min_width`, it computes the height before `min_width` applies.
 - **Our second patch for Yoga,** `content-sizes.patch`, brings it nearer to browsers where configs ran into the difference: a row that is as wide as its content has room for elements with a `basis`, its texts wrap as they will in the end, and an element with `shrink = 0` and `basis = 0` keeps its content. For other elements Yoga has no smallest size, as if browsers had `min-width: 0` everywhere.
@@ -211,7 +211,8 @@ A service in `src/service/` knows nothing about Lua. `NAME_module.cpp` connects 
 
 - **Load and temperatures** have no event to wait for. `System` measures each value only while someone reads it, and as slowly as its readers allow. It opens only the files it needs, and keeps them open.
 - **Sound**: `libpipewire` is loaded when a config first reads the volume, and unloaded afterwards. Programs that play are followed only while something reads the list of them.
-- **Apps** are read when a launcher opens and forgotten when it closes. This is faster than it sounds: 300 apps take 4 ms.
+- **Apps** are read when a launcher opens and forgotten when it closes. This is faster than it sounds: 300 apps take 4 ms. Each folder is listed by itself, so that one on a dead drive only hides its own apps.
+- **Settings** never let a default replace a saved value because their file came late. After `get` had nothing to tell, `set` fails until the file has been read. If something in it was missed, the shell loads the config again. It also does that if the config has not loaded because it could not save something.
 - **Brightness** writes to `/sys` if it may, and otherwise asks logind.
 - **Programs** that a config starts end with the scope they were started in, together with everything they started. An `Object` learns its scope through `belong_to()`. Apps from `apps.launch` are on their own.
 

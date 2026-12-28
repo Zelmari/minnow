@@ -1,24 +1,21 @@
-#include "base/fd.hpp"
 #include "base/picture.hpp"
 #include "files.hpp"
 #include "image/cache.hpp"
 #include "image/protocol.hpp"
 #include "slow_drive.hpp"
+#include "support/drives.hpp"
 
 #include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
-#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <gtest/gtest.h>
 #include <map>
 #include <optional>
-#include <sched.h>
 #include <string>
-#include <sys/mount.h>
 #include <sys/ptrace.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -32,7 +29,7 @@ namespace {
 
 using namespace std::chrono_literals;
 
-class CacheTest : public testing::Test {
+class CacheTest : public ::testing::Test {
   protected:
     CacheTest() {
         setenv("HOME", files.path().c_str(), 1);
@@ -440,47 +437,11 @@ std::string endless_svg() {
     return make_svg(content, "viewBox='0 0 9 9'");
 }
 
-// Runs in a process of its own, where the folder is on a file system that never answers.
-template <typename Action> void with_dead_drive(const std::string &folder, const Action &action) {
-    std::filesystem::create_directories(folder);
-    constexpr int impossible = 77;
-    const pid_t child = fork();
-    if (child == 0) {
-        // Ends the process if even the shell waits for the drive.
-        alarm(50);
-        const auto user = "0 " + std::to_string(getuid()) + " 1";
-        const auto group = "0 " + std::to_string(getgid()) + " 1";
-        if (unshare(CLONE_NEWUSER | CLONE_NEWNS) != 0) {
-            _exit(impossible);
-        }
-        std::ofstream("/proc/self/uid_map") << user;
-        std::ofstream("/proc/self/setgroups") << "deny";
-        std::ofstream("/proc/self/gid_map") << group;
-        // A request goes away if whoever made it is stopped. Reading must not wait then.
-        Fd drive(open("/dev/fuse", O_RDWR | O_CLOEXEC | O_NONBLOCK));
-        const auto how =
-            "fd=" + std::to_string(drive.get()) + ",rootmode=40000,user_id=0,group_id=0";
-        if (!drive ||
-            mount("none", folder.c_str(), "fuse", MS_NOSUID | MS_NODEV, how.c_str()) != 0) {
-            _exit(impossible);
-        }
-        action(drive);
-        _exit(testing::Test::HasFailure() ? 1 : 0);
-    }
-    int status = 0;
-    waitpid(child, &status, 0);
-    if (WIFEXITED(status) && WEXITSTATUS(status) == impossible) {
-        GTEST_SKIP() << "This needs user namespaces and FUSE";
-    }
-    EXPECT_TRUE(WIFEXITED(status)) << "it had to be stopped by signal " << WTERMSIG(status);
-    EXPECT_EQ(WEXITSTATUS(status), 0);
-}
-
 TEST_F(CacheTest, ADeadDriveHoldsUpNothingElse) {
     theme("hicolor");
     files.write("usr/icons/hicolor/s/mail.png", make_png(24, 24, 0xffff0000));
-    const auto dead = files.path() + "/dead";
-    with_dead_drive(dead, [&](Fd &drive) {
+    testing::with_drives(files.path(), [&](testing::Drives &drives) {
+        const auto &dead = drives.dead;
         const auto app = Picture::create({.icon = "chat", .folder = dead + "/icons"});
         std::vector<Handle> stuck;
         for (int i = 0; i < 10; ++i) {
@@ -502,7 +463,7 @@ TEST_F(CacheTest, ADeadDriveHoldsUpNothingElse) {
             EXPECT_EQ(handle.state(), State::loading);
         }
         // Once the drive is known to be gone, its pictures fail.
-        drive.reset();
+        drives.connection.reset();
         for (const auto &handle : stuck) {
             until_loaded(handle);
             EXPECT_NE(handle.state(), State::ready);
@@ -514,7 +475,8 @@ TEST_F(CacheTest, ADeadDriveHoldsUpNothingElse) {
 TEST_F(CacheTest, NothingNeedsACacheOnADeadDrive) {
     const auto dead = files.path() + "/dead";
     setenv("XDG_CACHE_HOME", dead.c_str(), 1);
-    with_dead_drive(dead, [&](Fd &connection) {
+    testing::with_drives(files.path(), [&](testing::Drives &drives) {
+        auto &connection = drives.connection;
         {
             const SlowDrive drive(connection.get(), {}, SlowDrive::Mode::dead);
             const auto red = request(files.write("red.svg", make_svg("red")));
@@ -532,7 +494,8 @@ TEST_F(CacheTest, IconThemesOnADeadDriveHoldUpNoFiles) {
     setenv("XDG_DATA_DIRS", (files.path() + "/usr:" + dead).c_str(), 1);
     theme("hicolor");
     files.write("usr/icons/hicolor/s/mail.png", make_png(24, 24, 0xffff0000));
-    with_dead_drive(dead, [&](Fd &connection) {
+    testing::with_drives(files.path(), [&](testing::Drives &drives) {
+        auto &connection = drives.connection;
         {
             SlowDrive drive(connection.get(), {}, SlowDrive::Mode::dead);
             std::vector<Handle> icons;
@@ -564,7 +527,8 @@ TEST_F(CacheTest, SearchingADeadDriveDoesNotCountForAnother) {
     setenv("XDG_DATA_DIRS", (files.path() + "/far:/usr/share:" + files.path() + "/usr").c_str(), 1);
     std::filesystem::create_directories(files.path() + "/far");
     std::filesystem::create_symlink(dead, files.path() + "/far/icons");
-    with_dead_drive(dead, [&](Fd &connection) {
+    testing::with_drives(files.path(), [&](testing::Drives &drives) {
+        auto &connection = drives.connection;
         {
             SlowDrive drive(connection.get(), {}, SlowDrive::Mode::dead);
             std::vector<Handle> icons;
@@ -602,10 +566,10 @@ std::vector<std::filesystem::path> processes() {
 }
 
 TEST_F(CacheTest, ManyPicturesOnADeadDriveDoNotHoldUpOthers) {
-    const auto folder = files.path() + "/dead";
-    with_dead_drive(folder, [&](Fd &connection) {
+    testing::with_drives(files.path(), [&](testing::Drives &drives) {
+        const auto &folder = drives.dead;
         {
-            const SlowDrive drive(connection.get(), {}, SlowDrive::Mode::dead);
+            const SlowDrive drive(drives.connection.get(), {}, SlowDrive::Mode::dead);
             std::vector<Handle> covers;
             for (int i = 0; i < 200; ++i) {
                 // They need not lie in the same folder, and links may lead there.
@@ -629,17 +593,17 @@ TEST_F(CacheTest, ManyPicturesOnADeadDriveDoNotHoldUpOthers) {
             EXPECT_LT(Loop::Clock::now() - start, 25s);
             EXPECT_EQ(starts(), 1);
         }
-        connection.reset();
+        drives.connection.reset();
         until_helper_gone();
         EXPECT_EQ(processes().size(), 0U);
     });
 }
 
 TEST_F(CacheTest, PicturesStayWhenTheirDriveGoes) {
-    const auto folder = files.path() + "/drive";
-    with_dead_drive(folder, [&](Fd &connection) {
+    testing::with_drives(files.path(), [&](testing::Drives &drives) {
+        const auto &folder = drives.dead;
         std::optional<SlowDrive> drive(
-            std::in_place, connection.get(),
+            std::in_place, drives.connection.get(),
             std::map<std::string, std::string>{{"a.png", make_png(8, 8, 0xffff0000)}},
             SlowDrive::Mode::answer);
         const auto shown = request(folder + "/a.png");
@@ -647,7 +611,7 @@ TEST_F(CacheTest, PicturesStayWhenTheirDriveGoes) {
         ASSERT_EQ(shown.state(), State::ready) << shown.error();
         until_helper_gone();
         drive.reset();
-        connection.reset();
+        drives.connection.reset();
         const auto start = Loop::Clock::now();
         until([&] { return Loop::Clock::now() - start >= 1050ms; });
         const auto again = request(folder + "/a.png");
@@ -660,8 +624,9 @@ TEST_F(CacheTest, PicturesStayWhenTheirDriveGoes) {
 }
 
 TEST_F(CacheTest, ANewVersionThatTakesTooLongReplacesTheOldOneOnASlowDrive) {
-    const auto folder = files.path() + "/drive";
-    with_dead_drive(folder, [&](Fd &connection) {
+    const auto folder = files.path() + "/dead";
+    testing::with_drives(files.path(), [&](testing::Drives &drives) {
+        auto &connection = drives.connection;
         {
             SlowDrive drive(connection.get(), {{"a.png", make_png(8, 8, 0xffff0000)}},
                             SlowDrive::Mode::keep_second_look);
@@ -682,12 +647,12 @@ TEST_F(CacheTest, ANewVersionThatTakesTooLongReplacesTheOldOneOnASlowDrive) {
 
 TEST_F(CacheTest, AFailedPictureGetsAnotherChanceWhenItsDriveIsBack) {
     options.missing = 1500ms;
-    const auto folder = files.path() + "/drive";
-    with_dead_drive(folder, [&](Fd &connection) {
+    testing::with_drives(files.path(), [&](testing::Drives &drives) {
+        const auto &folder = drives.dead;
         const auto good = make_png(8, 8, 0xffff0000);
         {
             // It delivers nonsense at first, for a file that never looks different.
-            SlowDrive drive(connection.get(), {{"a.png", std::string(good.size(), 'x')}},
+            SlowDrive drive(drives.connection.get(), {{"a.png", std::string(good.size(), 'x')}},
                             SlowDrive::Mode::answer);
             const auto shown = request(folder + "/a.png");
             until_loaded(shown);
@@ -700,7 +665,7 @@ TEST_F(CacheTest, AFailedPictureGetsAnotherChanceWhenItsDriveIsBack) {
             });
             EXPECT_EQ(middle(shown), 0xffff0000U);
         }
-        connection.reset();
+        drives.connection.reset();
         until_helper_gone();
     });
 }
@@ -708,10 +673,10 @@ TEST_F(CacheTest, AFailedPictureGetsAnotherChanceWhenItsDriveIsBack) {
 TEST_F(CacheTest, StuckProcessesDoNotAddUp) {
     options.linger = 1ms;
     options.missing = 0s;
-    const auto folder = files.path() + "/dead";
-    with_dead_drive(folder, [&](Fd &connection) {
+    testing::with_drives(files.path(), [&](testing::Drives &drives) {
+        const auto &folder = drives.dead;
         {
-            SlowDrive drive(connection.get(), {}, SlowDrive::Mode::dead);
+            SlowDrive drive(drives.connection.get(), {}, SlowDrive::Mode::dead);
             // Each round has as many as may wait for one drive.
             for (int round = 0; round < 2; ++round) {
                 std::vector<Handle> covers;
@@ -737,7 +702,7 @@ TEST_F(CacheTest, StuckProcessesDoNotAddUp) {
             drive.answer_all();
             until_helper_gone();
         }
-        connection.reset();
+        drives.connection.reset();
         EXPECT_EQ(processes().size(), 0U);
     });
 }
@@ -745,11 +710,11 @@ TEST_F(CacheTest, StuckProcessesDoNotAddUp) {
 TEST_F(CacheTest, StuckHelpersDoNotAddUp) {
     options.linger = 1ms;
     options.patience = 100ms;
-    const auto folder = files.path() + "/dead";
-    script("exec cat \"" + folder + "/theme\"");
-    with_dead_drive(folder, [&](Fd &connection) {
+    testing::with_drives(files.path(), [&](testing::Drives &drives) {
+        const auto &folder = drives.dead;
+        script("exec cat \"" + folder + "/theme\"");
         {
-            const SlowDrive drive(connection.get(), {}, SlowDrive::Mode::dead);
+            const SlowDrive drive(drives.connection.get(), {}, SlowDrive::Mode::dead);
             const auto red = files.write("red.png", make_png(8, 8, 0xffff0000));
             for (int size = 1; size <= 10; ++size) {
                 const auto handle = request(red, size);
@@ -760,7 +725,7 @@ TEST_F(CacheTest, StuckHelpersDoNotAddUp) {
             // One that was only just stopped may not have ended yet.
             EXPECT_LE(starts(), 4);
         }
-        connection.reset();
+        drives.connection.reset();
         until_helper_gone();
     });
 }
@@ -790,7 +755,7 @@ std::vector<int> shared_parts() {
 
 TEST_F(CacheTest, DecodersOnlyReachTheirOwnResult) {
     // For the rights to look at them.
-    with_dead_drive(files.path() + "/unused", [&](Fd &) {
+    testing::with_drives(files.path(), [&](testing::Drives &) {
         const auto file = files.write("endless.svg", endless_svg());
         std::vector<Handle> endless;
         for (int i = 0; i < 9; ++i) {
@@ -829,8 +794,9 @@ bool end_as_held(pid_t pid) {
 }
 
 TEST_F(CacheTest, NobodyWaitsForADriveAfterDecodingOnASlowDrive) {
-    const auto folder = files.path() + "/slow";
-    with_dead_drive(folder, [&](Fd &connection) {
+    const auto folder = files.path() + "/dead";
+    testing::with_drives(files.path(), [&](testing::Drives &drives) {
+        auto &connection = drives.connection;
         {
             SlowDrive drive(connection.get(), {{"a.png", make_png(8, 8, 0xffff0000)}},
                             SlowDrive::Mode::keep_content);
@@ -859,7 +825,8 @@ TEST_F(CacheTest, TheShellEndsSoonDespiteStuckHelpers) {
     options.patience = 100ms;
     const auto folder = files.path() + "/dead";
     script("exec cat \"" + folder + "/theme\"");
-    with_dead_drive(folder, [&](Fd &connection) {
+    testing::with_drives(files.path(), [&](testing::Drives &drives) {
+        auto &connection = drives.connection;
         SlowDrive drive(connection.get(), {}, SlowDrive::Mode::dead);
         const auto red = files.write("red.png", make_png(8, 8, 0xffff0000));
         auto shell = std::make_unique<Cache>(*loop, options);
@@ -876,14 +843,14 @@ TEST_F(CacheTest, TheShellEndsSoonDespiteStuckHelpers) {
 }
 
 TEST_F(CacheTest, EveryPictureComesOnceASlowDriveAnswers) {
-    const auto folder = files.path() + "/slow";
-    with_dead_drive(folder, [&](Fd &connection) {
+    testing::with_drives(files.path(), [&](testing::Drives &drives) {
+        const auto &folder = drives.dead;
         std::map<std::string, std::string> pictures;
         for (int i = 0; i < 100; ++i) {
             pictures[std::to_string(i) + ".png"] = make_png(8, 8, 0xffff0000);
         }
         {
-            SlowDrive drive(connection.get(), pictures, SlowDrive::Mode::keep_content);
+            SlowDrive drive(drives.connection.get(), pictures, SlowDrive::Mode::keep_content);
             std::vector<Handle> covers;
             for (const auto &[name, unused] : pictures) {
                 covers.push_back(request(folder + "/" + name));
@@ -896,15 +863,14 @@ TEST_F(CacheTest, EveryPictureComesOnceASlowDriveAnswers) {
                 EXPECT_EQ(middle(handle), 0xffff0000U) << handle.error();
             }
         }
-        connection.reset();
+        drives.connection.reset();
         until_helper_gone();
     });
 }
 
 TEST_F(CacheTest, PicturesOnADeadDriveFailInTheEnd) {
-    const auto dead = files.path() + "/dead";
-    with_dead_drive(dead, [&](Fd &) {
-        const auto cover = request(dead + "/cover.png");
+    testing::with_drives(files.path(), [&](testing::Drives &drives) {
+        const auto cover = request(drives.dead + "/cover.png");
         until_loaded(cover);
         EXPECT_EQ(cover.state(), State::failed);
         EXPECT_NE(cover.error().find("too long to load"), std::string::npos) << cover.error();
@@ -1143,10 +1109,10 @@ std::size_t memory_after_a_wait(Loop &loop, Cache &cache, const std::string &fol
 }
 
 TEST_F(CacheTest, PicturesFromASlowDriveTakeTurnsToo) {
-    const auto folder = files.path() + "/slow";
-    with_dead_drive(folder, [&](Fd &connection) {
+    testing::with_drives(files.path(), [&](testing::Drives &drives) {
+        const auto &folder = drives.dead;
         const auto most =
-            memory_after_a_wait(*loop, cache(), folder, connection, make_bomb(4800), 8);
+            memory_after_a_wait(*loop, cache(), folder, drives.connection, make_bomb(4800), 8);
         EXPECT_GT(most, std::size_t{100} << 20) << "or there is nothing to test";
         EXPECT_LT(most, std::size_t{450} << 20);
         until_helper_gone();
@@ -1157,9 +1123,9 @@ TEST_F(CacheTest, LargeFilesDoNotWaitForTheirTurnInMemory) {
     // Followed by 40 MiB that no decoder looks at.
     auto file = make_png(8, 8, 0xffff0000);
     file.resize(std::size_t{40} << 20);
-    const auto folder = files.path() + "/slow";
-    with_dead_drive(folder, [&](Fd &connection) {
-        const auto most = memory_after_a_wait(*loop, cache(), folder, connection, file, 8);
+    testing::with_drives(files.path(), [&](testing::Drives &drives) {
+        const auto &folder = drives.dead;
+        const auto most = memory_after_a_wait(*loop, cache(), folder, drives.connection, file, 8);
         EXPECT_LT(most, std::size_t{160} << 20);
         until_helper_gone();
     });

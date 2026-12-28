@@ -77,6 +77,7 @@ ui.bar {
 - `string.format("%d", x)` fails if `x` has a fraction. Use `math.floor(x)`.
 - Use the modules instead of running programs again and again. They update by themselves and cost nothing while nobody looks.
 - `os.execute`, `io.popen` and C modules do not exist. `os.date()` does not update, so use `minnow.time`.
+- To read or write files, prefer `minnow.files` to `io.open`: what you show updates, and a network drive that is gone cannot hold up Minnow.
 - A file that is loaded with `require` returns a table, like any Lua module.
 <!-- /guide -->
 

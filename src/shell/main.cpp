@@ -135,7 +135,7 @@ Result<std::unique_ptr<Control>> listen(Loop &loop, Shell &shell) {
         loop, *path, [&shell](Control::Request request) { shell.handle(std::move(request)); });
 }
 
-int run(const std::string &config) {
+int run_shell(const std::string &config) {
     auto file = open_config(config);
     if (!file) {
         return fail(file.error().message);
@@ -164,6 +164,13 @@ int run(const std::string &config) {
         return fail(control.error().message);
     }
     return (*loop)->run();
+}
+
+int run(const std::string &config) {
+    const int code = run_shell(config);
+    // What is left now waits for a drive.
+    Errand::leave_service(std::chrono::seconds(1));
+    return code;
 }
 
 int check(std::span<const std::string> arguments) {
