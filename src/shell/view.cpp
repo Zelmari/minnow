@@ -1,10 +1,12 @@
 #include "shell/view.hpp"
 
+#include "desktop/compositor.hpp"
 #include "shell/convert.hpp"
 #include "shell/tooltip.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <malloc.h>
 
 namespace minnow::shell {
@@ -61,6 +63,20 @@ std::optional<wayland::UserAction> Screen::user_action() const {
         return std::nullopt;
     }
     return action_;
+}
+
+// Sway takes a click in a popup of a bar for one on the workspace behind it. If
+// the popup had the keyboard, no window has it after the popup has closed. No
+// protocol tells that, so this is the only place that asks for a compositor.
+bool Screen::popups_lose_keyboard() {
+    if (!popups_lose_keyboard_) {
+        using desktop::Compositor;
+        const auto addresses =
+            Compositor::addresses([](const char *name) { return std::getenv(name); });
+        popups_lose_keyboard_ =
+            Compositor::of(connection_, addresses).kind == Compositor::Kind::sway;
+    }
+    return *popups_lose_keyboard_;
 }
 
 std::string Screen::likely_monitor() const {

@@ -37,6 +37,8 @@ class Screen {
     // The last click, key press or touch in one of our windows, if it was just
     // now. The compositor wants to see it before it opens a menu.
     std::optional<wayland::UserAction> user_action() const;
+    // Whether popups should leave the keyboard alone unless they need it.
+    bool popups_lose_keyboard();
     ActivationTokens &activation() noexcept { return activation_; }
     // The monitor of that window. With several monitors, this is the best guess
     // for where the user is looking. Empty if there is no monitor.
@@ -90,6 +92,7 @@ class Screen {
     // Clicks in our windows, and those that cannot move the keyboard any more.
     unsigned clicks_ = 0, settled_clicks_ = 0;
     bool released_ = false;
+    std::optional<bool> popups_lose_keyboard_; // once somebody has asked
     bool keyboard_leaving_ = false;
     bool clipboard_known_ = false;
     std::unique_ptr<Tooltip> tooltip_;

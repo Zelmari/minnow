@@ -64,6 +64,15 @@ class ShellTest : public testing::TestWithParam<const char *> {
         unsetenv("SWAYSOCK");
     }
 
+    // As in every program that Sway starts.
+    void name_sway() const {
+        for (const auto &file : std::filesystem::directory_iterator(desktop->folder())) {
+            if (file.path().filename().string().starts_with("sway-ipc.")) {
+                setenv("SWAYSOCK", file.path().c_str(), 1);
+            }
+        }
+    }
+
     static pid_t spawn(std::vector<std::string> arguments, int output) {
         std::vector<char *> list;
         for (auto &argument : arguments) {
@@ -345,11 +354,7 @@ TEST_P(ShellTest, ShowsWindowsAndSwitchesWorkspaces) {
         desktop->press(BTN_LEFT, false);
     };
     if (sway) {
-        for (const auto &file : std::filesystem::directory_iterator(desktop->folder())) {
-            if (file.path().filename().string().starts_with("sway-ipc.")) {
-                setenv("SWAYSOCK", file.path().c_str(), 1);
-            }
-        }
+        name_sway();
         ASSERT_EQ(
             run({"/usr/bin/env", "swaymsg", "focus output HEADLESS-1; rename workspace to first"})
                 .code,
@@ -482,9 +487,30 @@ std::string windows(const std::string &bar_keyboard, const std::string &panel_ke
     )";
 }
 
+// The first button opens a menu without an entry.
+std::string menus(const std::string &options = "") {
+    auto config = windows("none", "none");
+    const std::string_view opens = "on_click = function() menu:toggle() end";
+    config.replace(config.find(opens), opens.size(), "on_click = function() plain:toggle() end");
+    const std::string_view place = "local app = ";
+    return config.insert(config.find(place), R"(
+        local plain = ui.popup(window("plain", { attach_to = "button", )" +
+                                                 options + R"(
+          content = function() return ui.button { width = 200, height = 40,
+            on_click = function() log("clicked") end } end }))
+        )");
+}
+
 class KeyboardTest : public ShellTest {
   protected:
     KeyboardTest() { monitors = 1; }
+    void SetUp() override {
+        ShellTest::SetUp();
+        if (desktop && on_sway()) {
+            name_sway();
+        }
+    }
+    static bool on_sway() { return std::string_view(GetParam()) == "sway"; }
     void click(int x, int y) {
         desktop->move_pointer(x, y);
         desktop->press(BTN_LEFT, true);
@@ -572,6 +598,45 @@ TEST_P(KeyboardTest, PopupsGetTheKeysOfABarThatHasThem) {
     desktop->type(KEY_ESC);
     expect_log("no-menu ");
     EXPECT_EQ(log(), "");
+}
+
+// Sway forgets the window with the keyboard after a click in a popup that has it.
+TEST_P(KeyboardTest, AClickInAMenuLeavesTheKeyboardToTheWindow) {
+    start(menus());
+    open_app();
+    for (int i = 0; i < 2; ++i) {
+        click(50, 20);
+        expect_popup("plain");
+        click(50, 70);
+        expect_log("clicked ");
+        if (on_sway()) {
+            desktop->type(KEY_ESC); // for the window
+            click(50, 20);
+        } else {
+            desktop->type(KEY_ESC);
+        }
+        expect_log("no-plain ");
+        type_into_app();
+    }
+    EXPECT_EQ(log(), "");
+}
+
+TEST_P(KeyboardTest, AMenuGetsTheKeyboardIfTheConfigSaysSo) {
+    for (const std::string setting : {"menu", "defaults"}) {
+        start(setting == "menu" ? menus(R"(keyboard = "on_click",)")
+                                : R"(require("minnow.ui").defaults {
+                                      popup = { keyboard = "on_click" } })" +
+                                      menus());
+        open_app();
+        click(50, 20);
+        expect_popup("plain");
+        desktop->type(KEY_ESC);
+        expect_log("no-plain ");
+        type_into_app();
+        EXPECT_EQ(log(), "");
+        kill(minnow, SIGTERM);
+        EXPECT_EQ(wait(), 0);
+    }
 }
 
 TEST_P(KeyboardTest, ASecondClickOnTheButtonClosesAPanel) {

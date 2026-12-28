@@ -21,6 +21,18 @@ bool within(const ui::Node *node, const ui::Node *element) {
     return node && element;
 }
 
+bool has_entry(const ui::Node &node) {
+    if (node.type() == ui::Type::entry) {
+        return true;
+    }
+    for (std::size_t i = 0; i < node.child_count(); ++i) {
+        if (has_entry(*node.child(i))) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // Bars and panels.
 class LayerView final : public ConfigView {
   public:
@@ -132,14 +144,31 @@ class PopupView final : public ConfigView {
         auto now = place(options, element_, parent_.inward(), room(), measure());
         now.around = shadow_room(options.shadow_room, before.around);
         now.grab = before.grab;
-        using enum api::KeyboardMode;
-        const auto keyboard = options.keyboard;
-        now.keyboard = keyboard == always || (keyboard == on_click && now.grab);
+        now.keyboard = takes_keyboard(options.keyboard);
         if (now == before) {
             return false;
         }
         check(popup_->change(now));
         return now.size != before.size;
+    }
+
+    bool takes_keyboard(api::PopupKeyboard mode) {
+        const auto &now = popup_->options();
+        switch (mode) {
+        case api::PopupKeyboard::auto_:
+            if (popup_->visible()) {
+                return now.keyboard; // decided when it opened
+            }
+            return now.grab &&
+                   (has_entry(scene()->tree().root()) || !screen().popups_lose_keyboard());
+        case api::PopupKeyboard::none:
+            return false;
+        case api::PopupKeyboard::on_click:
+            return now.grab.has_value();
+        case api::PopupKeyboard::always:
+            return true;
+        }
+        return false;
     }
 
     void dismiss() {
