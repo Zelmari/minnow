@@ -239,9 +239,13 @@ Known follow(std::string path) {
 bool is_missing(const Fd &folder, const Obstacle &found) {
     const auto name = found.rest.substr(0, found.rest.find('/'));
     if (found.place.in_memory) {
-        struct stat info{};
-        return fstatat(folder.get(), name.c_str(), &info, AT_SYMLINK_NOFOLLOW) != 0 &&
-               errno == ENOENT;
+        // A drive can be mounted there after all, and must not be asked.
+        open_how how{};
+        how.flags = O_PATH | O_CLOEXEC | O_NOFOLLOW;
+        how.resolve = RESOLVE_NO_XDEV;
+        const Fd file(
+            static_cast<int>(syscall(SYS_openat2, folder.get(), name.c_str(), &how, sizeof(how))));
+        return !file && errno == ENOENT;
     }
     return !open_remembered((found.folder + '/' + name).c_str(), false) && errno == ENOENT;
 }
