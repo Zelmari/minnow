@@ -144,7 +144,8 @@ TEST_F(CaptureTest, SaysWhyThereIsNone) {
     ASSERT_TRUE(take());
     EXPECT_EQ(problem, "The window is gone");
     const int asked = program->asked;
-    for (const Size size : {Size{0, 100}, Size{100, 0}, Size{65536, 65536}, Size{-1, -1}}) {
+    for (const Size size :
+         {Size{0, 100}, Size{100, 0}, Size{65536, 65536}, Size{-1, -1}, Size{8193, 10}}) {
         program->size = size;
         ASSERT_TRUE(take());
         EXPECT_EQ(problem, "The window is too large for a picture, or has no size");

@@ -38,7 +38,9 @@ struct Capture::State {
         }
         const auto bytes = std::uint64_t{size.width > 0 ? static_cast<unsigned>(size.width) : 0U} *
                            (size.height > 0 ? static_cast<unsigned>(size.height) : 0U) * 4;
-        if (bytes == 0 || bytes > limits::image_bytes) {
+        // The same rule as for live pictures, and the memory that the CPU can spare.
+        const auto side = static_cast<int>(limits::image_side);
+        if (bytes == 0 || bytes > limits::image_bytes || size.width > side || size.height > side) {
             finish(failure("The window is too large for a picture, or has no size"));
             return;
         }
@@ -66,7 +68,8 @@ struct Capture::State {
     }
 
     static void buffer_size(State &self, std::uint32_t width, std::uint32_t height) {
-        constexpr std::uint32_t most = limits::image_bytes / 4;
+        // One more than the most, so that take() notices.
+        constexpr auto most = static_cast<std::uint32_t>(limits::image_side) + 1;
         self.size = {static_cast<int>(std::min(width, most)),
                      static_cast<int>(std::min(height, most))};
     }
