@@ -301,6 +301,10 @@ def binding_code(owner, member):
         text += (f"    return call_sample(state, {owner.cpp}_type, "
                  f"{quoted(member.table['sample_code'].strip())}, first);\n}}\n")
     elif member.returns:
+        if "missing" in member.table:
+            value = api_name(member.returns, sample_value(member.returns, member.table["missing"]))
+            text += (f"    if (is_missing(state, {owner.cpp}_type)) {{\n"
+                     f"        {value};\n        return 1;\n    }}\n")
         text += f"    {api_name(member.returns, sample_value(member.returns, member.table.get('sample')))};\n    return 1;\n}}\n"
     elif "raises" in member.table:
         text += (f"    return raise_sample_event(state, {owner.module.cpp}_type, "

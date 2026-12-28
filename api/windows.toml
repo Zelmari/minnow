@@ -127,6 +127,7 @@ changes = true
 summary = "Whether this compositor can do something. The answer updates what is shown."
 parameters = [{ name = "feature", type = "window_feature", summary = "What it should be able to do." }]
 returns = "boolean"
+missing = false
 returns_summary = "Whether it can."
 synonyms = ["can", "has"]
 example = '''

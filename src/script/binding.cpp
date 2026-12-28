@@ -144,6 +144,19 @@ bool push_own_sample(lua_State *state, const Instance &instance, int index,
     return true;
 }
 
+} // namespace
+
+bool is_missing(lua_State *state, const Type &module) {
+    if (push_own_sample(state, {.type = &module}, 0, "available")) {
+        const bool available = lua_toboolean(state, -1) != 0;
+        lua_pop(state, 1);
+        return !available;
+    }
+    return Engine::from(state).options().missing == Engine::Options::Missing::modules;
+}
+
+namespace {
+
 // The sample of a field, which can be left out, see Options::missing.
 void push_sample(lua_State *state, const Instance &instance, int index, unsigned number) {
     const auto &type = *instance.type;
@@ -151,15 +164,10 @@ void push_sample(lua_State *state, const Instance &instance, int index, unsigned
     if (push_own_sample(state, instance, index, name)) {
         return;
     }
-    using Missing = Engine::Options::Missing;
     auto &engine = Engine::from(state);
-    const auto missing = engine.options().missing;
-    bool left_out =
-        missing != Missing::nothing && (missing == Missing::modules) == (type.module != nullptr);
-    if (type.module && push_own_sample(state, instance, 0, "available")) {
-        left_out = !lua_toboolean(state, -1); // so nothing else has a value either
-        lua_pop(state, 1);
-    }
+    using Missing = Engine::Options::Missing;
+    const bool left_out =
+        type.module ? is_missing(state, type) : engine.options().missing == Missing::details;
     type.sample(state, number, instance.sample | (left_out ? missing_sample : 0U));
     if (left_out && lua_isnil(state, -1)) {
         engine.left_out(std::string(type.name) + "." + name);
