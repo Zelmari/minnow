@@ -268,6 +268,28 @@ TEST(Layout, TextIsShortenedWhenThereIsNoRoom) {
     EXPECT_EQ(title->box(), box(16, 2, 74, 13));
 }
 
+TEST(Layout, ARowWithoutHeightDoesNotChangeWidths) {
+    Window window(400, 40);
+    Node *row = window.add(Type::row);
+    Node *flat = window.add(Type::row, row);
+    Node *block = window.add(Type::row, flat);
+    block->set(Prop::padding, Value::edges({0, 3, 0, 3}));
+    Node *label = window.add(Type::text, block);
+    label->set(Prop::size, px(10));
+    label->set(Prop::text, Value::text("abcd"));
+    Node *title = window.add(Type::text, row);
+    title->set(Prop::size, px(10));
+    title->set(Prop::text, Value::text("a title"));
+    for (const float height : {20.F, 0.F, 1.F}) {
+        flat->set(Prop::height, px(height));
+        window.frame();
+        EXPECT_EQ(flat->box().width, 26) << height;
+        EXPECT_EQ(block->box().width, 26) << height;
+        EXPECT_EQ(title->box().x, 26) << height;
+        EXPECT_EQ(title->box().width, 35) << height;
+    }
+}
+
 TEST(Layout, HiddenElementsTakeNoRoomAndNoLayout) {
     Window window;
     Node *row = window.add(Type::row);

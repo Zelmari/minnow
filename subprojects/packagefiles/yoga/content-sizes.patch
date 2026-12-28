@@ -1,0 +1,12 @@
+--- a/yoga/algorithm/CalculateLayout.cpp
++++ b/yoga/algorithm/CalculateLayout.cpp
+@@ -427,7 +427,8 @@
+   if ((yoga::isDefined(availableWidth) &&
+        widthSizingMode == SizingMode::FitContent && availableWidth <= 0.0f) ||
+       (yoga::isDefined(availableHeight) &&
+-       heightSizingMode == SizingMode::FitContent && availableHeight <= 0.0f) ||
++       heightSizingMode == SizingMode::FitContent && availableHeight <= 0.0f &&
++       widthSizingMode == SizingMode::StretchFit) ||
+       (widthSizingMode == SizingMode::StretchFit &&
+        heightSizingMode == SizingMode::StretchFit)) {
+     node->setLayoutMeasuredDimension(
