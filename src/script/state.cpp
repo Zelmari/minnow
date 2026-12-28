@@ -7,7 +7,7 @@
 #include <cstdint>
 #include <cstring>
 #include <lua-minnow.hpp>
-#if !defined(LUA_MINNOW_VERSION) || LUA_MINNOW_VERSION != 4
+#if !defined(LUA_MINNOW_VERSION) || LUA_MINNOW_VERSION != 5
 #error "Delete the folder subprojects/lua-5.5.1, which is from an older version, and build again."
 #endif
 #include <new>
