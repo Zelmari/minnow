@@ -67,9 +67,13 @@ TEST_F(DiskCacheTest, FindsWhatIsInMemoryWhileOthersMountSomething) {
     std::filesystem::create_directory(files.path() + "/mounted");
     const minnow::testing::Mounting mounting(files.path() + "/mounted");
     const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(20);
-    for (int disturbed = 0; disturbed < 500 && std::chrono::steady_clock::now() < end;) {
+    for (int disturbed = 0;
+         mounting.running() && disturbed < 500 && std::chrono::steady_clock::now() < end;) {
         disturbed += minnow::testing::Mounting::disturbs(disk.path().c_str()) ? 1 : 0;
         ASSERT_TRUE(cache.load("key", false)) << disturbed;
+    }
+    if (!mounting.running()) {
+        GTEST_SKIP() << "This needs user namespaces";
     }
 }
 

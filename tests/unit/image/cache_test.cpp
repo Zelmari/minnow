@@ -358,9 +358,12 @@ TEST_F(CacheTest, NoticesChangedFilesWhileOthersMountSomething) {
     const testing::Mounting mounting(files.path() + "/mounted");
     const auto file = files.write("a.png", make_png(8, 8, 0xffff0000));
     const auto end = Loop::Clock::now() + 20s;
-    for (int disturbed = 0; disturbed < 200 && Loop::Clock::now() < end;) {
+    for (int disturbed = 0; mounting.running() && disturbed < 200 && Loop::Clock::now() < end;) {
         disturbed += testing::Mounting::disturbs(file.c_str()) ? 1 : 0;
         ASSERT_EQ(look_up(file).state, Known::State::file) << disturbed;
+    }
+    if (!mounting.running()) {
+        GTEST_SKIP() << "This needs user namespaces";
     }
 }
 

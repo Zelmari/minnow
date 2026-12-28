@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <csignal>
 #include <fcntl.h>
 #include <linux/openat2.h>
@@ -40,6 +41,15 @@ class Mounting {
     Mounting(const Mounting &) = delete;
     Mounting &operator=(const Mounting &) = delete;
 
+    // Not where user namespaces are forbidden.
+    bool running() const {
+        return std::ranges::any_of(children_, [](pid_t child) {
+            siginfo_t ended{};
+            return waitid(P_PID, static_cast<id_t>(child), &ended, WEXITED | WNOHANG | WNOWAIT) ==
+                       0 &&
+                   ended.si_pid == 0;
+        });
+    }
     // Whether the kernel fails to follow a path at this moment.
     static bool disturbs(const char *path) {
         open_how how{};
