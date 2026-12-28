@@ -306,6 +306,11 @@ TEST_F(EngineTest, EndsDeepCallsThroughC) {
             EXPECT_TRUE(run("print('still fine')")) << all_problems();
         }
         EXPECT_TRUE(run("local t = {} for i = 1, 2e5 do t = { t } end print(t, tostring(t))"));
+        const std::string nested = "local t = {} for i = 1, 2e5 do t = { t } end\n";
+        EXPECT_EQ(message(nested + "require('minnow').state(t)"), "tables are nested too deeply");
+        EXPECT_EQ(message(nested + "require('minnow').state({}).x = t"),
+                  "tables are nested too deeply");
+        EXPECT_TRUE(run(nested + "require('minnow').state({ { { { { { t = {} } } } } } })"));
     };
     deep();
     on_stack(std::size_t{1} << 20, deep);

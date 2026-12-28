@@ -186,28 +186,57 @@ void push_contents(lua_State *state, int index) {
     }
 }
 
-void convert(lua_State *state, int index) {
+namespace {
+
+bool is_plain_table(lua_State *state, int index) {
     if (lua_type(state, index) != LUA_TTABLE) {
-        return;
+        return false;
     }
     if (lua_getmetatable(state, index)) {
         lua_pop(state, 1);
+        return false;
+    }
+    return true;
+}
+
+// Turns the plain table on top into a state table and replaces it with its contents.
+void make_state(lua_State *state) {
+    if (!lua_checkstack(state, 8)) {
+        raise(state, {.message = "tables are nested too deeply"});
+    }
+    const int table = lua_gettop(state);
+    lua_createtable(state, 0, 2);
+    lua_swaptables(state, table, -1);
+    lua_pushvalue(state, -1);
+    lua_rawsetp(state, table, &contents_key);
+    lua_rawgetp(state, LUA_REGISTRYINDEX, &metatable_key);
+    lua_setmetatable(state, table);
+    lua_replace(state, table);
+}
+
+} // namespace
+
+void convert(lua_State *state, int index) {
+    if (!is_plain_table(state, index)) {
         return;
     }
-    luaL_checkstack(state, 8, "tables are nested too deeply");
-    index = lua_absindex(state, index);
-    lua_createtable(state, 0, 2);
-    lua_swaptables(state, index, -1);
-    const int contents = lua_gettop(state);
-    lua_pushvalue(state, contents);
-    lua_rawsetp(state, index, &contents_key);
-    lua_rawgetp(state, LUA_REGISTRYINDEX, &metatable_key);
-    lua_setmetatable(state, index);
-    // A table that contains itself has a metatable by now, which ends this.
-    for (lua_pushnil(state); lua_next(state, contents) != 0; lua_pop(state, 1)) {
-        convert(state, -1);
+    // Without recursion, so that deep tables cannot use up the C stack. Each
+    // level keeps its contents and the key it has reached on the Lua stack.
+    const int bottom = lua_gettop(state);
+    lua_pushvalue(state, index);
+    make_state(state);
+    lua_pushnil(state);
+    while (lua_gettop(state) > bottom) {
+        if (lua_next(state, -2) == 0) {
+            lua_pop(state, 1);
+        } else if (is_plain_table(state, -1)) {
+            // A table that contains itself has a metatable by now, which ends this.
+            make_state(state);
+            lua_pushnil(state);
+        } else {
+            lua_pop(state, 1);
+        }
     }
-    lua_pop(state, 1);
 }
 
 void open(lua_State *state) {
