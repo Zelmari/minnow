@@ -694,6 +694,16 @@ TEST_P(LockTest, WorksWithoutADriveThatDoesNotAnswer) {
     });
 }
 
+// Libwayland can write down every key, and so the password.
+TEST_P(LockTest, WritesNoKeysIntoItsMessages) {
+    configure("print('hello') ui.lock_screen { content = function() return ui.entry {} end }");
+    lock({.environment = {{"WAYLAND_DEBUG", "1"}}});
+    enter("secret");
+    expect_unlocked();
+    EXPECT_TRUE(program->log().contains("hello"));
+    EXPECT_FALSE(program->log().contains("wl_keyboard"));
+}
+
 // Also one with the number of the usual output.
 TEST_P(LockTest, TellsAnyDescriptorThatItIsLocked) {
     configure("print('hello') ui.lock_screen { content = function() return ui.entry {} end }");

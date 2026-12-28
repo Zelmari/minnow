@@ -313,6 +313,8 @@ int main(int count, char **arguments) {
         }
     }
     hide();
+    // With this, libwayland would write down every key.
+    unsetenv("WAYLAND_DEBUG");
     // The lock stays when the terminal that started it is closed, and nothing that
     // happens there stops the program.
     for (const int ignored : {SIGINT, SIGHUP, SIGQUIT, SIGPIPE, SIGTSTP, SIGTTOU}) {
