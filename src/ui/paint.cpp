@@ -496,21 +496,45 @@ void Tree::request_picture(Node &node) {
         request.color = node.get(Prop::color).color();
     } else {
         request.fit = node.get(Prop::fit).choice<Fit>();
+        request.refresh_every = node.get(Prop::refresh_every).number();
+        request.window_pictures = &parts().window_pictures;
     }
     if (part.asked && part.width == request.width && part.height == request.height &&
-        part.color == request.color) {
+        part.color == request.color && part.refresh_every == request.refresh_every) {
         return;
     }
     part.asked = true;
     part.width = request.width;
     part.height = request.height;
     part.color = request.color;
+    part.refresh_every = request.refresh_every;
     auto picture = context_.pictures_->request(request, node.handle());
     if (part.picture == nullptr || (picture != nullptr && picture->image() != nullptr)) {
         part.picture = std::move(picture);
         part.next.reset();
     } else {
         part.next = std::move(picture);
+    }
+    check_window(node);
+}
+
+// Without a picture of the window, the fallback counts from the next frame on, until
+// there is one.
+void Tree::check_window(Node &node) {
+    auto &part = node.part<PicturePart>();
+    if (part.window != nullptr) {
+        if (part.window->lost()) {
+            return;
+        }
+        part.picture = std::move(part.window);
+        part.next.reset();
+        node.flags_ &= ~flag::failed;
+        request_frame();
+    } else if (part.picture != nullptr && part.picture->lost() &&
+               is_still(node.get(Prop::source).text())) {
+        part.window = std::move(part.picture);
+        node.flags_ |= flag::failed;
+        request_frame();
     }
 }
 

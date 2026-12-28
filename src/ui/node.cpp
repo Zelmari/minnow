@@ -412,16 +412,23 @@ void Node::follow(Prop prop) {
         part<EditPart>().buffer.set_secret(get(prop).boolean());
     } else if (prop == Prop::blur || prop == Prop::source || prop == Prop::code) {
         flags_ &= ~flag::failed; // another one may work
+        // While it shows its fallback, nothing else may notice.
+        if (type_ == Type::image && part<PicturePart>().window != nullptr) {
+            part<PicturePart>().window.reset();
+            if (tree_ != nullptr) {
+                tree_->request_frame();
+            }
+        }
         refresh_gpu();
     }
 }
 
-// Whether it may ask for the GPU in one of its states.
+// Whether it may ask for the GPU or for a window in one of its states.
 void Node::refresh_gpu() {
     bool may = type_ == Type::shader;
     const auto consider = [&](const Value &value) {
         may |= (value.prop_ == Prop::blur && value.number() > 0) ||
-               (value.prop_ == Prop::source && is_live(value.text()));
+               (value.prop_ == Prop::source && (is_live(value.text()) || is_still(value.text())));
     };
     if (tree_ != nullptr && tree_->defaults_ != nullptr && tree_->defaults_->blurs()) {
         each_value(consider);

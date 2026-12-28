@@ -58,6 +58,7 @@ shorten = "end"
 shorten_text = "…"
 # Pictures
 fit = "contain"
+refresh_every = 0
 # Shaders
 frame_rate = 0
 period = 3600
@@ -290,6 +291,11 @@ rest_after = 5
 resets = 3
 texture_memory = 64
 shader_size = 20000
+
+[window_pictures]
+memory = 32
+at_once = 4
+patience = 2
 
 [notes]
 min_width = "no limit"

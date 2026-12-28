@@ -399,7 +399,7 @@ Shows a picture from a file.
 
 `source` is a path or a `file://` address, not a web address: load such a picture with `process.run` and `curl` into a file first. A path without `/` or `~` at the beginning starts in the folder of the config. `window.live_picture` from `minnow.windows` is a source as well, and shows what that window shows.
 
-Options that not all elements have: `source`, `fit`.
+Options that not all elements have: `source`, `refresh_every`, `fit`.
 
 ```lua
 ui.image { source = "~/Pictures/cat.jpg", width = 200, height = 120, fit = "cover", radius = 8 }
@@ -631,7 +631,8 @@ Except for `text`, `max_lines`, `shorten` and `shorten_text`, elements inside us
 Icons are as high and wide as their `size`.
 
 - `name`: string, list of strings. The name of an icon, such as `"firefox"`, or the path of a picture, which starts with `/` or `~`. Of a list, it shows the first that exists: `{ app.icon, "application-x-executable" }`. `nil`, `false` and empty names in it are skipped. For `icon`.
-- `source`: string. The path of a picture, or a picture from another program, such as `item.icon` of a tray icon. `~` is your home folder. For `image`.
+- `source`: string. The path of a picture, or a picture from another program, such as `item.icon` of a tray icon. `~` is your home folder. `"icon:firefox"` is an icon by name, which is as large as fits. For `image`.
+- `refresh_every`: number, 0 to 86400. For `window.picture`: takes a new picture after so many seconds while it is shown. `0`: only when it appears, and when `window:take_picture()` asks for it. For `image`.
 - `fit`: `"contain"`, `"cover"`, `"fill"`, `"none"`, default `"contain"`. `"contain"` shows all of it, `"cover"` fills the space and cuts off the rest, `"fill"` stretches it. For `image`.
 
 ### Shaders
@@ -732,7 +733,7 @@ Tables with other values for options while something is true: `hover = { backgro
 
 `enter` and `leave` also work on the element that `content` returns: `enter` when the window opens, and the window waits for `leave` before it closes.
 
-- `fallback`: table of options. While it needs the graphics card but cannot use it: for `ui.shader`, `blur` and live pictures of windows.
+- `fallback`: table of options. While something cannot be shown: a shader, `blur` or a live picture of a window without the graphics card, or a window that gives no picture.
 - `hover`: table of options. While the pointer is over it.
 - `focused`: table of options. While it has the keyboard.
 - `pressed`: table of options. While the mouse button is held down on it.

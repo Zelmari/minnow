@@ -166,6 +166,7 @@ PROPERTY(shorten_text, text, text, labels, 0, 0, none)
 PROPERTY(name, text, layout, of(Type::icon), 0, 0, none)
 PROPERTY(source, text, layout, of(Type::image), 0, 0, none)
 PROPERTY(fit, choice, paint, of(Type::image), 0, 0, Fit)
+PROPERTY(refresh_every, number, paint, of(Type::image), 0, 86400, none)
 
 // What only the GPU can draw. The place in the config is for messages.
 PROPERTY(blur, number, paint, all, 0, 1000, none)

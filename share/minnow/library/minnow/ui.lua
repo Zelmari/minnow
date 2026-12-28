@@ -146,7 +146,7 @@
 ---@field touch_drag_distance? (number|fun(): any) The same for a finger, which is less exact.
 ---@field role? ("none"|"alert"|"button"|"checkbox"|"dialog"|"group"|"heading"|"image"|"link"|"list"|"list_item"|"menu"|"menu_item"|"progress"|"radio"|"search"|"separator"|"slider"|"status"|"switch"|"tab"|"tab_list"|"text"|"text_entry"|"toolbar"|fun(): any) What it is, for programs that read the screen to the user.
 ---@field label? (string|fun(): any) What such programs read out, for example for a button that only has an icon.
----@field fallback? minnow.style While it needs the graphics card but cannot use it: for `ui.shader`, `blur` and live pictures of windows.
+---@field fallback? minnow.style While something cannot be shown: a shader, `blur` or a live picture of a window without the graphics card, or a window that gives no picture.
 ---@field hover? minnow.style While the pointer is over it.
 ---@field focused? minnow.style While it has the keyboard.
 ---@field pressed? minnow.style While the mouse button is held down on it.
@@ -268,7 +268,8 @@
 ---@field name? (string|string[]|fun(): any) The name of an icon, such as `"firefox"`, or the path of a picture, which starts with `/` or `~`. Of a list, it shows the first that exists: `{ app.icon, "application-x-executable" }`. `nil`, `false` and empty names in it are skipped.
 
 ---@class minnow.image_options: minnow.style
----@field source? (string|fun(): any) The path of a picture, or a picture from another program, such as `item.icon` of a tray icon. `~` is your home folder.
+---@field source? (string|fun(): any) The path of a picture, or a picture from another program, such as `item.icon` of a tray icon. `~` is your home folder. `"icon:firefox"` is an icon by name, which is as large as fits.
+---@field refresh_every? (number|fun(): any) For `window.picture`: takes a new picture after so many seconds while it is shown. `0`: only when it appears, and when `window:take_picture()` asks for it.
 ---@field fit? ("contain"|"cover"|"fill"|"none"|fun(): any) `"contain"` shows all of it, `"cover"` fills the space and cuts off the rest, `"fill"` stretches it.
 
 ---@class minnow.spacer_options: minnow.style
@@ -484,6 +485,7 @@
 ---@field gradient? table For the entries of a gradient.
 ---@field change? table For the entries of `transition`.
 ---@field gpu? table For how Minnow uses the graphics card.
+---@field window_pictures? table For how Minnow takes still pictures of windows.
 
 ---An element on screen, from `ui.find`.
 ---@class minnow.element

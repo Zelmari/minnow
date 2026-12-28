@@ -14,10 +14,19 @@ bool contains(const paint::Area &outer, const paint::Area &inner) noexcept {
 
 } // namespace
 
+// What it shows if it is not in State::fallback.
+unsigned Tree::usual_states(const Node &node) noexcept {
+    return (node.states_ | 1U << running) & ~(1U << static_cast<unsigned>(State::fallback));
+}
+
+bool Tree::wants_still(const Node &node) noexcept {
+    return node.type_ == Type::image &&
+           is_still(node.resolved(Prop::source, usual_states(node)).text());
+}
+
 // What it needs the GPU for, also if it is in State::fallback because of that.
 std::optional<gpu::Feature> Tree::need(const Node &node) const noexcept {
-    const unsigned states =
-        (node.states_ | 1U << running) & ~(1U << static_cast<unsigned>(State::fallback));
+    const unsigned states = usual_states(node);
     if (node.type_ == Type::shader && !node.resolved(Prop::code, states).text().empty()) {
         return gpu::Feature::shader;
     }
@@ -31,10 +40,7 @@ std::optional<gpu::Feature> Tree::need(const Node &node) const noexcept {
 }
 
 const gpu::Settings &Tree::gpu_settings() const noexcept {
-    if (defaults_ != nullptr) {
-        return defaults_->parts.gpu;
-    }
-    return first_parts.gpu;
+    return parts().gpu;
 }
 
 bool Tree::possible(const Node &node, gpu::Feature feature) const noexcept {
@@ -52,7 +58,9 @@ bool Tree::refresh_fallback() {
     for (const Handle handle : nodes) {
         if (Node *node = context_.find(handle)) {
             const auto feature = need(*node);
-            const bool without = feature && !possible(*node, *feature);
+            const bool no_picture =
+                wants_still(*node) && (!context_.window_pictures() || node->has(flag::failed));
+            const bool without = (feature && !possible(*node, *feature)) || no_picture;
             changed |= node->has_state(State::fallback) != without;
             node->set_state(State::fallback, without);
         }

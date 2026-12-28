@@ -382,7 +382,8 @@ name = "Icons and pictures"
 summary = "Icons are as high and wide as their `size`."
 properties = [
   { name = "name", list = true, summary = "The name of an icon, such as `\"firefox\"`, or the path of a picture, which starts with `/` or `~`. Of a list, it shows the first that exists: `{ app.icon, \"application-x-executable\" }`. `nil`, `false` and empty names in it are skipped.", synonyms = ["icon", "icon_name"] },
-  { name = "source", summary = "The path of a picture, or a picture from another program, such as `item.icon` of a tray icon. `~` is your home folder.", synonyms = ["src", "path", "file", "image", "url"] },
+  { name = "source", summary = "The path of a picture, or a picture from another program, such as `item.icon` of a tray icon. `~` is your home folder. `\"icon:firefox\"` is an icon by name, which is as large as fits.", synonyms = ["src", "path", "file", "image", "url"] },
+  { name = "refresh_every", summary = "For `window.picture`: takes a new picture after so many seconds while it is shown. `0`: only when it appears, and when `window:take_picture()` asks for it.", synonyms = ["interval", "refresh", "update_every", "poll"] },
   { name = "fit", summary = "`\"contain\"` shows all of it, `\"cover\"` fills the space and cuts off the rest, `\"fill\"` stretches it.", synonyms = ["object_fit", "fill_mode", "content_fit"] },
 ]
 
@@ -491,7 +492,7 @@ Tables with other values for options while something is true: `hover = { backgro
 `enter` and `leave` also work on the element that `content` returns: `enter` when the window opens, and the window waits for `leave` before it closes.
 """
 properties = [
-  { name = "fallback", summary = "While it needs the graphics card but cannot use it: for `ui.shader`, `blur` and live pictures of windows.", synonyms = ["without_gpu", "otherwise"] },
+  { name = "fallback", summary = "While something cannot be shown: a shader, `blur` or a live picture of a window without the graphics card, or a window that gives no picture.", synonyms = ["without_gpu", "otherwise"] },
   { name = "hover", summary = "While the pointer is over it.", synonyms = ["hovered", "on_hover", "hover_style"] },
   { name = "focused", summary = "While it has the keyboard.", synonyms = ["focus_style"] },
   { name = "pressed", summary = "While the mouse button is held down on it.", synonyms = ["active_style"] },
