@@ -995,7 +995,7 @@ Message Bus::answer(const Message &call) {
 }
 
 void Bus::refuse(const Message &call, const char *name, const char *text) {
-    const sd_bus_error error = SD_BUS_ERROR_MAKE_CONST(name, text);
+    const sd_bus_error error{.name = name, .message = text, ._need_free = 0};
     sd_bus_message *reply = nullptr;
     sd_bus_message_new_method_error(call.get(), &reply, &error);
     send(Message::adopt(reply));
