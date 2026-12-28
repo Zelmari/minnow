@@ -11,9 +11,12 @@
 struct wl_display;
 struct wl_proxy;
 struct wl_registry;
+struct wl_seat;
 struct zwlr_output_head_v1;
 struct zwlr_output_manager_v1;
 struct zwlr_virtual_pointer_v1;
+struct zwp_virtual_keyboard_manager_v1;
+struct zwp_virtual_keyboard_v1;
 
 namespace minnow::test {
 
@@ -29,8 +32,10 @@ struct Screenshot {
 class Desktop {
   public:
     // Null if the compositor is not installed. Monitors are called HEADLESS-1 and
-    // so on, are 1280x720, and stand next to each other.
-    static std::unique_ptr<Desktop> start(const std::string &compositor, int monitors);
+    // so on, are 1280x720, and stand next to each other. niri needs another
+    // desktop with one monitor, which it fills.
+    static std::unique_ptr<Desktop> start(const std::string &compositor, int monitors,
+                                          const Desktop *outer = nullptr);
     ~Desktop();
     Desktop(const Desktop &) = delete;
     Desktop &operator=(const Desktop &) = delete;
@@ -46,13 +51,16 @@ class Desktop {
     void move_pointer(int x, int y);
     void press(std::uint32_t button, bool pressed);
     void scroll(double distance, int clicks);
+    // Presses a key and lets go of it: KEY_A and so on, on a US layout.
+    void type(std::uint32_t key);
 
     Screenshot screenshot(const std::string &monitor) const;
 
   private:
     struct Events;
     Desktop() = default;
-    void launch(const std::string &compositor, int monitors);
+    void launch(const std::string &compositor, int monitors, const Desktop *outer);
+    void add_keyboard();
     void connect();
     void sync() const;
 
@@ -68,6 +76,9 @@ class Desktop {
     std::vector<wl_proxy *> objects_; // all but the display
     zwlr_output_manager_v1 *monitors_ = nullptr;
     zwlr_virtual_pointer_v1 *pointer_ = nullptr;
+    wl_seat *seat_ = nullptr;
+    zwp_virtual_keyboard_manager_v1 *keyboards_ = nullptr;
+    zwp_virtual_keyboard_v1 *keyboard_ = nullptr; // made by its first use
     std::uint32_t monitors_serial_ = 0;
     std::map<std::string, zwlr_output_head_v1 *> heads_;
     int applied_ = 0;
