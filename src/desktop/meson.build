@@ -14,6 +14,7 @@ desktop = declare_dependency(
     'identifier_list.cpp',
     'matcher.cpp',
     'modules.cpp',
+    'monitors.cpp',
     'niri.cpp',
     'seaside.cpp',
     'sway.cpp',

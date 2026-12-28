@@ -255,6 +255,7 @@ A service in `src/service/` knows nothing about Lua. `NAME_module.cpp` connects 
 - **Brightness** writes to `/sys` if it may, and otherwise asks logind.
 - **Locking**: `ScreenLock` starts `minnow-lock` with `Process::Options::stays`, so that it goes on without Minnow, and gives it a scope of its own like a launched program. logind is asked only if a config sets `before_sleep` or follows its requests.
 - **Idle**: the compositor keeps the time. Watches with the same time share one timer, also those of the old and the new config during a reload, so a reload while nobody is there changes nothing.
+- **Monitors** stay off when a program that has turned them off crashes. So the module leaves a file, `$XDG_RUNTIME_DIR/minnow/DISPLAY.asleep`, while they are off, and the next Minnow turns them on.
 - **Programs** that a config starts end with the scope they were started in, together with everything they started. An `Object` learns its scope through `belong_to()`. They are also in the systemd service of Minnow, so nothing of them is left after a crash.
 - **Launched programs**, with `apps.launch` or `process.launch`, are on their own. `AppScopes` asks the systemd of the user to move each one into a scope of its own, `app-minnow-NAME-PID.scope`, once it runs. Nobody waits for that. Without such a systemd, the program stays where it is.
 

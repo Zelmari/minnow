@@ -2324,7 +2324,7 @@ Turn the monitors off, and on again.
 
 To put a window on a monitor, see the options of windows. This module is about their power.
 
-Most compositors do not turn monitors on by themselves when somebody presses a key. So always say when they should go on, best with an idle watch as above. They also go on when Minnow ends, and when a new config does not set this. Only after a crash of Minnow they stay off until its config runs again, a second later.
+Most compositors do not turn monitors on by themselves when somebody presses a key. So always say when they should go on, best with an idle watch as above. They also go on when Minnow ends, and when a new config does not set this. Only after a crash of Minnow they stay off until it runs again. As a systemd service, that is a second later. If your compositor starts Minnow, nobody starts it again, so give your compositor a key for that, or one that turns the monitors on.
 
 A monitor that you plug in while the others are off goes off too. Some monitors unplug themselves when they are turned off, and come back at once. If one does that twice, it stays on.
 

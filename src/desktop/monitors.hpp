@@ -13,17 +13,15 @@ class MonitorsModule final : public api::Monitors {
   public:
     MonitorsModule(wayland::Connection &connection, std::function<void(const Error &)> problem)
         : connection_(connection), power_(connection, std::move(problem)) {}
+    ~MonitorsModule() override;
+
+    // Turns on what a Minnow that has crashed has left off. The config may only do that
+    // when somebody returns, and nobody would hear of it.
+    static void wake_after_crash(wayland::Connection &connection);
 
     bool can_sleep() override { return connection_.supports(wayland::Protocol::output_power); }
     bool asleep() override { return power_.asleep(); }
-    Result<void> set_asleep(bool value) override {
-        const bool before = power_.asleep();
-        auto result = power_.set_asleep(value);
-        if (power_.asleep() != before) {
-            changed(asleep_field);
-        }
-        return result;
-    }
+    Result<void> set_asleep(bool value) override;
 
   protected:
     void start() override {
@@ -33,6 +31,8 @@ class MonitorsModule final : public api::Monitors {
     void stop() noexcept override { support_changed_ = {}; }
 
   private:
+    static void remember(bool asleep);
+
     wayland::Connection &connection_;
     wayland::MonitorPower power_;
     Signal<>::Listener support_changed_;

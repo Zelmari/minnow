@@ -192,6 +192,7 @@ void Shell::ready() {
         log(Level::warning, "This compositor has no support for bars and panels "
                             "(wlr-layer-shell). Only normal windows can be shown");
     }
+    desktop::MonitorsModule::wake_after_crash(*connection_);
     // Nothing can break yet, so it need not be checked first.
     load();
 }
