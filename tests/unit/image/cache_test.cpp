@@ -1,9 +1,11 @@
 #include "base/picture.hpp"
 #include "files.hpp"
 #include "image/cache.hpp"
+#include "image/known.hpp"
 #include "image/protocol.hpp"
 #include "slow_drive.hpp"
 #include "support/drives.hpp"
+#include "support/mounting.hpp"
 
 #include <algorithm>
 #include <cerrno>
@@ -349,6 +351,17 @@ TEST_F(CacheTest, NoticesChangedFiles) {
     until_loaded(fresh);
     EXPECT_EQ(middle(fresh), 0xff0000ffU);
     EXPECT_EQ(middle(old), 0xffff0000U);
+}
+
+TEST_F(CacheTest, NoticesChangedFilesWhileOthersMountSomething) {
+    std::filesystem::create_directory(files.path() + "/mounted");
+    const testing::Mounting mounting(files.path() + "/mounted");
+    const auto file = files.write("a.png", make_png(8, 8, 0xffff0000));
+    const auto end = Loop::Clock::now() + 20s;
+    for (int disturbed = 0; disturbed < 200 && Loop::Clock::now() < end;) {
+        disturbed += testing::Mounting::disturbs(file.c_str()) ? 1 : 0;
+        ASSERT_EQ(look_up(file).state, Known::State::file) << disturbed;
+    }
 }
 
 TEST_F(CacheTest, FilesTheKernelIsUnsureAboutAreCheckedOutside) {
