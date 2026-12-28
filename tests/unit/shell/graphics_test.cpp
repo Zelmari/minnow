@@ -300,6 +300,39 @@ TEST_F(GraphicsTest, ShowsAnotherWindowEvenIfItRestsAtOnce) {
     EXPECT_EQ(a().commits, commits);
 }
 
+// Monitors and configs come and go while the compositor has not shown a frame yet.
+TEST_F(GraphicsTest, MonitorsAndReloadsWhileTheCompositorWaits) {
+    auto &mail = compositor->add_program({.identifier = "mail", .size = {64, 32}, .color = blue});
+    for (const bool close_first : {true, false}) {
+        auto &second = compositor->add_output({.compositor = *compositor, .name = "SECOND"});
+        if (shell == nullptr) {
+            start(bars("ui.row { " + std::string(shader) +
+                           R"(, ui.image { source = "window:mail", width = 40, height = 20 } })",
+                       "ui.text { 'b' }", "ui.defaults { gpu = { rest_after = 0 } }"));
+        } else {
+            shell->reload();
+        }
+        until([&] { return windows("minnow-a").size() == 2; });
+        settle();
+        compositor->hold_frames = true;
+        command("off");
+        compositor->remove_output(second, close_first);
+        shell->reload();
+        settle();
+        compositor->change_program(mail, green, {64, 32});
+        settle();
+        command("on");
+        shell->reload();
+        compositor->hold_frames = false;
+        compositor->finish_frames();
+        until([&] {
+            return !a().content.empty() && a().pixel(5, 5) == yellow && a().pixel(70, 10) == green;
+        });
+        compositor->change_program(mail, blue, {64, 32});
+        until([&] { return a().pixel(70, 10) == blue; });
+    }
+}
+
 // Another program decides how large its window is, and so how much graphics memory
 // a picture of it takes.
 TEST_F(GraphicsTest, AHugeWindowIsNotShown) {
