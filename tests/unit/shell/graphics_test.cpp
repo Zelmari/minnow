@@ -391,6 +391,123 @@ ui.bar { id = "a", height = 60, content = function() return ui.box {
     EXPECT_EQ(glass(), before);
 }
 
+// Everything at once, coming and going at random. After each change, the picture has to be
+// the same as if all of it was drawn again, and on the way no frame is empty or half done.
+TEST_F(SoftwareGraphicsTest, RandomChangesLeaveNothingBehind) {
+    start(R"lua(
+local minnow = require("minnow")
+local ui = require("minnow.ui")
+local state = minnow.state { a = 30, b = 60, c = 90, glass = 3, fade = 1, top = 0, round = 9,
+                             shader = 1, pane = 1, group = 1 }
+minnow.command("set", function(text)
+  for name, value in text:gmatch("(%w+)=(%S+)") do state[name] = tonumber(value) end
+end)
+local function shade(name)
+  return function() return string.format("#%02x%02x40", state[name], 255 - state[name]) end
+end
+local function at(options)
+  options.position = "absolute"
+  return ui.box(options)
+end
+local function shader(options)
+  options.position = "absolute"
+  options.code = [[
+    uniform float strength;
+    uniform vec4 tint;
+    vec4 color(vec2 position) {
+        return vec4(tint.rgb, strength * position.x / size.x); }
+  ]]
+  options.inputs = function() return { strength = state.fade, tint = shade("b")() } end
+  options.visible = function() return state.shader == 1 end
+  options.fallback = { background = "#ff00ff" }
+  return ui.shader(options)
+end
+ui.bar { id = "a", height = 120, content = function()
+  return ui.box { width = 400, height = 120, background = "#202020",
+    at { left = 0, top = 0, width = 80, height = 60, background = shade("a") },
+    at { left = 60, top = 30, width = 90, height = 70, background = shade("b"), radius = 12 },
+    at { left = 170, top = 5, width = 100, height = 110, overflow = "hidden",
+         radius = function() return state.round end, background = "#404080",
+      at { left = 0, top = function() return -state.top end, width = 100, height = 300,
+        at { left = 10, top = 10, width = 60, height = 90, background = shade("c") },
+        shader { left = 20, top = 60, width = 70, height = 50, radius = 8 },
+        at { left = 5, top = 40, width = 80, height = 40, radius = 6, background = "#ffffff30",
+             blur = function() return state.glass end,
+             visible = function() return state.pane == 1 end },
+        at { left = 30, top = 130, width = 60, height = 100, background = shade("a") } } },
+    at { left = 280, top = 10, width = 90, height = 100,
+         opacity = function() return state.fade end,
+         visible = function() return state.group == 1 end,
+      at { left = 0, top = 0, width = 60, height = 60, background = shade("c") },
+      at { left = 20, top = 20, width = 60, height = 60, background = "#00000040", blur = 4 },
+      shader { left = 10, top = 70, width = 60, height = 20 } },
+    at { left = 40, top = 20, width = 260, height = 30, radius = 10, background = "#ffffff20",
+         blur = function() return state.glass end, opacity = function() return state.fade end,
+         visible = function() return state.pane == 1 end },
+    at { left = 390, top = 0, width = 10, height = 120, background = "#ffffff" },
+  }
+end })lua");
+    ASSERT_TRUE(loaded());
+    int unfinished = 0;
+    a().on_commit = [&] {
+        const auto &shown = a();
+        const int x = shown.pixels.width * 395 / 1920;
+        unfinished +=
+            shown.pixel(x, 1) != 0xffffffff || shown.pixel(x, shown.pixels.height - 2) != 0xffffffff
+                ? 1
+                : 0;
+    };
+    unsigned random = 7;
+    const auto roll = [&](unsigned below) {
+        random = random * 1103515245 + 12345;
+        return static_cast<int>(random / 65536 % below);
+    };
+    const std::vector<std::pair<std::string, unsigned>> numbers{
+        {"a", 256}, {"b", 256}, {"c", 256}, {"glass", 9}, {"top", 120}, {"round", 40}};
+    int on_cpu = 0;
+    std::uint32_t scale = 120;
+    for (int i = 0; i < 150; ++i) {
+        if (i % 25 == 24) {
+            scale = scale == 120 ? 150 : 120;
+            a().set_scale(scale);
+            settle();
+        }
+        std::string change;
+        for (int count = roll(3) + 1; count > 0; --count) {
+            const auto &[name, below] = numbers[static_cast<std::size_t>(roll(6))];
+            change += name + "=" + std::to_string(roll(below)) + " ";
+        }
+        if (roll(4) == 0) {
+            change += "fade=" + std::to_string(roll(5) / 4.0) + " ";
+        }
+        for (const std::string name : {"shader", "pane", "group"}) {
+            if (roll(4) == 0) {
+                change += name + "=" + std::to_string(roll(2)) + " ";
+            }
+        }
+        command("set", change);
+        on_cpu += shell->screen().views().front()->scene()->tree().needs_gpu() ? 0 : 1;
+        const auto after = a().content;
+        // Another scale and back draws everything again.
+        a().set_scale(240);
+        settle();
+        a().set_scale(scale);
+        settle();
+        int worst = 0;
+        ASSERT_EQ(after.size(), a().content.size());
+        for (std::size_t at = 0; at < after.size(); ++at) {
+            for (const int shift : {0, 8, 16, 24}) {
+                worst = std::max(worst, std::abs(static_cast<int>(after[at] >> shift & 255) -
+                                                 static_cast<int>(a().content[at] >> shift & 255)));
+            }
+        }
+        ASSERT_LE(worst, 1) << "after step " << i << ": " << change;
+    }
+    EXPECT_EQ(unfinished, 0);
+    EXPECT_GT(on_cpu, 5) << "it never changed sides";
+    a().on_commit = nullptr;
+}
+
 TEST_F(SoftwareGraphicsTest, AMovingShaderFollowsItsFrameRate) {
     start(bars(R"(ui.shader { width = 50, height = 20, frame_rate = 20,
         code = "uniform float time; vec4 color(vec2 position) { return vec4(fract(time), 0, 0, 1); }",
