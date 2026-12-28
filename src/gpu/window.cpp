@@ -176,7 +176,11 @@ WindowBuffers::WindowBuffers(Sharing &sharing, Reason reason)
     memory_->available = [this] { tell_available(); };
 }
 
-WindowBuffers::~WindowBuffers() = default;
+WindowBuffers::~WindowBuffers() {
+    if (canvas_ != nullptr) {
+        canvas_->cancel();
+    }
+}
 
 void WindowBuffers::tell_available() const {
     if (available) {
@@ -434,7 +438,10 @@ void WindowBuffers::clear() noexcept {
 }
 
 void WindowBuffers::let_go() noexcept {
-    canvas_ = nullptr;
+    // The owner may hide the window while it paints, and go on drawing.
+    if (canvas_ != nullptr) {
+        std::exchange(canvas_, nullptr)->cancel();
+    }
     shaders_.clear();
     drop_pictures();
     use_ = sharing_.gpu().use(reason_);

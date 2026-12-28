@@ -28,14 +28,6 @@ float height_of(const Sides &sides) noexcept {
     return sides.y1 - sides.y0;
 }
 
-// OpenGL collects them until somebody asks. A lost GPU may report one forever.
-GLenum first_error() noexcept {
-    const GLenum first = glGetError();
-    for (int i = 0; i < 16 && glGetError() != GL_NO_ERROR; i++) {
-    }
-    return first;
-}
-
 // "0:3(5): error: no x" becomes "wave.glsl:3: no x". Drivers that write something
 // else are quoted as they are.
 std::string explain(const std::string &problem, std::string_view name) {
@@ -160,17 +152,18 @@ Result<void> GlCanvas::start(int width, int height, std::span<const Area> damage
     clips_.clear();
     corners_.clear();
     layers_open_ = layers_used_ = 0;
+    // Whatever went wrong before has nothing to do with this frame.
+    first_error();
+    error_ = GL_NO_ERROR;
+    problem_.clear();
     set_damage(damage_, damage, width, height);
     state_.width = width;
     state_.height = height;
     state_.bounds = state_.area = {0, 0, width, height};
     bind_target();
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
-        first_error();
         copy_ = {};
-        state_ = {};
-        target_ = nullptr;
-        pixels_ = {};
+        cancel();
         return failure("There is not enough graphics memory for a window");
     }
     return {};
@@ -197,16 +190,14 @@ Result<void> GlCanvas::end() {
         }
         glPixelStorei(GL_PACK_ROW_LENGTH, 0);
     }
-    target_ = nullptr;
-    pixels_ = {};
-    state_ = {};
-    damage_.clear();
+    cancel();
     if (layers_.size() > layers_used_) {
         layers_.resize(layers_used_);
     }
     textures_.end_frame();
 
-    const GLenum problem = first_error();
+    note_errors();
+    const GLenum problem = std::exchange(error_, GL_NO_ERROR);
     if (still_there != nullptr && !still_there(device)) {
         return failure("The graphics driver has reset the GPU");
     }
@@ -220,6 +211,20 @@ Result<void> GlCanvas::end() {
         return failure("The graphics driver reported error " + std::to_string(problem));
     }
     return {};
+}
+
+void GlCanvas::cancel() noexcept {
+    target_ = nullptr;
+    pixels_ = {};
+    state_ = {};
+    states_.clear();
+    damage_.clear();
+}
+
+void GlCanvas::note_errors() noexcept {
+    if (const GLenum found = first_error(); error_ == GL_NO_ERROR) {
+        error_ = found;
+    }
 }
 
 void GlCanvas::copy(const Picture &from, std::span<const Area> areas) {
@@ -816,6 +821,7 @@ std::size_t GlCanvas::memory() const noexcept {
 }
 
 void GlCanvas::trim() noexcept {
+    cancel();
     textures_.clear();
     layers_.clear();
     copy_ = {};

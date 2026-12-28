@@ -90,6 +90,7 @@ class FakeCanvas final : public gpu::Canvas {
                    ? failure("There is not enough graphics memory")
                    : Result<void>();
     }
+    void cancel() noexcept override { raster_.end(); }
     void copy(const Picture &from, std::span<const Area> areas) override {
         const Pixels source = static_cast<const FakePicture &>(from).view();
         for (const Area &area : areas) {

@@ -91,6 +91,8 @@ class Canvas : public paint::Canvas {
                                std::span<const paint::Area> damage) = 0;
     // If this fails, the picture is worthless, and usually the GPU is lost.
     virtual Result<void> end() = 0;
+    // Gives the frame up. Until the next begin(), drawing does nothing.
+    virtual void cancel() noexcept = 0;
 
     // Copies these areas from a picture of this device with the size of the target.
     virtual void copy(const Picture &from, std::span<const paint::Area> areas) = 0;
@@ -129,7 +131,7 @@ class Device {
 
     // Graphics memory for glyphs, images and groups. Pictures are not included.
     virtual std::size_t memory() const noexcept = 0;
-    // Frees that memory. It comes back when it is needed.
+    // Frees that memory and gives up the current frame. It comes back when it is needed.
     virtual void trim() noexcept = 0;
     // Pictures and shaders that have not been destroyed yet.
     virtual int objects() const noexcept = 0;

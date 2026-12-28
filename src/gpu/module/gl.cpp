@@ -23,6 +23,14 @@ ShaderPart compile(GLenum kind, std::initializer_list<const char *> pieces, std:
 
 } // namespace
 
+GLenum first_error() noexcept {
+    const GLenum first = glGetError();
+    // A lost GPU may report one forever.
+    for (int i = 0; i < 16 && glGetError() != GL_NO_ERROR; i++) {
+    }
+    return first;
+}
+
 Texture make_texture(GLint filter) noexcept {
     GLuint name = 0;
     glGenTextures(1, &name);

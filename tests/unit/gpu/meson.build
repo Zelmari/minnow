@@ -38,3 +38,13 @@ test('gpu', executable('test-gpu',
   suite: 'unit',
   timeout: 120,
 )
+
+test('gpu-real-window', executable('test-gpu-real-window', 'real_window_test.cpp', libwayland_leak,
+    keep_driver,
+    dependencies: [gpu, test_compositor, xkbcommon, gtest],
+    cpp_args: '-DMINNOW_BUILT_GPU_MODULE="@0@"'.format(gpu_module.full_path()),
+  ),
+  depends: gpu_module,
+  suite: 'unit',
+  timeout: 120,
+)

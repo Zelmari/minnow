@@ -66,6 +66,7 @@ class GlCanvas final : public Canvas {
     Result<void> begin(Picture &target, std::span<const paint::Area> damage) override;
     Result<void> begin(const paint::Pixels &target, std::span<const paint::Area> damage) override;
     Result<void> end() override;
+    void cancel() noexcept override;
     void copy(const Picture &from, std::span<const paint::Area> areas) override;
 
     void push_clip(const paint::Rect &rect, const paint::Corners &corners) override;
@@ -96,6 +97,8 @@ class GlCanvas final : public Canvas {
 
     // Goes on with the current frame after something else has used OpenGL.
     void bind_target() const;
+    // Notes the errors of this frame, before something else asks OpenGL for its own.
+    void note_errors() noexcept;
 
     std::size_t memory() const noexcept;
     void trim() noexcept;
@@ -169,7 +172,9 @@ class GlCanvas final : public Canvas {
     paint::Pixels pixels_{};
     Surface copy_;
 
-    std::string problem_; // of this frame, for end()
+    // Of this frame, for end().
+    std::string problem_;
+    GLenum error_ = GL_NO_ERROR;
 
     std::vector<paint::GradientPart> parts_;
     std::vector<std::uint8_t> mask_;

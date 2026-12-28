@@ -3,6 +3,7 @@
 #include "pictures/scenes.hpp"
 
 #include <algorithm>
+#include <dlfcn.h>
 #include <string>
 #include <vector>
 
@@ -138,6 +139,47 @@ TEST_P(CanvasTest, RefusesTargetsItCannotDrawInto) {
     EXPECT_TRUE(device->canvas().end());
     EXPECT_EQ(draw(4, 4, [&](paint::Canvas &canvas) { canvas.clear(all, blue); }).at(3, 3),
               0xff285ac8U);
+}
+
+// Such as when a window is hidden while it is painted.
+TEST_P(CanvasTest, AFrameCanBeGivenUp) {
+    const Area all{0, 0, 20, 20};
+    for (const bool trim : {false, true}) {
+        Picture picture(20, 20, 0xff123456);
+        ASSERT_TRUE(device->canvas().begin(view(picture), {&all, 1}));
+        device->canvas().push_opacity({0, 0, 20, 20}, 0.5F);
+        device->canvas().clear(all, white);
+        if (trim) {
+            device->trim();
+        } else {
+            device->canvas().cancel();
+        }
+        device->canvas().push_opacity({0, 0, 20, 20}, 0.5F);
+        device->canvas().clear(all, white);
+        device->canvas().blur({0, 0, 20, 20}, {}, 3);
+        device->canvas().pop();
+        device->canvas().pop();
+        EXPECT_EQ(picture.pixels, Picture(20, 20, 0xff123456).pixels);
+        draw(picture, {&all, 1}, [&](Canvas &canvas) { canvas.clear(all, blue); });
+        EXPECT_EQ(picture.pixels, Picture(20, 20, 0xff285ac8).pixels);
+    }
+}
+
+// OpenGL remembers its errors until somebody asks for them.
+TEST_P(CanvasTest, ErrorsBelongToTheirFrame) {
+    // This program does not link to the driver. The module has loaded it.
+    void *library = dlopen("libGLESv2.so.2", RTLD_NOW | RTLD_NOLOAD);
+    ASSERT_NE(library, nullptr);
+    const auto enable = reinterpret_cast<void (*)(unsigned)>(dlsym(library, "glEnable"));
+    dlclose(library);
+    constexpr unsigned unknown = 12345;
+    enable(unknown);
+    const Area all{0, 0, 20, 20};
+    EXPECT_EQ(draw(20, 20, [&](Canvas &canvas) { canvas.clear(all, blue); }).at(3, 3), 0xff285ac8U);
+    Picture picture(20, 20);
+    ASSERT_TRUE(device->canvas().begin(view(picture), {&all, 1}));
+    enable(unknown);
+    EXPECT_FALSE(device->canvas().end());
 }
 
 MINNOW_ON_EVERY_DEVICE(CanvasTest);

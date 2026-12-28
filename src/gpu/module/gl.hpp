@@ -46,6 +46,9 @@ using Framebuffer = Object<destroy_framebuffer>;
 using Program = Object<destroy_program>;
 using ShaderPart = Object<destroy_shader>;
 
+// OpenGL collects them until somebody asks.
+GLenum first_error() noexcept;
+
 // A texture that is read pixel by pixel. It stays bound.
 Texture make_texture(GLint filter = GL_NEAREST) noexcept;
 

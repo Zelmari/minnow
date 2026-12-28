@@ -132,7 +132,7 @@ class GlDevice::Shared final : public GlPicture {
         texture_ = make_texture();
         device_.image_to_texture_(GL_TEXTURE_2D, image_);
         framebuffer_ = make_framebuffer(texture_);
-        if (glGetError() != GL_NO_ERROR ||
+        if (first_error() != GL_NO_ERROR ||
             glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
             return failure("The graphics driver cannot use this kind of picture");
         }
@@ -328,6 +328,7 @@ Result<std::unique_ptr<Picture>> GlDevice::create(int width, int height, std::ui
     if (gbm_ == nullptr || image_to_texture_ == nullptr) {
         return failure("This graphics driver cannot share pictures with other programs");
     }
+    canvas_.note_errors();
     auto picture = std::make_unique<Shared>(*this, width, height);
     auto allocated = picture->allocate(format, modifiers);
     canvas_.bind_target();
