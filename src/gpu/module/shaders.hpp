@@ -277,18 +277,10 @@ void main() {
 }
 )";
 
-// Come before and after a shader of the user. The names above are changed, so that
-// they are free for the user. The vertex shader is the same for all, so its names
-// must be unusual to begin with. The empty line is for a source that ends with a
-// backslash. The precision is set again, because many shaders choose a lower one.
-inline constexpr const char *user_start = R"(uniform vec2 size;
-#line 1
-)";
-inline constexpr const char *user_names = R"(
-
-precision highp float;
-precision highp int;
-precision highp sampler2D;
+// Come before and after a shader of the user. As much as possible comes before, where
+// no macro of the user can change it, and with names that are free again after that. The
+// vertex shader is the same for all, so its names must be unusual to begin with.
+inline constexpr const char *user_start = R"(
 #define kind minnow_kind
 #define values minnow_values
 #define half_plane minnow_half_plane
@@ -297,18 +289,42 @@ precision highp sampler2D;
 #define box minnow_box
 #define clips minnow_clips
 )";
-inline constexpr const char *user_main = R"(
+inline constexpr const char *user_names = R"(
+vec2 minnow_position;
+float minnow_covered;
 out vec4 minnow_result;
-void main() {
+void minnow_begin() {
     vec2 p = gl_FragCoord.xy + minnow_place.xy;
-    float covered = min(box(0, p), clips(p)) * values[7].x;
-    if (covered <= 0.0) {
+    minnow_covered = min(box(0, p), clips(p)) * values[7].x;
+    if (minnow_covered <= 0.0) {
         discard;
     }
-    vec4 result = color(p - values[0].xy);
+    minnow_position = p - values[0].xy;
+}
+void minnow_end(vec4 result) {
     // Mistakes such as a division by 0 leave holes instead of spreading.
     result = any(isnan(result)) ? vec4(0.0) : clamp(result, 0.0, 1.0);
-    minnow_result = vec4(result.rgb, 1.0) * (result.a * covered);
+    minnow_result = vec4(result.rgb, 1.0) * (result.a * minnow_covered);
+}
+#undef kind
+#undef values
+#undef half_plane
+#undef ellipse
+#undef corner
+#undef box
+#undef clips
+uniform vec2 size;
+#line 1
+)";
+// The number of a file, by which mistakes in user_main can be told from others.
+inline constexpr unsigned user_main_file = 99;
+// The empty line is for a source that ends with a backslash.
+inline constexpr const char *user_main = R"(
+
+#line 1 99
+void main() {
+    minnow_begin();
+    minnow_end(color(minnow_position));
 }
 )";
 

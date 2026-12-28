@@ -129,6 +129,16 @@ TEST_P(ShaderTest, LeavesNamesToTheUser) {
                      {{"box", 0.5F}, {"values", 0.5F}, {"place", 0.502F}, {"kind", 1.0F}});
 }
 
+// Short names are common in shaders, and Minnow's own part has them as well.
+TEST_P(ShaderTest, CanHaveMacrosWithAnyName) {
+    expect_one_color(
+        "#define a 1.0\n#define b 0.0\n#define p position\n#define x 0.0\n"
+        "#define xy 0.0\n#define n 0.0\n#define covered 0.0\n#define result 0.0\n"
+        "#define sides 0.0\n#define box 0.0\n#define values 0.0\n"
+        "vec4 color(vec2 position) { return p[0] < 0.0 ? vec4(x) : vec4(a, b, a, a); }",
+        0xffff00ff);
+}
+
 // Shaders from elsewhere often begin with one of these lines.
 TEST_P(ShaderTest, CanChooseItsPrecision) {
     for (const std::string line : {"precision mediump float;\n", "precision highp float;\n",
@@ -156,6 +166,16 @@ TEST_P(ShaderTest, SaysWhereAMistakeIs) {
         const std::string message = mistake(source);
         EXPECT_TRUE(message.starts_with("wave.glsl:")) << message;
     }
+    // Those that only show after the end.
+    const std::string no_color =
+        "wave.glsl: a shader needs the function vec4 color(vec2 position), and no main()";
+    EXPECT_EQ(mistake("uniform float a;\n"), no_color);
+    EXPECT_EQ(mistake("vec3 color(vec2 p) {\n    return vec3(1);\n}\n"), no_color);
+    EXPECT_EQ(mistake("vec4 color(vec2 p) { return vec4(1); }\nvoid main() {}\n"), no_color);
+    EXPECT_EQ(mistake("vec4 color(vec2 p) {\n    if (p.x > 0.0) {\n    return vec4(1);\n}\n\n"),
+              "wave.glsl:4: something is missing at the end, such as a bracket");
+    const std::string comment = mistake("vec4 color(vec2 p) {\n/* return vec4(1);\n}");
+    EXPECT_TRUE(comment.starts_with("wave.glsl:3: ")) << comment;
     EXPECT_EQ(mistake("#version 300 es\nvec4 color(vec2 position) { return vec4(1); }"),
               "wave.glsl: leave out the #version line");
     EXPECT_EQ(mistake("uniform vec3 place;\nvec4 color(vec2 p) { return vec4(place, 1); }"),

@@ -34,8 +34,16 @@ float height_of(const Sides &sides) noexcept {
 
 // "0:3(5): error: no x" becomes "wave.glsl:3: no x". Drivers that write something
 // else are quoted as they are.
-std::string explain(const std::string &problem, std::string_view name) {
+std::string explain(const std::string &problem, std::string_view source, std::string_view name) {
     std::string result;
+    const auto add = [&](const std::string &place, std::string_view text) {
+        result += (result.empty() ? "" : "\n") + std::string(name) + place + ": ";
+        result += text;
+    };
+    // Up to its last word.
+    const std::string_view used = source.substr(0, source.find_last_not_of(" \t\r\n") + 1);
+    const auto last_row = static_cast<unsigned>(1 + std::ranges::count(used, '\n'));
+    const bool counts_itself = source.contains("#line");
     std::size_t begin = 0;
     while (begin < problem.size()) {
         const std::size_t end = std::min(problem.find('\n', begin), problem.size());
@@ -48,17 +56,33 @@ std::string explain(const std::string &problem, std::string_view name) {
         int length = 0;
         const std::string text(line);
         // NOLINTNEXTLINE(cert-err34-c): only needs to recognize small numbers.
-        if (std::sscanf(text.c_str(), "%4u:%6u(%6u): %n", &file, &row, &column, &length) == 3 &&
-            length > 0) {
-            line.remove_prefix(static_cast<std::size_t>(length));
-            if (line.starts_with("error: ")) {
-                line.remove_prefix(7);
-            }
-            result += (result.empty() ? "" : "\n") + std::string(name) + ":" + std::to_string(row) +
-                      ": " + std::string(line);
-        } else {
-            result += (result.empty() ? "" : "\n") + std::string(name) + ": " + text;
+        if (std::sscanf(text.c_str(), "%4u:%6u(%6u): %n", &file, &row, &column, &length) != 3 ||
+            length <= 0) {
+            add("", text);
+            continue;
         }
+        line.remove_prefix(static_cast<std::size_t>(length));
+        if (line.starts_with("warning: ")) {
+            continue;
+        }
+        if (line.starts_with("error: ")) {
+            line.remove_prefix(7);
+        }
+        if (file != user_main_file) {
+            // What is not closed is only noticed after the end.
+            add(":" + std::to_string(counts_itself ? row : std::min(row, last_row)), line);
+            continue;
+        }
+        // Whatever follows is about the same.
+        if (result.empty()) {
+            if (line.starts_with("syntax error")) {
+                add(":" + std::to_string(last_row),
+                    "something is missing at the end, such as a bracket");
+            } else {
+                add("", "a shader needs the function vec4 color(vec2 position), and no main()");
+            }
+        }
+        break;
     }
     return result.empty() ? std::string(name) + ": the graphics driver refused it" : result;
 }
@@ -101,9 +125,9 @@ Result<void> GlCanvas::compile(GlShader &shader, std::string_view source, std::s
     const std::string text(source);
     std::string problem;
     shader.program_ = make_program(
-        {fragment_start, user_start, text.c_str(), user_names, common_shader, user_main}, problem);
+        {fragment_start, user_start, common_shader, user_names, text.c_str(), user_main}, problem);
     if (!shader.program_) {
-        return failure(explain(problem, name));
+        return failure(explain(problem, source, name));
     }
     const GLuint program = shader.program_.get();
     shader.place_ = glGetUniformLocation(program, "minnow_place");
