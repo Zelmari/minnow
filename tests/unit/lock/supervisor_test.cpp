@@ -4,6 +4,7 @@
 #include "support/slow_folder.hpp"
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <csignal>
 #include <cstdlib>
@@ -31,6 +32,8 @@ struct Shared {
     int again = 0;
     int alone = 0;
     pid_t first = 0;
+    std::atomic<bool> visible = false;
+    bool in_time = false;
 };
 
 class SupervisorTest : public ::testing::Test {
@@ -55,6 +58,11 @@ class SupervisorTest : public ::testing::Test {
                               _exit(screen(++shared->runs, run));
                           },
                           .locked = [this] { ++locked; },
+                          .visible =
+                              [this] {
+                                  ++visible;
+                                  shared->visible = true;
+                              },
                           .patience = 200ms,
                           .pause = 100ms});
     }
@@ -64,6 +72,10 @@ class SupervisorTest : public ::testing::Test {
     // The other end takes the place of the compositor.
     Fd connect() {
         std::array<int, 2> ends{};
+        if (shared->runs > 0 && gone > 0) {
+            --gone;
+            return {};
+        }
         if (!compositor || socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, ends.data()) != 0) {
             return {};
         }
@@ -76,9 +88,11 @@ class SupervisorTest : public ::testing::Test {
     }
 
     bool compositor = true;
+    int gone = 0; // so often there is no compositor after the first run
     std::vector<Fd> connections;
     Shared *shared = nullptr;
     int locked = 0;
+    int visible = 0;
 };
 
 TEST_F(SupervisorTest, EndsWithTheRightPassword) {
@@ -118,6 +132,52 @@ TEST_F(SupervisorTest, StartsAgainAfterACrashOrALostConnection) {
     EXPECT_EQ(shared->runs, 3);
     EXPECT_EQ(shared->again, 2);
     EXPECT_EQ(locked, 1) << "whoever waits for it is told once";
+}
+
+// Otherwise others believe in a lock that is over.
+TEST_F(SupervisorTest, TellsAtOnceThatTheDesktopIsVisible) {
+    EXPECT_EQ(run_with([&](int, OneRun &run) {
+                  run.report(Progress::locked);
+                  run.report(Progress::unlocked);
+                  // As if it could not end. The supervisor must not wait for that.
+                  const auto end = std::chrono::steady_clock::now() + 20s;
+                  while (!shared->visible && std::chrono::steady_clock::now() < end) {
+                      usleep(1000);
+                  }
+                  shared->in_time = shared->visible.load();
+                  return exit_unlocked;
+              }),
+              exit_unlocked);
+    EXPECT_TRUE(shared->in_time);
+    EXPECT_EQ(visible, 1);
+}
+
+TEST_F(SupervisorTest, AnotherCompositorIsNotLockedYet) {
+    EXPECT_EQ(run([](int number, const Report &report) {
+                  report(Progress::locked);
+                  if (number == 1) {
+                      return exit_lost;
+                  }
+                  report(Progress::unlocked);
+                  return exit_unlocked;
+              }),
+              exit_unlocked);
+    EXPECT_EQ(locked, 1) << "a lost connection is not the end of the compositor";
+    EXPECT_EQ(visible, 1);
+
+    shared->runs = 0;
+    gone = 1; // when the first one has ended
+    EXPECT_EQ(run([](int number, const Report &report) {
+                  report(Progress::locked);
+                  if (number == 1) {
+                      return exit_lost;
+                  }
+                  report(Progress::unlocked);
+                  return exit_unlocked;
+              }),
+              exit_unlocked);
+    EXPECT_EQ(locked, 3);
+    EXPECT_EQ(visible, 3);
 }
 
 TEST_F(SupervisorTest, DoesNotWaitForWhatACrashLeavesBehind) {

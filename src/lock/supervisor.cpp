@@ -84,7 +84,7 @@ std::optional<int> end_code(pid_t child, int options) {
 
 // What the supervisor does during one run.
 Outcome watch_over(pid_t child, int pipe, int timer, const Fd &connection,
-                   const std::function<void()> &locked) {
+                   const std::function<void()> &locked, const std::function<void()> &visible) {
     Outcome outcome;
     const Fd process(static_cast<int>(syscall(SYS_pidfd_open, child, 0)));
     const bool ended = listen(pipe, process.get(), timer, [&](Progress progress) {
@@ -92,6 +92,8 @@ Outcome watch_over(pid_t child, int pipe, int timer, const Fd &connection,
         outcome.unlocked = progress == Progress::unlocked;
         if (progress == Progress::locked) {
             locked();
+        } else if (outcome.unlocked) {
+            visible();
         }
     });
     if (!ended) {
@@ -111,14 +113,21 @@ Outcome watch_over(pid_t child, int pipe, int timer, const Fd &connection,
 
 int supervise(const Job &job) {
     bool was_locked = false;
+    bool hidden = false;
     // Once a run has asked for the lock and ended without the answer.
     bool may_be_locked = false;
     int failures = 0;
     int refusals = 0; // in a row
     int hangs = 0;
     const auto locked = [&] {
-        if (!std::exchange(was_locked, true)) {
+        was_locked = true;
+        if (!std::exchange(hidden, true)) {
             job.locked();
+        }
+    };
+    const auto visible = [&] {
+        if (std::exchange(hidden, false) && job.visible) {
+            job.visible();
         }
     };
     for (;;) {
@@ -140,6 +149,8 @@ int supervise(const Job &job) {
                                     [&](Progress progress) {
                                         if (progress == Progress::locked) {
                                             locked();
+                                        } else if (progress == Progress::unlocked) {
+                                            visible();
                                         }
                                     },
                                 .busy = [](bool) {}});
@@ -161,7 +172,9 @@ int supervise(const Job &job) {
                                     }});
             }
             to_parent.reset();
-            outcome = watch_over(child, from_child.get(), timer.get(), connection, locked);
+            outcome = watch_over(child, from_child.get(), timer.get(), connection, locked, visible);
+        } else {
+            visible();
         }
         hangs += outcome.hung ? 1 : 0;
         const auto code = outcome.code;

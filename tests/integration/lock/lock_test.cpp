@@ -619,8 +619,12 @@ TEST_P(LockTest, EndsWithTheCompositor) {
     if (GetParam() != std::string_view("sway")) {
         GTEST_SKIP() << "takes 20 seconds, and is the same everywhere";
     }
+    look_at_the_desktop();
     lock();
+    EXPECT_TRUE(find_lock());
     desktop->signal(SIGKILL);
+    until([&] { return !find_lock(); });
+    EXPECT_FALSE(program->ended()) << "a new desktop is not locked, even while it still tries";
     until([&] { return program->ended().has_value(); });
     EXPECT_NE(program->ended(), 0);
 }

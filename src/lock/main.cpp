@@ -315,7 +315,8 @@ int run(const Options &options, Waiting &waiting) {
                               announced = announce_lock();
                               waiting.tell();
                               detach();
-                          }});
+                          },
+                      .visible = [&] { announced.reset(); }});
 }
 
 // Leaves everything else to a child, and returns once the screen is locked.
