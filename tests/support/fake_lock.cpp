@@ -3,6 +3,7 @@
 //     starts   gets a line with the options of each start
 //     mode     "refuse", "crash", "hang" or anything else, which works
 //     end      ends the lock as the password would, once it exists
+//     linger   as long as it exists, the program stays after the end of the lock
 //     unlocked appears if it was unlocked through --unlock-fd
 
 #include "base/session.hpp"
@@ -52,6 +53,10 @@ int main(int count, char **arguments) {
             }
             may_unlock = false;
         }
+    }
+    lock.reset();
+    while (std::filesystem::exists(folder / "linger")) {
+        poll(nullptr, 0, 10);
     }
     return 0;
 }

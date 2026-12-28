@@ -161,6 +161,24 @@ TEST_F(LockTest, LocksOnceHoweverOftenItIsPressed) {
     EXPECT_EQ(starts(), 2);
 }
 
+// The desktop can be seen while the old one still cleans up.
+TEST_F(LockTest, LocksAgainRightAfterTheEnd) {
+    press();
+    answered(1);
+    write("linger", "");
+    write("end", "");
+    until([] { return !find_lock(); });
+    press();
+    settle();
+    EXPECT_EQ(answers.size(), 1U) << "it is not locked";
+    std::filesystem::remove(folder + "/end");
+    std::filesystem::remove(folder + "/linger");
+    answered(2);
+    EXPECT_FALSE(answers[1]);
+    EXPECT_TRUE(find_lock());
+    EXPECT_EQ(starts(), 2);
+}
+
 TEST_F(LockTest, SeesALockOfSomebodyElse) {
     int runs = 0;
     bool locked = false;
