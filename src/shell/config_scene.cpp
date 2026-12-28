@@ -2,8 +2,7 @@
 
 #include "script/binding.hpp"
 
-#include <algorithm>
-#include <cstdlib>
+#include <charconv>
 #include <utility>
 
 namespace minnow::shell {
@@ -47,10 +46,15 @@ std::shared_ptr<script::Content> ConfigScene::fill_tooltip(std::uint32_t callbac
 
 void ConfigScene::complain(std::string_view place, std::string message) {
     if (content_) {
-        const auto end = std::min(place.rfind(':'), place.size());
-        engine_->report({.file = std::string(place.substr(0, end)),
-                         .line = std::atoi(std::string(place.substr(end)).c_str() + 1),
-                         .message = std::move(message)});
+        const auto colon = place.rfind(':');
+        int line = 0;
+        if (colon != std::string_view::npos) {
+            std::from_chars(place.data() + colon + 1, place.data() + place.size(), line);
+        }
+        // Each element and monitor draws it, but the config has the mistake once.
+        engine_->report_once({.file = std::string(place.substr(0, colon)),
+                              .line = line,
+                              .message = std::move(message)});
     }
 }
 

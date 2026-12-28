@@ -181,8 +181,10 @@ std::vector<gpu::Reason> Tree::gpu_reasons() const {
     for (const Node *node : special_) {
         const auto feature = need(*node);
         if (feature && node->has(flag::placed) && !node->has_state(State::fallback)) {
+            // One that goes away slowly can be from a state of its own that has ended.
             const bool own = *feature != gpu::Feature::blur ||
-                             node->effective(Prop::blur, node->states_) != nullptr;
+                             node->effective(Prop::blur, node->states_) != nullptr ||
+                             node->special(Prop::blur, node->states_) == nullptr;
             gpu::Reason reason{*feature, own ? std::string(node->get(Prop::place).text())
                                              : defaults_->blur_place};
             if (!std::ranges::contains(reasons, reason)) {

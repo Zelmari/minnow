@@ -476,6 +476,12 @@ void Node::set_state(State state, bool on) {
     states_ = static_cast<std::uint16_t>(on ? states_ | 1U << number : states_ & ~(1U << number));
     for (const Change &change : changes) {
         if (shares_sides(change.prop) || !(target(change.prop) == change.target)) {
+            // The fallback itself must not be a reason to try again.
+            if (state != State::fallback &&
+                (change.prop == Prop::blur || change.prop == Prop::source ||
+                 change.prop == Prop::code)) {
+                flags_ &= ~flag::failed; // another one may work
+            }
             changed(change.prop, change.visible);
         }
     }

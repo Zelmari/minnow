@@ -1,5 +1,6 @@
 #include "gpu/live_window.hpp"
 
+#include "base/limits.hpp"
 #include "ext-foreign-toplevel-list-v1-client.h"
 #include "ext-image-capture-source-v1-client.h"
 #include "ext-image-copy-capture-v1-client.h"
@@ -7,6 +8,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <string>
 #include <utility>
 
 namespace minnow::gpu {
@@ -55,7 +57,8 @@ struct LiveWindow::Events {
     };
 
     static void buffer_size(LiveWindow &self, std::uint32_t width, std::uint32_t height) {
-        constexpr std::uint32_t most = 1 << 16;
+        // One more than the most, so that done() notices.
+        constexpr auto most = static_cast<std::uint32_t>(limits::image_side) + 1;
         self.next_.width = static_cast<int>(std::min(width, most));
         self.next_.height = static_cast<int>(std::min(height, most));
     }
@@ -75,6 +78,13 @@ struct LiveWindow::Events {
         Wanted next = std::exchange(self.next_, {});
         if (next.format == 0 || next.width == 0 || next.height == 0) {
             self.end("The compositor has no pictures of windows for the GPU");
+            return;
+        }
+        // The other program decides the size, and so how much graphics memory it takes.
+        if (std::max(next.width, next.height) > static_cast<int>(limits::image_side)) {
+            const auto problem =
+                "The window is larger than " + std::to_string(limits::image_side) + " pixels";
+            self.end(problem.c_str());
             return;
         }
         if (next != self.wanted_) {

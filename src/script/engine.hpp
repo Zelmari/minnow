@@ -185,6 +185,8 @@ class Engine {
     Loop &loop() const noexcept;
 
     void report(Problem problem);
+    // The same, unless this problem was reported before. For code that repeats by itself.
+    void report_once(Problem problem);
     // Reports a mistake that need not stop anything, such as an unknown option.
     void complain(const Origin &origin, Fault fault,
                   Problem::Severity severity = Problem::Severity::error);

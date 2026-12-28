@@ -211,6 +211,24 @@ TEST_F(GraphicsTest, NothingIsLoadedForRowsOfAListIfItIsForbidden) {
     EXPECT_EQ(a().pixel(5, 5), red);
 }
 
+// Two elements with the same mistake, on two monitors: the config has one mistake.
+TEST_F(GraphicsTest, TheSameMistakeOfAShaderIsReportedOnce) {
+    compositor->add_output({.compositor = *compositor, .name = "SECOND", .x = 1920});
+    const std::string wrong =
+        R"(ui.shader { code = "blue", width = 50, height = 20, fallback = { background = "#ff0000" } })";
+    start(bars("ui.row { " + wrong + ", " + wrong + " }"));
+    settle();
+    ASSERT_EQ(windows("minnow-a").size(), 2U);
+    for (const auto *bar : windows("minnow-a")) {
+        EXPECT_EQ(bar->pixel(5, 5), red);
+        EXPECT_EQ(bar->pixel(55, 5), red);
+    }
+    ASSERT_EQ(shell->problems().size(), 1U);
+    EXPECT_EQ(shell->problems()[0].line, 9);
+    EXPECT_EQ(messages.size(), 1U);
+    expected = messages;
+}
+
 TEST_F(GraphicsTest, AShaderWithAMistakeIsAProblemOfTheConfig) {
     start(bars(R"(ui.shader { code = "blue", width = 50, height = 20,
         fallback = { background = "#ff0000" } })",
@@ -222,6 +240,22 @@ TEST_F(GraphicsTest, AShaderWithAMistakeIsAProblemOfTheConfig) {
     EXPECT_EQ(shell->problems()[0].file, "init.lua");
     EXPECT_EQ(shell->problems()[0].line, 9);
     EXPECT_EQ(shell->problems()[0].message, "shader:1: this is not a color");
+    expected = messages;
+    EXPECT_EQ(messages.size(), 1U);
+}
+
+// Other code in another state is another try.
+TEST_F(GraphicsTest, AnotherShaderInAnotherStateMayWork) {
+    start(bars(R"(ui.shader { code = "blue", width = 50, height = 20, hover = { code = "yellow" },
+        fallback = { background = "#ff0000" } })"));
+    settle();
+    EXPECT_EQ(a().pixel(5, 5), red);
+    seat().enter(a(), 10, 10);
+    settle();
+    EXPECT_EQ(a().pixel(5, 5), yellow);
+    seat().leave(a());
+    settle();
+    EXPECT_EQ(a().pixel(5, 5), red);
     expected = messages;
     EXPECT_EQ(messages.size(), 1U);
 }
@@ -264,6 +298,54 @@ TEST_F(GraphicsTest, ShowsAnotherWindowEvenIfItRestsAtOnce) {
     loop->turn(100ms);
     settle();
     EXPECT_EQ(a().commits, commits);
+}
+
+// Monitors and configs come and go while the compositor has not shown a frame yet.
+TEST_F(GraphicsTest, MonitorsAndReloadsWhileTheCompositorWaits) {
+    auto &mail = compositor->add_program({.identifier = "mail", .size = {64, 32}, .color = blue});
+    for (const bool close_first : {true, false}) {
+        auto &second = compositor->add_output({.compositor = *compositor, .name = "SECOND"});
+        if (shell == nullptr) {
+            start(bars("ui.row { " + std::string(shader) +
+                           R"(, ui.image { source = "window:mail", width = 40, height = 20 } })",
+                       "ui.text { 'b' }", "ui.defaults { gpu = { rest_after = 0 } }"));
+        } else {
+            shell->reload();
+        }
+        until([&] { return windows("minnow-a").size() == 2; });
+        settle();
+        compositor->hold_frames = true;
+        command("off");
+        compositor->remove_output(second, close_first);
+        shell->reload();
+        settle();
+        compositor->change_program(mail, green, {64, 32});
+        settle();
+        command("on");
+        shell->reload();
+        compositor->hold_frames = false;
+        compositor->finish_frames();
+        until([&] {
+            return !a().content.empty() && a().pixel(5, 5) == yellow && a().pixel(70, 10) == green;
+        });
+        compositor->change_program(mail, blue, {64, 32});
+        until([&] { return a().pixel(70, 10) == blue; });
+    }
+}
+
+// Another program decides how large its window is, and so how much graphics memory
+// a picture of it takes.
+TEST_F(GraphicsTest, AHugeWindowIsNotShown) {
+    auto &mail = compositor->add_program({.identifier = "mail", .size = {64, 32}, .color = blue});
+    start(bars(R"(ui.image { source = "window:mail", width = 40, height = 20,
+        fallback = { background = "#ff0000" } })"));
+    until([&] { return a().pixel(20, 10) == blue; });
+    compositor->change_program(mail, green, {9000, 8});
+    until([&] { return a().pixel(20, 10) == red; });
+    EXPECT_EQ(compositor->dmabufs.alive, 0);
+    ASSERT_EQ(messages.size(), 1U);
+    EXPECT_TRUE(messages[0].contains("larger than")) << messages[0];
+    expected = messages;
 }
 
 TEST_F(GraphicsTest, AnUnknownWindowShowsTheFallback) {
@@ -355,6 +437,123 @@ ui.bar { id = "a", height = 60, content = function() return ui.box {
     command("color", "#ffffff");
     EXPECT_EQ(a().pixel(50, 50), 0xffffffff);
     EXPECT_EQ(glass(), before);
+}
+
+// Everything at once, coming and going at random. After each change, the picture has to be
+// the same as if all of it was drawn again, and on the way no frame is empty or half done.
+TEST_F(SoftwareGraphicsTest, RandomChangesLeaveNothingBehind) {
+    start(R"lua(
+local minnow = require("minnow")
+local ui = require("minnow.ui")
+local state = minnow.state { a = 30, b = 60, c = 90, glass = 3, fade = 1, top = 0, round = 9,
+                             shader = 1, pane = 1, group = 1 }
+minnow.command("set", function(text)
+  for name, value in text:gmatch("(%w+)=(%S+)") do state[name] = tonumber(value) end
+end)
+local function shade(name)
+  return function() return string.format("#%02x%02x40", state[name], 255 - state[name]) end
+end
+local function at(options)
+  options.position = "absolute"
+  return ui.box(options)
+end
+local function shader(options)
+  options.position = "absolute"
+  options.code = [[
+    uniform float strength;
+    uniform vec4 tint;
+    vec4 color(vec2 position) {
+        return vec4(tint.rgb, strength * position.x / size.x); }
+  ]]
+  options.inputs = function() return { strength = state.fade, tint = shade("b")() } end
+  options.visible = function() return state.shader == 1 end
+  options.fallback = { background = "#ff00ff" }
+  return ui.shader(options)
+end
+ui.bar { id = "a", height = 120, content = function()
+  return ui.box { width = 400, height = 120, background = "#202020",
+    at { left = 0, top = 0, width = 80, height = 60, background = shade("a") },
+    at { left = 60, top = 30, width = 90, height = 70, background = shade("b"), radius = 12 },
+    at { left = 170, top = 5, width = 100, height = 110, overflow = "hidden",
+         radius = function() return state.round end, background = "#404080",
+      at { left = 0, top = function() return -state.top end, width = 100, height = 300,
+        at { left = 10, top = 10, width = 60, height = 90, background = shade("c") },
+        shader { left = 20, top = 60, width = 70, height = 50, radius = 8 },
+        at { left = 5, top = 40, width = 80, height = 40, radius = 6, background = "#ffffff30",
+             blur = function() return state.glass end,
+             visible = function() return state.pane == 1 end },
+        at { left = 30, top = 130, width = 60, height = 100, background = shade("a") } } },
+    at { left = 280, top = 10, width = 90, height = 100,
+         opacity = function() return state.fade end,
+         visible = function() return state.group == 1 end,
+      at { left = 0, top = 0, width = 60, height = 60, background = shade("c") },
+      at { left = 20, top = 20, width = 60, height = 60, background = "#00000040", blur = 4 },
+      shader { left = 10, top = 70, width = 60, height = 20 } },
+    at { left = 40, top = 20, width = 260, height = 30, radius = 10, background = "#ffffff20",
+         blur = function() return state.glass end, opacity = function() return state.fade end,
+         visible = function() return state.pane == 1 end },
+    at { left = 390, top = 0, width = 10, height = 120, background = "#ffffff" },
+  }
+end })lua");
+    ASSERT_TRUE(loaded());
+    int unfinished = 0;
+    a().on_commit = [&] {
+        const auto &shown = a();
+        const int x = shown.pixels.width * 395 / 1920;
+        unfinished +=
+            shown.pixel(x, 1) != 0xffffffff || shown.pixel(x, shown.pixels.height - 2) != 0xffffffff
+                ? 1
+                : 0;
+    };
+    unsigned random = 7;
+    const auto roll = [&](unsigned below) {
+        random = random * 1103515245 + 12345;
+        return static_cast<int>(random / 65536 % below);
+    };
+    const std::vector<std::pair<std::string, unsigned>> numbers{
+        {"a", 256}, {"b", 256}, {"c", 256}, {"glass", 9}, {"top", 120}, {"round", 40}};
+    int on_cpu = 0;
+    std::uint32_t scale = 120;
+    for (int i = 0; i < 150; ++i) {
+        if (i % 25 == 24) {
+            scale = scale == 120 ? 150 : 120;
+            a().set_scale(scale);
+            settle();
+        }
+        std::string change;
+        for (int count = roll(3) + 1; count > 0; --count) {
+            const auto &[name, below] = numbers[static_cast<std::size_t>(roll(6))];
+            change += name + "=" + std::to_string(roll(below)) + " ";
+        }
+        if (roll(4) == 0) {
+            change += "fade=" + std::to_string(roll(5) / 4.0) + " ";
+        }
+        for (const std::string name : {"shader", "pane", "group"}) {
+            if (roll(4) == 0) {
+                change += name + "=" + std::to_string(roll(2)) + " ";
+            }
+        }
+        command("set", change);
+        on_cpu += shell->screen().views().front()->scene()->tree().needs_gpu() ? 0 : 1;
+        const auto after = a().content;
+        // Another scale and back draws everything again.
+        a().set_scale(240);
+        settle();
+        a().set_scale(scale);
+        settle();
+        int worst = 0;
+        ASSERT_EQ(after.size(), a().content.size());
+        for (std::size_t at = 0; at < after.size(); ++at) {
+            for (const int shift : {0, 8, 16, 24}) {
+                worst = std::max(worst, std::abs(static_cast<int>(after[at] >> shift & 255) -
+                                                 static_cast<int>(a().content[at] >> shift & 255)));
+            }
+        }
+        ASSERT_LE(worst, 1) << "after step " << i << ": " << change;
+    }
+    EXPECT_EQ(unfinished, 0);
+    EXPECT_GT(on_cpu, 5) << "it never changed sides";
+    a().on_commit = nullptr;
 }
 
 TEST_F(SoftwareGraphicsTest, AMovingShaderFollowsItsFrameRate) {

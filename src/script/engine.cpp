@@ -712,6 +712,12 @@ void Engine::report(Problem problem) {
     }
 }
 
+void Engine::report_once(Problem problem) {
+    if (is_new(problem)) {
+        report(std::move(problem));
+    }
+}
+
 void Engine::log(Level level, std::string_view text) const {
     if (options_.log) {
         options_.log(level, text);
