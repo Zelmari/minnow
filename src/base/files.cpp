@@ -358,16 +358,16 @@ class Turn {
 } // namespace
 
 bool still_written(const std::string &path) {
-    return Turn(path, remembered_path(path)).must_wait();
+    return Turn(path, destination(path).path).must_wait();
 }
 
 void wait_for_writers(const std::string &path) {
-    Turn(path, remembered_path(path)).wait();
+    Turn(path, destination(path).path).wait();
 }
 
 struct FileWriter::Job {
     Job(FileWriter &writer, std::string path)
-        : path(std::move(path)), file(remembered_path(this->path)),
+        : path(std::move(path)), file(destination(this->path).path),
           slow(writer.loop_, [this, &writer] { writer.late(*this); }) {}
 
     bool same_file(const std::string &other_path, const std::string &other_file) const {
@@ -431,7 +431,7 @@ void FileWriter::update(std::string path, FileChange change, std::size_t limit, 
 
 void FileWriter::add(std::string path, std::function<Result<void>(const std::string &path)> work,
                      Done done) {
-    const auto file = remembered_path(path);
+    const auto file = destination(path).path;
     auto job = std::ranges::find_if(
         jobs_, [&](const Job &other) { return !other.started && other.same_file(path, file); });
     if (job == jobs_.end()) {
