@@ -4,6 +4,7 @@
 #include "desktop/clipboard.hpp"
 #include "desktop/modules.hpp"
 #include "service/apps_module.hpp"
+#include "service/lock_module.hpp"
 #include "service/notifications.hpp"
 #include "service/process_module.hpp"
 #include "service/settings_module.hpp"
@@ -97,6 +98,17 @@ Result<void> Shell::start() {
                       [this] { return desktop::make_workspaces(desktop()); });
     modules_->provide(script::Clipboard_type,
                       [this] { return std::make_unique<desktop::ClipboardHistory>(*connection_); });
+    modules_->provide(script::Lock_type, [this] {
+        // Next to the config that is running, which need not be the usual one.
+        const auto usual = find_config("");
+        const auto &folder = options_.config.folder;
+        return make_lock_module(
+            loop_,
+            {.program = options_.lock_program,
+             .config = usual && usual->folder == folder ? "" : folder + "/lock.lua",
+             .supported = [this] { return connection_->supports(wayland::Protocol::session_lock); },
+             .problem = [this](std::string_view text) { log(Level::error, text); }});
+    });
     // These tell programs about clicks. The token has to be asked for with the
     // click, which may be what uses such a module for the first time.
     const auto prepare_tokens = [this] { screen_->activation().enable(); };

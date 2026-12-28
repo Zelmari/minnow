@@ -77,6 +77,7 @@ ui.bar {
 - `minnow.brightness`: The brightness of built-in monitors and of keyboards.
 - `minnow.clipboard`: What was copied: text and pictures, with a history.
 - `minnow.files`: Read, write and watch files.
+- `minnow.lock`: Lock the screen, and lock it before the computer sleeps.
 - `minnow.lock_screen`: What the lock screen has to say. Only for `lock.lua`.
 - `minnow.media`: What music and video players are playing, and buttons to control them.
 - `minnow.network`: The connection in use, Wi-Fi networks, VPNs and airplane mode.
@@ -1966,6 +1967,74 @@ Why a file could not be written.
 - `"denied"`: The user may not write there.
 - `"full"`: There is no space left.
 - `"wrong_path"`: Something in the path is not what it should be, such as a file in place of a folder.
+- `"failed"`: Anything else. See the message.
+
+# minnow.lock
+
+Lock the screen, and lock it before the computer sleeps.
+
+This starts `minnow-lock`, a program of its own that asks for the password. It goes on when Minnow ends, crashes or loads another config. What it looks like is in `lock.lua`, see the lock screen (`minnow doc "lock screen"`).
+
+Nothing here is on by default. Without a config, Minnow never locks the screen.
+
+**Before sleep.** With `before_sleep`, the computer waits until the desktop is hidden, so nobody sees it after waking up. This usually takes less than half a second. It needs logind, which waits for 5 seconds at most (`InhibitDelayMaxSec` in `logind.conf`) and then sleeps in any case. If the screen cannot be locked, the computer sleeps too, and the reason is in the log of Minnow.
+
+**Unlocking from outside.** Leave `unlock_on_request` off unless you need it. logind asks nobody for your password before it passes this request on. Every program that runs as you can send it, also over SSH, and so can the administrator. With it, the lock screen is only as safe as each of these programs. It is meant for things such as a key that you carry with you. It counts for a screen that Minnow locks while this is on. If Minnow ends before the screen is unlocked, only the password opens it.
+
+Your compositor must support `ext-session-lock-v1`. Seaside, sway, labwc, Hyprland and niri do.
+
+```lua
+local ui = require("minnow.ui")
+local lock = require("minnow.lock")
+
+lock.before_sleep = true
+
+ui.bar {
+  content = function()
+    return ui.button {
+      "Lock",
+      visible = function() return lock.available end,
+      on_click = function() lock.lock() end,
+    }
+  end,
+}
+```
+
+## Values of minnow.lock
+
+- `available`: true or false. Whether the compositor can lock the screen and `minnow-lock` is installed.
+- `locked`: true or false. Whether `minnow-lock` has locked the screen, no matter who started it. Minnow cannot know about other lock screens, such as `swaylock`.
+- `before_sleep`: true or false. Set it to `true` to lock the screen before the computer sleeps, whoever sends it to sleep. **Can be set.** Default: `false`.
+- `lock_on_request`: true or false. Set it to `true` to lock the screen when logind asks for it, for example with `loginctl lock-session`. **Can be set.** Default: `false`.
+- `unlock_on_request`: true or false. Set it to `true` to unlock the screen **without a password** when logind asks for it, for example with `loginctl unlock-session`. This is not safe, see above. **Can be set.** Default: `false`.
+
+## `lock.lock([on_done])`
+
+Locks the screen.
+
+- `on_done`: `function(problem, message)`. `problem` is `nil` if the screen is locked. `message` explains it in English, for the log. Write your own words for each `problem`. Can be left out.
+
+It returns at once. `on_done` runs when nobody can see the desktop any more, or when it is clear that the screen was not locked. If the screen is locked already, or about to be, no second lock screen starts.
+
+Without `on_done`, the reason is in the log of Minnow.
+
+```lua
+-- For a key: minnowctl call lock
+minnow.command("lock", function()
+  lock.lock(function(problem, message)
+    if problem then print("The screen is NOT locked", problem, message) end
+  end)
+end)
+```
+
+## lock_problem
+
+Why the screen was not locked.
+
+- `"refused"`: The compositor does not allow it, usually because another lock screen has locked it.
+- `"unsupported"`: The compositor has no way to lock the screen.
+- `"missing"`: `minnow-lock` is not installed.
+- `"timed_out"`: There was no answer in time. The screen may still be locked a little later.
 - `"failed"`: Anything else. See the message.
 
 # minnow.lock_screen

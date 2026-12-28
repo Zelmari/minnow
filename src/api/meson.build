@@ -7,6 +7,7 @@ api_modules = [
   'brightness',
   'clipboard',
   'files',
+  'lock',
   'media',
   'minnow',
   'network',
