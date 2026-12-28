@@ -144,6 +144,28 @@ TEST(Damage, ScrollbarMovesWithoutRoomForRows) {
     window.check_picture();
 }
 
+TEST(Damage, ContentThatHidesDuringAFrameIsCleared) {
+    Window window(60, 60);
+    Node &root = window.tree.root();
+    root.set(Prop::background, Value::color({200, 0, 0, 255}));
+    window.settle();
+    // Under the pointer it hides and moves away, over and over, until the frame ends.
+    const auto hide_at = [&](float x) {
+        return window.on([x](Node &node, const Event &) {
+            node.set(Prop::translate_x, px(x));
+            node.set(Prop::visible, Value::boolean(true));
+            node.set(Prop::visible, Value::boolean(false));
+            return true;
+        });
+    };
+    root.set(Prop::on_enter, hide_at(100));
+    root.set(Prop::on_leave, hide_at(0));
+    window.move(30, 30);
+    window.frame();
+    ASSERT_EQ(root.box(), paint::Rect{});
+    EXPECT_EQ(window.canvas.at(30, 30).alpha, 0);
+}
+
 TEST(Damage, PictureOnePixelTooLargeStaysInside) {
     Window window(200, 100, 2);
     window.pictures.natural = {24, 12};

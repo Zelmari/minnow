@@ -147,9 +147,10 @@ paint::Corners Tree::corners(const Node &node) const noexcept {
 }
 
 void Tree::paint(paint::Canvas &canvas, std::span<const paint::Area> areas) {
-    if (!shown_ || !root_->has(flag::placed)) {
+    if (!shown_) {
         return;
     }
+    // Also clears the areas if a handler has just hidden everything.
     for (const paint::Area &wanted : areas) {
         const paint::Area area = intersection(wanted, {0, 0, width_, height_});
         if (empty(area)) {
