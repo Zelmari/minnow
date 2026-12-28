@@ -121,6 +121,9 @@ class PopupView final : public ConfigView {
         auto now = place(std::get<api::PopupOptions>(described()->options()), element_,
                          parent_.inward(), room(), measure());
         now.grab = before.grab;
+        using enum api::KeyboardMode;
+        const auto keyboard = std::get<api::PopupOptions>(described()->options()).keyboard;
+        now.keyboard = keyboard == always || (keyboard == on_click && now.grab);
         if (now == before) {
             return false;
         }

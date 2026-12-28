@@ -216,6 +216,7 @@ blur = false
 [popup]
 side = "auto"
 distance = 4
+keyboard = "on_click"
 blur = false
 
 [window]

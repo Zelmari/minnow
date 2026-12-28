@@ -408,6 +408,7 @@
 ---@field attach_to? (string|fun(): any) The `id` of the element it belongs to.
 ---@field side? (minnow.popup_side|fun(): any) On which side of the element it appears. `"auto"` is away from the edge the bar is at.
 ---@field distance? (number|fun(): any) Space between it and the element.
+---@field keyboard? (minnow.keyboard_mode|fun(): any) When it gets the keyboard. `"on_click"` is when a click or a key in a window of Minnow opened it, and `"always"` also when a command did. With `"none"`, Minnow never asks for it, but some compositors give it to a popup that a click opened.
 ---@field width? (number|fun(): any) Its width. Without it, as wide as its content.
 ---@field height? (number|fun(): any) Its height. Without it, as high as its content.
 

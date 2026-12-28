@@ -395,6 +395,7 @@ ui.bar {
 - `attach_to`: string. The `id` of the element it belongs to.
 - `side`: one of `"auto"`, `"top"`, `"bottom"`, `"left"`, `"right"`. On which side of the element it appears. `"auto"` is away from the edge the bar is at. Default: `"auto"`.
 - `distance`: number, -1000 to 1000. Space between it and the element. Default: `4`.
+- `keyboard`: one of `"none"`, `"on_click"`, `"always"`. When it gets the keyboard. `"on_click"` is when a click or a key in a window of Minnow opened it, and `"always"` also when a command did. With `"none"`, Minnow never asks for it, but some compositors give it to a popup that a click opened. Default: `"on_click"`.
 - `width`: number, 1 to 16384. Its width. Without it, as wide as its content.
 - `height`: number, 1 to 16384. Its height. Without it, as high as its content.
 

@@ -146,6 +146,53 @@ TEST_F(PopupTest, HearsTheKeyboard) {
     EXPECT_EQ(command("closed"), "1");
 }
 
+// Some compositors leave the keyboard with the bar.
+TEST_F(PopupTest, HearsTheKeyboardOfItsBar) {
+    start(menu());
+    auto &bar = window("minnow-main");
+    click(bar, 120, 10);
+    EXPECT_EQ(bar.layer.keyboard, 1U) << "the bar asks for it";
+    seat().focus(bar);
+    settle();
+    tap_key(KEY_H);
+    tap_key(KEY_I);
+    EXPECT_EQ(command("text"), "hi");
+    click(*popups().at(0), 50, 10);
+    ASSERT_EQ(popups().size(), 2U);
+    tap_key(KEY_ESC);
+    EXPECT_EQ(popups().size(), 1U) << "Escape closes one at a time";
+    tap_key(KEY_BACKSPACE);
+    EXPECT_EQ(command("text"), "h");
+    tap_key(KEY_ESC);
+    EXPECT_EQ(popups().size(), 0U);
+    EXPECT_EQ(bar.layer.keyboard, 0U);
+    tap_key(KEY_H);
+    EXPECT_EQ(command("closed"), "1");
+}
+
+struct Wish {
+    std::string_view option;
+    unsigned clicked, commanded; // what the bar asks for
+};
+class KeyboardWish : public PopupTest, public testing::WithParamInterface<Wish> {};
+
+TEST_P(KeyboardWish, IsUpToTheConfig) {
+    const auto &[option, clicked, commanded] = GetParam();
+    start(menu("top", option));
+    auto &bar = window("minnow-main");
+    command("toggle");
+    EXPECT_EQ(popups().size(), 1U);
+    EXPECT_EQ(bar.layer.keyboard, commanded);
+    command("toggle");
+    EXPECT_EQ(bar.layer.keyboard, 0U);
+    click(bar, 120, 10);
+    EXPECT_EQ(popups().size(), 1U);
+    EXPECT_EQ(bar.layer.keyboard, clicked);
+}
+INSTANTIATE_TEST_SUITE_P(Popup, KeyboardWish,
+                         testing::Values(Wish{"", 1, 0}, Wish{R"(keyboard = "always",)", 1, 1},
+                                         Wish{R"(keyboard = "none",)", 0, 0}));
+
 TEST_F(PopupTest, WorksWithoutAPointer) {
     start(R"(
         local minnow = require("minnow")
