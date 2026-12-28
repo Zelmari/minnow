@@ -279,6 +279,7 @@ class Waiting {
 
 int run(const Options &options, Waiting &waiting) {
     Fd announced;
+    const pid_t supervisor = getpid();
     // Whoever reads our output is not kept waiting.
     const auto detach = [&] {
         waiting.leave();
@@ -296,6 +297,11 @@ int run(const Options &options, Waiting &waiting) {
                           },
                       .run =
                           [&](Run run) {
+                              // One that hangs may outlive the lock, and must not keep it
+                              // announced.
+                              if (getpid() != supervisor) {
+                                  announced.reset();
+                              }
                               run.report = [&, tell = std::move(run.report)](Progress progress) {
                                   tell(progress);
                                   if (progress != Progress::asked) {

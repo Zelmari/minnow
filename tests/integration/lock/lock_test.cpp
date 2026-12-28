@@ -197,7 +197,13 @@ class LockTest : public ::testing::TestWithParam<const char *> {
         until([&] { return shows(green, "HEADLESS-1") && shows(green, "HEADLESS-2"); });
         check(usual);
     }
+    // For find_lock().
+    void look_at_the_desktop() const {
+        setenv("XDG_RUNTIME_DIR", desktop->folder().c_str(), 1);
+        setenv("WAYLAND_DISPLAY", desktop->socket(), 1);
+    }
     void TearDown() override {
+        unsetenv("WAYLAND_DISPLAY");
         if (HasFailure() && program) {
             std::printf("minnow-lock said:\n%s\n", program->log().c_str());
         }
@@ -557,8 +563,7 @@ TEST_P(LockTest, StaysLockedWhenItsStarterEnds) {
 }
 
 TEST_P(LockTest, OthersCanSeeThatItIsLocked) {
-    setenv("XDG_RUNTIME_DIR", desktop->folder().c_str(), 1);
-    setenv("WAYLAND_DISPLAY", desktop->socket(), 1);
+    look_at_the_desktop();
     EXPECT_FALSE(find_lock());
     lock();
     const auto seen = find_lock();
@@ -571,7 +576,6 @@ TEST_P(LockTest, OthersCanSeeThatItIsLocked) {
     pollfd item{.fd = seen.get(), .events = POLLIN, .revents = 0};
     EXPECT_EQ(poll(&item, 1, 0), 1);
     EXPECT_FALSE(find_lock());
-    unsetenv("WAYLAND_DISPLAY");
 }
 
 TEST_P(LockTest, ReturnsOnceTheDesktopIsHidden) {
@@ -820,6 +824,7 @@ TEST_P(LockTest, WorksWithoutTheFontsOfTheUser) {
 }
 
 TEST_P(LockTest, WorksWithoutTheComposeSequencesOfTheUser) {
+    look_at_the_desktop();
     without_answers([&](const std::string &drive) {
         lock({.environment = {{"XCOMPOSEFILE", drive + "/XCompose"}, {"LC_ALL", "en_US.UTF-8"}}});
         // It hangs with the first key, and so does the next one.
@@ -838,6 +843,7 @@ TEST_P(LockTest, WorksWithoutTheComposeSequencesOfTheUser) {
         enter("secret");
         until([&] { return program->ended().has_value(); });
         EXPECT_EQ(program->ended(), 0) << program->log();
+        EXPECT_FALSE(find_lock()) << "those that hang must not keep it announced";
     });
 }
 
