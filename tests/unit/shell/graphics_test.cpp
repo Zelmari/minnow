@@ -211,6 +211,24 @@ TEST_F(GraphicsTest, NothingIsLoadedForRowsOfAListIfItIsForbidden) {
     EXPECT_EQ(a().pixel(5, 5), red);
 }
 
+// Two elements with the same mistake, on two monitors: the config has one mistake.
+TEST_F(GraphicsTest, TheSameMistakeOfAShaderIsReportedOnce) {
+    compositor->add_output({.compositor = *compositor, .name = "SECOND", .x = 1920});
+    const std::string wrong =
+        R"(ui.shader { code = "blue", width = 50, height = 20, fallback = { background = "#ff0000" } })";
+    start(bars("ui.row { " + wrong + ", " + wrong + " }"));
+    settle();
+    ASSERT_EQ(windows("minnow-a").size(), 2U);
+    for (const auto *bar : windows("minnow-a")) {
+        EXPECT_EQ(bar->pixel(5, 5), red);
+        EXPECT_EQ(bar->pixel(55, 5), red);
+    }
+    ASSERT_EQ(shell->problems().size(), 1U);
+    EXPECT_EQ(shell->problems()[0].line, 9);
+    EXPECT_EQ(messages.size(), 1U);
+    expected = messages;
+}
+
 TEST_F(GraphicsTest, AShaderWithAMistakeIsAProblemOfTheConfig) {
     start(bars(R"(ui.shader { code = "blue", width = 50, height = 20,
         fallback = { background = "#ff0000" } })",
