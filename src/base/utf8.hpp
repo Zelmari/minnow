@@ -10,7 +10,10 @@ namespace minnow {
 // most limit bytes, and never cut inside a character. Broken bytes become
 // U+FFFD, and control characters such as line breaks become spaces.
 std::string clean_line(std::string_view text, std::size_t limit);
-// The same for text of several lines, which keeps its line breaks.
+// The same for text that must not mislead: what changes the direction of the text
+// after it becomes U+FFFD.
+std::string clean_honest_line(std::string_view text, std::size_t limit);
+// The same as clean_line() for text of several lines, which keeps its line breaks.
 std::string clean_text(std::string_view text, std::size_t limit);
 
 } // namespace minnow

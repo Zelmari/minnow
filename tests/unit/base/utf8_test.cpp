@@ -47,5 +47,16 @@ TEST(CleanText, KeepsLineBreaks) {
     EXPECT_EQ(clean_text("a\nb", 2), "a\n");
 }
 
+TEST(CleanLine, CanKeepTheDirection) {
+    // Marks that belong to a language stay, and so does everything next to the others.
+    EXPECT_EQ(clean_honest_line("a\u200fb\u061cc \u2029\u2030\u2065\u206a", 100),
+              "a\u200fb\u061cc  \u2030\u2065\u206a");
+    EXPECT_EQ(clean_honest_line("\u202a\u202b\u202c\u202d\u202e", 100),
+              "\ufffd\ufffd\ufffd\ufffd\ufffd");
+    EXPECT_EQ(clean_honest_line("\u2066\u2067\u2068\u2069", 100), "\ufffd\ufffd\ufffd\ufffd");
+    EXPECT_EQ(clean_honest_line("a\nb\u2028c\xff", 100), "a b c\ufffd");
+    EXPECT_EQ(clean_line("\u202e", 100), "\u202e");
+}
+
 } // namespace
 } // namespace minnow
