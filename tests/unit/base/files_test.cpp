@@ -764,6 +764,59 @@ TEST_F(ReadWriteTest, OneProcessWaitsForATextOnADeadDrive) {
     });
 }
 
+// The processes that a process has started.
+std::vector<pid_t> children_of(pid_t parent) {
+    std::vector<pid_t> found;
+    std::ifstream list("/proc/" + std::to_string(parent) + "/task/" + std::to_string(parent) +
+                       "/children");
+    for (pid_t pid = 0; list >> pid;) {
+        found.push_back(pid);
+    }
+    return found;
+}
+
+// Whoever kills the helper of one that waits for a dead drive must not hold up the others.
+TEST_F(ReadWriteTest, NobodyElseWaitsForADeadDriveIfTheHelperIsKilled) {
+    testing::with_drives(folder, [&](testing::Drives &drives) {
+        setenv("XDG_RUNTIME_DIR", folder.c_str(), 1);
+        const auto searches = [&] {
+            return std::ranges::any_of(
+                fs::directory_iterator(path("minnow/writing")), [](const auto &entry) {
+                    return entry.path().filename().string().starts_with("not-yet-known");
+                });
+        };
+        // The helper is caught before it has told the others, unless the computer is busy.
+        bool caught = false;
+        for (int attempt = 0; attempt < 10 && !caught; ++attempt) {
+            FileWriter writer(*loop);
+            writer.write(drives.dead + "/" + std::to_string(attempt), "1");
+            pid_t helper = 0;
+            for (int i = 0; i < 20000 && helper == 0; ++i) {
+                for (const pid_t pid : children_of(getpid())) {
+                    std::string call;
+                    std::ifstream("/proc/" + std::to_string(pid) + "/syscall") >> call;
+                    const auto below = children_of(pid);
+                    // In readlink() on the drive.
+                    if (call == std::to_string(SYS_readlink) && below.size() == 1 &&
+                        kill(below.front(), SIGSTOP) == 0) {
+                        helper = below.front();
+                    }
+                }
+                std::this_thread::sleep_for(1ms);
+            }
+            ASSERT_GT(helper, 0);
+            caught = searches();
+            kill(helper, SIGKILL);
+        }
+        ASSERT_TRUE(caught) << "the helper was always faster";
+        FileWriter writer(*loop);
+        bool written = false;
+        writer.write(path("b"), "1", [&](const Result<void> &result) { written = bool(result); });
+        EXPECT_TRUE(until([&] { return written; }));
+        drives.connection.reset();
+    });
+}
+
 class WatchTest : public testing::LoopFixture {
   protected:
     // Counts the calls for a file or folder.
