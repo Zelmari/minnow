@@ -264,6 +264,59 @@ TEST_F(MistakesTest, GoWhenAReloadThatTheConfigAskedForWorks) {
     take_messages();
 }
 
+// The check is slower than the config asks, as on a slow computer.
+TEST_F(MistakesTest, DoNotKeepAConfigThatAsksOftenFromLoading) {
+    write("#!/bin/sh\nsleep 0.4\nexec " MINNOW " \"$@\"\n", "check");
+    std::filesystem::permissions(folder / "check", std::filesystem::perms::owner_all);
+    program = (folder / "check").string();
+    start("local minnow = require('minnow')\n"
+          "print('loaded')\n"
+          "local count = 0\n"
+          "minnow.every(0.1, function() count = count + 1\n"
+          "  if count < 100 then minnow.reload() end end)\n");
+    until([this] { return std::ranges::count(messages, "loaded") >= 3; });
+    take_messages();
+}
+
+TEST_F(MistakesTest, CheckAgainWhatChangedDuringTheCheck) {
+    std::filesystem::create_directory(folder / "other");
+    const auto other = (folder / "other").string();
+    write("one", "other/theme");
+    // The result is old when it comes.
+    write("#!/bin/sh\nresult=$(" MINNOW " \"$@\")\ncode=$?\n: > " + other + "/checked\n" +
+              "while [ ! -e " + other + "/go ]; do sleep 0.02; done\n" +
+              "printf '%s' \"$result\"\nexit $code\n",
+          "other/check");
+    std::filesystem::permissions(other + "/check", std::filesystem::perms::owner_all);
+    program = other + "/check";
+    // It asks once for each change.
+    start("local minnow = require('minnow')\n"
+          "local function read()\n"
+          "  local file = io.open('" +
+          other +
+          "/theme')\n"
+          "  local text = file:read('a')\n"
+          "  file:close()\n"
+          "  return text\n"
+          "end\n"
+          "local theme = read()\n"
+          "if theme:find('bad') then error(theme) end\n"
+          "print(theme)\n"
+          "minnow.every(0.1, function()\n"
+          "  local now = read()\n"
+          "  if now ~= '' and now ~= theme then theme = now print('asks') minnow.reload() end\n"
+          "end)\n");
+    write("bad", "other/theme");
+    until([&] { return std::filesystem::exists(other + "/checked"); });
+    write("two", "other/theme");
+    until([this] { return std::ranges::count(messages, "asks") == 2; });
+    write("", "other/go");
+    until([this] { return std::ranges::contains(messages, "two"); });
+    settle();
+    EXPECT_TRUE(windows(name).empty());
+    take_messages();
+}
+
 // Each reload works, but the mistake comes back, and with it what asks for the next.
 TEST_F(MistakesTest, MakeReloadsOfTheConfigWaitLongerEachTime) {
     start(config("content = function() minnow.reload() return ui.text { 'x' } end",
