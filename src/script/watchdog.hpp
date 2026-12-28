@@ -35,4 +35,14 @@ class Coroutine {
     lua_State *previous_;
 };
 
+// Whether what runs now has taken too long and is being stopped. Hooks do not
+// interrupt C++ code, nor Lua code that runs because a hook raised an error.
+bool expired() noexcept;
+
+// The Lua code that runs right now, or null. A signal handler may call this.
+lua_State *running_code() noexcept;
+
+// How much processor time this thread has used.
+std::chrono::nanoseconds processor_time() noexcept;
+
 } // namespace minnow::script::watchdog

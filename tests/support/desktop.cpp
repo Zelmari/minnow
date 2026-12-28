@@ -136,7 +136,8 @@ struct Desktop::Events {
         .succeeded = applied<1>, .failed = applied<2>, .cancelled = applied<3>};
 };
 
-std::unique_ptr<Desktop> Desktop::start(const std::string &compositor, int monitors) {
+std::unique_ptr<Desktop> Desktop::start(const std::string &compositor, int monitors,
+                                        const Desktop *outer, bool focus_follows_mouse) {
     if (!installed(compositor)) {
         return nullptr;
     }
@@ -152,7 +153,9 @@ std::unique_ptr<Desktop> Desktop::start(const std::string &compositor, int monit
     std::ofstream config(self->folder_ / "config");
     config << "xwayland disable\n"
               "default_border none\n"
-              "focus_follows_mouse no\n"
+              "focus_follows_mouse "
+           << (focus_follows_mouse ? "yes" : "no")
+           << "\n"
               "swaybg_command -\n";
     for (int i = 0; i < monitors; ++i) {
         config << "output HEADLESS-" << i + 1 << " resolution 1280x720 position " << i * 1280
@@ -160,10 +163,16 @@ std::unique_ptr<Desktop> Desktop::start(const std::string &compositor, int monit
     }
     config.close();
     std::ofstream(self->folder_ / "rc.xml")
-        << "<labwc_config><desktops><popupTime>0</popupTime>"
+        << "<labwc_config><focus><followMouse>" << (focus_follows_mouse ? "yes" : "no")
+        << "</followMouse></focus><desktops><popupTime>0</popupTime>"
            "<names><name>first</name><name>second</name></names></desktops></labwc_config>\n";
 
-    self->launch(compositor, monitors);
+    std::ofstream(self->folder_ / "config.kdl")
+        << "hotkey-overlay { skip-at-startup; }\n"
+           "prefer-no-csd\n"
+        << (focus_follows_mouse ? "input { focus-follows-mouse; }\n" : "");
+
+    self->launch(compositor, monitors, outer);
 
     const auto deadline = std::chrono::steady_clock::now() + 20s;
     while (self->display_ == nullptr) {
@@ -185,7 +194,7 @@ std::unique_ptr<Desktop> Desktop::start(const std::string &compositor, int monit
     return self;
 }
 
-void Desktop::launch(const std::string &compositor, int monitors) {
+void Desktop::launch(const std::string &compositor, int monitors, const Desktop *outer) {
     const auto folder = folder_.string(), file = folder + "/config", log = folder + "/log";
     const auto count = std::to_string(monitors);
     int stop[2], started[2];
@@ -223,14 +232,21 @@ void Desktop::launch(const std::string &compositor, int monitors) {
                  {"WLR_HEADLESS_OUTPUTS", count.c_str()}}) {
             setenv(name, value, 1);
         }
+        if (outer != nullptr) {
+            setenv("WAYLAND_DISPLAY", outer->socket(), 1);
+            setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1);
+        }
         const int output = open(log.c_str(), O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
         dup2(output, 1);
         dup2(output, 2);
         if (compositor == "sway") {
             execlp("sway", "sway", "--unsupported-gpu", "--config", file.c_str(), nullptr);
+        } else if (compositor == "niri") {
+            execlp("niri", "niri", "--config", (folder + "/config.kdl").c_str(), nullptr);
         } else {
             execlp(compositor.c_str(), compositor.c_str(), "-C", folder.c_str(), nullptr);
         }
+        std::perror(compositor.c_str());
         _exit(127);
     }
     close(stop[0]);
@@ -370,6 +386,9 @@ void Desktop::send_modifiers() {
 }
 
 void Desktop::key(std::uint32_t code, bool pressed) {
+    if (keyboard_ == nullptr) {
+        add_keyboard();
+    }
     zwp_virtual_keyboard_v1_key(keyboard_, 0, code, pressed ? 1 : 0);
     // Xkb counts from 8.
     if (xkb_state_update_key(keys_, code + 8, pressed ? XKB_KEY_DOWN : XKB_KEY_UP) != 0) {

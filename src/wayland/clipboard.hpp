@@ -20,6 +20,9 @@ namespace minnow::wayland {
 // someone calls read().
 class Clipboard {
   public:
+    // Password managers offer this kind of data next to the password.
+    static constexpr const char *password_hint = "x-kde-passwordManagerHint";
+
     // changed() runs once at the start, and whenever a program copies something.
     static Result<std::unique_ptr<Clipboard>> create(Connection &connection,
                                                      std::function<void()> changed);
@@ -29,12 +32,16 @@ class Clipboard {
 
     // The kinds of data on the clipboard, such as "image/png". Empty if the
     // clipboard is.
-    const std::vector<std::string> &types() const noexcept { return types_; }
+    const std::vector<std::string> &types() const noexcept;
     // The best kind of text there is, or empty.
     std::string_view text_type() const noexcept;
     bool has_text() const noexcept { return !text_type().empty(); }
     // False once the input device is gone, and the clipboard with it.
-    bool usable() const noexcept { return device_ != nullptr; }
+    bool usable() const noexcept;
+
+    // For the connection, which keeps them.
+    struct Device;
+    struct Paste;
 
     // Runs from the loop. Fails if the other program takes too long or sends
     // more than the limit. A new read replaces one that is still
@@ -51,7 +58,7 @@ class Clipboard {
         std::shared_ptr<const void> keep; // keeps the data alive
     };
     // Offers data to other programs, until another program copies something or
-    // this object is destroyed.
+    // this object is destroyed. Those that are reading then still get all of it.
     void write(Content content);
     void write_text(std::shared_ptr<const std::string> text);
     void write_text(std::string text) {
@@ -64,8 +71,9 @@ class Clipboard {
   private:
     struct Events;
     struct Reading;
-    struct Sending;
-    Clipboard(Connection &connection, std::function<void()> changed);
+    static std::size_t kept_bytes(const std::vector<std::unique_ptr<Paste>> &pastes);
+    Clipboard(Connection &connection, Device &device, std::function<void()> changed);
+    void tell();
     void receive();
     void finish(Result<std::string> data);
     void forget_content() noexcept;
@@ -73,14 +81,12 @@ class Clipboard {
 
     Connection &connection_;
     std::function<void()> changed_;
-    Owned<ext_data_control_device_v1> device_;
-    // An offer is introduced first, and then becomes the clipboard.
-    Owned<ext_data_control_offer_v1> introduced_, offer_;
-    std::vector<std::string> introduced_types_, types_;
+    Device &device_;
+    // Tells what a device already knew. The compositor does not repeat it.
+    Loop::Timer first_;
     Owned<ext_data_control_source_v1> source_;
     Content content_;
     std::unique_ptr<Reading> reading_;
-    std::vector<std::unique_ptr<Sending>> sending_;
 };
 
 } // namespace minnow::wayland

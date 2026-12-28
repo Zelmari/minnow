@@ -176,6 +176,7 @@ void Surface::configure(Size size) {
     configured = size;
     const auto serial = compositor.serial();
     sizes[serial] = size;
+    places[serial] = positioner.place();
     configures.push_back(serial);
     const auto width = static_cast<std::uint32_t>(size.width);
     const auto height = static_cast<std::uint32_t>(size.height);
@@ -218,6 +219,7 @@ void Surface::acknowledge(std::uint32_t serial) {
     acknowledged = true;
     ++acknowledgements;
     acknowledged_size = sizes[serial];
+    acknowledged_place = places[serial];
 }
 
 void Surface::close() {
@@ -283,6 +285,7 @@ void Surface::commit() {
     if (pending.destination) {
         destination = *std::exchange(pending.destination, std::nullopt);
     }
+    place = acknowledged_place;
     buffer_scale = pending.buffer_scale;
     frames.insert(frames.end(), pending.frames.begin(), pending.frames.end());
     pending.frames.clear();
@@ -389,6 +392,9 @@ void Surface::commit() {
                 }
             }
         }
+    }
+    if (on_commit) {
+        on_commit();
     }
     if (!compositor.hold_frames) {
         finish_frame();
@@ -825,7 +831,10 @@ struct Compositor::Binder {
                 },
             .get_toplevel = get_toplevel,
             .get_popup = get_popup,
-            .set_window_geometry = [](wl_client *, wl_resource *, int, int, int, int) {},
+            .set_window_geometry =
+                [](wl_client *, wl_resource *resource, int x, int y, int width, int height) {
+                    data_of<Surface>(resource)->geometry = {x, y, width, height};
+                },
             .ack_configure =
                 [](wl_client *, wl_resource *resource, std::uint32_t serial) {
                     data_of<Surface>(resource)->acknowledge(serial);
@@ -1410,10 +1419,24 @@ void Compositor::freeze(bool frozen) {
     watch_ = std::move(
         *loop_.watch(wl_event_loop_get_fd(events), EPOLLIN, [this, events](std::uint32_t) {
             wl_event_loop_dispatch(events, 0);
+            if (on_frame) {
+                on_frame();
+            }
             if (display_ != nullptr) {
                 wl_display_flush_clients(display_);
             }
         }));
+}
+
+void Compositor::accept(Fd client) {
+    wl_client_create(display_, client.release());
+}
+
+void Compositor::throw_out() {
+    wl_client *client = nullptr;
+    wl_client_for_each(client, wl_display_get_client_list(display_)) {
+        wl_client_post_implementation_error(client, "not allowed");
+    }
 }
 
 Fd Compositor::connect() {
@@ -1669,6 +1692,12 @@ void Compositor::offer_selection() {
             ext_data_control_offer_v1_send_offer(offer, type.c_str());
         }
         ext_data_control_device_v1_send_selection(device, offer);
+    }
+}
+
+void Compositor::finish_clipboard() {
+    for (auto *device : std::exchange(data_devices_, {})) {
+        ext_data_control_device_v1_send_finished(device);
     }
 }
 

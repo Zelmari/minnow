@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <span>
 #include <utility>
 
@@ -67,5 +68,11 @@ inline std::uint32_t premultiply(std::uint32_t red, std::uint32_t green, std::ui
 // Resizes and cuts to the target. The natural size is the one to go by if the
 // source was already shrunk while decoding.
 Result<Pixels> fit(Pixels source, int natural_width, int natural_height, const Target &target);
+
+// The same for a source that is made on the way: returns row `y`, which has to stay
+// until the next call. Rows come in order, each at most once.
+using Rows = std::function<const std::uint32_t *(int y)>;
+Result<Pixels> fit(const Rows &source, int source_width, int source_height, int natural_width,
+                   int natural_height, const Target &target);
 
 } // namespace minnow::image

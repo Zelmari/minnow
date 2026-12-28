@@ -1,3 +1,4 @@
+#include "paint/raster.hpp"
 #include "test_canvas.hpp"
 #include "text/text.hpp"
 
@@ -6,6 +7,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <cmath>
+#include <random>
 #include <set>
 #include <string>
 #include <vector>
@@ -307,6 +309,28 @@ TEST_F(LayoutTest, NothingIsDrawnWithoutRoomForTheEllipsis) {
     EXPECT_EQ(lay("some text", {.max_width = -5})->width(), 0);
 }
 
+TEST_F(LayoutTest, AnyTextCanStandForTheRest) {
+    const std::string text = "one two three four five";
+    const auto usual = lay(text, {.max_width = 80});
+    const auto longer = lay(text, {.max_width = 80, .ellipsis = " [more]"});
+    EXPECT_TRUE(longer->shortened());
+    EXPECT_LE(longer->width(), 80.1F);
+    // Where the first character that is not shown would begin.
+    const auto shown = [](const Layout &layout) { return walk(layout, 0, Move::right).size(); };
+    EXPECT_LT(shown(*longer), shown(*usual));
+    const auto nothing = lay(text, {.max_width = 80, .ellipsis = ""});
+    EXPECT_TRUE(nothing->shortened());
+    EXPECT_GE(shown(*nothing), shown(*usual));
+    EXPECT_LE(nothing->width(), 80.1F);
+    EXPECT_GT(nothing->width(), 40);
+    // The font of the tests does not have this one, and nobody needs so many.
+    EXPECT_EQ(lay(text, {.max_width = 80, .ellipsis = "\U0010fffd"})->width(),
+              lay(text, {.max_width = 80, .ellipsis = "..."})->width());
+    EXPECT_EQ(lay(text, {.max_width = 200, .ellipsis = std::string(17, 'i')})->width(),
+              lay(text, {.max_width = 200, .ellipsis = std::string(16, 'i')})->width());
+    EXPECT_GT(lay(text, {.max_width = 80, .ellipsis = "\xff"})->width(), 0);
+}
+
 TEST_F(LayoutTest, MostLines) {
     const std::string text = "one two three four five six seven eight nine ten";
     const auto layout = wrapped(text, 80, Wrap::word, 2);
@@ -392,6 +416,10 @@ TEST_F(LayoutTest, Tabs) {
     EXPECT_NEAR(layout->caret(2).x, 8 * space, 0.1F);
     EXPECT_NEAR(layout->caret(4).x, 16 * space, 0.1F);
     EXPECT_NEAR(lay("\t\t")->width(), 16 * space, 0.1F);
+    EXPECT_NEAR(lay("a\tb", {.tab_width = 4})->caret(2).x, 4 * space, 0.1F);
+    EXPECT_NEAR(lay("\t", {.tab_width = 0})->width(), 0, 0.1F);
+    EXPECT_NEAR(lay("\t", {.tab_width = std::numeric_limits<float>::infinity()})->width(),
+                8 * space, 0.1F);
     EXPECT_LE(lay("a\tb\tc\td", {.max_width = 100, .shorten = Shorten::middle})->width(), 100.1F);
 }
 
@@ -587,6 +615,126 @@ TEST_F(LayoutTest, DrawsTheSameAfterCachesWereDropped) {
     engine->fonts_changed();
     EXPECT_EQ(drawn(*layout).pixels, first.pixels);
     EXPECT_EQ(drawn(*lay("Clock 10:31 שלום \U0001F600")).pixels, first.pixels);
+}
+
+TEST_F(LayoutTest, DrawsOnlyWhatCanBeSeen) {
+    std::string text;
+    for (int i = 0; i < 400; ++i)
+        text += "Words, שלום 漢字 😀 z̀́̂̃̄̅̆̇ ";
+    const std::vector<Span> spans{{100, 4000, {.size = 20, .underline = true}, red, true}};
+    struct Case {
+        std::unique_ptr<Layout> layout;
+        paint::Point place;
+    };
+    std::array cases{
+        Case{lay(text, {.max_width = 300, .wrap = Wrap::word}, {}, spans), {5, -2000}},
+        Case{lay(text, {}, {}, spans), {-9000, 20}},
+    };
+    for (auto &[layout, place] : cases) {
+        TestCanvas all(320, 200), part(320, 200);
+        part.seen = {100, 60, 90, 40};
+        layout->draw(all, place, white);
+        layout->draw(part, place, white);
+        ASSERT_FALSE(part.drawn.empty());
+        EXPECT_LT(part.drawn.size(), all.drawn.size() / 4);
+        for (int y = part.seen.y; y < part.seen.y + part.seen.height; ++y)
+            for (int x = part.seen.x; x < part.seen.x + part.seen.width; ++x) {
+                const auto at = static_cast<std::size_t>(y * 320 + x);
+                ASSERT_EQ(part.pixels[at], all.pixels[at]) << x << ' ' << y;
+            }
+    }
+}
+
+TEST_F(LayoutTest, UnderlinedTabsCanBeSeen) {
+    const auto layout = lay("\t\t", {}, {.size = 40, .underline = true, .strikethrough = true});
+    TestCanvas all(200, 80);
+    layout->draw(all, {0, 0}, white);
+    ASSERT_EQ(all.boxes.size(), 2U);
+    for (const auto &box : all.boxes) {
+        TestCanvas part(200, 80);
+        part.seen = {0, static_cast<int>(box.rect.y), 200, 1};
+        layout->draw(part, {0, 0}, white);
+        EXPECT_EQ(part.boxes.size(), 2U) << "only its own row was drawn again";
+    }
+}
+
+// Draws parts of a picture again, and compares it with one that was drawn at once.
+TEST_F(LayoutTest, DrawingAPartLooksTheSame) {
+    std::string text;
+    for (int i = 0; i < 12; ++i)
+        text += "fjWords\tשלום, 漢字 😀 z̀́̂̃̄̅̆̇ ﷽ किताब\n";
+    std::minstd_rand random(5);
+    const auto next = [&](int below) {
+        return static_cast<int>(random() % static_cast<unsigned>(below));
+    };
+    constexpr int width = 500, height = 260;
+    paint::Raster raster;
+    for (const float scale : {1.0F, 1.25F, 3.7F})
+        for (const float line_height : {0.0F, 0.01F, 0.6F, 2.0F})
+            for (const bool italic : {false, true}) {
+                const Style style{.size = 13 * scale,
+                                  .weight = italic ? 700 : 400,
+                                  .italic = italic,
+                                  .underline = italic,
+                                  .letter_spacing = italic ? -2 * scale : 0};
+                const std::vector<Span> spans{
+                    {20,
+                     90,
+                     {.family = "serif", .size = 31 * scale, .strikethrough = true},
+                     red,
+                     true}};
+                const auto layout = lay(text,
+                                        {.max_width = 360 * scale,
+                                         .wrap = Wrap::word,
+                                         .align = italic ? Align::right : Align::start,
+                                         .line_height = line_height},
+                                        style, spans);
+                const auto draw = [&](std::vector<std::uint32_t> &pixels, paint::Point place,
+                                      std::span<const paint::Area> damage) {
+                    raster.begin({pixels.data(), width, height, width}, damage);
+                    for (const auto &area : damage)
+                        raster.clear(area, {20, 20, 40, 255});
+                    layout->draw(raster, place, white);
+                    raster.push_clip({40, 30, 300, 150}, {});
+                    raster.push_opacity({40, 30, 300, 150}, 0.5F);
+                    layout->draw(raster, {place.x + 7.3F, place.y - 9}, red);
+                    raster.end();
+                };
+                for (int round = 0; round < 8; ++round) {
+                    const paint::Point place{static_cast<float>(next(400)) / 4 - 60,
+                                             30 - layout->height() * static_cast<float>(next(8)) /
+                                                      8};
+                    std::vector<std::uint32_t> all(std::size_t{width} * height), part;
+                    const paint::Area everything{0, 0, width, height};
+                    draw(all, place, {&everything, 1});
+                    part = all;
+                    std::vector<paint::Area> damage;
+                    for (int i = next(3); i >= 0; --i) {
+                        damage.push_back({next(width), next(height), 1 + next(120), 1 + next(40)});
+                        const auto &area = damage.back();
+                        for (int y = area.y; y < std::min(area.y + area.height, height); ++y)
+                            for (int x = area.x; x < std::min(area.x + area.width, width); ++x)
+                                part[static_cast<std::size_t>(y * width + x)] = 0xff00ff00;
+                    }
+                    draw(part, place, damage);
+                    ASSERT_TRUE(part == all) << "scale " << scale << ", line height " << line_height
+                                             << ", italic " << italic << ", round " << round;
+                }
+            }
+}
+
+TEST_F(LayoutTest, NothingHasANegativeWidth) {
+    // The invisible character at the end of the first line belongs to the Bengali one
+    // before it, but runs in the other direction.
+    const std::string text = "\u062c\u09f7\u200c\"";
+    const auto layout = lay(text, {.max_width = 1, .wrap = Wrap::anywhere}, {.letter_spacing = -1});
+    ASSERT_EQ(layout->lines(), 3);
+    float widest = 0;
+    for (const auto &part : layout->selection(0, text.size()))
+        widest = std::max(widest, part.x + part.width);
+    EXPECT_LE(widest, layout->width() + 1) << "wider than the text and its spacing";
+    const auto line = layout->selection(2, 8);
+    ASSERT_EQ(line.size(), 1U) << "the invisible character has no part of its own";
 }
 
 TEST_F(LayoutTest, MovesByQuartersOfAPixel) {

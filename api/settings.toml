@@ -1,0 +1,83 @@
+name = "minnow.settings"
+summary = "Values that your config remembers after a restart."
+description = """
+They are saved in `~/.local/state/minnow/settings.json`, which you can edit while Minnow is running. If the file has a mistake, Minnow keeps a copy of it and starts without saved values.
+
+`get` returns a new table each time. Changing it saves nothing: give it to `set` afterwards.
+
+Your config need not care whether the drive with the file is slow. Until the file can be read, `get` returns the fallback. If your config has asked for something that turns out to be in the file, Minnow loads the config again once it can. Before that, `set` and `remove` fail, because they might replace saved values with fallbacks. If this keeps your config from loading, Minnow also tries again as soon as the file can be read.
+"""
+example = '''
+local ui = require("minnow.ui")
+local settings = require("minnow.settings")
+
+local function dark() return settings.get("dark", true) end
+
+ui.bar {
+  id = "theme",
+  background = function() return dark() and "#181820" or "#f0f0f0" end,
+  content = function()
+    return ui.button {
+      function() return dark() and "Dark" or "Light" end,
+      on_click = function() settings.set("dark", not dark()) end,
+    }
+  end,
+}
+'''
+
+[[function]]
+name = "get"
+summary = "Reads a value. What reads it updates when it changes."
+parameters = [
+  { name = "name", type = "string", summary = "The name you gave it." },
+  { name = "fallback", type = "data?", absent = "there is no saved value and you gave no other", summary = "What to return if nothing is saved." },
+]
+returns = "data?"
+sample_code = "function(_, name, fallback) return fallback end"
+returns_summary = "The saved value, or the second argument."
+synonyms = ["read", "load"]
+example = '''
+local settings = require("minnow.settings")
+print(settings.get("theme", "dark"))
+'''
+
+[[function]]
+name = "set"
+summary = "Saves a value: text, a number, true or false, or a table of these."
+parameters = [
+  { name = "name", type = "string", summary = "A name of your choice." },
+  { name = "value", type = "data", summary = "The value." },
+]
+errors = "All values together are larger than 1 MiB, or the file could not be read yet. Then nothing is changed. Try again later."
+synonyms = ["write", "save", "put"]
+example = '''
+local settings = require("minnow.settings")
+settings.set("theme", "light")
+settings.set("favorites", { "firefox", "kitty" })
+'''
+
+[[function]]
+name = "remove"
+summary = "Forgets a value."
+parameters = [{ name = "name", type = "string", summary = "Its name." }]
+errors = "The file could not be read yet. Then nothing is changed. Try again later."
+synonyms = ["delete", "clear", "unset"]
+example = '''
+local settings = require("minnow.settings")
+settings.remove("theme")
+'''
+
+[[field]]
+name = "names"
+type = "string[]"
+summary = "The names of all saved values, in alphabetical order."
+synonyms = ["keys", "all"]
+sample = ["theme"]
+example = '''
+local minnow = require("minnow")
+local settings = require("minnow.settings")
+
+minnow.command("forget-settings", function()
+  for _, name in ipairs(settings.names) do settings.remove(name) end
+end)
+'''

@@ -18,6 +18,15 @@ bool starts_character(char byte) noexcept {
     return (static_cast<unsigned char>(byte) & 0xc0) != 0x80;
 }
 
+// The start of the character that a position is in.
+std::size_t character_start(std::string_view text, std::size_t at) noexcept {
+    at = std::min(at, text.size());
+    while (at != 0 && at < text.size() && !starts_character(text[at])) {
+        --at;
+    }
+    return at;
+}
+
 } // namespace
 
 text::Layout &Tree::edit_layout(Node &node) {
@@ -26,6 +35,9 @@ text::Layout &Tree::edit_layout(Node &node) {
         return *edit.layout;
     }
     edit.stale = false;
+    if (edit.buffer.secret() != nullptr) {
+        edit.buffer.set_dot(node.get(Prop::password_character).text());
+    }
     std::string text = edit.buffer.shown();
     std::vector<text::Span> spans;
     const text::Style style = text_style(node);
@@ -39,7 +51,7 @@ text::Layout &Tree::edit_layout(Node &node) {
         span.style.underline = true;
         spans.push_back(span);
     }
-    edit.placeholder = text.empty();
+    edit.placeholder = edit.buffer.size() == 0 && edit.composition.empty();
     if (edit.placeholder) {
         text = node.get(Prop::placeholder).text();
     }
@@ -47,12 +59,18 @@ text::Layout &Tree::edit_layout(Node &node) {
     return *edit.layout;
 }
 
+// In real pixels. Never less than one, unless there is no caret.
+float Tree::caret_width(const Node &node) const noexcept {
+    const float width = node.get(Prop::caret_width).number();
+    return width > 0 ? std::fmax(std::round(width * scale_), 1.F) : 0;
+}
+
 // Scrolls sideways so that the caret can be seen.
 void Tree::show_caret(Node &node) {
     auto &edit = node.part<EditPart>();
     text::Layout &layout = edit_layout(node);
     const float room = content_box(node).width;
-    const float line = std::fmax(std::round(scale_), 1.F);
+    const float line = caret_width(node);
     if (edit.placeholder || layout.width() + line <= room) {
         edit.offset = 0;
         return;
@@ -68,7 +86,7 @@ void Tree::show_caret(Node &node) {
 float Tree::edit_left(const Node &node, const text::Layout &layout) const {
     const auto &edit = node.part<EditPart>();
     const paint::Rect box = content_box(node);
-    const float spare = box.width - layout.width() - std::fmax(std::round(scale_), 1.F);
+    const float spare = box.width - layout.width() - caret_width(node);
     // Right-to-left text starts on the right.
     const bool reversed = layout.caret(0).x > 0;
     return box.x - edit.offset + (reversed && spare > 0 ? std::floor(spare) : 0);
@@ -115,7 +133,7 @@ void Tree::paint_entry(paint::Canvas &canvas, Node &node) {
                 : layout.caret(edit.buffer.to_shown(edit.buffer.caret()) + edit.composition_cursor);
         caret.x = std::round(caret.x + left);
         caret.y += top;
-        caret.width = std::fmax(std::round(scale_), 1.F);
+        caret.width = caret_width(node);
         // The place after the last letter is still inside.
         caret.x = std::fmin(caret.x, box.x + box.width - caret.width);
         const Value &own = node.get(Prop::caret_color);
@@ -147,8 +165,8 @@ void Tree::edit_press(Node &node, int clicks, bool extend) {
     text::Layout &layout = edit_layout(node);
     std::size_t at = 0;
     if (!edit.placeholder && edit.composition.empty()) {
-        at = edit.buffer.from_shown(
-            layout.offset_at({pointer_.x * scale_ - edit_left(node, layout), layout.height() / 2}));
+        at = edit.buffer.from_shown(layout.offset_at(
+            {to_pixels(pointer_).x - edit_left(node, layout), layout.height() / 2}));
     }
     if (extend) {
         edit.buffer.select(edit.buffer.anchor(), at);
@@ -184,8 +202,10 @@ bool Tree::edit_key(Node &node, const KeyInput &input) {
             const float end = layout.caret(buffer.to_shown(buffer.end())).x;
             return go((begin <= end) == (step == Move::left) ? buffer.begin() : buffer.end());
         }
-        if (secret && unit == Unit::word) {
-            return go(step == Move::word_left ? 0 : buffer.size());
+        if (secret) {
+            const bool back = step == Move::left || step == Move::word_left;
+            const Unit by = unit == Unit::word ? Unit::all : unit;
+            return go(back ? buffer.previous(buffer.caret(), by) : buffer.next(buffer.caret(), by));
         }
         return go(
             buffer.from_shown(edit_layout(node).moved(buffer.to_shown(buffer.caret()), step)));
@@ -309,12 +329,12 @@ void Tree::compose(std::string_view text, std::size_t cursor) {
     if (edit.buffer.secret() != nullptr || node->get(Prop::read_only).boolean()) {
         return;
     }
-    if (!text.empty() && edit.buffer.selected()) {
-        edit.buffer.erase(edit.buffer.begin(), edit.buffer.end());
-    }
-    edit.composition = text.substr(0, surrounding_limit);
-    edit.composition_cursor = std::min(cursor, edit.composition.size());
-    edit_changed(*node, false);
+    // Letters that are being composed take the place of the selection.
+    const bool erased = !text.empty() && edit.buffer.selected() &&
+                        edit.buffer.erase(edit.buffer.begin(), edit.buffer.end());
+    edit.composition = text.substr(0, character_start(text, surrounding_limit));
+    edit.composition_cursor = character_start(edit.composition, cursor);
+    edit_changed(*node, erased);
 }
 
 void Tree::commit(std::string_view text) {
@@ -373,10 +393,7 @@ void Tree::refresh_text_input() {
         while (begin < text.size() && !starts_character(text[begin])) {
             ++begin;
         }
-        std::size_t end = std::min(begin + surrounding_limit, text.size());
-        while (end < text.size() && !starts_character(text[end])) {
-            --end;
-        }
+        const std::size_t end = character_start(text, begin + surrounding_limit);
         state.text = text.substr(begin, end - begin);
         state.cursor = std::min(edit.buffer.caret(), end) - begin;
         state.anchor = std::min(edit.buffer.anchor(), end) - begin;

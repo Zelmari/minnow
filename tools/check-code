@@ -22,7 +22,12 @@ def main():
     parser.add_argument("--since", metavar="COMMIT", help="only files changed since this commit")
     parser.add_argument("folders", nargs="*", default=["src", "tests"], metavar="FOLDER",
                         help="only files in these, to run several checks side by side")
+    parser.add_argument("--part", default="1/1", metavar="N/ALL", help="only every ALLth file, "
+                        "starting with the Nth, to share the work between computers")
     options = parser.parse_args()
+    part, parts = map(int, options.part.split("/"))
+    if not 1 <= part <= parts:
+        parser.error("--part must be between 1/ALL and ALL/ALL")
 
     folders = options.folders
     names = (git("diff", "--name-only", "--diff-filter=d", options.since, "--", *folders)
@@ -36,7 +41,7 @@ def main():
         return path, subprocess.run(["clang-tidy", "--quiet", "-p", options.build_dir, path],
                                     capture_output=True, text=True)
 
-    sources = [path for path in files if path.suffix == ".cpp"]
+    sources = [path for path in files if path.suffix == ".cpp"][part - 1::parts]
     with ThreadPoolExecutor(len(os.sched_getaffinity(0))) as pool:
         for path, result in pool.map(tidy, sources):
             if result.returncode != 0:

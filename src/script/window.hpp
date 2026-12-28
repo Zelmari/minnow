@@ -7,7 +7,9 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -18,15 +20,17 @@ namespace minnow::script {
 // each monitor.
 class Window final : public api::WindowHandle, public Owned {
   public:
-    using Options =
-        std::variant<api::BarOptions, api::PanelOptions, api::PopupOptions, api::WindowOptions,
-                     api::LockScreenOptions>;
+    // In the order of WindowKind.
+    using Options = std::variant<api::BarOptions, api::PanelOptions, api::PopupOptions,
+                                 api::WindowOptions, api::MistakesOptions, api::LockScreenOptions>;
 
     // Takes the table with options at 1 of the stack.
     Window(Elements &elements, lua_State *state, WindowKind kind);
     ~Window() override;
 
     WindowKind kind() const noexcept { return static_cast<WindowKind>(options_.index()); }
+    // The file and the line that describe it.
+    std::pair<std::uint16_t, std::uint32_t> place() const noexcept { return {file_, line_}; }
     // What the options are right now, also those that are functions.
     const Options &options() const noexcept { return options_; }
 
@@ -40,13 +44,30 @@ class Window final : public api::WindowHandle, public Owned {
     // is a function, the config decides.
     void dismiss();
 
+    // While checking a config: works out the options that are functions, although
+    // it is closed.
+    void try_options();
+
     // Popups: the element it belongs to, or null if there is none now.
     ui::Node *anchor() const;
+    // The element whose handler opened it, or null if something else did.
+    ui::Node *opener() const;
+    // Whether `attach_to` is a function, so that it may name another element later.
+    bool moves() const noexcept;
     // Puts the content into the root of a tree, and keeps it up to date for as
     // long as the result exists. push_monitor: pushes the argument of the
     // function for the content and returns 1.
     std::unique_ptr<Content> fill(ui::Node &root,
                                   std::function<int(lua_State *)> push_monitor = {}) const;
+
+    // The defaults for its own options are different now.
+    void defaults_changed() noexcept;
+    // What this kind of window is like if it does not say, right now. elements: of
+    // the config, or null for what Minnow does by itself.
+    static Options defaults(Elements *elements, WindowKind kind);
+    // Says what is wrong with the value on top of the stack for an option.
+    static std::optional<Fault> check_option(Engine &engine, WindowKind kind,
+                                             std::string_view option);
 
     // Reports a mistake in its options.
     void complain(std::string message, std::string word, std::string suggestion = {}) const;
@@ -59,9 +80,10 @@ class Window final : public api::WindowHandle, public Owned {
     };
     void retire() noexcept override;
     Origin origin(std::string_view role = {}) const;
-    void read_options(lua_State *state, int table);
+    void read_options(lua_State *state, Options &into);
+    void read_handlers(lua_State *state, int table);
     void check_names(lua_State *state, int table) const;
-    void read(lua_State *state, unsigned member, Options &into) const;
+    void read(unsigned member, Options &into) const;
     void choose_id(lua_State *state, int table);
     void update();
     void notify(const Reference &handler, std::string_view name) const;
@@ -72,15 +94,20 @@ class Window final : public api::WindowHandle, public Owned {
     std::string id_;
     Reference table_, content_, open_function_, on_open_, on_close_;
     std::vector<Dynamic> dynamic_;
-    ui::Handle opened_at_;
+    ui::Handle opened_at_; // the element whose handler did it
     std::uint32_t line_ = 0;
     std::uint16_t file_ = 0;
     bool open_ = false;
     bool shown_ = false; // what the host was told
     bool added_ = false;
     bool dismissed_ = false; // on_close has already run
+    bool trying_ = false;    // in try_options()
+    bool stale_ = false;     // the defaults have changed
     Scope scope_;
 };
+
+// Whether a kind of window has this option itself, unlike "background".
+bool is_window_option(WindowKind kind, std::string_view name) noexcept;
 
 // Implemented by the shell.
 class WindowHost {

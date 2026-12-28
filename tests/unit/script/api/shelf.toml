@@ -38,6 +38,21 @@ type = "data"
 summary = "Anything."
 writable = true
 
+[[field]]
+name = "width"
+type = "number"
+unit = "centimeters"
+summary = "How wide it is."
+writable = true
+default = 80
+low = 10
+high = 500
+example = '''
+local shelf = require("minnow.shelf")
+shelf.width = 120
+for _, book in ipairs(shelf.books) do book.marked = shelf.width > 100 end
+'''
+
 [[function]]
 name = "add"
 summary = "Puts a book on the shelf."
@@ -125,6 +140,13 @@ absent = "nobody knows"
 name = "kind"
 type = "book_kind"
 summary = "What it is."
+
+[[object.field]]
+name = "marked"
+type = "boolean"
+summary = "Whether it stands out."
+writable = true
+default = false
 
 [[object.function]]
 name = "open"

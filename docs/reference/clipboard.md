@@ -6,7 +6,7 @@ What was copied: text and pictures, with a history.
 
 Minnow notices what is copied as long as something reads this module. A closed panel reads nothing, so the example has a `minnow.watch` that keeps the history going.
 
-The history is only in memory, never on the disk. It is gone when nothing reads it any more, or when Minnow ends. What a password manager marks as secret is not kept and never shown here.
+The history is only in memory, never on the disk. It stays when the config is loaded again, and is gone when nothing reads it any more or when Minnow ends. What a password manager marks as secret is not kept and never shown here.
 
 ```lua
 local minnow = require("minnow")
@@ -21,17 +21,23 @@ local history = ui.panel {
   content = function()
     return ui.column {
       padding = 12, gap = 4,
-      ui.each {
-        items = function() return clipboard.entries end,
-        key = "id",
-        function(entry)
-          return ui.button {
-            on_click = function() entry:copy() end,
-            on_right_click = function() entry:remove() end,
-            entry.picture and ui.image { source = entry.picture, height = 80, fit = "contain" }
-              or ui.text { entry.preview },
-          }
-        end,
+      ui.scroll {
+        max_height = 600,
+        ui.column {
+          gap = 4,
+          ui.each {
+            items = function() return clipboard.entries end,
+            key = "id",
+            function(entry)
+              return ui.button {
+                on_click = function() entry:copy() end,
+                on_right_click = function() entry:remove() end,
+                entry.picture and ui.image { source = entry.picture, height = 80, fit = "contain" }
+                  or ui.text { entry.preview },
+              }
+            end,
+          },
+        },
       },
       ui.button { "Remove all", on_click = function() clipboard.clear() end },
     }
@@ -45,7 +51,7 @@ minnow.command("clipboard", function() history:toggle() end)
 - `available`: true or false. Whether this compositor lets Minnow see what is copied.
 - `current`: [clipboard_entry](#clipboard_entry) or `nil`. What would be pasted now. It is also the first of `entries`. `nil`: Nothing is copied, or it is secret, too large, or neither text nor a picture.
 - `entries`: list of [clipboard_entry](#clipboard_entry). What was copied, newest first. Copying the same again moves it to the front.
-- `limit`: whole number, 1 to 1000. How many entries to keep. All together they also take at most 32 MiB of memory. The oldest go first. **Can be set.**
+- `limit`: whole number, 1 to 1000. How many entries to keep. All together they also take at most 32 MiB of memory. The oldest go first. **Can be set.** Default: `50`.
 
 `clipboard.available`:
 
@@ -108,7 +114,7 @@ minnow.command("forget-clipboard", function() clipboard.clear() end)
 
 ## clipboard_entry
 
-Something that was copied.
+Something that was copied. `exists` is false once it is gone.
 
 - `id`: whole number. A number that stays the same and is never used again.
 - `preview`: string. The beginning of the text, on one line. Empty for a picture.
@@ -146,7 +152,7 @@ end)
 
 ### `clipboard_entry:copy()`
 
-Copies it again, so that it can be pasted.
+Copies it again, so that it can be pasted, also after your window has closed.
 
 Fails if: This compositor has no clipboard for Minnow.
 

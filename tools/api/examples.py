@@ -5,6 +5,7 @@ A block is run as it is, with three helpers for short ones:
 - A module that is used without a local variable for it is loaded.
 - An element on its own is put into the content of a window.
 - A block that starts with "-- NAME.lua" is a file that later blocks of the page can load.
+- The tables with defaults are written into ui.defaults.
 
 A block after <!-- wrong --> shows a mistake, and the check must find one.
 """
@@ -23,6 +24,21 @@ def blocks(text):
     for match in re.finditer(r"^```lua\n(.*?)^```", text, re.DOTALL | re.MULTILINE):
         before = text[:match.start()]
         yield before.count("\n") + 2, match[1], before.endswith(WRONG)
+
+
+def written_defaults(text):
+    """A config with everything that the tables with defaults list, or nothing."""
+    found = re.search(r"<!-- defaults -->\n(.*)<!-- /defaults -->", text, re.DOTALL)
+    if not found:
+        return ""
+    code = 'local ui = require("minnow.ui")\n'
+    for name, rows in re.findall(r"^#### [^\n]*: `(\w+)`\n(.*?)(?=^####|\Z)", found[1],
+                                 re.DOTALL | re.MULTILINE):
+        # The others are explained in words.
+        options = re.findall(r"^\| `(\w+)` \| `([\"{\d-].*|true|false)` \|$", rows, re.MULTILINE)
+        code += f"ui.defaults {{ {name} = {{\n"
+        code += "".join(f"  {option} = {value},\n" for option, value in options) + "} }\n"
+    return code
 
 
 def used_modules(code, names):
@@ -73,4 +89,6 @@ def cpp(api, pages):
             code = complete(code, elements, here)
             listed = ", ".join(f"{{{raw(file)}, {raw(content)}}}" for file, content in files)
             text += f"        {{{raw(place)}, {raw(code)}, {{{listed}}}, {str(wrong).lower()}}},\n"
+        if code := written_defaults(page):
+            text += f"        {{{raw(name + ', the defaults')}, {raw(code)}, {{}}, false}},\n"
     return text + "    };\n    return all;\n}\n\n} // namespace minnow::script\n"

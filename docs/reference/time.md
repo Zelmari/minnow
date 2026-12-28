@@ -88,12 +88,13 @@ Fails if: The format has an unknown part, or there is no such time zone.
 | `%s` | Seconds since 1970 | `1780643130` |
 | `%%` | A percent sign | `%` |
 
-A `-` after the percent sign leaves out the zero in front: `%-d` gives `5`. Names are in the language of the system.
+A `-` after the percent sign leaves out the zero in front: `%-d` gives `5`. Names are in the language of the system. For another one, use the fields `weekday` and `month` with a list of names.
 
 ```lua
 local time = require("minnow.time")
-print(time.format("%A, %-d %B %Y"))
-print(time.format("%H:%M", "America/New_York"))
+local minnow = require("minnow")
+minnow.command("date", function() return time.format("%A, %-d %B %Y") end)
+minnow.command("new-york", function() return time.format("%H:%M", "America/New_York") end)
 ```
 
 ## `time.now()`

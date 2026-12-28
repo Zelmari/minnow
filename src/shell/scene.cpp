@@ -33,9 +33,9 @@ void Scene::cursor_changed(ui::Cursor cursor) {
     }
 }
 
-void Scene::tooltip_changed(ui::Node *node, std::string_view text) {
+void Scene::tooltip_changed(ui::Node *node) {
     if (view_) {
-        view_->show_tooltip(node, text);
+        view_->show_tooltip(node);
     }
 }
 

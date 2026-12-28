@@ -8,6 +8,7 @@
 #include <functional>
 #include <initializer_list>
 #include <list>
+#include <map>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -59,7 +60,7 @@ class Loop {
         friend Loop;
         Loop &loop_;
         Callback callback_;
-        Clock::time_point due_{};
+        std::multimap<Clock::time_point, Timer *>::iterator place_{};
         Clock::time_point latest_{};
         bool running_ = false;
     };
@@ -89,6 +90,9 @@ class Loop {
     Loop &operator=(const Loop &) = delete;
 
     Result<Watch> watch(int fd, std::uint32_t events, Ready ready);
+    // Runs once, as soon as there is something to read. The loop keeps the
+    // descriptor until then, so it outlives whoever asked.
+    Result<void> once(Fd fd, Callback callback);
     Hook on_prepare(Callback callback);
     // Runs once, before the loop sleeps again.
     void defer(Callback callback);
@@ -100,6 +104,11 @@ class Loop {
     void turn(Duration limit = Duration::max());
 
   private:
+    struct Once {
+        Fd fd;
+        Callback callback;
+        Watch watch{};
+    };
     explicit Loop(Fd epoll) noexcept;
     void run_deferred();
     void run_timers();
@@ -109,9 +118,10 @@ class Loop {
     std::list<std::unique_ptr<Watch::Entry>> watches_;
     std::list<std::unique_ptr<Hook::Entry>> hooks_;
     std::vector<Callback> deferred_;
-    std::vector<Timer *> timers_;
+    std::multimap<Clock::time_point, Timer *> timers_; // by the time they are due
     std::optional<int> exit_code_;
     int depth_ = 0;
+    std::vector<std::unique_ptr<Once>> once_; // last, because they stop watches
 };
 
 // Runs at a time on the wall clock, also after suspend. When someone changes

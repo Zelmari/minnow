@@ -88,11 +88,20 @@ void FinishedLayout::draw(paint::Canvas &canvas, paint::Point top_left, paint::C
     shared_->fonts.finish_search();
     if (!(std::abs(top_left.x) < farthest) || !(std::abs(top_left.y) < farthest))
         return;
+    const auto now = coarse_time();
+    shared_->fonts.check_files(now);
+    const auto visible = canvas.visible();
+    const float left = static_cast<float>(visible.x) - reach_;
+    const float right = static_cast<float>(visible.x + visible.width) + reach_;
+    const float top = static_cast<float>(visible.y) - reach_;
+    const float bottom = static_cast<float>(visible.y + visible.height) + reach_;
     Batch batch(canvas);
     for (const auto &line : lines_) {
         const float baseline = std::round(top_left.y + line.baseline);
-        if (!(std::abs(baseline) < farthest) || !(std::abs(line.x) < farthest))
+        if (!(std::abs(baseline) < farthest) || !(std::abs(line.x) < farthest) || baseline > bottom)
             break;
+        if (baseline < top)
+            continue;
         const auto on_line = pieces(line);
         for (std::size_t i = 0; i < on_line.size(); ++i) {
             const auto &piece = on_line[i];
@@ -121,7 +130,7 @@ void FinishedLayout::draw(paint::Canvas &canvas, paint::Point top_left, paint::C
                 const auto &shaped = piece.run->glyphs[j];
                 const float exact = x + static_cast<float>(shaped.x) * ShapedGlyph::offset_unit;
                 x += shaped.advance;
-                if (!(std::abs(exact) < farthest))
+                if (!(std::abs(exact) < farthest) || exact < left || exact > right)
                     continue;
                 const auto quarters = static_cast<int>(std::floor(exact * 4 + 0.5F));
                 const auto *glyph = shared_->glyphs.find(
@@ -136,7 +145,7 @@ void FinishedLayout::draw(paint::Canvas &canvas, paint::Point top_left, paint::C
         }
     }
     batch.flush();
-    shared_->glyphs.finish_drawing();
+    shared_->glyphs.finish_drawing(now);
 }
 
 // Where the characters of a line start that can have the caret before them. The

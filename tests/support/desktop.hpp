@@ -16,11 +16,11 @@ struct wl_seat;
 struct xkb_context;
 struct xkb_keymap;
 struct xkb_state;
-struct zwp_virtual_keyboard_manager_v1;
-struct zwp_virtual_keyboard_v1;
 struct zwlr_output_head_v1;
 struct zwlr_output_manager_v1;
 struct zwlr_virtual_pointer_v1;
+struct zwp_virtual_keyboard_manager_v1;
+struct zwp_virtual_keyboard_v1;
 
 namespace minnow::test {
 
@@ -36,8 +36,12 @@ struct Screenshot {
 class Desktop {
   public:
     // Null if the compositor is not installed. Monitors are called HEADLESS-1 and
-    // so on, are 1280x720, and stand next to each other.
-    static std::unique_ptr<Desktop> start(const std::string &compositor, int monitors);
+    // so on, are 1280x720, and stand next to each other. niri needs another
+    // desktop with one monitor, which it fills. The keyboard goes to the window
+    // that was clicked, or to the one under the pointer.
+    static std::unique_ptr<Desktop> start(const std::string &compositor, int monitors,
+                                          const Desktop *outer = nullptr,
+                                          bool focus_follows_mouse = false);
     ~Desktop();
     Desktop(const Desktop &) = delete;
     Desktop &operator=(const Desktop &) = delete;
@@ -53,7 +57,8 @@ class Desktop {
     void move_pointer(int x, int y);
     void press(std::uint32_t button, bool pressed);
     void scroll(double distance, int clicks);
-    // Plugs in a keyboard with an American and a German layout.
+    // Plugs in a keyboard with an American and a German layout. The first key does
+    // the same.
     void add_keyboard();
     // KEY_ENTER and so on. Shift, Caps Lock and the like work as usual.
     void key(std::uint32_t code, bool pressed);
@@ -67,7 +72,7 @@ class Desktop {
   private:
     struct Events;
     Desktop() = default;
-    void launch(const std::string &compositor, int monitors);
+    void launch(const std::string &compositor, int monitors, const Desktop *outer);
     void connect();
     void sync() const;
     void send_modifiers();

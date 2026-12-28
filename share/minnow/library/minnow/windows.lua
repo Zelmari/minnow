@@ -18,7 +18,7 @@
 ---@field title string Its title. It can be empty.
 ---@field app_id string The name its app gives itself, such as `org.mozilla.firefox`. It can be empty.
 ---@field workspace? minnow.workspace The workspace it is on.
----@field monitors string[] The names of the monitors on which it can be seen. Some compositors, such as Sway, name none for a window on a hidden workspace.
+---@field monitors string[] The names of the monitors on which it can be seen. Some compositors, such as Sway, name none for a window on a hidden workspace. A minimized window keeps its monitor.
 ---@field parent? minnow.window The window it is a dialog of.
 ---@field active boolean Whether it has the keyboard.
 ---@field minimized boolean Whether it is minimized. Set it to minimize the window or bring it back.
@@ -29,7 +29,7 @@
 ---@field exists boolean Whether it is still there.
 local window = {}
 
----Gives it the keyboard, and shows its workspace.
+---Gives it the keyboard, and shows its workspace. This also brings a minimized window back.
 function window:focus() end
 
 ---Asks it to close. The app may ask first whether to save something.
@@ -45,7 +45,7 @@ function window:move_to(workspace) end
 ---@class minnow.windows
 ---@field available boolean Whether this compositor tells about its windows.
 ---@field all minnow.window[] All open windows, in the order in which they opened.
----@field active? minnow.window The window that has the keyboard.
+---@field active? minnow.window The window that has the keyboard. A title in a bar would vanish while a menu is open. To avoid that, let a `minnow.watch` copy it into a `minnow.state` whenever `active` is not `nil`.
 local windows = {}
 
 ---The windows on one workspace, in the order in which they opened.

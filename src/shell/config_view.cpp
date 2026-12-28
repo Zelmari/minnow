@@ -2,6 +2,7 @@
 
 #include "shell/placement.hpp"
 
+#include <algorithm>
 #include <optional>
 #include <utility>
 #include <variant>
@@ -11,6 +12,26 @@ namespace {
 
 using script::WindowKind;
 using wayland::Size;
+
+// Whether a node is an element or inside of it.
+bool within(const ui::Node *node, const ui::Node *element) {
+    while (node && node != element) {
+        node = node->parent();
+    }
+    return node && element;
+}
+
+bool has_entry(const ui::Node &node) {
+    if (node.type() == ui::Type::entry) {
+        return true;
+    }
+    for (std::size_t i = 0; i < node.child_count(); ++i) {
+        if (has_entry(*node.child(i))) {
+            return true;
+        }
+    }
+    return false;
+}
 
 // Bars and panels.
 class LayerView final : public ConfigView {
@@ -33,6 +54,10 @@ class LayerView final : public ConfigView {
         const auto before = layer_->options();
         const auto now = std::visit([&](const auto &options) { return wanted(options); },
                                     described()->options());
+        if (layer_->move_popups_first(now)) {
+            window().request_frame();
+            return true;
+        }
         if (now == before) {
             return false;
         }
@@ -44,6 +69,11 @@ class LayerView final : public ConfigView {
             auto result = place(options, room(), measure());
             result.name = "minnow-" + described()->id();
             result.monitor = monitor();
+            std::optional<api::Edges> given;
+            if constexpr (requires { options.shadow_room; }) {
+                given = options.shadow_room;
+            }
+            result.around = shadow_room(given, layer_->options().around);
             if constexpr (requires { options.click_through; }) {
                 layer_->set_input_area(options.click_through
                                            ? std::optional(std::vector<wayland::Area>{})
@@ -55,6 +85,11 @@ class LayerView final : public ConfigView {
         }
     }
 
+    Side inward() const override {
+        const auto *bar =
+            described() ? std::get_if<api::BarOptions>(&described()->options()) : nullptr;
+        return bar ? shell::inward(bar->position) : Side::bottom;
+    }
     void escaped() override {
         const auto *panel =
             described() ? std::get_if<api::PanelOptions>(&described()->options()) : nullptr;
@@ -62,14 +97,19 @@ class LayerView final : public ConfigView {
             described()->dismiss();
         }
     }
+    bool moves_to_click() const override {
+        const auto *panel =
+            described() ? std::get_if<api::PanelOptions>(&described()->options()) : nullptr;
+        return panel && panel->monitor.kind == api::MonitorChoice::focused;
+    }
     bool closes_outside() const {
         const auto *panel =
             described() ? std::get_if<api::PanelOptions>(&described()->options()) : nullptr;
         return panel && panel->close_on_click_outside;
     }
-    void clicked_outside(View & /*where*/, const ui::Node * /*element*/) override {
+    void clicked_outside(View &where, const ui::Node *element) override {
         if (closes_outside()) {
-            described()->dismiss();
+            close_for_click(where, element);
         }
     }
     void keyboard_lost() override {
@@ -80,14 +120,6 @@ class LayerView final : public ConfigView {
 
     wayland::LayerWindow *layer_ = nullptr;
 };
-
-// Whether a node is an element or inside of it.
-bool within(const ui::Node *node, const ui::Node *element) {
-    while (node && node != element) {
-        node = node->parent();
-    }
-    return node && element;
-}
 
 class PopupView final : public ConfigView {
   public:
@@ -107,19 +139,36 @@ class PopupView final : public ConfigView {
         if (const auto *element = described()->anchor(); element && element->shown()) {
             element_ = element->box();
         }
-        const auto *parent = dynamic_cast<const ConfigView *>(&parent_);
-        const auto *bar = parent && parent->described()
-                              ? std::get_if<api::BarOptions>(&parent->described()->options())
-                              : nullptr;
         const auto before = popup_->options();
-        auto now = place(std::get<api::PopupOptions>(described()->options()), element_,
-                         bar ? inward(bar->position) : Side::bottom, room(), measure());
+        const auto &options = std::get<api::PopupOptions>(described()->options());
+        auto now = place(options, element_, parent_.inward(), room(), measure());
+        now.around = shadow_room(options.shadow_room, before.around);
         now.grab = before.grab;
+        now.keyboard = takes_keyboard(options.keyboard);
         if (now == before) {
             return false;
         }
         check(popup_->change(now));
         return now.size != before.size;
+    }
+
+    bool takes_keyboard(api::PopupKeyboard mode) {
+        const auto &now = popup_->options();
+        switch (mode) {
+        case api::PopupKeyboard::auto_:
+            if (popup_->visible()) {
+                return now.keyboard; // decided when it opened
+            }
+            return now.grab &&
+                   (has_entry(scene()->tree().root()) || !screen().popups_lose_keyboard());
+        case api::PopupKeyboard::none:
+            return false;
+        case api::PopupKeyboard::on_click:
+            return now.grab.has_value();
+        case api::PopupKeyboard::always:
+            return true;
+        }
+        return false;
     }
 
     void dismiss() {
@@ -131,18 +180,16 @@ class PopupView final : public ConfigView {
     // Clicks in other programs end the grab. Those in our own windows arrive as
     // usual, so they are looked at here.
     void clicked_outside(View &where, const ui::Node *element) override {
-        for (const auto *view = &where; view;) {
-            if (view == this) {
-                return; // in a popup of this one
-            }
-            const auto *popup = dynamic_cast<const PopupView *>(view);
-            view = popup ? &popup->parent_ : nullptr;
-        }
-        // A click on the button that opened it closes it by itself.
         if (described() && !within(element, described()->anchor())) {
-            dismiss();
+            close_for_click(where, element);
         }
     }
+    bool moves_to_click() const override {
+        return described() &&
+               (described()->moves() ||
+                std::get<api::PopupOptions>(described()->options()).attach_to.empty());
+    }
+    const View *parent_view() const override { return &parent_; }
 
     View &parent_;
     paint::Rect element_{};
@@ -206,6 +253,7 @@ std::unique_ptr<ConfigView> ConfigView::create(Screen &screen, ConfigViewOwner &
     case WindowKind::lock_screen:
         return nullptr; // only minnow-lock shows it, see Windows::added()
     case WindowKind::window:
+    case WindowKind::mistakes: // see Notice
         break;
     }
     return std::make_unique<ToplevelView>(screen, owner, window);
@@ -219,6 +267,31 @@ void ConfigView::take_over(ConfigViewOwner &owner, script::Window &window) {
 void ConfigView::check(const Result<void> &result) {
     if (!result) {
         owner_->view_failed(*this, result.error());
+    }
+}
+
+// The handler of a button that opens and closes this window has to find it as it
+// was at the click, or it would open it again.
+void ConfigView::close_for_click(const View &where, const ui::Node *element) {
+    const auto *opener = described()->opener();
+    if (within(element, opener)) {
+        return; // it closes the window by itself
+    }
+    if (opener && (opener->tree() == &where.scene()->tree() || moves_to_click())) {
+        described()->dismiss(); // another button, which may open it for itself
+        return;
+    }
+    // Any button could be the one, so the window closes after the click.
+    closes_after_click_ = true;
+    opened_before_click_ = opener ? opener->handle() : ui::Handle{};
+}
+
+void ConfigView::click_ended() {
+    if (std::exchange(closes_after_click_, false) && described_) {
+        const auto *opener = described_->opener();
+        if ((opener ? opener->handle() : ui::Handle{}) == opened_before_click_) {
+            described_->dismiss();
+        }
     }
 }
 

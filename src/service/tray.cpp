@@ -411,7 +411,16 @@ class Tray::Item final : public api::TrayItem {
     std::string id() override { return id_; }
     std::string app_id() override { return app_id_; }
     std::string name() override { return name_; }
-    std::optional<std::string> tooltip() override { return tooltip_; }
+    std::string title() override { return title_; }
+    std::optional<std::string> tooltip() override {
+        if (tooltip_title_.empty() && tooltip_text_.empty()) {
+            return std::nullopt;
+        }
+        const bool both = !tooltip_title_.empty() && !tooltip_text_.empty();
+        return tooltip_title_ + (both ? "\n" : "") + tooltip_text_;
+    }
+    std::string tooltip_title() override { return tooltip_title_; }
+    std::string tooltip_text() override { return tooltip_text_; }
     std::string icon() override { return icon_.name(); }
     std::string overlay() override { return overlay_.name(); }
     std::string label() override { return label_; }
@@ -540,6 +549,7 @@ class Tray::Item final : public api::TrayItem {
                   : raw_.status == "NeedsAttention" ? api::TrayStatus::attention
                                                     : api::TrayStatus::active);
         set_field(*this, app_id_field, app_id_, cut(raw_.id, limits::app_id));
+        set_field(*this, title_field, title_, cut(raw_.title, limits::name));
         const auto title = plain_text(raw_.tooltip_title);
         set_field(*this, name_field, name_,
                   cut(!raw_.title.empty() ? raw_.title
@@ -548,9 +558,11 @@ class Tray::Item final : public api::TrayItem {
                                           : address_.service,
                       limits::name));
         const auto text = plain_text(raw_.tooltip_text);
-        const auto tooltip = title + (title.empty() || text.empty() ? "" : "\n") + text;
-        set_field(*this, tooltip_field, tooltip_,
-                  tooltip.empty() ? std::nullopt : std::optional(tooltip));
+        if (title != tooltip_title_ || text != tooltip_text_) {
+            changed(tooltip_field);
+        }
+        set_field(*this, tooltip_title_field, tooltip_title_, title);
+        set_field(*this, tooltip_text_field, tooltip_text_, text);
         set_field(*this, label_field, label_, cut(raw_.label, limits::name));
 
         const bool attention = status_ == api::TrayStatus::attention &&
@@ -596,7 +608,9 @@ class Tray::Item final : public api::TrayItem {
     Raw raw_;
     std::string app_id_;
     std::string name_;
-    std::optional<std::string> tooltip_;
+    std::string title_;
+    std::string tooltip_title_;
+    std::string tooltip_text_;
     Icon icon_;
     Icon overlay_;
     std::string label_;

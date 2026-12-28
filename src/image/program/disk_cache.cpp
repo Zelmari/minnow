@@ -9,8 +9,10 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <functional>
+#include <linux/openat2.h>
 #include <memory>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/uio.h>
 #include <unistd.h>
 #include <vector>
@@ -21,9 +23,9 @@ namespace {
 // At the start of each file. The key and the pixels follow.
 struct Header {
     // Change it whenever the format or the drawing changes.
-    static constexpr std::uint64_t current = 0x6d696e6e6f770001;
+    static constexpr std::uint64_t current = 0x6d696e6e6f770002;
     std::uint64_t version = current;
-    // Of the key and the pixels. A crash of the computer can leave a file that
+    // Of everything else in the file. A crash of the computer can leave a file that
     // has the right size and the wrong content.
     std::uint64_t checksum = 0;
     std::int32_t width = 0, height = 0;
@@ -32,13 +34,18 @@ struct Header {
     std::uint32_t flags = 0;
 };
 
+// So that no byte of it is left to chance.
+static_assert(sizeof(Header) == 40);
+
 std::string_view text(std::span<const std::byte> bytes) {
     return {reinterpret_cast<const char *>(bytes.data()), bytes.size()};
 }
 
-std::uint64_t checksum(std::string_view key, const Pixels &pixels) {
+std::uint64_t checksum(Header header, std::string_view key, const Pixels &pixels) {
+    header.checksum = 0;
     const std::hash<std::string_view> hash;
-    return hash(key) * 31 + hash(text(pixels.as_bytes()));
+    return (hash(text(std::as_bytes(std::span(&header, 1)))) * 31 + hash(key)) * 31 +
+           hash(text(pixels.as_bytes()));
 }
 
 using Name = std::array<char, 40>;
@@ -84,16 +91,23 @@ DiskCache::DiskCache(std::string folder, std::size_t limit)
     }
 }
 
-std::optional<DiskCache::Picture> DiskCache::load(std::string_view key) const {
+std::optional<DiskCache::Picture> DiskCache::load(std::string_view key, bool wait) const {
     if (!directory_) {
         return {};
     }
-    const Fd file(openat(directory_.get(), file_name(key).data(),
-                         O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK));
+    open_how how{};
+    how.flags = O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK;
+    how.resolve = RESOLVE_CACHED;
+    const auto name = file_name(key);
+    const Fd file(wait ? openat(directory_.get(), name.data(), static_cast<int>(how.flags))
+                       : static_cast<int>(syscall(SYS_openat2, directory_.get(), name.data(), &how,
+                                                  sizeof(how))));
+    const int flags = wait ? 0 : RWF_NOWAIT;
     Header header;
+    const iovec start{.iov_base = &header, .iov_len = sizeof(header)};
     struct stat info;
     if (!file || fstat(file.get(), &info) != 0 ||
-        read(file.get(), &header, sizeof(header)) != sizeof(header) ||
+        preadv2(file.get(), &start, 1, 0, flags) != sizeof(header) ||
         header.version != Header::current || !size_allowed(header.width, header.height) ||
         header.key_size != key.size()) {
         return {};
@@ -106,9 +120,9 @@ std::optional<DiskCache::Picture> DiskCache::load(std::string_view key) const {
     }
     const std::array<iovec, 2> parts{{{.iov_base = stored.data(), .iov_len = stored.size()},
                                       {.iov_base = pixels->data(), .iov_len = pixels->bytes()}}};
-    if (readv(file.get(), parts.data(), parts.size()) !=
+    if (preadv2(file.get(), parts.data(), parts.size(), sizeof(header), flags) !=
             static_cast<ssize_t>(stored.size() + pixels->bytes()) ||
-        stored != key || checksum(key, *pixels) != header.checksum) {
+        stored != key || checksum(header, key, *pixels) != header.checksum) {
         return {};
     }
     return Picture{.pixels = std::move(*pixels),
@@ -128,13 +142,13 @@ void DiskCache::store(std::string_view key, const Picture &picture) {
     if (!file) {
         return;
     }
-    Header header{.checksum = checksum(key, picture.pixels),
-                  .width = picture.pixels.width(),
+    Header header{.width = picture.pixels.width(),
                   .height = picture.pixels.height(),
                   .natural_width = picture.natural_width,
                   .natural_height = picture.natural_height,
                   .key_size = static_cast<std::uint32_t>(key.size()),
                   .flags = picture.flags};
+    header.checksum = checksum(header, key, picture.pixels);
     const auto part = [](const void *data, std::size_t size) {
         return iovec{.iov_base = const_cast<void *>(data), .iov_len = size};
     };

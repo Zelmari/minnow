@@ -1,5 +1,6 @@
 #include "script/binding.hpp"
 
+#include "script/element.hpp"
 #include "script/suggest.hpp"
 
 #include <algorithm>
@@ -21,13 +22,8 @@ constexpr Source::Field exists_field = 0x7ffffffe;
 struct Instance {
     const Type *type;
     Service *service = nullptr; // for a module, once it has been used
-    Object::Handle object;      // for an object
+    Object::Handle object = {}; // for an object
     std::uint16_t sample = 0;   // for a simulated object: which one, from 1
-};
-
-struct Member {
-    unsigned number;
-    char kind;
 };
 
 std::string_view next_word(std::string_view &words) {
@@ -94,7 +90,9 @@ Instance *instance_at(lua_State *state, int index, const Type &type) {
 Source *source_of(lua_State *state, Instance &instance) {
     const auto &type = *instance.type;
     auto &engine = Engine::from(state);
-    if (instance.sample != 0 || (engine.simulated() && !type.always_real)) {
+    if (instance.sample != 0 ||
+        (engine.simulated() && !type.always_real &&
+         !(type.module && engine.options().modules->works_simulated(type)))) {
         return nullptr;
     }
     if (type.module) {
@@ -116,6 +114,66 @@ Source *source_of(lua_State *state, Instance &instance) {
     return object;
 }
 
+// Pushes what "minnow shot --samples" gives to a member, if it does. index: of the
+// instance, unless it is a module.
+bool push_own_sample(lua_State *state, const Instance &instance, int index,
+                     const std::string &name) {
+    const int top = lua_gettop(state);
+    if (instance.type->module) {
+        if (lua_rawgetp(state, LUA_REGISTRYINDEX, &own_samples_key) == LUA_TTABLE) {
+            lua_getfield(state, -1, instance.type->name);
+        }
+    } else {
+        lua_getiuservalue(state, index, 1);
+    }
+    if (lua_istable(state, -1)) {
+        lua_pushlstring(state, name.data(), name.size());
+        lua_rawget(state, -2);
+    } else {
+        lua_pushnil(state);
+    }
+    if (lua_isnil(state, -1)) {
+        lua_settop(state, top);
+        return false;
+    }
+    if (lua_islightuserdata(state, -1)) {
+        lua_pushnil(state);
+    }
+    lua_replace(state, top + 1);
+    lua_settop(state, top + 1);
+    return true;
+}
+
+} // namespace
+
+bool is_missing(lua_State *state, const Type &module) {
+    if (push_own_sample(state, {.type = &module}, 0, "available")) {
+        const bool available = lua_toboolean(state, -1) != 0;
+        lua_pop(state, 1);
+        return !available;
+    }
+    return Engine::from(state).options().missing == Engine::Options::Missing::modules;
+}
+
+namespace {
+
+// The sample of a field, which can be left out, see Options::missing.
+void push_sample(lua_State *state, const Instance &instance, int index, unsigned number) {
+    const auto &type = *instance.type;
+    const auto name = member_name(type, number);
+    if (push_own_sample(state, instance, index, name)) {
+        return;
+    }
+    auto &engine = Engine::from(state);
+    using Missing = Engine::Options::Missing;
+    const bool left_out =
+        type.module ? is_missing(state, type) : engine.options().missing == Missing::details;
+    type.sample(state, number, instance.sample | (left_out ? missing_sample : 0U));
+    if (left_out && lua_isnil(state, -1)) {
+        engine.left_out(std::string(type.name) + "." + name);
+    }
+}
+
 // Upvalues: the type, the number of the member.
 int call_member(lua_State *state) {
     const auto &type = *static_cast<const Type *>(lua_touserdata(state, lua_upvalueindex(1)));
@@ -132,7 +190,13 @@ int call_member(lua_State *state) {
         lua_getfield(state, -1, "instance");
         instance = static_cast<Instance *>(lua_touserdata(state, -1));
         lua_pop(state, 2);
-        return type.call(state, source_of(state, *instance), number, 1);
+        auto *source = source_of(state, *instance);
+        if (Engine::from(state).simulated() && push_own_sample(state, *instance, 0, name)) {
+            lua_insert(state, 1);
+            lua_call(state, lua_gettop(state) - 1, 1);
+            return 1;
+        }
+        return type.call(state, source, number, 1);
     }
     if (!instance) {
         const auto name = member_name(type, number);
@@ -185,18 +249,16 @@ int read_member(lua_State *state) {
     if (engine.simulated() && type.module) {
         engine.check_read(state, std::string(type.name) + "." + member_name(type, number), true);
     }
-    if (auto *source = source_of(state, instance)) {
+    auto *source = source_of(state, instance);
+    if (source && engine.simulated() &&
+        push_own_sample(state, instance, 1, member_name(type, number))) {
+        return 1;
+    }
+    if (source) {
         source->read(number);
         type.get(state, *source, number);
     } else {
-        using Missing = Engine::Options::Missing;
-        const auto missing = engine.options().missing;
-        const bool left_out = missing != Missing::nothing &&
-                              (missing == Missing::modules) == (type.module != nullptr);
-        type.sample(state, number, instance.sample | (left_out ? missing_sample : 0U));
-        if (left_out && lua_isnil(state, -1)) {
-            engine.left_out(std::string(type.name) + "." + member_name(type, number));
-        }
+        push_sample(state, instance, 1, number);
     }
     return 1;
 }
@@ -209,12 +271,17 @@ int write_member(lua_State *state) {
     if (!member) {
         unknown_member(state, type, 2);
     }
-    if (member->kind != writable_mark) {
+    if (member->kind != writable_mark && member->kind != setting_mark) {
         raise(state,
               {.message = std::string(type.name) + "." + name + " can only be read", .word = name});
     }
-    Engine::from(state).check_may_change(state);
-    type.set(state, source_of(state, instance), member->number);
+    auto &engine = Engine::from(state);
+    engine.check_may_change(state);
+    auto *source = source_of(state, instance);
+    type.set(state, source, member->number);
+    if (source && member->kind == setting_mark) {
+        engine.remember_setting(type, member->number, *source);
+    }
     return 0;
 }
 
@@ -256,10 +323,12 @@ void push_metatable(lua_State *state, const Type &type) {
     lua_rawsetp(state, LUA_REGISTRYINDEX, &type);
 }
 
-Instance &push_instance(lua_State *state, const Type &type, Object *object) {
-    auto *instance = new (lua_newuserdatauv(state, sizeof(Instance), 0))
-        Instance{.type = &type, .object = Object::Handle(object)};
+Instance &push_instance(lua_State *state, const Type &type, Object *object, int values = 0) {
+    // First what can fail, because only the metatable destroys an instance.
     push_metatable(state, type);
+    auto *instance = new (lua_newuserdatauv(state, sizeof(Instance), values))
+        Instance{.type = &type, .object = Object::Handle(object)};
+    lua_insert(state, -2);
     lua_setmetatable(state, -2);
     return *instance;
 }
@@ -286,21 +355,41 @@ constexpr char objects_key = 0;
 Modules::Modules(Loop &loop, std::span<const Type *const> more) : loop_(loop) {
     for (const auto types : {all_modules(), more}) {
         for (const auto *type : types) {
-            entries_.push_back({type, {}, {}});
+            entries_.push_back({type, {}, {}, {}, type->always_real});
         }
     }
 }
 
 Modules::Modules(Loop &loop, Only only) : loop_(loop) {
     for (const auto *type : only.types) {
-        entries_.push_back({type, {}, {}});
+        entries_.push_back({type, {}, {}, {}, type->always_real});
     }
 }
 
 Modules::~Modules() = default;
 
-void Modules::provide(const Type &type, std::function<std::unique_ptr<Service>()> create) {
-    std::ranges::find(entries_, &type, &Entry::type)->create = std::move(create);
+void Modules::provide(const Type &type, std::function<std::unique_ptr<Service>()> create,
+                      std::function<void()> on_require) {
+    auto &entry = *std::ranges::find(entries_, &type, &Entry::type);
+    entry.create = std::move(create);
+    entry.on_require = std::move(on_require);
+}
+
+void Modules::required(const Type &type) const {
+    const auto &entry = *std::ranges::find(entries_, &type, &Entry::type);
+    if (entry.on_require) {
+        entry.on_require();
+    }
+}
+
+void Modules::provide_simulated(const Type &type,
+                                std::function<std::unique_ptr<Service>()> create) {
+    provide(type, std::move(create));
+    std::ranges::find(entries_, &type, &Entry::type)->works_simulated = true;
+}
+
+bool Modules::works_simulated(const Type &type) const noexcept {
+    return std::ranges::find(entries_, &type, &Entry::type)->works_simulated;
 }
 
 Service *Modules::get(const Type &type) {
@@ -359,6 +448,7 @@ void push_object(lua_State *state, const Type &type, Object *object) {
     }
     lua_pop(state, 1);
     push_instance(state, type, object);
+    object->belong_to(Engine::from(state).scope());
     lua_pushvalue(state, -1);
     lua_rawsetp(state, -3, object);
     lua_remove(state, -2);
@@ -373,6 +463,91 @@ void push_sample_object(lua_State *state, const Type &type, unsigned which) {
         lua_rawseti(state, -3, which + 1);
     }
     lua_remove(state, -2);
+}
+
+const char own_samples_key = 0;
+
+int call_sample(lua_State *state, const Type &type, const char *code, int first) {
+    const int last = lua_gettop(state);
+    const auto text = "return " + std::string(code);
+    if (luaL_loadbuffer(state, text.data(), text.size(), "=a sample") != LUA_OK) {
+        return lua_error(state);
+    }
+    lua_call(state, 0, 1);
+    if (const auto all = find_member(type, "all")) {
+        push_sample(state, {.type = &type}, 0, all->number);
+    } else {
+        lua_pushnil(state);
+    }
+    for (int i = first; i <= last; ++i) {
+        lua_pushvalue(state, i);
+    }
+    lua_call(state, last - first + 2, 1);
+    return 1;
+}
+
+namespace {
+
+// Pushes the list of functions for an event.
+void push_listeners(lua_State *state, const Type &module, const char *event) {
+    luaL_getsubtable(state, LUA_REGISTRYINDEX, "simulated listeners");
+    luaL_getsubtable(state, -1, (std::string(module.name) + "." + event).c_str());
+    lua_remove(state, -2);
+}
+
+} // namespace
+
+void keep_listener(lua_State *state, const Type &module, const char *event, int index) {
+    push_listeners(state, module, event);
+    lua_pushvalue(state, index);
+    lua_rawseti(state, -2, static_cast<lua_Integer>(lua_rawlen(state, -2)) + 1);
+    lua_pop(state, 1);
+}
+
+int raise_sample_event(lua_State *state, const Type &module, const char *event) {
+    if (Engine::from(state).rehearses()) {
+        return 0; // a check tries each listener by itself
+    }
+    push_listeners(state, module, event);
+    const auto count = lua_rawlen(state, -1);
+    for (lua_Unsigned i = 1; i <= count; ++i) {
+        lua_rawgeti(state, -1, static_cast<lua_Integer>(i));
+        lua_pushvalue(state, 1);
+        lua_call(state, 1, 0);
+    }
+    return 0;
+}
+
+SampleObject sample_object_at(lua_State *state, int index) {
+    if (lua_type(state, index) != LUA_TUSERDATA || !lua_getmetatable(state, index)) {
+        return {};
+    }
+    // Only the metatables of this file have it.
+    const bool known = lua_getfield(state, -1, "__tostring") == LUA_TFUNCTION &&
+                       lua_tocfunction(state, -1) == describe;
+    lua_pop(state, 2);
+    if (!known) {
+        return {};
+    }
+    const auto &instance = *static_cast<Instance *>(lua_touserdata(state, index));
+    return instance.sample == 0 ? SampleObject{}
+                                : SampleObject{instance.type, instance.sample - 1U};
+}
+
+void push_changed_sample(lua_State *state, const SampleObject &object) {
+    push_instance(state, *object.type, nullptr, 1).sample =
+        static_cast<std::uint16_t>(object.which + 1);
+    lua_insert(state, -2);
+    lua_setiuservalue(state, -2, 1);
+}
+
+Member need_member(lua_State *state, const Type &type, int index) {
+    const auto name = lua_type(state, index) == LUA_TSTRING ? lua_tostring(state, index) : "";
+    const auto member = find_member(type, name);
+    if (!member) {
+        unknown_member(state, type, index);
+    }
+    return *member;
 }
 
 Object *object_argument(lua_State *state, int index, const Type &type, std::string_view name) {
@@ -399,6 +574,18 @@ std::string running_function(lua_State *state) {
     return type ? std::string(type->name) + (type->module ? "." : ":") + running_name(state) + ": "
                 : std::string{};
 }
+
+} // namespace
+
+void note_read(lua_State *state) {
+    if (auto &engine = Engine::from(state); engine.simulated()) {
+        auto name = running_function(state);
+        name.resize(name.size() - 2);
+        engine.check_read(state, name, true);
+    }
+}
+
+namespace {
 
 // "'authors'" or "entry 2 of 'authors'"
 std::string subject(const Expected &expected) {
@@ -439,6 +626,23 @@ void wrong_type(lua_State *state, int index, const Expected &expected, std::stri
                   .call = expected.option ? running_name(state) : std::string{}});
 }
 
+MonitorName Convert<MonitorName>::get(lua_State *state, int index, const Expected &expected) {
+    if (lua_type(state, index) == LUA_TSTRING) {
+        return {Convert<std::string_view>::get(state, index, expected)};
+    }
+    if (lua_istable(state, index)) {
+        lua_getfield(state, index, "name");
+        if (lua_type(state, -1) == LUA_TSTRING) {
+            // The table keeps it alive.
+            const MonitorName result{Convert<std::string_view>::get(state, -1, expected)};
+            lua_pop(state, 1);
+            return result;
+        }
+        lua_pop(state, 1);
+    }
+    wrong_type(state, index, expected, "a monitor or its name");
+}
+
 namespace {
 
 std::string number_text(double number) {
@@ -449,6 +653,19 @@ std::string number_text(double number) {
 }
 
 } // namespace
+
+MaybeInHandler::MaybeInHandler(Engine &engine, bool event) noexcept
+    : elements_(event ? engine.elements() : nullptr) {
+    if (elements_) {
+        previous_ = elements_->set_rehearsing(true);
+    }
+}
+
+MaybeInHandler::~MaybeInHandler() {
+    if (elements_) {
+        elements_->set_rehearsing(previous_);
+    }
+}
 
 double number_argument(lua_State *state, int index, const Expected &expected, bool whole) {
     int is_number = 0;
@@ -505,11 +722,25 @@ void push_choice(lua_State *state, std::string_view choices, unsigned number) {
 namespace {
 
 constexpr int max_data_depth = 32;
+constexpr std::size_t max_data_size = std::size_t{16} << 20;
 
-Data read_data(lua_State *state, int index, const Expected &expected, int depth) {
+// left: how much more there may be. A table can be in many places at once, so
+// little in Lua can become a lot here.
+Data read_data(lua_State *state, int index, const Expected &expected, std::size_t &left,
+               int depth) {
     if (depth > max_data_depth) {
         wrong_type(state, index, expected, "a table that does not contain itself");
     }
+    std::size_t size = 0;
+    if (lua_type(state, index) == LUA_TSTRING) {
+        lua_tolstring(state, index, &size);
+    }
+    size += sizeof(Data);
+    if (size > left) {
+        wrong_type(state, index, expected,
+                   "at most " + std::to_string(max_data_size >> 20) + " MiB of data");
+    }
+    left -= size;
     luaL_checkstack(state, 4, nullptr);
     index = lua_absindex(state, index);
     switch (lua_type(state, index)) {
@@ -534,7 +765,7 @@ Data read_data(lua_State *state, int index, const Expected &expected, int depth)
     const auto count = luaL_len(state, index);
     for (lua_Integer i = 1; i <= count; ++i) {
         lua_geti(state, index, i);
-        list.push_back(read_data(state, -1, expected, depth + 1));
+        list.push_back(read_data(state, -1, expected, left, depth + 1));
         lua_pop(state, 1);
     }
     Data::Table table;
@@ -551,7 +782,8 @@ Data read_data(lua_State *state, int index, const Expected &expected, int depth)
             break;
         }
         if (lua_type(state, -2) == LUA_TSTRING) {
-            table.emplace_back(lua_tostring(state, -2), read_data(state, -1, expected, depth + 1));
+            table.emplace_back(lua_tostring(state, -2),
+                               read_data(state, -1, expected, left, depth + 1));
         } else if (!lua_isinteger(state, -2) || lua_tointeger(state, -2) < 1 ||
                    lua_tointeger(state, -2) > count) {
             wrong_type(state, index, expected, "a list without gaps or a table with names");
@@ -571,7 +803,8 @@ Data read_data(lua_State *state, int index, const Expected &expected, int depth)
 } // namespace
 
 Data data_argument(lua_State *state, int index, const Expected &expected) {
-    return read_data(state, index, expected, 0);
+    std::size_t left = max_data_size;
+    return read_data(state, index, expected, left, 0);
 }
 
 void push_data(lua_State *state, const Data &data) {

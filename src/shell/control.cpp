@@ -134,7 +134,8 @@ void Control::Request::refuse(std::string_view code, std::string_view message) {
 }
 
 Control::Control(Loop &loop, std::string path, Handler handler)
-    : loop_(loop), path_(std::move(path)), handler_(std::move(handler)) {}
+    : loop_(loop), path_(std::move(path)), handler_(std::move(handler)),
+      retry_(loop, [this] { watch_.change(EPOLLIN); }) {}
 
 Control::~Control() {
     if (socket_) {
@@ -191,6 +192,12 @@ Result<void> Control::listen() {
 
 void Control::accept() {
     Fd fd(accept4(socket_.get(), nullptr, nullptr, SOCK_CLOEXEC | SOCK_NONBLOCK));
+    if (!fd && (errno == EMFILE || errno == ENFILE || errno == ENOBUFS || errno == ENOMEM)) {
+        // The client keeps waiting, so the loop would call this again at once.
+        watch_.change(0);
+        retry_.start(std::chrono::seconds(1));
+        return;
+    }
     if (!fd || !same_user(fd.get()) || clients_.size() >= most_clients) {
         return;
     }

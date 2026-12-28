@@ -9,6 +9,20 @@ std::optional<std::string> text(const std::string &value) {
     return value.empty() ? std::nullopt : std::optional(value);
 }
 
+using Problem = api::PowerProblem;
+
+Problem kind_of(const BusError &error) {
+    // logind says so while another request is under way, or if a program wants
+    // the computer to stay on.
+    const bool busy = error.name.ends_with(".OperationInProgress") ||
+                      error.name.ends_with(".BlockedByInhibitorLock");
+    return error.denied()                               ? Problem::denied
+           : busy                                       ? Problem::busy
+           : error.timed_out()                          ? Problem::timed_out
+           : error.unavailable() || error.unsupported() ? Problem::unavailable
+                                                        : Problem::failed;
+}
+
 class PowerModule final : OnBus, public api::Power {
   public:
     explicit PowerModule(Loop &loop)
@@ -27,19 +41,21 @@ class PowerModule final : OnBus, public api::Power {
     }
     std::optional<std::string> slowed() override { return text(profiles_.slowed()); }
 
-    void suspend(Hear on_done) override {
-        power_.run(PowerAction::suspend, report(std::move(on_done)));
+    void suspend(Hear<Problem> on_done) override {
+        power_.run(PowerAction::suspend, report(std::move(on_done), kind_of));
     }
-    void hibernate(Hear on_done) override {
-        power_.run(PowerAction::hibernate, report(std::move(on_done)));
+    void hibernate(Hear<Problem> on_done) override {
+        power_.run(PowerAction::hibernate, report(std::move(on_done), kind_of));
     }
-    void restart(Hear on_done) override {
-        power_.run(PowerAction::reboot, report(std::move(on_done)));
+    void restart(Hear<Problem> on_done) override {
+        power_.run(PowerAction::reboot, report(std::move(on_done), kind_of));
     }
-    void shut_down(Hear on_done) override {
-        power_.run(PowerAction::shut_down, report(std::move(on_done)));
+    void shut_down(Hear<Problem> on_done) override {
+        power_.run(PowerAction::shut_down, report(std::move(on_done), kind_of));
     }
-    void log_out(Hear on_done) override { power_.log_out(report(std::move(on_done))); }
+    void log_out(Hear<Problem> on_done) override {
+        power_.log_out(report(std::move(on_done), kind_of));
+    }
 
   protected:
     void start() override {

@@ -16,8 +16,9 @@ struct UserAction {
     bool operator==(const UserAction &) const = default;
 };
 
-// All positions are logical pixels from the top left of the window. Times are
-// milliseconds from an unknown start, only good for comparing.
+// All positions are logical pixels from the top left of the content of the
+// window, see Window::around(). Times are milliseconds from an unknown start,
+// only good for comparing.
 struct PointerEvent {
     enum class Kind : std::uint8_t { enter, move, leave, press, release, scroll };
     enum class Source : std::uint8_t { wheel, finger, continuous, wheel_tilt };

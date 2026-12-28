@@ -70,6 +70,7 @@ type = "battery_state"
 summary = "What it is doing."
 synonyms = ["status", "charging"]
 sample = "discharging"
+missing = "unknown"
 
 [[field]]
 name = "time_left"
@@ -95,12 +96,14 @@ type = "battery_warning"
 summary = "Whether it is nearly empty."
 synonyms = ["low", "critical"]
 sample = "none"
+missing = "none"
 
 [[field]]
 name = "plugged_in"
 type = "boolean"
 summary = "Whether the computer has power from outside. Always true without a battery."
 sample = false
+missing = true
 
 [[field]]
 name = "devices"

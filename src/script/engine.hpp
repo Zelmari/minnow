@@ -1,6 +1,7 @@
 #pragma once
 
 #include "base/error.hpp"
+#include "base/object.hpp"
 #include "base/reactive.hpp"
 #include "script/problem.hpp"
 
@@ -24,6 +25,7 @@ namespace minnow::script {
 class Elements;
 class Modules;
 class WindowHost;
+struct Type;
 
 // Where a function came from, for error messages. Costs nothing until needed.
 struct Origin {
@@ -32,6 +34,7 @@ struct Origin {
     std::uint16_t file = 0;        // a number from Engine::file_number()
     std::uint32_t line = 0;
     bool repeats = false; // runs by itself, so the same problem is only reported once
+    bool event = false;   // can come very often, so the same problem waits a while
     std::string text(const class Engine &engine) const;
 };
 
@@ -98,16 +101,25 @@ class Engine {
         ui::Context *elements = nullptr;
         WindowHost *windows = nullptr;
         // Shows sample values instead of real ones and does nothing that has an
-        // effect outside of Minnow. For checking a config.
+        // effect outside of Minnow. For checking and drawing a config.
         bool simulate = false;
+        // Besides, tries every handler and both sides of each condition, to find
+        // their mistakes. This changes the state of the config as if somebody had
+        // used everything, so what it shows then means nothing.
+        bool rehearse = false;
         // Which sample values are nil or empty, to find what a config forgets.
         enum class Missing : std::uint8_t {
             nothing,
             modules, // there is no battery, no network and no window
             details, // there are windows, but they have no icon and so on
         } missing = Missing::nothing;
+        // The config is about to read this file from its folder. Whoever starts to
+        // watch the file now misses no change.
+        std::function<void(const std::string &name)> reading = {};
         // Everything the config does wrong ends up here, and nothing is thrown.
         std::function<void(const Problem &)> problem = {};
+        // How long the same problem of a handler is not reported again.
+        std::chrono::milliseconds same_problem = std::chrono::seconds(5);
         // What print() and minnow.log() write.
         std::function<void(Level, std::string_view)> log = {};
         // What minnow.reload() and minnow.quit() do. They run inside Lua, so they
@@ -151,6 +163,7 @@ class Engine {
     // Null if there are no windows.
     Elements *elements() const noexcept { return elements_.get(); }
     bool simulated() const noexcept { return options_.simulate; }
+    bool rehearses() const noexcept { return options_.rehearse; }
     const Options &options() const noexcept { return options_; }
 
     // Effects and timers that the running code creates belong to this scope:
@@ -228,6 +241,14 @@ class Engine {
     const std::vector<std::string> &files() const noexcept { return files_; }
     // The place in the config that is calling a binding right now.
     std::pair<std::uint16_t, std::uint32_t> place(lua_State *state);
+    // Where the function on top of the stack was written.
+    std::pair<std::uint16_t, std::uint32_t> place_of_function(lua_State *state);
+
+    // The config has set a field that has a default.
+    void remember_setting(const Type &type, unsigned member, Source &source);
+    // After a reload: what the previous config has set, and this one has not,
+    // goes back to its default. Call it while both are there.
+    void reset_settings_of(const Engine &previous) const;
 
     // Property functions may only read, because they run at any time and as
     // often as needed. Raises an error if one is running.
@@ -245,8 +266,12 @@ class Engine {
         bool previous_;
     };
 
-    // While simulating: remembers a callback, to try it out after loading.
-    void rehearse(std::function<void()> callback) { rehearsals_.push_back(std::move(callback)); }
+    // Remembers a callback, to try it out after loading. See Options::rehearse.
+    void rehearse(std::function<void()> callback) {
+        if (options_.rehearse) {
+            rehearsals_.push_back(std::move(callback));
+        }
+    }
     std::vector<std::function<void()>> take_rehearsals() { return std::exchange(rehearsals_, {}); }
     // Runs those that were remembered after there were this many.
     void rehearse_since(std::size_t count);
@@ -267,6 +292,9 @@ class Engine {
                           std::size_t new_size) noexcept;
     void finish(int status, const Origin &origin, std::string message);
     bool is_new(const Problem &problem);
+    bool was_recent(const Problem &problem);
+    // A file of the config.
+    Result<std::string> read(const std::string &name) const;
     bool run(std::string_view text, const std::string &name);
     // Leaves the function or an error on the stack. An empty error has been
     // reported already.
@@ -285,6 +313,7 @@ class Engine {
     // The error being thrown. Its message is what Lua code can see of it.
     std::unique_ptr<Fault> fault_;
     std::string traced_message_, last_message_;
+    std::string syntax_message_; // of the last file that is no Lua, for require
     std::vector<std::string> trace_;
     struct Command {
         std::string name;
@@ -293,10 +322,25 @@ class Engine {
         std::uint32_t line;
     };
     std::vector<Command> commands_;
+    struct Setting {
+        const Type *type;
+        unsigned member;
+        Source *module;
+        // Instead of a module. It may be gone.
+        Object::Handle object;
+        Source *source() const noexcept { return module ? module : object.get(); }
+    };
+    Setting *find_setting(const Type &type, unsigned member, const Source &source) const noexcept;
+    std::vector<std::unique_ptr<Setting>> settings_;
     std::vector<std::function<void()>> rehearsals_;
     std::shared_ptr<Engine *> self_;
     std::vector<std::size_t> reported_; // hashes of problems from code that repeats
-    int calls_ = 0;                     // how many call() are running
+    struct Recent {
+        std::size_t hash;
+        std::chrono::steady_clock::time_point time;
+    };
+    std::vector<Recent> recent_; // problems of handlers
+    int calls_ = 0;              // how many call() are running
     bool read_only_ = false;
     bool doubt_ = false;
     bool loading_ = false;

@@ -18,7 +18,8 @@ class Type:
              "edges": ("Edges", "number, `{ 4, 8 }` or `{ x = 8 }`"),
              "length": ("Length", 'number or `"fill"`'),
              "monitor_choice": ("MonitorChoice", '`"all"`, `"focused"`, a name such as `"DP-1"`, '
-                                                 'or a list of names')}
+                                                 'or a list of names'),
+             "monitor_name": ("MonitorName", 'a monitor, or its name such as `"DP-1"`')}
 
     def __init__(self, api, text, where):
         self.api, self.text, self.where = api, text.strip(), where
@@ -64,6 +65,8 @@ class Type:
         """The C++ type of a parameter."""
         if self.base == "string":
             return "std::optional<std::string_view>" if self.optional else "std::string_view"
+        if self.base == "monitor_name":
+            return "std::string_view"
         value = self.value()
         if self.kind in ("list", "record") or self.base in ("data", "monitor_choice"):
             return f"const {value} &"
@@ -78,7 +81,7 @@ class Type:
                                         for name, kind in self.arguments) + ")"
         elif self.kind == "basic":
             result = {"data": "any", "edges": "number|number[]|table", "length": 'number|"fill"',
-                      "monitor_choice": "string|string[]"}.get(self.base, self.base)
+                      "monitor_choice": "string|string[]", "monitor_name": "string|table"}.get(self.base, self.base)
         else:
             result = "minnow." + self.base
         return result + "?" if self.optional else result
@@ -116,6 +119,12 @@ class Member:
             if self.type.optional != ("absent" in table) and self.type.kind != "object":
                 raise Mistake(f"{self.where}: a type ends with '?' if and only if 'absent' says "
                               "when there is no value")
+            if "default" in table and not (
+                    table.get("writable") and not self.type.optional and
+                    (self.type.kind == "enum" or
+                     self.type.base in ("number", "integer", "boolean"))):
+                raise Mistake(f"{self.where}: only a number, a boolean or a word that can be "
+                              "written has a default")
             return
         if "options" in table and "parameters" in table:
             raise Mistake(f"{self.where}: use either parameters or options")
@@ -218,7 +227,21 @@ class Module:
                              if member.options and not member.custom]
         if self.interface:
             self.interface.resolve(Parameter)
+        self.check_missing()
         self.check_examples()
+
+    def check_missing(self):
+        """With available = false, no field may still look as if everything was there."""
+        fields = [member for member in self.members if member.kind == "field"]
+        if not any(field.name == "available" for field in fields):
+            return
+        for field in fields:
+            plain = (field.name != "available" and not field.type.optional
+                     and field.type.kind != "list" and "default" not in field.table)
+            if plain != ("missing" in field.table):
+                raise Mistake(f"{field.where}: 'missing' says what this is if the module is not "
+                              "available. A field needs it if it is always there, is no list and "
+                              "has no default")
 
     def check_examples(self):
         """Everything must be used in an example of its own module."""

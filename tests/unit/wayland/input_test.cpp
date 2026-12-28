@@ -43,6 +43,11 @@ class InputTest : public WaylandTest {
         settle();
         return window;
     }
+    static bool focused(const Owner &owner) {
+        const auto last = std::ranges::find_last_if(
+            owner.notes, [](const auto &note) { return note.ends_with("focus"); });
+        return !last.empty() && last.front() == "focus";
+    }
     static std::vector<Kind> kinds(const Owner &owner) {
         std::vector<Kind> result;
         for (const auto &event : owner.pointers) {
@@ -532,6 +537,276 @@ TEST_F(InputTest, HidingAWindowNeverCallsTheOwnerOfAnother) {
     settle();
     EXPECT_EQ(told, 1);
     EXPECT_FALSE(menu.visible());
+}
+
+// Sway and niri send the keys of a menu to its bar.
+TEST_F(InputTest, PopupsGetTheKeysOfTheirWindow) {
+    Owner owner, menu_owner, submenu_owner, tooltip_owner;
+    const auto window = show(owner, bar());
+    const Popup::Options options{.size = {10, 10}, .anchor = {0, 0, 10, 10}, .keyboard = true};
+    Popup menu(*window, menu_owner, options);
+    menu_owner.window = &menu;
+    EXPECT_TRUE(menu.show());
+    until([&] { return surface().layer.keyboard == 1; });
+    EXPECT_EQ(compositor->window_count(), 1U) << "a grab would keep the keyboard away";
+    seat().focus(surface());
+    settle();
+    EXPECT_EQ(compositor->window_count(), 2U);
+    EXPECT_TRUE(focused(menu_owner));
+    EXPECT_TRUE(owner.keys.empty());
+    seat().key(KEY_A, true);
+    seat().key(KEY_A, false);
+    seat().modifiers(1); // Shift, which stays down
+    settle();
+    EXPECT_EQ(menu_owner.texts, (std::vector<std::string>{"a", ""}));
+
+    Popup submenu(menu, submenu_owner, options), tooltip(submenu, tooltip_owner, {.size = {5, 5}});
+    submenu_owner.window = &submenu;
+    tooltip_owner.window = &tooltip;
+    EXPECT_TRUE(submenu.show());
+    EXPECT_TRUE(tooltip.show());
+    settle();
+    EXPECT_FALSE(focused(menu_owner));
+    EXPECT_TRUE(focused(submenu_owner));
+    seat().key(KEY_B, true);
+    settle();
+    EXPECT_EQ(submenu_owner.texts, (std::vector<std::string>{"B"}));
+    submenu.hide();
+    seat().key(KEY_B, false); // the same turn: nothing gets lost
+    settle();
+    EXPECT_TRUE(focused(menu_owner));
+    EXPECT_EQ(menu_owner.keys.size(), 3U);
+    EXPECT_EQ(surface().layer.keyboard, 1U);
+
+    menu.hide();
+    settle();
+    EXPECT_EQ(surface().layer.keyboard, 0U);
+    EXPECT_FALSE(focused(owner)) << "it never asked for keys itself";
+    seat().key(KEY_C, true);
+    settle();
+    EXPECT_TRUE(owner.keys.empty());
+    EXPECT_EQ(submenu_owner.keys.size() + tooltip_owner.keys.size(), 1U);
+}
+
+// labwc and Seaside send them to the menu itself.
+TEST_F(InputTest, KeysOfAPopupArriveOnce) {
+    Owner owner, menu_owner;
+    const auto window = show(owner, bar());
+    Popup menu(*window, menu_owner, {.size = {10, 10}, .anchor = {0, 0, 10, 10}, .keyboard = true});
+    menu_owner.window = &menu;
+    EXPECT_TRUE(menu.show());
+    settle();
+    seat().focus(surface());
+    seat().unfocus(surface());
+    seat().focus(surface(1));
+    seat().key(KEY_A, true);
+    seat().key(KEY_A, false);
+    settle();
+    EXPECT_EQ(menu_owner.texts, (std::vector<std::string>{"a", ""}));
+    EXPECT_TRUE(owner.keys.empty());
+    EXPECT_FALSE(std::ranges::contains(owner.notes, "focus"));
+    EXPECT_EQ(std::ranges::count(menu_owner.notes, "focus"), 1);
+    EXPECT_FALSE(std::ranges::contains(menu_owner.notes, "no focus"));
+    // Gone and back again is something else.
+    seat().unfocus(surface(1));
+    seat().focus(surface(1));
+    settle();
+    EXPECT_EQ(std::ranges::count(menu_owner.notes, "no focus"), 1);
+    EXPECT_TRUE(focused(menu_owner));
+}
+
+TEST_F(InputTest, AMenuOnlyAsksForAKeyboardThatIsNotThere) {
+    Owner owner, first_owner, second_owner;
+    auto options = bar();
+    options.keyboard = KeyboardMode::on_demand;
+    const auto window = show(owner, options);
+    Popup first(*window, first_owner,
+                {.size = {10, 10}, .anchor = {0, 0, 10, 10}, .keyboard = true});
+    Popup second(*window, second_owner, first.options());
+    first_owner.window = &first;
+    second_owner.window = &second;
+    seat().focus(surface());
+    settle();
+    EXPECT_TRUE(first.show());
+    settle();
+    EXPECT_EQ(surface().layer.keyboard, 2U);
+    first.hide();
+    seat().unfocus(surface());
+    settle();
+    EXPECT_TRUE(first.show());
+    settle();
+    EXPECT_EQ(surface().layer.keyboard, 1U);
+    seat().focus(surface());
+    settle();
+    // One menu takes the place of another.
+    const int commits = surface().commits;
+    first.hide();
+    EXPECT_TRUE(second.show());
+    settle();
+    EXPECT_EQ(surface().commits, commits);
+    EXPECT_EQ(surface().layer.keyboard, 1U);
+    EXPECT_TRUE(focused(second_owner));
+    // It may change its mind.
+    auto without = second.options();
+    without.keyboard = false;
+    EXPECT_TRUE(second.change(without));
+    settle();
+    EXPECT_EQ(surface().layer.keyboard, 2U);
+    EXPECT_FALSE(focused(second_owner));
+    EXPECT_TRUE(focused(owner));
+}
+
+// The compositor needs a moment to take the keyboard away again.
+TEST_F(InputTest, AMenuAsksAgainWhileTheKeyboardIsOnItsWayBack) {
+    Owner owner, first_owner, second_owner;
+    const auto window = show(owner, bar());
+    auto wanting = bar();
+    wanting.keyboard = KeyboardMode::on_demand;
+    Owner panel_owner;
+    const auto panel = show(panel_owner, wanting); // so that Minnow keeps listening for keys
+    Popup first(*window, first_owner,
+                {.size = {10, 10}, .anchor = {0, 0, 10, 10}, .keyboard = true});
+    Popup second(*window, second_owner, first.options());
+    first_owner.window = &first;
+    second_owner.window = &second;
+    EXPECT_TRUE(first.show());
+    settle();
+    seat().focus(surface());
+    settle();
+    first.hide();
+    settle();
+    EXPECT_EQ(surface().layer.keyboard, 0U);
+    EXPECT_TRUE(second.show());
+    settle();
+    EXPECT_EQ(surface().layer.keyboard, 1U);
+}
+
+TEST_F(InputTest, AMenuMayChangeItsMindBeforeItAppears) {
+    Owner owner, menu_owner;
+    const auto window = show(owner, bar());
+    Popup menu(*window, menu_owner, {.size = {10, 10}, .anchor = {0, 0, 10, 10}, .keyboard = true});
+    menu_owner.window = &menu;
+    EXPECT_TRUE(menu.show());
+    until([&] { return surface().layer.keyboard == 1; });
+    ASSERT_EQ(compositor->window_count(), 1U);
+    auto without = menu.options();
+    without.keyboard = false;
+    EXPECT_TRUE(menu.change(without));
+    settle();
+    EXPECT_EQ(compositor->window_count(), 2U);
+    EXPECT_EQ(surface().layer.keyboard, 0U);
+}
+
+TEST_F(InputTest, AHeldKeyDoesNotRepeatInAnotherPopup) {
+    seat().repeat_rate = 1000;
+    seat().repeat_delay = 1;
+    Owner owner, menu_owner;
+    const auto window = show_focused(owner);
+    Popup menu(*window, menu_owner, {.size = {10, 10}, .anchor = {0, 0, 10, 10}, .keyboard = true});
+    menu_owner.window = &menu;
+    EXPECT_TRUE(menu.show());
+    settle();
+    seat().key(KEY_A, true);
+    until([&] { return menu_owner.keys.size() > 3; });
+    EXPECT_TRUE(menu_owner.keys.back().repeated);
+    menu.hide();
+    settle();
+    loop->turn(30ms);
+    loop->turn(30ms);
+    EXPECT_TRUE(owner.keys.empty());
+}
+
+TEST_F(InputTest, ShadowsDoNotMoveTheCursorOfAnInputMethod) {
+    Owner owner, menu_owner, submenu_owner;
+    const auto window = show_focused(owner);
+    seat().text_enter(surface());
+    settle();
+    Popup menu(*window, menu_owner,
+               {.size = {10, 10}, .anchor = {100, 0, 10, 30}, .offset_y = 4, .keyboard = true});
+    menu_owner.window = &menu;
+    auto options = menu.options();
+    options.around = {.top = 6, .right = 1, .bottom = 1, .left = 5};
+    EXPECT_TRUE(menu.change(options));
+    // It counts from the corner of the shadow, like everything in a window.
+    menu.set_text_field(TextField{.text = "menu", .cursor = 4, .cursor_area = {6, 8, 1, 20}});
+    EXPECT_TRUE(menu.show());
+    settle();
+    const auto &text = seat().text;
+    EXPECT_EQ(text.area, (Area{101, 36, 1, 20}));
+
+    Popup submenu(menu, submenu_owner, {.size = {10, 10}, .anchor = {5, 6, 10, 10}});
+    submenu_owner.window = &submenu;
+    options = submenu.options();
+    options.keyboard = true;
+    options.around = {.top = 2, .right = 0, .bottom = 0, .left = 3};
+    EXPECT_TRUE(submenu.change(options));
+    submenu.set_text_field(TextField{.text = "more", .cursor = 4, .cursor_area = {4, 4, 1, 20}});
+    EXPECT_TRUE(submenu.show());
+    settle();
+    EXPECT_EQ(text.surrounding, "more");
+    EXPECT_EQ(text.area, (Area{101, 46, 1, 20}));
+    // The same if the compositor gives the input method to the first menu.
+    seat().text_leave(surface());
+    seat().text_enter(surface(1));
+    settle();
+    EXPECT_EQ(text.area, (Area{6, 18, 1, 20}));
+}
+
+// Or the old picture would be in a new place for a moment.
+TEST_F(InputTest, ABarAsksForTheKeyboardTogetherWithItsNewShadow) {
+    Owner owner, menu_owner;
+    const auto window = show(owner, bar());
+    Popup menu(*window, menu_owner, {.size = {10, 10}, .anchor = {0, 0, 10, 10}, .keyboard = true});
+    menu_owner.window = &menu;
+    const auto grow = [&, &panel = dynamic_cast<LayerWindow &>(*window)] {
+        auto options = panel.options();
+        options.around.bottom += 7;
+        EXPECT_TRUE(panel.change(options));
+    };
+    int commits = surface().commits;
+    grow();
+    settle();
+    const int usual = surface().commits - commits;
+    commits = surface().commits;
+    grow();
+    EXPECT_TRUE(menu.show());
+    settle();
+    EXPECT_EQ(surface().commits - commits, usual);
+    EXPECT_EQ(surface().layer.keyboard, 1U);
+    EXPECT_EQ(compositor->window_count(), 2U);
+}
+
+TEST_F(InputTest, InputMethodsWorkInAPopupOfTheirWindow) {
+    Owner owner, menu_owner;
+    const auto window = show_focused(owner);
+    seat().text_enter(surface());
+    window->set_text_field(TextField{.text = "bar", .cursor = 3, .cursor_area = {1, 2, 1, 20}});
+    settle();
+    zwp_text_input_v3_send_preedit_string(seat().text_inputs.at(0), "x", 0, 1);
+    seat().text_done(seat().text.commits);
+    settle();
+    Popup menu(*window, menu_owner,
+               {.size = {10, 10}, .anchor = {100, 0, 10, 30}, .offset_y = 4, .keyboard = true});
+    menu_owner.window = &menu;
+    menu.set_text_field(TextField{.text = "menu", .cursor = 4, .cursor_area = {1, 2, 1, 20}});
+    EXPECT_TRUE(menu.show());
+    settle();
+    const auto &text = seat().text;
+    EXPECT_TRUE(text.enabled);
+    EXPECT_EQ(text.surrounding, "menu");
+    EXPECT_EQ(text.area, (Area{101, 36, 1, 20})) << "counts from the bar";
+    ASSERT_FALSE(owner.edits.empty());
+    EXPECT_EQ(owner.edits.back(), "-0/0 + [] 0..0") << "the unfinished text goes away";
+    zwp_text_input_v3_send_commit_string(seat().text_inputs.at(0), "é");
+    seat().text_done(text.commits);
+    settle();
+    ASSERT_EQ(menu_owner.edits.size(), 1U);
+    EXPECT_EQ(menu_owner.edits.back(), "-0/0 +é [] 0..0");
+    menu.hide();
+    settle();
+    EXPECT_TRUE(text.enabled);
+    EXPECT_EQ(text.surrounding, "bar");
+    EXPECT_EQ(text.area, (Area{1, 2, 1, 20}));
 }
 
 TEST_F(InputTest, AWrongLayoutIsReportedAndKeysStillArrive) {

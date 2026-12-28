@@ -105,6 +105,16 @@ TEST_F(ConfigLookTest, ShowsWhatHappens) {
     EXPECT_EQ(mistakes, std::vector<std::string>());
 }
 
+TEST_F(ConfigLookTest, HasDefaultsOfItsOwn) {
+    write(R"(
+        ui.defaults { lock_screen = { background = "#ff0000", blur = false } }
+        ui.lock_screen { content = function() return ui.row {} end })");
+    lock();
+    EXPECT_TRUE(loaded);
+    EXPECT_EQ(compositor.window()->pixel(1900, 1000), 0xffff0000);
+    expect_unlocks();
+}
+
 TEST_F(ConfigLookTest, NeverGetsThePassword) {
     write(R"(
         local function tell(...) print("event", ...) end

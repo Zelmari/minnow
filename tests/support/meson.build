@@ -48,8 +48,7 @@ control_code = []
 foreach file : [
   wlr_protocols / 'unstable/wlr-output-management-unstable-v1.xml',
   wlr_protocols / 'unstable/wlr-virtual-pointer-unstable-v1.xml',
-  # wlroots has it, but no package installs it.
-  meson.project_source_root() / 'tests/protocols/virtual-keyboard-unstable-v1.xml',
+  meson.current_source_dir() / 'virtual-keyboard-unstable-v1.xml', # not in any package
 ]
   name = fs.stem(file)
   control_code += custom_target(name + '-client-header', input: file, output: name + '-client.h',

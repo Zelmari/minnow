@@ -94,7 +94,8 @@ struct Surface {
     std::vector<Area> opaque, blur;
     wl_resource *buffer = nullptr; // still in use
 
-    int commits = 0, painted = 0; // all commits, and those with a buffer
+    std::function<void()> on_commit; // after each one
+    int commits = 0, painted = 0;    // all commits, and those with a buffer
 
     // Role state.
     Layer layer;
@@ -103,6 +104,7 @@ struct Surface {
     Surface *parent = nullptr;
     std::vector<Surface *> popups;
     std::optional<std::uint32_t> grab; // the serial
+    std::optional<Area> geometry;      // the part that counts for its place
     std::string title, app_id;
     bool server_decoration = false;
     bool asked = false; // has committed without a buffer
@@ -110,6 +112,8 @@ struct Surface {
     std::vector<std::uint32_t> configures; // sent and not yet acknowledged
     Size configured, acknowledged_size;
     std::map<std::uint32_t, Size> sizes; // for each serial
+    std::map<std::uint32_t, Area> places;
+    Area acknowledged_place, place; // of a popup; the second is on the screen
     int acknowledgements = 0;
 
     // The logical size on the screen.
@@ -196,6 +200,10 @@ class Compositor {
 
     // The client's end of a new connection.
     Fd connect();
+    // Takes the compositor's end of a connection, from a socket.
+    void accept(Fd client);
+    // Ends all connections, as after a request that is not allowed.
+    void throw_out();
     // Stops reading and writing, as if it hangs.
     void freeze(bool frozen);
     // Ends as if it crashed.
@@ -221,10 +229,15 @@ class Compositor {
 
     // Data that another program offers on the clipboard.
     void offer(std::map<std::string, std::string> data);
+    // Ends the clipboard as compositors do when its seat goes.
+    void finish_clipboard();
+    std::size_t clipboard_devices() const noexcept { return data_devices_.size(); }
     // Asks the client that owns the clipboard for its data.
     Fd paste(const std::string &type);
 
     Release release = Release::when_replaced;
+    // What a client has sent together is done, so the monitor could show it.
+    std::function<void()> on_frame;
     // Frames end at once, or only with finish_frames().
     bool hold_frames = false;
     // Whether a lock is granted.

@@ -3,9 +3,11 @@
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <chrono>
 #include <csignal>
 #include <cstring>
 #include <fcntl.h>
+#include <poll.h>
 #include <spawn.h>
 #include <sys/epoll.h>
 #include <sys/pidfd.h>
@@ -17,8 +19,12 @@
 namespace minnow::image {
 namespace {
 
-// Requests the helper has at one time. The rest can still be cancelled.
-constexpr std::size_t sent_limit = 64;
+// Requests the helper works on at one time. The rest can still be cancelled.
+constexpr std::ptrdiff_t sent_limit = 64;
+
+// Helpers that were stopped, but are still there. That happens if a helper itself
+// waits for a drive, such as one with icon themes, and the next would do the same.
+constexpr std::ptrdiff_t stuck_limit = 3;
 
 Result<pid_t> spawn(const std::string &program, int socket) {
     posix_spawn_file_actions_t files;
@@ -70,12 +76,12 @@ bool send_message(int socket, const std::string &message, int file) {
 struct Helper::Process {
     ~Process() {
         if (pid > 0) {
-            // Only when the shell itself ends, so this does not wait for long.
             kill(pid, SIGKILL);
-            waitpid(pid, nullptr, 0);
+            waitpid(pid, nullptr, WNOHANG);
         }
     }
-    void stop() const {
+    void stop() {
+        stopped = true;
         if (pid > 0) {
             kill(pid, SIGKILL);
         }
@@ -88,6 +94,9 @@ struct Helper::Process {
     Loop::Watch readable;
     Loop::Watch exited;
     bool full = false;
+    bool stopped = false;
+    // It asked to run on. See wire::Status.
+    bool stays = false;
 };
 
 Helper::Helper(Loop &loop, Options options, Done done)
@@ -96,11 +105,27 @@ Helper::Helper(Loop &loop, Options options, Done done)
       patience_(loop, [this] {
           if (process_) {
               process_->stop();
-              lost("The picture took too long to load");
+              lost("The picture took too long to load", Retry::together);
           }
       }) {}
 
-Helper::~Helper() = default;
+// Only when the shell itself ends. If a dead drive keeps some helpers, the shell
+// does not wait for that, and for all of them together no longer than for one.
+Helper::~Helper() {
+    if (process_) {
+        ending_.push_back(std::move(process_));
+    }
+    for (const auto &process : ending_) {
+        process->stop();
+    }
+    const auto deadline = Loop::Clock::now() + std::chrono::seconds(1);
+    for (const auto &process : ending_) {
+        const auto left =
+            std::chrono::ceil<std::chrono::milliseconds>(deadline - Loop::Clock::now());
+        pollfd ended{.fd = process->pidfd.get(), .events = POLLIN, .revents = 0};
+        poll(&ended, 1, static_cast<int>(std::max(left.count(), 0L)));
+    }
+}
 
 void Helper::send(std::uint32_t id, std::string message, Fd file) {
     queue_.push_back({id, std::move(message), std::move(file)});
@@ -114,6 +139,10 @@ bool Helper::cancel(std::uint32_t id) {
 }
 
 Result<void> Helper::start() {
+    if (std::ranges::count_if(ending_, [](const auto &process) { return process->stopped; }) >=
+        stuck_limit) {
+        return failure("The image helper waits for a drive that does not respond");
+    }
     std::array<int, 2> ends{};
     if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, ends.data()) != 0) {
         return system_failure("Could not talk to the image helper", errno);
@@ -167,15 +196,20 @@ void Helper::flush() {
     }
     linger_.stop();
     std::size_t count = 0;
-    while (count < queue_.size() && sent_.size() < sent_limit) {
-        const auto &item = queue_[count];
+    auto working = std::ranges::count(sent_, false, &Item::waiting);
+    while (count < queue_.size() && working < sent_limit) {
+        auto &item = queue_[count];
+        if (item.alone && !sent_.empty()) {
+            break;
+        }
         if (!send_message(process_->socket.get(), item.message, item.file.get())) {
             process_->full = errno == EAGAIN;
             // Any other error also ends the connection, which receive() handles.
             break;
         }
-        sent_.push_back(item.id);
+        sent_.push_back(std::move(item));
         ++count;
+        ++working;
     }
     queue_.erase(queue_.begin(), queue_.begin() + static_cast<std::ptrdiff_t>(count));
     process_->readable.change(process_->full ? EPOLLIN | EPOLLOUT : EPOLLIN);
@@ -213,24 +247,47 @@ void Helper::receive() {
         if (size < static_cast<ssize_t>(sizeof(wire::Reply)) ||
             (message.msg_flags & (MSG_TRUNC | MSG_CTRUNC)) != 0) {
             process_->stop();
-            lost("The image helper stopped unexpectedly");
+            lost("The image helper stopped unexpectedly", Retry::alone);
             return;
         }
         std::memcpy(&answer.reply, buffer.data(), sizeof(answer.reply));
         if (answer.reply.version != wire::version) {
             process_->stop();
-            lost("The image helper belongs to another version of Minnow. Restart Minnow");
+            lost("The image helper belongs to another version of Minnow. Restart Minnow",
+                 Retry::no);
             return;
         }
         const auto id = answer.reply.id;
-        if (std::erase(sent_, id) == 0) {
+        if (answer.reply.status == wire::Status::stay) {
+            process_->stays = true;
+            linger_.stop();
+            continue;
+        }
+        if (answer.reply.status == wire::Status::leave) {
+            process_->stays = false;
+            if (sent_.empty()) {
+                linger_.start(options_.linger, options_.linger);
+            }
+            continue;
+        }
+        if (answer.reply.status == wire::Status::waiting) {
+            const auto item = std::ranges::find(sent_, id, &Item::id);
+            if (item != sent_.end()) {
+                item->waiting = true;
+                patience_.start(options_.patience, options_.patience / 4);
+            }
+            continue;
+        }
+        if (std::erase_if(sent_, [id](const Item &item) { return item.id == id; }) == 0) {
             continue;
         }
         answer.message.assign(buffer.data() + sizeof(wire::Reply),
                               static_cast<std::size_t>(size) - sizeof(wire::Reply));
         if (sent_.empty()) {
             patience_.stop();
-            linger_.start(options_.linger, options_.linger);
+            if (!process_->stays) {
+                linger_.start(options_.linger, options_.linger);
+            }
         } else {
             patience_.start(options_.patience, options_.patience / 4);
         }
@@ -238,15 +295,26 @@ void Helper::receive() {
     }
 }
 
-void Helper::lost(const char *reason) {
+void Helper::lost(const char *reason, Retry retry) {
     release();
-    auto ids = std::exchange(sent_, {});
-    if (ids.empty()) {
+    std::vector<std::uint32_t> ids;
+    if (sent_.empty()) {
         // It does not even start, so there is no point in trying the rest.
         for (const auto &item : std::exchange(queue_, {})) {
             ids.push_back(item.id);
         }
-    } else if (!queue_.empty()) {
+    }
+    for (auto &item : std::exchange(sent_, {})) {
+        if (item.again || retry == Retry::no) {
+            ids.push_back(item.id);
+            continue;
+        }
+        item.again = true;
+        item.waiting = false;
+        item.alone = retry == Retry::alone;
+        queue_.push_back(std::move(item));
+    }
+    if (!queue_.empty()) {
         flush_.start({});
     }
     answer_all(ids, reason);

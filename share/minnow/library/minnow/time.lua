@@ -27,7 +27,7 @@ local time = {}
 ---| `%s` | Seconds since 1970 | `1780643130` |
 ---| `%%` | A percent sign | `%` |
 ---
----A `-` after the percent sign leaves out the zero in front: `%-d` gives `5`. Names are in the language of the system.
+---A `-` after the percent sign leaves out the zero in front: `%-d` gives `5`. Names are in the language of the system. For another one, use the fields `weekday` and `month` with a list of names.
 ---@param format string Any text with the parts from the table.
 ---@param zone? string A time zone such as `Asia/Tokyo`. Without it, the zone of this computer.
 ---@return string # The text.

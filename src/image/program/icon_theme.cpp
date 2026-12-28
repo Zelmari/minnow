@@ -158,9 +158,21 @@ IconThemes IconThemes::from_environment() {
     if (std::ranges::find(pixmaps, "/usr/share/pixmaps") == pixmaps.end()) {
         pixmaps.emplace_back("/usr/share/pixmaps");
     }
-    std::erase_if(folders, [](const auto &path) { return !is_folder(path); });
-    std::erase_if(pixmaps, [](const auto &path) { return !is_folder(path); });
     return {std::move(folders), std::move(pixmaps)};
+}
+
+std::vector<std::string> IconThemes::places() const {
+    auto all = folders_;
+    all.append_range(loose_);
+    return all;
+}
+
+void IconThemes::drop_missing() {
+    if (!std::exchange(dropped_, true)) {
+        for (auto *places : {&folders_, &loose_}) {
+            std::erase_if(*places, [](const auto &path) { return !is_folder(path); });
+        }
+    }
 }
 
 IconThemes::Theme *IconThemes::theme(std::string_view name) {
@@ -334,6 +346,7 @@ std::optional<std::string> IconThemes::find_loose(std::string_view name) const {
 }
 
 std::optional<std::string> IconThemes::find(const Query &query) {
+    drop_missing();
     if (!query.folder.empty()) {
         if (!extra_ || extra_folder_ != query.folder) {
             extra_folder_ = query.folder;

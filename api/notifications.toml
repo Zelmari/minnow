@@ -1,0 +1,749 @@
+name = "minnow.notifications"
+summary = "Receives notifications from programs, for you to show."
+description = """
+Minnow keeps the list and handles time limits, replies and broken programs. How a popup looks is up to you: it is made of ordinary elements. The recipe [Notification popups](../recipes.md#notification-popups) has buttons, pictures and answers too.
+
+Notifications arrive as long as something reads this module, such as a `minnow.watch` that opens the panel with the popups. Only one program can receive them. If another one does, `available` is false and `blocked_by` says which. Minnow takes over as soon as that program ends.
+
+A popup goes away after some time, but the notification stays in `all` until the user or its program removes it. Nothing is written to the disk, because notifications are private.
+"""
+example = '''
+local minnow = require("minnow")
+local ui = require("minnow.ui")
+local notifications = require("minnow.notifications")
+
+notifications.timeout = 6
+
+local popups = ui.panel {
+  id = "notifications", position = "top_right", layer = "overlay", margin = 12, width = 360,
+  content = function()
+    return ui.column {
+      gap = 8,
+      ui.each {
+        items = function() return notifications.popups end,
+        key = "id",
+        function(n)
+          return ui.button {
+            -- A click does what the program wants, usually to open its window.
+            on_click = function() n:activate() end,
+            padding = 12, radius = 12, background = "#181820f0", color = "#ffffff",
+            ui.column {
+              ui.text { function() return n.title end, weight = 700 },
+              ui.text { function() return n.body end, wrap = true, max_lines = 6 },
+            },
+          }
+        end,
+      },
+    }
+  end,
+}
+
+-- The panel exists only while there is something to show.
+minnow.watch(function()
+  if #notifications.popups > 0 then popups:open() else popups:close() end
+end)
+'''
+
+[[field]]
+name = "available"
+type = "boolean"
+summary = "Whether notifications arrive here. It is false for a moment at the start, and while another program receives them."
+sample = true
+
+[[field]]
+name = "blocked_by"
+type = "string?"
+sample = false
+absent = "No other program receives them."
+summary = "The program that receives notifications instead, such as `mako`. Stop it, and Minnow takes over. Empty if it does not say its name."
+example = '''
+local ui = require("minnow.ui")
+local notifications = require("minnow.notifications")
+
+ui.bar {
+  id = "warning",
+  content = function()
+    return ui.text {
+      visible = function() return not notifications.available and notifications.blocked_by ~= nil end,
+      function() return "Notifications go to " .. (notifications.blocked_by or "") end,
+    }
+  end,
+}
+'''
+
+[[field]]
+name = "popups"
+type = "notification[]"
+summary = "What to show on the screen now, newest first, at most `popup_limit`. A changed notification keeps its place."
+synonyms = ["current", "visible", "active"]
+
+[[field]]
+name = "all"
+type = "notification[]"
+summary = "Everything that was not removed yet, newest first. This includes `popups` and those that wait for room. Programs can still change them and hear of clicks, so `notify-send --wait` without a time also waits until its notification leaves this list. With `history_limit = 0`, that is when its popup goes."
+synonyms = ["history", "list", "notifications", "items"]
+
+[[field]]
+name = "groups"
+type = "notification_group[]"
+sample = [
+  { notifications = [0] },
+  { id = "System", name = "System", icon = "battery-low", notifications = [1] },
+]
+summary = "The same notifications, but those of one app together. The app with the newest one comes first."
+example = '''
+local ui = require("minnow.ui")
+local notifications = require("minnow.notifications")
+
+-- A button in the bar that opens a list of everything that has arrived.
+local list = ui.panel {
+  id = "notification-list",
+  position = "right",
+  width = 360,
+  content = function()
+    return ui.column {
+      gap = 12, padding = 12,
+      ui.row {
+        ui.text { "Do not disturb" }, ui.spacer(),
+        ui.switch {
+          checked = function() return notifications.do_not_disturb end,
+          on_change = function(on) notifications.do_not_disturb = on end,
+        },
+      },
+      ui.each {
+        items = function() return notifications.groups end,
+        key = "id",
+        function(group)
+          return ui.column {
+            gap = 4,
+            ui.row { gap = 8, ui.icon { name = group.icon }, ui.text { group.name, weight = 700 } },
+            ui.each {
+              items = function() return group.notifications end,
+              key = "id",
+              function(n)
+                return ui.button {
+                  ui.text { function() return os.date("%H:%M", n.time) .. "  " .. n.title end },
+                  on_click = function() n:activate() end,
+                  on_right_click = function() n:dismiss() end,
+                }
+              end,
+            },
+          }
+        end,
+      },
+      ui.button { "Remove all", on_click = function() notifications.dismiss_all() end },
+    }
+  end,
+}
+
+ui.bar {
+  id = "main",
+  content = function()
+    return ui.button {
+      ui.icon { name = "preferences-system-notifications-symbolic" },
+      ui.text { function() return #notifications.all end },
+      on_click = function() list:toggle() end,
+    }
+  end,
+}
+'''
+
+[[field]]
+name = "do_not_disturb"
+type = "boolean"
+writable = true
+summary = "Set it to true to keep new notifications off the screen. They still arrive in `all`. Critical ones are shown anyway. This is up to the user, so it stays as it is after a reload, unless your config sets it. After a restart it is false, unless you save it."
+synonyms = ["dnd", "muted", "silent", "inhibited"]
+sample = false
+missing = false
+example = '''
+local minnow = require("minnow")
+local settings = require("minnow.settings")
+local notifications = require("minnow.notifications")
+
+-- Still on after a restart.
+minnow.watch(function() notifications.do_not_disturb = settings.get("quiet", false) end)
+minnow.command("quiet", function() settings.set("quiet", not settings.get("quiet", false)) end)
+'''
+
+[[field]]
+name = "paused"
+type = "boolean"
+writable = true
+summary = "Set it to true to stop the time limits of all popups, for example while the user is away. To pause a single one, use its own `paused`."
+default = false
+example = '''
+local minnow = require("minnow")
+local notifications = require("minnow.notifications")
+
+-- Let your idle program run "minnowctl call away" and "minnowctl call back".
+minnow.command("away", function() notifications.paused = true end)
+minnow.command("back", function() notifications.paused = false end)
+'''
+
+[[field]]
+name = "popup_limit"
+type = "integer"
+writable = true
+default = 100
+low = 1
+high = 100
+summary = "How many popups to show at once. The others wait, and their time only starts when they get into `popups`. Critical ones come first, then the oldest. A popup that you have `paused` keeps its place."
+synonyms = ["max_popups", "max_visible", "most"]
+example = '''
+local ui = require("minnow.ui")
+local notifications = require("minnow.notifications")
+
+notifications.popup_limit = 3
+
+ui.bar {
+  content = function()
+    return ui.text {
+      visible = function() return notifications.waiting > 0 end,
+      function() return notifications.waiting .. " more" end,
+    }
+  end,
+}
+'''
+
+[[field]]
+name = "waiting"
+type = "integer"
+summary = "How many popups wait because there are `popup_limit` already."
+sample = 2
+missing = 0
+
+[[field]]
+name = "timeout"
+type = "number"
+unit = "seconds"
+writable = true
+low = 0
+high = 86400
+summary = "How long a popup stays if its program does not say. 0 means until the user removes it. Critical ones always stay, unless their program sets a time. To decide it for each one, set its `timeout` in `on_added`."
+synonyms = ["duration", "expire", "expire_timeout", "default_timeout"]
+default = 6
+
+[[field]]
+name = "resume_timeout"
+type = "number"
+unit = "seconds"
+writable = true
+low = 0
+high = 86400
+summary = "How long a popup stays at least after a pause, so that it does not vanish right when the pointer leaves it."
+default = 1
+
+[[field]]
+name = "history_limit"
+type = "integer"
+writable = true
+low = 0
+high = 500
+summary = "How many notifications to keep after their popup has gone. The oldest unimportant ones go first. With 0, a notification ends together with its popup, and its program is told so."
+synonyms = ["max_history", "history_size", "limit"]
+default = 100
+example = '''
+local notifications = require("minnow.notifications")
+
+notifications.history_limit = 20
+notifications.image_size = 96
+'''
+
+[[field]]
+name = "image_size"
+type = "integer"
+unit = "pixels"
+writable = true
+low = 16
+high = 1024
+summary = "Programs can send pictures of any size. They are kept with at most this many real pixels on the longer side, so think of the scale of your monitor. A picture of 128 x 128 takes 64 KiB."
+default = 128
+
+[[field]]
+name = "shows_links"
+type = "boolean"
+writable = true
+summary = "Set it to true if your popups let the user open links. Programs are told, and some then send links."
+default = false
+example = '''
+-- Popups of this config have a button for each link and a place to type an answer.
+notifications.shows_links = true
+notifications.takes_replies = true
+'''
+
+[[field]]
+name = "takes_replies"
+type = "boolean"
+writable = true
+summary = "Set it to true if your popups have a place to type an answer. Programs are told, and chat programs then offer it."
+default = false
+
+[[field]]
+name = "plays_sounds"
+type = "boolean"
+writable = true
+summary = "Set it to true if your config plays the sound of a notification. Programs are told, and some then stop playing their own."
+default = false
+
+[[function]]
+name = "dismiss_all"
+summary = "Removes all notifications, and tells their programs that the user has seen them."
+synonyms = ["clear", "close_all", "clear_all"]
+example = '''
+local minnow = require("minnow")
+local notifications = require("minnow.notifications")
+minnow.command("clear-notifications", function() notifications.dismiss_all() end)
+'''
+
+[[event]]
+name = "on_added"
+summary = "A notification has arrived. This is the place to play sounds, and to treat some programs differently."
+parameters = [{ name = "notification", type = "notification", summary = "The new one. It is in `all`, and in `popups` unless `do_not_disturb` is on." }]
+example = '''
+local process = require("minnow.process")
+local notifications = require("minnow.notifications")
+
+notifications.plays_sounds = true
+notifications.on_added(function(n)
+  -- Only keep this one in the list.
+  if n.app_id == "spotify" or n.category == "device.added" then n.popup = false end
+  if n.popup and n.sound and not notifications.do_not_disturb then
+    local is_file = n.sound:sub(1, 1) == "/"
+    process.launch { command = { "canberra-gtk-play", is_file and "-f" or "-i", n.sound } }
+  end
+end)
+'''
+
+[[event]]
+name = "on_changed"
+summary = "A program has replaced the content of its notification, for example with a new percentage. What you show updates by itself."
+parameters = [{ name = "notification", type = "notification", summary = "The notification with its new content." }]
+example = '''
+local notifications = require("minnow.notifications")
+notifications.on_changed(function(n) print(n.id, n.title, n.percent) end)
+'''
+
+[[event]]
+name = "on_closed"
+summary = "A notification is about to go. It can only be used until your function returns."
+parameters = [
+  { name = "notification", type = "notification", summary = "The one that goes." },
+  { name = "reason", type = "notification_end", summary = "Why." },
+]
+example = '''
+local notifications = require("minnow.notifications")
+notifications.on_closed(function(n, reason)
+  if reason == "expired" and n.urgency ~= "low" then print("Missed: " .. n.title) end
+end)
+'''
+
+[[object]]
+name = "notification"
+summary = "A message from a program. Its text and pictures can change at any time."
+samples = 2
+
+[[object.field]]
+name = "id"
+type = "integer"
+summary = "Different for every notification."
+samples = [1, 2]
+
+[[object.field]]
+name = "app_name"
+type = "string"
+summary = "The name of the program, to show. It can be empty."
+synonyms = ["app", "application"]
+samples = ["Chat", "System"]
+
+[[object.field]]
+name = "app_id"
+type = "string"
+summary = "Which app it is, for `minnow.apps`. Empty if the program does not tell."
+synonyms = ["desktop_entry"]
+samples = ["org.example.Chat", ""]
+example = '''
+local notifications = require("minnow.notifications")
+
+-- Everything a program can say about a notification.
+notifications.on_added(function(n)
+  print(n.id, n.app_name, n.app_id, n.category, n.urgency, n.time)
+  print(n.icon, n.image, n.title, n.body, n.percent)
+  print(n.sound, n.silent, n.timeout, n.transient, n.resident)
+  for name, value in pairs(n.hints) do print(name, value) end
+end)
+'''
+
+[[object.field]]
+name = "icon"
+type = "string"
+summary = "The icon of the program. Use it like the name of any other icon. Empty if there is none."
+samples = ["user-available", "battery-low"]
+
+[[object.field]]
+name = "image"
+type = "string"
+summary = "A picture that belongs to this message, such as a face or an album cover. Use it like the name of an icon. Empty if there is none."
+synonyms = ["picture", "image_path", "image_data"]
+samples = ["avatar-default", ""]
+example = '''
+local ui = require("minnow.ui")
+local notifications = require("minnow.notifications")
+
+-- The picture of the message, or else the icon of the program.
+local function picture(n)
+  return ui.icon {
+    visible = function() return n.image ~= "" or n.icon ~= "" end,
+    name = function() return n.image ~= "" and n.image or n.icon end,
+    size = 40,
+  }
+end
+
+ui.bar {
+  content = function()
+    return ui.row {
+      ui.each { items = function() return notifications.popups end, key = "id", picture },
+    }
+  end,
+}
+'''
+
+[[object.field]]
+name = "title"
+type = "string"
+summary = "What it is about, on one line."
+synonyms = ["summary"]
+samples = ["Anna", "Battery is low"]
+
+[[object.field]]
+name = "body"
+type = "string"
+summary = "The message, without any markup. It can have several lines, and it can be empty."
+synonyms = ["message", "text", "content"]
+samples = ["Are you coming tonight? https://example.org", "20 minutes left"]
+
+[[object.field]]
+name = "body_parts"
+type = "notification_text[]"
+summary = "The same message in pieces, each with its own style. Together they are exactly `body`. The names of the styles are those of `ui.text`."
+example = '''
+local notifications = require("minnow.notifications")
+notifications.on_added(function(n)
+  for _, part in ipairs(n.body_parts) do
+    if part.weight or part.italic or part.underline then print("*" .. part.text .. "*") end
+    if part.link then print(part.text .. " leads to " .. part.link) end
+  end
+end)
+'''
+
+[[object.field]]
+name = "links"
+type = "string[]"
+samples = [["https://example.org"], []]
+summary = "The addresses of all links in the message. They are web pages or mail addresses, never files. Characters that are not seen or turn text around are written as `%E2%80%AE`, and so are foreign letters in the name of the site, because they can make it look like another one. Only open one when the user asks for it."
+synonyms = ["urls"]
+example = '''
+local ui = require("minnow.ui")
+local process = require("minnow.process")
+local notifications = require("minnow.notifications")
+
+-- A button for each link. It shows the address itself, because the text of a
+-- link may promise something else.
+local function links(n)
+  return ui.column {
+    ui.each {
+      items = function() return n.links end,
+      function(link)
+        return ui.button {
+          link,
+          on_click = function() process.launch { command = { "xdg-open", link } } end,
+        }
+      end,
+    },
+  }
+end
+
+ui.popup {
+  id = "all-links",
+  content = function()
+    return ui.column {
+      ui.each { items = function() return notifications.all end, key = "id", links },
+    }
+  end,
+}
+'''
+
+[[object.field]]
+name = "urgency"
+type = "urgency"
+summary = "How important it is."
+synonyms = ["priority", "level"]
+samples = ["normal", "critical"]
+
+[[object.field]]
+name = "category"
+type = "string"
+summary = "What kind of message it is, such as `im.received` or `device.added`. Often empty."
+samples = ["im.received", ""]
+
+[[object.field]]
+name = "percent"
+type = "number?"
+unit = "percent"
+absent = "It is not about progress or a level."
+summary = "How far something is, or how loud. Show it as a progress bar."
+synonyms = ["value", "progress"]
+samples = [40, 10]
+
+[[object.field]]
+name = "time"
+type = "integer"
+unit = "seconds"
+summary = "When it arrived or was last changed, as in Lua's `os.time()`."
+samples = [1766620800, 1766620500]
+
+[[object.field]]
+name = "timeout"
+type = "number?"
+unit = "seconds"
+writable = true
+low = 0
+high = 86400
+absent = "It stays until somebody removes it."
+summary = "How long the popup is shown. A new value starts the time again, and 0 means until the user removes it. When a program changes its notification, the time is what the program or `notifications.timeout` says, so set it in `on_changed` too."
+sample = 6
+example = '''
+local notifications = require("minnow.notifications")
+
+-- Times of your own, whatever the programs want.
+local seconds = { low = 3, normal = 8, critical = 0 }
+local function set_time(n) n.timeout = seconds[n.urgency] end
+notifications.on_added(set_time)
+notifications.on_changed(set_time)
+notifications.resume_timeout = 2
+'''
+
+[[object.field]]
+name = "popup"
+type = "boolean"
+writable = true
+summary = "Whether it is in `popups`, or waits until there is room. Set it to false to take it off the screen and keep it in `all`, or to true to show it again."
+synonyms = ["visible", "shown"]
+sample = true
+
+[[object.field]]
+name = "paused"
+type = "boolean"
+writable = true
+summary = "Set it to true to stop its time limit, for example while the pointer is over it. After that it stays for at least `resume_timeout`. After a reload it is false again, unless the new config sets it."
+default = false
+
+[[object.field]]
+name = "actions"
+type = "notification_action[]"
+summary = "What the user can choose, to show as buttons. The list becomes empty when the program ends, because nobody would answer."
+synonyms = ["buttons"]
+example = '''
+local ui = require("minnow.ui")
+local notifications = require("minnow.notifications")
+
+local function buttons(n)
+  return ui.row {
+    gap = 8,
+    ui.each {
+      items = function() return n.actions end,
+      key = "id",
+      function(action)
+        return ui.button { action.label, on_click = function() n:invoke(action.id) end }
+      end,
+    },
+  }
+end
+
+ui.popup {
+  id = "questions",
+  content = function()
+    return ui.column {
+      ui.each { items = function() return notifications.popups end, key = "id", buttons },
+    }
+  end,
+}
+'''
+
+[[object.field]]
+name = "can_activate"
+type = "boolean"
+summary = "Whether a click on it does something in the program."
+sample = true
+example = '''
+local ui = require("minnow.ui")
+local notifications = require("minnow.notifications")
+
+ui.bar {
+  id = "latest",
+  content = function()
+    return ui.row {
+      ui.each {
+        items = function() return { notifications.popups[1] } end,
+        key = "id",
+        function(n)
+          return ui.button {
+            function() return n.title end,
+            cursor = function() return n.can_activate and "pointer" or "default" end,
+            on_click = function() n:activate() end,
+          }
+        end,
+      },
+    }
+  end,
+}
+'''
+
+[[object.field]]
+name = "can_reply"
+type = "boolean"
+summary = "Whether the user can type an answer. Call `reply` with it."
+samples = [true, false]
+
+[[object.field]]
+name = "reply_label"
+type = "string"
+summary = "What to write on the button that sends the answer. It can be empty."
+samples = ["Send", ""]
+example = '''
+local ui = require("minnow.ui")
+local notifications = require("minnow.notifications")
+
+ui.bar {
+  id = "answer",
+  content = function()
+    return ui.row {
+      ui.each {
+        items = function() return { notifications.popups[1] } end,
+        key = "id",
+        function(n)
+          return ui.row {
+            visible = function() return n.can_reply end,
+            ui.entry {
+              id = "answer-text",
+              placeholder = function() return n.reply_placeholder end,
+              on_submit = function(text) n:reply(text) end,
+            },
+            ui.button {
+              function() return n.reply_label ~= "" and n.reply_label or "Send" end,
+              on_click = function() n:reply(ui.find("answer-text").text) end,
+            },
+          }
+        end,
+      },
+    }
+  end,
+}
+'''
+
+[[object.field]]
+name = "reply_placeholder"
+type = "string"
+summary = "What to show in the entry while it is empty. It can be empty."
+samples = ["Reply to Anna", ""]
+
+[[object.field]]
+name = "sound"
+type = "string?"
+absent = "The program does not ask for a sound."
+summary = "A sound to play: a name from the sound theme such as `message-new-instant`, or the path of a file."
+sample = "message-new-instant"
+
+[[object.field]]
+name = "silent"
+type = "boolean"
+summary = "Whether the program wants no sound at all, usually because it plays its own. Then `sound` is nil."
+sample = false
+
+[[object.field]]
+name = "transient"
+type = "boolean"
+summary = "Whether it is only worth a popup. It ends with the popup and does not stay in `all`."
+sample = false
+
+[[object.field]]
+name = "resident"
+type = "boolean"
+summary = "Whether it stays after the user chose something, as the controls of a music player do."
+sample = false
+
+[[object.field]]
+name = "hints"
+type = "data"
+summary = "Everything else the program said, as a table with names. Pictures, and what has a field of its own, are not in it."
+sample = { "sender-pid" = 1234 }
+
+[[object.function]]
+name = "activate"
+summary = "Does what a click on a notification should do. The program is told, which usually opens its window, and the notification goes unless it is `resident`."
+synonyms = ["click", "open"]
+
+[[object.function]]
+name = "invoke"
+summary = "Chooses one of `actions`. The notification goes unless it is `resident`."
+errors = "There is no such action."
+parameters = [{ name = "id", type = "string", summary = "The `id` of the action." }]
+
+[[object.function]]
+name = "reply"
+summary = "Sends an answer to the program. The notification goes unless it is `resident`."
+errors = "The program does not take an answer. Check `can_reply` first."
+parameters = [{ name = "text", type = "string", summary = "What the user typed." }]
+
+[[object.function]]
+name = "dismiss"
+summary = "Removes it, and tells the program that the user has seen it."
+synonyms = ["close", "remove", "hide"]
+
+[[record]]
+name = "notification_action"
+summary = "Something the user can choose in a notification."
+field = [
+  { name = "id", type = "string", summary = "What to pass to `invoke`.", sample = "accept" },
+  { name = "label", type = "string", summary = "The text to show.", sample = "Accept" },
+  { name = "icon", type = "string", summary = "The name of an icon to show instead of the text. Usually empty.", sample = "" },
+]
+
+[[record]]
+name = "notification_text"
+summary = "A piece of a message."
+field = [
+  { name = "text", type = "string", summary = "The text to show.", sample = "Are you coming tonight?" },
+  { name = "weight", type = "integer?", absent = "It is not bold.", summary = "700 if it is bold.", sample = 700 },
+  { name = "italic", type = "boolean?", absent = "It is not in italics.", summary = "True if it is in italics.", sample = true },
+  { name = "underline", type = "boolean?", absent = "It is not underlined.", summary = "True if it is underlined.", sample = true },
+  { name = "link", type = "string?", absent = "It is not a link.", summary = "Where a click on it leads.", sample = "https://example.org" },
+]
+
+[[record]]
+name = "notification_group"
+summary = "The notifications of one app."
+field = [
+  { name = "id", type = "string", summary = "Different for every app.", sample = "org.example.Chat" },
+  { name = "name", type = "string", summary = "The name to show. It can be empty.", sample = "Chat" },
+  { name = "icon", type = "string", summary = "The icon of the app, or empty.", sample = "user-available" },
+  { name = "notifications", type = "notification[]", summary = "Its notifications, newest first." },
+]
+
+[[enum]]
+name = "urgency"
+summary = "How important a notification is."
+value = [
+  { name = "low", summary = "Nice to know, such as a new song." },
+  { name = "normal", summary = "Most of them." },
+  { name = "critical", summary = "The user has to know, such as an empty battery. It stays until it is removed." },
+]
+
+[[enum]]
+name = "notification_end"
+summary = "Why a notification is gone."
+value = [
+  { name = "expired", summary = "Its time was over, or there were too many." },
+  { name = "dismissed", summary = "The user removed it or chose something." },
+  { name = "withdrawn", summary = "Its program took it back." },
+]

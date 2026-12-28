@@ -17,8 +17,8 @@ namespace minnow::image {
 // A folder that is gone after the test.
 class TemporaryFolder {
   public:
-    TemporaryFolder() {
-        std::string name = testing::TempDir() + "/minnow-image-XXXXXX";
+    explicit TemporaryFolder(const std::string &parent = testing::TempDir()) {
+        std::string name = parent + "/minnow-image-XXXXXX";
         EXPECT_NE(mkdtemp(name.data()), nullptr);
         path_ = name;
     }
