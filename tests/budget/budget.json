@@ -16,7 +16,7 @@
     "cpu_ms_per_minute": 0
   },
   "lock": {
-    "private_kib": 4780,
+    "private_kib": 4724,
     "threads": 2,
     "open_files": 15,
     "wakeups_per_minute": 0,
