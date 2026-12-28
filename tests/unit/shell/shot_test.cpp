@@ -162,7 +162,8 @@ TEST_F(ShotTest, FindsTheRealElements) {
     constexpr const char *config = R"(
         local ui = require("minnow.ui")
         local state = require("minnow").state { good = false }
-        ui.bar { height = 30, background = function() return state.good and "#00ff00" or "#ff0000" end,
+        ui.bar { height = 30, keyboard = "on_click",
+                 background = function() return state.good and "#00ff00" or "#ff0000" end,
                  content = function()
           return ui.row {
             ui.entry { id = "entry", width = 50, autofocus = true },
@@ -286,6 +287,35 @@ TEST_F(ShotTest, WindowsCanBeMadeByContent) {
     EXPECT_TRUE(take(config, {.actions = {{click, "open"}}}).closed.empty());
     const auto closed = take(config, {.actions = {{click, "open"}, {click, "close"}}});
     EXPECT_EQ(closed.closed, (std::vector<std::string>{"outer"}));
+}
+
+TEST_F(ShotTest, KeysNeedAWindowThatGetsThem) {
+    const auto attempt = [&](const std::string &panel, std::vector<ShotOptions::Action> actions) {
+        std::ofstream(folder / "init.lua") << R"(
+            local ui = require("minnow.ui")
+            local panel
+            ui.bar { height = 30, content = function()
+              return ui.row { ui.button { id = "menu", width = 20, height = 20,
+                                          on_click = function() panel:toggle() end } }
+            end }
+            panel = ui.panel { id = "panel", content = function()
+              return ui.entry { width = 50, autofocus = true, on_change = print }
+            end, )" + panel + " }";
+        return take_shot(*loop,
+                         {.config = {.folder = folder.string()}, .actions = std::move(actions)});
+    };
+    using enum ShotOptions::Action::Kind;
+    const auto open =
+        attempt("keyboard = 'on_click'", {{click, "menu"}, {type, "a"}, {key, "escape"}});
+    ASSERT_TRUE(open) << open.error().message;
+    EXPECT_EQ(open->output, "a\n");
+    EXPECT_EQ(open->closed.size(), 1U) << "the button in the bar does not get the key";
+    for (const auto &action :
+         {ShotOptions::Action{type, "a"}, ShotOptions::Action{key, "escape"}}) {
+        const auto shot = attempt("open = true", {action});
+        ASSERT_FALSE(shot);
+        EXPECT_TRUE(shot.error().message.contains("keyboard = \"always\"")) << shot.error().message;
+    }
 }
 
 TEST_F(ShotTest, HoversAndPressesKeys) {

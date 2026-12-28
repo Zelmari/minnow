@@ -391,13 +391,27 @@ class Studio final : public script::WindowHost {
     Result<void> type_text(const std::string &text) {
         for (auto drawn = drawn_.rbegin(); drawn != drawn_.rend(); ++drawn) {
             auto &tree = (*drawn)->scene->tree();
-            if (const auto *entry = tree.focused(); entry && entry->type() == ui::Type::entry) {
+            const auto *entry = tree.focused();
+            if (entry && entry->type() == ui::Type::entry && gets_keys(*(*drawn)->window)) {
                 tree.commit(text);
                 return {};
             }
         }
         return failure("There is no entry with the focus to type into. Click on one first, or "
-                       "give it autofocus = true");
+                       "give it autofocus = true. Its bar or panel needs " +
+                       std::string(keyboard_option));
+    }
+    static constexpr std::string_view keyboard_option = "keyboard = \"always\" or \"on_click\"";
+    static bool gets_keys(const script::Window &window) {
+        return std::visit(
+            [](const auto &options) {
+                if constexpr (requires { options.keyboard; }) {
+                    return options.keyboard != api::KeyboardMode::none;
+                } else {
+                    return true;
+                }
+            },
+            window.options());
     }
     // The key goes to the element with the focus, or else to the window that opened last.
     Result<void> press(const std::string &name) {
@@ -409,15 +423,17 @@ class Studio final : public script::WindowHost {
         }
         const auto focused =
             std::ranges::find_if(drawn_.rbegin(), drawn_.rend(), [](const auto &drawn) {
-                return drawn->scene->tree().focused() != nullptr;
+                return drawn->scene->tree().focused() && gets_keys(*drawn->window);
             });
         const auto last =
             std::ranges::find_if(drawn_.rbegin(), drawn_.rend(), [](const auto &drawn) {
-                return drawn->window->kind() != script::WindowKind::bar;
+                return drawn->window->kind() != script::WindowKind::bar &&
+                       gets_keys(*drawn->window);
             });
         const auto target = focused != drawn_.rend() ? focused : last;
         if (target == drawn_.rend()) {
-            return failure("There is no window that could get the key '" + name + "'");
+            return failure("There is no window that could get the key '" + name +
+                           "'. A bar or panel needs " + std::string(keyboard_option));
         }
         auto &tree = (*target)->scene->tree();
         const auto now = Loop::Clock::now() + 1h; // see update()
