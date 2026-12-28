@@ -201,6 +201,19 @@ TEST_F(GpuWindowTest, LetsGoOfTheGpuWhenItIsQuiet) {
     expect_picture(surface(), owner);
 }
 
+// The window has to be ready before its owner knows whether anything has changed.
+TEST_F(GpuWindowTest, LetsGoOfTheGpuAfterAFrameWithoutChanges) {
+    begin({.module = FAKE_MODULE, .quiet = 1ms});
+    Owner owner;
+    const auto window = show(owner);
+    until([&] { return !gpu->loaded(); });
+    window->request_frame();
+    until([&] { return gpu->loaded(); });
+    until([&] { return !gpu->loaded(); });
+    EXPECT_EQ(owner.painted, 1);
+    expect_picture(surface(), owner);
+}
+
 TEST_F(GpuWindowTest, CanBeHiddenAtAnyTime) {
     Owner owner;
     auto window = show(owner);

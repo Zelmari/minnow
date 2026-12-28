@@ -377,6 +377,10 @@ void Window::draw() {
             ask_for_callback();
             commit_wanted_ = true;
         }
+        // Getting ready may have loaded something that nobody used.
+        if (buffers_->has_spare() && !quiet_.running()) {
+            quiet_.start(quiet_time, quiet_slack);
+        }
         return;
     }
     if (changes.solid && viewport_ != nullptr) {
