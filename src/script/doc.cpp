@@ -43,6 +43,17 @@ Result<std::string> read_text(const std::string &path) {
     return text;
 }
 
+// The page to start with. It names the usual folder, but the docs may be in another.
+Result<std::string> read_agents(const std::string &data) {
+    auto text = read_text(data + "/AGENTS.md");
+    constexpr std::string_view usual = "/usr/share/minnow";
+    for (auto at = text ? text->find(usual) : std::string::npos; at != std::string::npos;
+         at = text->find(usual, at + data.size())) {
+        text->replace(at, usual.size(), data);
+    }
+    return text;
+}
+
 // Tools of AI agents cut off what is longer than about 30 KB.
 constexpr std::size_t longest_part = 24 << 10;
 
@@ -238,18 +249,29 @@ Result<std::string> find_in_reference(std::string_view reference, std::string_vi
     }
     const auto entries = read_entries(reference);
     const auto wanted = lower(name);
-    for (std::size_t i = 0; i < entries.size(); ++i) {
-        const auto &entry = entries[i];
-        const auto known = lower(entry.name);
-        if (entry.level > 0 && (known == wanted || known == "minnow." + wanted)) {
-            if (entry.end - entry.begin > longest_part) {
-                if (auto short_text = outline(reference, entries, i + 1); !short_text.empty()) {
-                    return short_text;
-                }
+    // "windows" is a module and "Windows" a heading in another one.
+    const auto found = [&] {
+        const auto module = "minnow." + std::string(name);
+        const auto exact = std::ranges::find_if(entries, [&](const Entry &entry) {
+            return entry.level > 0 && (entry.name == name || entry.name == module);
+        });
+        return exact != entries.end()
+                   ? exact
+                   : std::ranges::find_if(entries, [&](const Entry &entry) {
+                         const auto known = lower(entry.name);
+                         return entry.level > 0 && (known == wanted || known == "minnow." + wanted);
+                     });
+    }();
+    if (found != entries.end()) {
+        const auto &entry = *found;
+        if (entry.end - entry.begin > longest_part) {
+            const auto number = static_cast<std::size_t>(found - entries.begin()) + 1;
+            if (auto short_text = outline(reference, entries, number); !short_text.empty()) {
+                return short_text;
             }
-            const auto text = text_of(reference, entry);
-            return text + own_options(reference, entries, text);
         }
+        const auto text = text_of(reference, entry);
+        return text + own_options(reference, entries, text);
     }
     // Lines in lists: "gap", "ui.gap" or "battery.percent". The same name can be in
     // several places.
@@ -289,7 +311,7 @@ Result<std::string> find_in_reference(std::string_view reference, std::string_vi
 
 Result<std::string> find_doc(const std::string &data, std::string_view name) {
     if (name.empty()) {
-        return read_text(data + "/AGENTS.md");
+        return read_agents(data);
     }
     const auto reference = read_text(data + "/reference.md");
     if (!reference) {
@@ -318,18 +340,12 @@ Result<std::string> find_doc(const std::string &data, std::string_view name) {
 
 Result<std::vector<std::string>> init_config(const std::string &data, const std::string &folder) {
     const auto config = read_text(data + "/starter/init.lua");
-    auto agents = read_text(data + "/AGENTS.md");
+    const auto agents = read_agents(data);
     if (!config || !agents) {
         return std::unexpected(config ? agents.error() : config.error());
     }
     if (const auto made = make_folders(folder); !made) {
         return std::unexpected(made.error());
-    }
-    // It names the usual folder.
-    constexpr std::string_view usual = "/usr/share/minnow";
-    for (auto at = agents->find(usual); at != std::string::npos;
-         at = agents->find(usual, at + data.size())) {
-        agents->replace(at, usual.size(), data);
     }
     const std::array files{
         std::pair{"init.lua", *config},
