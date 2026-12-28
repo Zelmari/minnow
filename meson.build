@@ -9,11 +9,22 @@ project(
   default_options: [
     'c_std=c17', 'cpp_std=c++23', 'warning_level=3', 'werror=true', 'wrap_mode=nodownload',
     'default_library=static',
+    # The names and descriptions of all classes would cost memory in every process.
+    'cpp_rtti=false',
   ],
 )
 
 if host_machine.system() != 'linux'
   error('Minnow requires Linux.')
+endif
+
+# Existing build folders keep the value they were made with.
+if 'undefined' in get_option('b_sanitize')
+  if not get_option('cpp_rtti')
+    warning('Casts between classes are not checked. Turn it on with meson configure -Dcpp_rtti=true')
+  endif
+elif get_option('cpp_rtti')
+  warning('Minnow uses more memory than it needs. Change it with meson configure -Dcpp_rtti=false')
 endif
 
 cpp = meson.get_compiler('cpp')
@@ -26,6 +37,9 @@ if get_option('optimization') == '3'
   add_project_arguments('-Os', language: ['c', 'cpp'])
 endif
 add_project_link_arguments('-Wl,--gc-sections', '-Wl,-z,relro,-z,now', language: ['c', 'cpp'])
+# A twentieth of the size for the list of addresses that the loader has to write at start.
+add_project_link_arguments(cpp.get_supported_link_arguments('-Wl,-z,pack-relative-relocs'),
+  language: ['c', 'cpp'])
 
 include = include_directories('src')
 python = find_program('python3')
