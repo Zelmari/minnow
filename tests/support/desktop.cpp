@@ -136,7 +136,7 @@ struct Desktop::Events {
 };
 
 std::unique_ptr<Desktop> Desktop::start(const std::string &compositor, int monitors,
-                                        const Desktop *outer) {
+                                        const Desktop *outer, bool focus_follows_mouse) {
     if (!installed(compositor)) {
         return nullptr;
     }
@@ -152,7 +152,9 @@ std::unique_ptr<Desktop> Desktop::start(const std::string &compositor, int monit
     std::ofstream config(self->folder_ / "config");
     config << "xwayland disable\n"
               "default_border none\n"
-              "focus_follows_mouse no\n"
+              "focus_follows_mouse "
+           << (focus_follows_mouse ? "yes" : "no")
+           << "\n"
               "swaybg_command -\n";
     for (int i = 0; i < monitors; ++i) {
         config << "output HEADLESS-" << i + 1 << " resolution 1280x720 position " << i * 1280
@@ -160,11 +162,14 @@ std::unique_ptr<Desktop> Desktop::start(const std::string &compositor, int monit
     }
     config.close();
     std::ofstream(self->folder_ / "rc.xml")
-        << "<labwc_config><desktops><popupTime>0</popupTime>"
+        << "<labwc_config><focus><followMouse>" << (focus_follows_mouse ? "yes" : "no")
+        << "</followMouse></focus><desktops><popupTime>0</popupTime>"
            "<names><name>first</name><name>second</name></names></desktops></labwc_config>\n";
 
-    std::ofstream(self->folder_ / "config.kdl") << "hotkey-overlay { skip-at-startup; }\n"
-                                                   "prefer-no-csd\n";
+    std::ofstream(self->folder_ / "config.kdl")
+        << "hotkey-overlay { skip-at-startup; }\n"
+           "prefer-no-csd\n"
+        << (focus_follows_mouse ? "input { focus-follows-mouse; }\n" : "");
 
     self->launch(compositor, monitors, outer);
 

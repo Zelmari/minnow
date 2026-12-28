@@ -666,6 +666,29 @@ TEST_F(PopupTest, AClickOnTheButtonMayTakeTheKeyboardAway) {
     EXPECT_EQ(windows("minnow-panel").size(), 0U);
 }
 
+// Sway does it like this if the focus follows the mouse.
+TEST_F(PopupTest, APanelStaysOpenIfThePointerTakesTheKeyboardForAMoment) {
+    start(toggles("click = function() panel:toggle() end"));
+    auto &bar = window("minnow-main");
+    click(bar, 50, 10);
+    auto &panel = window("minnow-panel");
+    seat().focus(panel);
+    settle();
+    seat().unfocus(panel);
+    seat().focus(panel);
+    seat().enter(panel, 10, 10);
+    settle();
+    EXPECT_EQ(windows("minnow-panel").size(), 1U);
+    // Then a click in another program, right after the pointer has left.
+    seat().unfocus(panel);
+    seat().focus(panel);
+    seat().enter(bar, 200, 10);
+    seat().unfocus(panel);
+    seat().focus(panel);
+    settle();
+    EXPECT_EQ(windows("minnow-panel").size(), 0U);
+}
+
 // A list of windows, for example, whose rows bring them to the front.
 TEST_F(PopupTest, APanelClosesIfAClickInItGivesTheKeyboardAway) {
     start(toggles("click = function() panel:toggle() end"));
