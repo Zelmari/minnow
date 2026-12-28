@@ -11,6 +11,7 @@ test('image-drives', test_image, args: '--gtest_filter=' + drives, depends: minn
   suite: 'unit', timeout: 120)
 test('image-program', executable('test-image-program', 'decode_test.cpp', 'disk_cache_test.cpp',
     'icon_theme_test.cpp', 'sandbox_test.cpp',
+    include_directories: test_include,
     dependencies: [image_program, dependency('libwebpmux'), gtest],
   ),
   suite: 'unit',
