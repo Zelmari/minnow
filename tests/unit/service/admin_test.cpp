@@ -12,6 +12,7 @@
 #include <sys/prctl.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <utility>
 
 namespace minnow {
 namespace {
@@ -678,6 +679,12 @@ TEST_F(AdminTest, EndsAtEveryMoment) {
                 EXPECT_EQ(outcome("2"), cancelled);
                 EXPECT_EQ(prompt->id, id);
                 admin.cancel(id);
+            }
+            // The early password waits for its question, then the cancel goes on.
+            if (step == 2 && way != 1) {
+                settle();
+                EXPECT_EQ(polkit->outcomes["1"], "");
+                helper.say(password_question);
             }
             EXPECT_EQ(outcome("1"), cancelled);
             if (way != 2) {

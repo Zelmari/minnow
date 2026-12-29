@@ -29,7 +29,7 @@ local admin_prompt = {}
 ---@param password string|userdata What `on_submit` of an entry with `password = true` and `password_for = prompt` got.
 function admin_prompt:answer(password) end
 
----Tells the program that it does not get what it wants. If the system is waiting for an answer or checks one at that moment, it may count this as a failed login.
+---Tells the program that it does not get what it wants. If the system is waiting for an answer or checks one at that moment, it may count this as a failed login. Right after Enter, before the system has asked, it first hands over the password, so that a right one does not count; then it ends as soon as the system does anything, and the program still gets nothing. A second `cancel` ends it at once.
 function admin_prompt:cancel() end
 
 ---Asks for a password when a program needs one, for example to install updates.

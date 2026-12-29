@@ -96,6 +96,9 @@ class Admin final : public Service {
     // known: the config knows it, so it cannot be a password.
     Result<void> answer(const std::string &id, std::span<const char> text, bool known);
     Result<void> pick_user(const std::string &id, const std::string &user);
+    // A password that waits for its question goes to PAM first, so that a right one is
+    // not counted as a failed login. Then it ends as soon as PAM does anything. A
+    // second cancel does not wait.
     void cancel(const std::string &id);
 
     static constexpr std::size_t max_requests = 16;
@@ -124,6 +127,7 @@ class Admin final : public Service {
     void said(const std::string &text);
     void asked(std::string question, bool hidden);
     void ended(PolkitHelper::Outcome outcome);
+    bool cancelled_late();
     AdminPrompt *find(const std::string &id);
     void update();
 
@@ -135,6 +139,7 @@ class Admin final : public Service {
     Secret early_answer_;
     bool early_ = false;
     bool answered_ = false; // in this attempt
+    bool cancelling_ = false;
     bool old_info_ = false; // the info is from the attempt before
     std::vector<Request> requests_;
     std::vector<AdminPrompt> shown_;

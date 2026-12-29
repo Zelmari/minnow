@@ -1454,7 +1454,7 @@ Fails if: It is too long, it is an ordinary string although the question is `hid
 
 ### `admin_prompt:cancel()`
 
-Tells the program that it does not get what it wants. If the system is waiting for an answer or checks one at that moment, it may count this as a failed login.
+Tells the program that it does not get what it wants. If the system is waiting for an answer or checks one at that moment, it may count this as a failed login. Right after Enter, before the system has asked, it first hands over the password, so that a right one does not count; then it ends as soon as the system does anything, and the program still gets nothing. A second `cancel` ends it at once.
 
 ## admin_problem
 

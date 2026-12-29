@@ -320,7 +320,7 @@ void Admin::show_next() {
 void Admin::end_attempt() noexcept {
     helper_.stop();
     early_answer_.clear();
-    early_ = answered_ = false;
+    early_ = answered_ = cancelling_ = false;
 }
 
 // Starts a conversation with PAM. If it ends without an answer, many systems count
@@ -355,6 +355,9 @@ void Admin::send(std::span<const char> text) {
 }
 
 void Admin::said(const std::string &text) {
+    if (cancelled_late()) {
+        return;
+    }
     auto &info = requests_.front().prompt.info;
     if (std::exchange(old_info_, false)) {
         info.clear();
@@ -375,16 +378,23 @@ void Admin::asked(std::string question, bool hidden) {
     prompt.question = std::move(question);
     prompt.hidden = hidden;
     prompt.checking = false;
+    const bool cancelling = cancelling_;
     // It was typed as a password, so it waits while something visible is asked.
     if (early_ && hidden) {
         early_ = false;
         send(early_answer_.bytes());
         early_answer_.clear();
     }
-    update();
+    cancelling_ = cancelling;
+    if (!cancelled_late()) {
+        update();
+    }
 }
 
 void Admin::ended(PolkitHelper::Outcome outcome) {
+    if (cancelled_late()) {
+        return;
+    }
     if (outcome == PolkitHelper::Outcome::accepted) {
         finish(std::string(requests_.front().cookie), nullptr, nullptr);
         return;
@@ -405,6 +415,15 @@ void Admin::ended(PolkitHelper::Outcome outcome) {
         }
     }
     update();
+}
+
+// Carries out a cancel that waited for the helper.
+bool Admin::cancelled_late() {
+    if (!cancelling_) {
+        return false;
+    }
+    finish(std::string(requests_.front().cookie), cancelled, "The user cancelled it");
+    return true;
 }
 
 AdminPrompt *Admin::find(const std::string &id) {
@@ -446,7 +465,7 @@ Result<void> Admin::answer(const std::string &id, std::span<const char> text, bo
 
 Result<void> Admin::pick_user(const std::string &id, const std::string &user) {
     auto *prompt = find(id);
-    if (!prompt || prompt->user == user) {
+    if (!prompt || prompt->user == user || cancelling_) {
         return {};
     }
     if (!std::ranges::contains(prompt->users, user)) {
@@ -468,7 +487,12 @@ Result<void> Admin::pick_user(const std::string &id, const std::string &user) {
 }
 
 void Admin::cancel(const std::string &id) {
-    if (find(id)) {
+    if (!find(id)) {
+        return;
+    }
+    // Without a question, PAM is busy and will soon ask for the password.
+    const bool waits = early_ && helper_.running() && !requests_.front().prompt.question;
+    if (!waits || std::exchange(cancelling_, true)) {
         finish(std::string(requests_.front().cookie), cancelled, "The user cancelled it");
     }
 }
