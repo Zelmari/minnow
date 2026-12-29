@@ -14,10 +14,12 @@
 #include <limits.h>
 #include <locale.h>
 #include <math.h>
+#include <pthread.h>
 #include <setjmp.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -31,6 +33,39 @@
 static void checktime(lua_State *L) {
     if (__builtin_expect(lua_gethookmask(L) != 0, 0))
         lua_gethook(L)(L, nullptr);
+}
+
+// Our patch calls this before each nested C call. Lua counts those calls, but the count says
+// little about the stack when frames are large, as with the address sanitizer, or when the stack
+// is small. Returns 1 when less than a quarter of the stack of this thread is left, and 2 when
+// less than an eighth is, which is kept for handling the error. Stacks grow down on Linux. The
+// first call on a thread looks up its stack; where that fails, only the count limits calls.
+static thread_local uintptr_t cstack_quarter = UINTPTR_MAX, cstack_eighth = 0;
+
+static __attribute__((noinline, cold)) void cstack_measure() {
+    pthread_attr_t attributes;
+    void *bottom = nullptr;
+    size_t size = 0;
+    if (pthread_getattr_np(pthread_self(), &attributes) == 0) {
+        pthread_attr_getstack(&attributes, &bottom, &size);
+        pthread_attr_destroy(&attributes);
+    }
+    const uintptr_t start = reinterpret_cast<uintptr_t>(bottom);
+    cstack_quarter = start ? start + size / 4 : 0;
+    cstack_eighth = start ? start + size / 8 : 0;
+}
+
+// Inlined, because it runs on every call from C into Lua.
+static inline __attribute__((always_inline)) int cstack_low() {
+    const uintptr_t here = reinterpret_cast<uintptr_t>(__builtin_frame_address(0));
+    if (__builtin_expect(here >= cstack_quarter, 1))
+        return 0;
+    if (cstack_quarter == UINTPTR_MAX) {
+        cstack_measure();
+        if (here >= cstack_quarter)
+            return 0;
+    }
+    return here < cstack_eighth ? 2 : 1;
 }
 
 #include "src/lapi.c"
