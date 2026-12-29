@@ -347,6 +347,41 @@ TEST_P(DeviceTest, ManyLoadsLeaveNothingBehind) {
     }
 }
 
+// Before that, each load must not cost more either. Mesa leaves a piece of memory behind
+// each time, which must stay small.
+TEST_P(DeviceTest, LoadsAgainAtNoCost) {
+#ifdef __SANITIZE_ADDRESS__
+    GTEST_SKIP() << "The sanitizer keeps memory that was freed";
+#endif
+    use = {};
+    gpu.emplace(*loop, Gpu::Options{.module = MINNOW_BUILT_GPU_MODULE,
+                                    .quiet = std::chrono::seconds(0),
+                                    .device = {.software = GetParam()}});
+    int memory = 0;
+    for (int i = 0; i < 6; i++) {
+        use = gpu->use({Feature::shader, "test"});
+        const auto opened = use.device();
+        ASSERT_TRUE(opened) << i << ": " << opened.error().message;
+        device = *opened;
+        {
+            const auto shader = device->compile("vec4 color(vec2 at) { return vec4(1); }", "white");
+            ASSERT_TRUE(shader) << shader.error().message;
+            draw(100, 100, [&](Canvas &canvas) {
+                canvas.shader({0, 0, 90, 90}, {}, **shader, {}, 1);
+                canvas.blur({0, 0, 90, 90}, {}, 5);
+            });
+        }
+        use = {};
+        while (gpu->loaded()) {
+            loop->turn(std::chrono::seconds(1));
+        }
+        if (i == 0) {
+            memory = private_kib();
+        }
+    }
+    EXPECT_LT(private_kib(), memory + 1000);
+}
+
 MINNOW_ON_EVERY_DEVICE(DeviceTest);
 MINNOW_ON_EVERY_DEVICE(SmallDeviceTest);
 MINNOW_ON_EVERY_DEVICE(SharedPictureTest);
