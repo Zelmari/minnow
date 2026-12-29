@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import signal
+import statistics
 import subprocess
 import sys
 import time
@@ -92,13 +93,22 @@ def with_children(pid):
                     for process in with_children(int(child))]
 
 
-def measure(pids, seconds):
+def measure(pids, seconds, rounds):
     def total(count):
         return sum(count(pid) for pid in pids)
 
-    before, cpu, start = total(wakeups), total(cpu_ms), time.monotonic()
-    time.sleep(seconds)
-    took = time.monotonic() - start
+    # Each round is as long as the others and follows right after. The middle
+    # one counts, so that a moment in which the computer was busy with
+    # something else does not.
+    woken, used = [], []
+    for _ in range(rounds):
+        before, cpu, start = total(wakeups), total(cpu_ms), time.monotonic()
+        time.sleep(seconds)
+        took = time.monotonic() - start
+        woken.append(round((total(wakeups) - before) * 60 / took, 1))
+        used.append(round((total(cpu_ms) - cpu) * 60 / took, 2))
+    if rounds > 1:
+        print(f"measure: wakeups per minute {woken}, CPU ms per minute {used}", file=sys.stderr)
     private, files = map(sum, zip(*map(memory, pids)))
     return {
         "private_kib": private,
@@ -107,8 +117,8 @@ def measure(pids, seconds):
         "threads": total(lambda pid: len(list(Path(f"/proc/{pid}/task").iterdir()))),
         "open_files": total(lambda pid: len(list(Path(f"/proc/{pid}/fd").iterdir()))),
         "gpu_libraries": total(gpu_libraries),
-        "wakeups_per_minute": round((total(wakeups) - before) * 60 / took, 1),
-        "cpu_ms_per_minute": round((total(cpu_ms) - cpu) * 60 / took, 2),
+        "wakeups_per_minute": statistics.median(woken),
+        "cpu_ms_per_minute": statistics.median(used),
     }
 
 
@@ -127,6 +137,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--settle", type=float, default=1, help="seconds to wait first")
     parser.add_argument("--seconds", type=float, default=5, help="seconds to watch")
+    parser.add_argument("--rounds", type=int, default=1,
+                        help="watch this many times in a row and report the median")
     parser.add_argument("--minute-after", type=float, metavar="SECONDS",
                         help="start so that a full minute, when clocks change, comes after "
                              "this time")
@@ -140,6 +152,8 @@ def main():
     command = options.command[1:] if options.command[:1] == ["--"] else options.command
     if bool(command) == bool(options.pid) or bool(options.budget) != bool(options.name):
         parser.error("give a command or --pid, and --budget together with --name")
+    if options.rounds < 1:
+        parser.error("--rounds must be at least 1")
 
     # Meson makes malloc fill memory for its tests, which would touch more of it.
     environment = {key: value for key, value in os.environ.items() if key != "MALLOC_PERTURB_"}
@@ -153,7 +167,8 @@ def main():
             sys.exit(f"measure: the program ended by itself with code {process.returncode}")
         if options.minute_after is not None:
             time.sleep(-(time.time() + options.minute_after) % 60)
-        result = measure(with_children(pid) if options.children else [pid], options.seconds)
+        result = measure(with_children(pid) if options.children else [pid], options.seconds,
+                         options.rounds)
     finally:
         if process and process.poll() is None:
             process.send_signal(signal.SIGTERM)

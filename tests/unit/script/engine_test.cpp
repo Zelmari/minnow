@@ -275,8 +275,10 @@ void on_stack(std::size_t size, const std::function<void()> &work) {
 
 // Each of these calls itself through C until Lua stops it. Running out of the C
 // stack instead would end the shell, also with a smaller stack than usual or
-// the larger frames of a build with sanitizers.
+// the larger frames of a build with sanitizers. The limits must stop them, not
+// the timer, which a build with sanitizers on a busy computer can reach first.
 TEST_F(EngineTest, EndsDeepCallsThroughC) {
+    restart({.time_limit = std::chrono::minutes(1)});
     const std::string self = "local t; t = setmetatable({}, { ";
     const std::string pair =
         "local mt = {} local a, b = setmetatable({}, mt), setmetatable({}, mt)\n";
@@ -300,9 +302,8 @@ TEST_F(EngineTest, EndsDeepCallsThroughC) {
                  "local function f() coroutine.wrap(f)() end f()",
                  "local function f() assert(coroutine.resume(coroutine.create(f))) end f()",
                  "return load('return ' .. ('('):rep(100000) .. '1' .. (')'):rep(100000))()"}) {
-            problems.clear();
-            run(text);
-            EXPECT_EQ(problems.size(), 1U) << text;
+            const auto found = message(text);
+            EXPECT_FALSE(found.starts_with("this ran for")) << text;
             EXPECT_TRUE(run("print('still fine')")) << all_problems();
         }
         EXPECT_TRUE(run("local t = {} for i = 1, 2e5 do t = { t } end print(t, tostring(t))"));

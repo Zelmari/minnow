@@ -28,8 +28,8 @@
     "private_kib": 4724,
     "threads": 2,
     "open_files": 17,
-    "wakeups_per_minute": 4,
-    "cpu_ms_per_minute": 6
+    "wakeups_per_minute": 3,
+    "cpu_ms_per_minute": 4
   },
   "bar": {
     "private_kib": 464,
