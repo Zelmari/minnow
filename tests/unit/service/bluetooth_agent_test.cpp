@@ -290,6 +290,28 @@ TEST_F(BluetoothAgentTest, ShowsWhatTheDeviceIsCalledHonestly) {
     EXPECT_EQ(wait(pin), "org.bluez.Error.Rejected");
 }
 
+TEST_F(BluetoothAgentTest, ShowsDirectionMarksInNamesAndCodes) {
+    start_bluez();
+    show();
+    peer->change(phone, device, {{"Alias", value("s", "Ph\u200eone\u200f x\u061c")}});
+    until([&] {
+        return !bluetooth.nearby().empty() && bluetooth.nearby()[0].name.starts_with("Ph\ufffd");
+    });
+    pair("00:00:5E:00:53:01");
+    auto confirm = ask(question("RequestConfirmation").add("u", 5U));
+    until_prompt(BluetoothQuestion::confirm);
+    EXPECT_EQ(prompt()->name, "Ph\ufffdone\ufffd x\ufffd");
+    agents.refuse(prompt()->id);
+    EXPECT_EQ(wait(confirm), "org.bluez.Error.Rejected");
+    // A code to type that looks different from what it is.
+    for (const char *code : {"12\u200e34", "\u200f1234", "1234\u061c"}) {
+        EXPECT_EQ(wait(ask(question("DisplayPinCode").add("s", code))), "org.bluez.Error.Rejected")
+            << code;
+    }
+    settle();
+    EXPECT_FALSE(prompt());
+}
+
 TEST_F(BluetoothAgentTest, AnswersOnlyForItsOwnPairingsUnlessItIsTheDefault) {
     start_bluez();
     show();
