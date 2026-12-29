@@ -13,7 +13,7 @@ build=$(mktemp -d); tar -C "$build" -xzf "$archive"; cd "$build"/minnow-*/
 meson setup build --prefix=/usr --sysconfdir=/etc --libdir=lib64 --libexecdir=libexec \
   --buildtype=release -Db_lto=true -Dwerror=false -Dtests=disabled \
   -Dlicensedir=/usr/share/licenses/minnow
-ninja -C build -j"$(nproc)"
+ninja -C build -k 0 -j"$(nproc)"
 for program in shell/minnow ctl/minnowctl lock/minnow-lock; do "build/src/$program" --version; done
 mkdir -p "$out"; packaging/fedora/build-package build "$out"
 ls -l "$out"
