@@ -1,5 +1,6 @@
 #include "ui/value.hpp"
 
+#include "base/short_text.hpp"
 #include "ui/props.hpp"
 
 #include <algorithm>
@@ -70,7 +71,7 @@ float Easing::at(float time) const noexcept {
 }
 
 const Easing *easing::find(std::string_view name) noexcept {
-    static constexpr std::pair<std::string_view, Easing> names[] = {
+    static constexpr std::pair<ShortText<11>, Easing> names[] = {
         {"linear", linear},           {"ease", ease}, {"ease_in", ease_in}, {"ease_out", ease_out},
         {"ease_in_out", ease_in_out},
     };

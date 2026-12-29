@@ -177,8 +177,8 @@ bool accepts(Prop prop, Element type, ui::State state) noexcept {
 }
 
 std::string_view window_name(WindowKind kind) noexcept {
-    static constexpr std::array names{"ui.bar",    "ui.panel",    "ui.popup",
-                                      "ui.window", "ui.mistakes", "ui.lock_screen"};
+    static constexpr std::array<ShortText<14>, 6> names{
+        "ui.bar", "ui.panel", "ui.popup", "ui.window", "ui.mistakes", "ui.lock_screen"};
     static_assert(names.size() == std::size(window_types));
     return names[static_cast<std::size_t>(kind)];
 }
