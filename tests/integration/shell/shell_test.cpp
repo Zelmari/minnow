@@ -758,8 +758,9 @@ class PanelTest : public KeyboardTest {
     void toggle_window(const std::string &name) const {
         in_other([&] { EXPECT_EQ(ctl({"call", name}).code, 0); });
     }
-    void start_panel(const std::string &keyboard) {
+    void start_panel(const std::string &keyboard, const std::string &layer = "top") {
         auto config = windows("none", keyboard);
+        config.insert(config.find("close_on_click_outside = true"), "layer = \"" + layer + "\", ");
         config.insert(config.find("close_on_click_outside = true"), R"(content = function()
             return ui.button { width = 200, height = 40, on_click = function() log("in") end,
               on_enter = function() state.over = true end,
@@ -965,9 +966,9 @@ TEST_P(PanelMouseFocusTest, OnlyAClickElsewhereClosesAPanelThatAlwaysHasTheKeybo
     try_panel("always");
 }
 
-// niri would give it the keyboard as soon as it appears.
+// niri would give it the keyboard as soon as it appears, at least on the overlay layer.
 TEST_P(PanelTest, APanelThatACommandOpensLeavesTheKeyboardAlone) {
-    start_panel("on_click");
+    start_panel("on_click", "overlay");
     ctl({"call", "log"});
     toggle_window("first");
     expect_color(monitor(), 600, 400, green);
