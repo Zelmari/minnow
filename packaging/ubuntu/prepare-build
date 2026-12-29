@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Ubuntu 26.04 lacks two things that Minnow needs. This puts them into the build
+# container, never onto a user's system:
+# - HarfBuzz 13 or newer, with its raster library. It is built into the folder
+#   of Minnow's own libraries, LIBRARY_DIRECTORY, and goes into the package.
+# - wlr-protocols, whose files are read only while building.
+# Usage: packaging/ubuntu/prepare-build LIBRARY_DIRECTORY
+# Afterwards, build Minnow with
+#   PKG_CONFIG_PATH=LIBRARY_DIRECTORY/pkgconfig LDFLAGS=-Wl,-rpath,LIBRARY_DIRECTORY
+set -euo pipefail
+
+if [[ $# != 1 ]]; then
+    echo "Usage: $0 LIBRARY_DIRECTORY" >&2
+    exit 2
+fi
+library_dir=$1
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+cd "$work"
+
+harfbuzz_version=15.2.0
+harfbuzz_sha256=e2ec49090744383cdbe7df808c1cedaafba06a97be8dc4211fe546ba585f12cb
+wlr_protocols_revision=a741f0ac5d655338a5100fc34bc8cec87d237346
+
+curl -fsSLO "https://github.com/harfbuzz/harfbuzz/releases/download/$harfbuzz_version/harfbuzz-$harfbuzz_version.tar.xz"
+echo "$harfbuzz_sha256  harfbuzz-$harfbuzz_version.tar.xz" | sha256sum --check --strict
+tar -xJf "harfbuzz-$harfbuzz_version.tar.xz"
+# Only what Minnow uses: shaping, and the raster part for color fonts. Its headers
+# go into a folder of their own, away from those of Ubuntu's HarfBuzz.
+meson setup harfbuzz "harfbuzz-$harfbuzz_version" --prefix=/usr --libdir="$library_dir" \
+    --includedir=include/minnow --buildtype=release \
+    -Dglib=disabled -Dgobject=disabled -Dcairo=disabled -Dchafa=disabled -Dicu=disabled \
+    -Dfreetype=disabled -Dsubset=disabled -Dvector=disabled -Dgpu=disabled -Draster=enabled \
+    -Dtests=disabled -Dutilities=disabled -Ddocs=disabled -Dintrospection=disabled
+meson compile -C harfbuzz
+meson install -C harfbuzz --no-rebuild
+install -Dm644 "harfbuzz-$harfbuzz_version/COPYING" /usr/share/minnow-build/harfbuzz-COPYING
+
+git init -q wlr-protocols
+git -C wlr-protocols fetch -q --depth 1 https://gitlab.freedesktop.org/wlroots/wlr-protocols.git \
+    "$wlr_protocols_revision"
+git -C wlr-protocols checkout -q FETCH_HEAD
+if [[ $(git -C wlr-protocols rev-parse HEAD) != "$wlr_protocols_revision" ]]; then
+    echo "Unexpected source revision for wlr-protocols" >&2
+    exit 1
+fi
+make -C wlr-protocols install PREFIX=/usr

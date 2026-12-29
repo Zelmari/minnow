@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# Make the Minnow DEB from a build folder that packaging/ci/build-ubuntu set up.
+# Usage: packaging/ubuntu/build-package BUILD_DIRECTORY OUTPUT_DIRECTORY
+set -euo pipefail
+
+if [[ $# != 2 ]]; then
+    printf 'Usage: %s BUILD_DIRECTORY OUTPUT_DIRECTORY\n' "$0" >&2
+    exit 2
+fi
+
+source /etc/os-release
+if [[ $ID != ubuntu || $VERSION_ID != 26.04 ]]; then
+    printf 'Build this package on Ubuntu 26.04.\n' >&2
+    exit 1
+fi
+
+build=$(realpath -- "$1")
+output=$(realpath -m -- "$2")
+version=$(python3 -c 'import json, sys; print(json.load(sys.stdin)["version"])' \
+    < "$build/meson-info/intro-projectinfo.json")
+mkdir -p -- "$output"
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+cd "$work"
+
+stage=$work/debian/minnow
+meson install -C "$build" --no-rebuild --strip --destdir "$stage"
+multiarch=$(dpkg-architecture -qDEB_HOST_MULTIARCH)
+library_dir=/usr/lib/$multiarch/minnow
+if [[ ! -f $stage$library_dir/minnow-gpu.so || ! -x $stage/usr/bin/minnow ||
+      ! -x $stage/usr/libexec/minnow/minnow-image ]]; then
+    printf 'Configure the build with the /usr prefix, Ubuntu multiarch libdir and libexecdir=libexec.\n' >&2
+    exit 1
+fi
+# The HarfBuzz from packaging/ubuntu/prepare-build, which the programs find through their RUNPATH.
+cp -P "$library_dir"/libharfbuzz.so.0* "$library_dir"/libharfbuzz-raster.so.0* "$stage$library_dir/"
+strip --strip-unneeded "$stage$library_dir"/libharfbuzz*.so.0.*
+for program in usr/bin/minnow usr/bin/minnow-lock; do
+    readelf -d "$stage/$program" | grep -q "RUNPATH.*\[$library_dir\]" ||
+        { printf '%s does not look for libraries in %s.\n' "$program" "$library_dir" >&2; exit 1; }
+done
+
+{
+    cat "$stage/usr/share/licenses/minnow/LICENSE"
+    printf '\nMinnow contains Lua 5.5 and Yoga, both under the MIT license (see\n'
+    printf '/usr/share/licenses/minnow), and on Ubuntu also HarfBuzz:\n\n'
+    cat /usr/share/minnow-build/harfbuzz-COPYING
+} | install -Dm644 /dev/stdin "$stage/usr/share/doc/minnow/copyright"
+read -r installed_size _ < <(du -sk --apparent-size -- "$stage")
+mkdir -p "$stage/DEBIAN"
+printf '%s\n' /etc/pam.d/minnow-lock > "$stage/DEBIAN/conffiles"
+cat > debian/control <<'CONTROL'
+Source: minnow
+
+Package: minnow
+Architecture: any
+CONTROL
+
+dependencies=$(dpkg-shlibdeps -O -xminnow -l"$stage$library_dir" \
+    -e"$stage/usr/bin/minnow" -e"$stage/usr/bin/minnowctl" -e"$stage/usr/bin/minnow-lock" \
+    -e"$stage/usr/libexec/minnow/minnow-auth" -e"$stage/usr/libexec/minnow/minnow-image" \
+    -e"$stage$library_dir/minnow-gpu.so" -e"$stage$library_dir/libharfbuzz-raster.so.0")
+dependencies=${dependencies#shlibs:Depends=}
+# Loaded while running, so dpkg-shlibdeps does not see them. minnow-lock checks
+# passwords like a login, with /etc/pam.d/login.
+cat > "$stage/DEBIAN/control" <<CONTROL
+Package: minnow
+Version: $version-1~ubuntu26.04
+Architecture: $(dpkg --print-architecture)
+Maintainer: Zelmari <240836003+Zelmari@users.noreply.github.com>
+Section: x11
+Priority: optional
+Installed-Size: $installed_size
+Homepage: https://github.com/Zelmari/minnow
+Depends: $dependencies, fonts-dejavu-core, libegl-mesa0, libfontconfig1, libpipewire-0.3-0t64, librsvg2-2, libsystemd0, login
+Suggests: bluez, network-manager, polkitd, upower
+Description: Desktop shell for Wayland, scripted in Lua
+ Minnow is a desktop shell for Wayland that you script in Lua: bars,
+ taskbars, panels, menus, launchers, notifications and a lock screen.
+CONTROL
+(
+    cd "$stage"
+    find . -path './DEBIAN' -prune -o -type f -printf '%P\0' |
+        sort -z | xargs -0 -r md5sum -- > DEBIAN/md5sums
+)
+dpkg-deb --root-owner-group --build "$stage" "$output"

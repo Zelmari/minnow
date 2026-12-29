@@ -1,0 +1,24 @@
+#!/bin/bash
+# Build the Minnow DEB inside an ubuntu:26.04 container.
+# Usage: packaging/ci/build-ubuntu SOURCE_ARCHIVE OUTPUT_DIRECTORY
+#   SOURCE_ARCHIVE is the minnow-VERSION.tar.gz from packaging/prepare-source.
+set -euxo pipefail
+archive=$(realpath -- "$1"); out=$(realpath -m -- "$2")
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -qq
+apt-get install -y -qq --no-install-recommends ca-certificates curl git make xz-utils \
+  build-essential meson ninja-build pkg-config python3 dpkg-dev binutils \
+  libwayland-dev wayland-protocols libxkbcommon-dev libfreetype-dev libfontconfig-dev \
+  libyyjson-dev zlib1g-dev libpng-dev libturbojpeg0-dev libwebp-dev librsvg2-dev libpam0g-dev \
+  libsystemd-dev libpipewire-0.3-dev libgbm-dev libegl-dev libgles-dev
+library_dir=/usr/lib/$(dpkg-architecture -qDEB_HOST_MULTIARCH)/minnow
+build=$(mktemp -d); tar -C "$build" -xzf "$archive"; cd "$build"/minnow-*/
+packaging/ubuntu/prepare-build "$library_dir"
+PKG_CONFIG_PATH=$library_dir/pkgconfig LDFLAGS="-Wl,-rpath,$library_dir" \
+  meson setup build --prefix=/usr --sysconfdir=/etc --libdir="${library_dir%/minnow}" \
+  --libexecdir=libexec --buildtype=release -Db_lto=true -Dwerror=false -Dtests=disabled \
+  -Dlicensedir=/usr/share/licenses/minnow
+ninja -C build -j"$(nproc)"
+for program in shell/minnow ctl/minnowctl lock/minnow-lock; do "build/src/$program" --version; done
+mkdir -p "$out"; packaging/ubuntu/build-package build "$out"
+ls -l "$out"
