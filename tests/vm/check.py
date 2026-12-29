@@ -20,7 +20,7 @@ PICTURES = HERE / "pictures"
 SEASIDE_CONFIG = Path.home() / ".config/seaside/config.toml"
 FIRST, SECOND = "Virtual-1", "Virtual-2"
 SCALE = 1.5  # of the second monitor
-A, B, C, ENTER, ESCAPE = 30, 48, 46, 28, 1
+A, B, C, ENTER, ESCAPE, TAB = 30, 48, 46, 28, 1, 15
 QUOKKA = 16, 22, 24, 37, 37, 30
 APP = Path.home() / ".local/share/applications/minnow-test.desktop"
 
@@ -413,6 +413,20 @@ def popup_takes_the_keyboard():
     wait("the end of the popup after a click elsewhere", lambda: not is_open("search"))
 
 
+def switcher_shows_pictures_and_goes_back():
+    """The picture of a window on another workspace is the only magenta on the screen."""
+    foot("switch-far", 2, "printf '\\033[48;2;255;0;255m\\033[2J'; sleep 900")
+    foot("switch-near", 1)
+    run("minnowctl", "call", "switcher")
+    wait("the switcher", lambda: is_open("switcher"))
+    wait("the picture of the far window", lambda: Picture(FIRST).find("#ff00ff"), 10)
+    save("6-switcher", FIRST)
+    uinput("key", TAB, ENTER)
+    wait("the focus on the far window", lambda: focused() == "switch-far")
+    wait("the end of the switcher", lambda: not is_open("switcher"))
+    seaside("workspace", 1)
+
+
 def tooltip_appears():
     clock = on_bar(SECOND, "clock")[0]
     below = lambda: Picture(SECOND).row(round((36 + 20) * SCALE), 1200)
@@ -669,7 +683,8 @@ CHECKS = (
     bars_fit_both_monitors, workspace_buttons_switch, taskbar_follows_titles_and_focuses,
     tray_menu_on_the_scaled_monitor, wrong_token_changes_nothing,
     tray_click_brings_the_window_forward, clipboard_panel_slides_in_and_copies,
-    volume_follows_and_changes, launcher_starts_an_app, popup_takes_the_keyboard, tooltip_appears,
+    volume_follows_and_changes, launcher_starts_an_app, popup_takes_the_keyboard,
+    switcher_shows_pictures_and_goes_back, tooltip_appears,
     fullscreen_windows_cover_everything, blur_follows_the_setting, bars_follow_monitors,
     nothing_wakes_up_while_idle, only_launched_programs_outlive_minnow,
     late_writes_outlive_minnow, minnow_ends_cleanly,

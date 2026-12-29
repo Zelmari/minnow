@@ -4,6 +4,7 @@
 #include "script/problem.hpp"
 #include "support/memory_search.hpp"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 
@@ -63,6 +64,29 @@ class ConfigLookTest : public ScreenTest {
     bool loaded = false;
     int broken = 0;
 };
+
+// Whoever finds the computer locked must not see what is open.
+TEST_F(ConfigLookTest, NeverShowsPicturesOfWindows) {
+    auto &mail =
+        compositor.add_program({.identifier = "mail", .size = {80, 40}, .color = 0xff00ff00});
+    write(R"(
+        ui.lock_screen { background = "#0000ff", content = function()
+            return ui.box { width = "100%", height = "100%",
+                ui.image { position = "absolute", left = 0, top = 0, width = 80, height = 40,
+                           source = "picture:mail", refresh_every = 1,
+                           fallback = { background = "#ff0000" } },
+                ui.entry { width = 300 },
+            }
+        end })");
+    lock();
+    EXPECT_TRUE(loaded);
+    const auto &pixels = compositor.window()->content;
+    EXPECT_TRUE(std::ranges::contains(pixels, 0xffff0000));
+    EXPECT_FALSE(std::ranges::contains(pixels, 0xff00ff00));
+    EXPECT_EQ(mail.asked, 0);
+    EXPECT_EQ(compositor.program_lists(), 0U);
+    expect_unlocks();
+}
 
 TEST_F(ConfigLookTest, ShowsWhatHappens) {
     std::ofstream(folder / "theme.lua") << "return { background = '#ff0000' }";

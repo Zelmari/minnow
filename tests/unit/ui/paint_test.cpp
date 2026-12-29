@@ -375,9 +375,13 @@ TEST(Paint, TheOldIconStaysUntilTheNewOneIsThere) {
     window.context.picture_changed(window.pictures.requests.back().element);
     window.frame();
     EXPECT_EQ(window.canvas.at(5, 5).red, 2);
-    // One that does not exist takes the old one away.
+    // One that does not exist takes the old one away, but not one that only changed.
     icon->set(Prop::name, Value::text("three"));
     window.frame();
+    window.context.picture_changed(window.pictures.requests.back().element);
+    window.frame();
+    EXPECT_EQ(window.canvas.at(5, 5).red, 2);
+    window.pictures.last->gone = true;
     window.context.picture_changed(window.pictures.requests.back().element);
     window.frame();
     EXPECT_EQ(window.canvas.at(5, 5).alpha, 0);

@@ -156,6 +156,12 @@ TEST_F(DefaultsTest, SayHowTheGraphicsCardIsUsed) {
     then("ui.defaults { gpu = { resets = 0 } }");
     EXPECT_TRUE(all_problems().contains("'gpu' has a wrong 'resets', which must be from 1 to 1000"))
         << all_problems();
+    then("ui.defaults { window_pictures = { memory = 5, patience = 0.5 } }");
+    EXPECT_EQ(engine->elements()->defaults()->parts.window_pictures,
+              (WindowPictureSettings{.memory = 5, .at_once = 4, .patience = 0.5F}));
+    then("ui.defaults { window_pictures = { at_once = 0 } }");
+    EXPECT_TRUE(all_problems().contains("a wrong 'at_once', which must be from 1 to 100"))
+        << all_problems();
     then("ui.defaults { gpu = { enable = false } }");
     EXPECT_TRUE(all_problems().contains("'gpu' has an unknown entry 'enable'. Did you mean "
                                         "'enabled'?"))

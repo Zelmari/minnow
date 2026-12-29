@@ -59,6 +59,18 @@ TEST_F(ShotTest, HasWhatTheUserWantsBehindIt) {
     EXPECT_TRUE(std::ranges::all_of(plain.pixels, [](auto pixel) { return pixel == 0xff336699; }));
 }
 
+TEST_F(ShotTest, WindowsHaveNoPictures) {
+    const auto shot = take(R"(
+        local ui = require("minnow.ui")
+        ui.bar { height = 20, content = function()
+          return ui.image { source = "picture:1", width = 40, height = 20, refresh_every = 1,
+                            fallback = { background = "#ff0000", width = 60 } }
+        end })");
+    EXPECT_TRUE(shot.problems.empty());
+    EXPECT_EQ(at(shot, 5, 10), red);
+    EXPECT_EQ(at(shot, 55, 10), red);
+}
+
 TEST_F(ShotTest, PutsWindowsWhereACompositorWould) {
     const auto shot = take(desktop, {.monitor = {800, 600}});
     EXPECT_EQ(shot.width, 800);

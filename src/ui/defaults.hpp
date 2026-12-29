@@ -1,6 +1,7 @@
 #pragma once
 
 #include "base/gpu_reason.hpp"
+#include "base/picture.hpp"
 #include "ui/props.hpp"
 #include "ui/value.hpp"
 
@@ -21,7 +22,7 @@ const Value &initial_value(Type type, Prop prop) noexcept;
 const Value &initial_value(Surface surface, Prop prop) noexcept;
 
 // What a shadow, a gradient or a transition is like if it does not say, and how the
-// GPU is used.
+// GPU and still pictures of windows are used.
 struct Parts {
     paint::Shadow shadow;
     paint::Fill::Kind gradient;
@@ -29,6 +30,7 @@ struct Parts {
     float delay;
     Easing easing;
     gpu::Settings gpu;
+    WindowPictureSettings window_pictures;
 };
 extern const Parts first_parts;
 

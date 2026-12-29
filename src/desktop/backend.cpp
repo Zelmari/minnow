@@ -5,6 +5,7 @@
 #include "ext-image-copy-capture-v1-client.h"
 #include "ext-workspace-v1-client.h"
 #include "linux-dmabuf-v1-client.h"
+#include "wayland/capture.hpp"
 #include "wayland/protocols.hpp"
 #include "wlr-foreign-toplevel-management-unstable-v1-client.h"
 
@@ -143,6 +144,8 @@ void WaylandBackend::show_features() {
     desktop_.set_supported(Feature::sandbox,
                            socket && (kind == Kind::seaside || kind == Kind::sway));
     desktop_.set_supported(Feature::identifier, identifiers);
+    desktop_.set_supported(Feature::picture,
+                           windows && identifiers && wayland::Capture::supported(connection_));
     desktop_.set_supported(Feature::live_picture, windows && can_show_windows(connection_));
     desktop_.set_supported(Feature::move_window, socket && workspaces);
     desktop_.set_supported(Feature::workspaces, workspaces);

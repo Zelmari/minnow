@@ -183,12 +183,15 @@ desktop::Desktop &Shell::desktop() {
     if (!desktop_) {
         desktop_ = std::make_unique<desktop::Desktop>(loop_);
         desktop_backend_ = std::make_unique<desktop::WaylandBackend>(*desktop_, *connection_);
+        picture_wanted_ = desktop_->on_picture_wanted.listen(
+            [this](const std::string &window) { toolkit_->pictures.take_window(window); });
     }
     return *desktop_;
 }
 
 void Shell::ready() {
     toolkit_->elements.set_live_windows(desktop::can_show_windows(*connection_));
+    toolkit_->pictures.set_connection(*connection_);
     if (!connection_->supports(wayland::Protocol::layer_shell)) {
         log(Level::warning, "This compositor has no support for bars and panels "
                             "(wlr-layer-shell). Only normal windows can be shown");

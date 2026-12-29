@@ -117,6 +117,21 @@ Tests use the software renderer of the driver, which works everywhere and never 
 MINNOW_TEST_GPU=1 meson test -C build gpu gpu-desktop
 ```
 
+## Still pictures of windows
+
+`window.picture` is `"picture:IDENTIFIER"`, a source of `ui.image` like a file. The CPU does everything, so it never needs the GPU.
+
+| In `src` | Job |
+|---|---|
+| `wayland/capture` | `Capture`, one picture of one window over ext-image-copy-capture, in shared memory |
+| `shell/window_pictures` | `WindowPictures`, one queue for all elements that show a window |
+
+- **It exists only while it is used.** `shell::Pictures` creates `WindowPictures` for the first request, and it binds the window list only while somebody shows a picture. Without the protocols, nothing is created and `State::fallback` counts.
+- **Small at once.** Each picture is made as small as its element as soon as it arrives, and the whole window is let go. Elements that show the same window in the same size share one `Small`.
+- **Memory has a limit.** `window_pictures.memory` counts the small pictures and the whole windows that are being taken. `Capture` asks `Allow` before it maps a buffer, and waits for `go_on()` if the answer is no. One capture may always run.
+- **Nothing runs unseen.** `refresh_every` takes a new picture only once the last one was drawn (`Shown::seen`), so a lock screen, a monitor that is off or a list scrolled away stops it.
+- **Lost pictures fall back.** An element whose window gives no picture keeps it in `PicturePart::window` while it shows `fallback`, so a later picture can still end the fallback. The lock screen and `minnow shot` never call `Pictures::set_connection()`.
+
 ## Text
 
 `Engine` in `src/text/text.hpp` turns text into a `Layout`, which can draw itself and answer questions about carets and selections. A `Layout` never changes. Make a new one when the text, the style or the room for it changes; for a label that takes about a microsecond.

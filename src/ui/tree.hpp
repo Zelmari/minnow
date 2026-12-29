@@ -167,15 +167,17 @@ class Picture {
     virtual paint::Point natural_size() const noexcept = 0;
     // Only the shape counts, and it is drawn in the color of the text.
     virtual bool single_color() const noexcept = 0;
+    // There will be nothing to draw, unless it is reported as changed.
+    virtual bool lost() const noexcept { return false; }
 };
 
 // Icons and pictures by name. The image part does the work.
 class Pictures {
   public:
     struct Request {
-        // The name of an icon, the path of a file, or the name of a
-        // minnow::Picture. For an icon there can be several, each on its own line,
-        // and the first that exists is shown.
+        // The name of an icon, the path of a file, the name of a minnow::Picture, or
+        // still_prefix and the identifier of a window. For an icon there can be several, each on
+        // its own line, and the first that exists is shown.
         std::string_view source;
         bool icon = false;
         // Logical pixels. 0 leaves a side of a picture free.
@@ -183,6 +185,9 @@ class Pictures {
         float scale = 1;
         Fit fit = Fit::contain;
         paint::Color color{}; // of the text around it, for icons that adapt to it
+        // Only for windows: after how many seconds another picture is taken, or 0.
+        float refresh_every = 0;
+        const WindowPictureSettings *window_pictures = nullptr;
     };
     virtual ~Pictures() = default;
     // Call Context::picture_changed() with this element whenever there is
@@ -248,6 +253,9 @@ class Context {
     // GPU because of that.
     void set_live_windows(bool on) noexcept { live_windows_ = on; }
     bool live_windows() const noexcept { return live_windows_; }
+    // The same for still pictures of windows, which do not need the GPU.
+    void set_window_pictures(bool on) noexcept { window_pictures_ = on; }
+    bool window_pictures() const noexcept { return window_pictures_; }
     // Measures all text again, after fonts were installed or removed.
     void fonts_changed();
 
@@ -274,6 +282,7 @@ class Context {
     std::size_t count_ = 0;
     bool reduced_motion_ = false;
     bool live_windows_ = false;
+    bool window_pictures_ = false;
 };
 
 // The elements of one window.
@@ -453,6 +462,7 @@ class Tree {
     bool uses_text(const Node &node) const noexcept;
     bool ink_stale(const Node &node) const noexcept;
     void request_picture(Node &node);
+    void check_window(Node &node);
     void arrange_stack(Node &node);
     float border(float width) const noexcept;
     paint::Edges borders(const Node &node) const noexcept;
@@ -477,6 +487,8 @@ class Tree {
     paint::Rect scroll_thumb(const Node &node) const noexcept;
 
     // effects.cpp
+    static unsigned usual_states(const Node &node) noexcept;
+    static bool wants_still(const Node &node) noexcept;
     std::optional<gpu::Feature> need(const Node &node) const noexcept;
     bool possible(const Node &node, gpu::Feature feature) const noexcept;
     // Returns whether that changed anything.
@@ -565,7 +577,7 @@ class Tree {
     std::vector<Animation> animations_;
     std::vector<Handle> scrolling_; // areas that glide
     std::vector<Node *> leaving_;   // elements that fade out
-    std::vector<Node *> special_;   // elements that may need the GPU
+    std::vector<Node *> special_;   // elements that may have to use State::fallback
     Effects *effects_ = nullptr;    // while painting
     std::optional<Time> move_time_; // for shaders with a frame rate of their own
     bool gpu_available_ = true;

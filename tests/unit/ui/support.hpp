@@ -474,12 +474,15 @@ class FakeCanvas final : public paint::Canvas {
 
 class FakePicture final : public Picture {
   public:
-    const paint::Image *image() const noexcept override { return ready ? &pixels : nullptr; }
+    const paint::Image *image() const noexcept override {
+        return ready && !gone ? &pixels : nullptr;
+    }
     paint::Point natural_size() const noexcept override { return ready ? natural : paint::Point{}; }
     bool single_color() const noexcept override { return single; }
+    bool lost() const noexcept override { return gone; }
     paint::Image pixels;
     paint::Point natural;
-    bool ready = false, single = false;
+    bool ready = false, single = false, gone = false;
 };
 
 class FakePictures final : public Pictures {
@@ -489,6 +492,7 @@ class FakePictures final : public Pictures {
         auto picture = std::make_unique<FakePicture>();
         picture->ready = ready;
         picture->single = single;
+        picture->gone = lost;
         picture->natural = natural;
         const auto side = [&](int size, float natural_side) {
             return static_cast<int>(
@@ -508,7 +512,7 @@ class FakePictures final : public Pictures {
     std::vector<Seen> requests;
     FakePicture *last = nullptr;
     paint::Point natural{40, 20};
-    bool ready = true, single = false;
+    bool ready = true, single = false, lost = false;
 };
 
 // A window that draws into memory, with its own clock.

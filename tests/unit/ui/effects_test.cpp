@@ -508,5 +508,83 @@ TEST_F(WithEffects, ShowsAnotherWindow) {
     EXPECT_EQ(window.canvas.at(5, 5), red);
 }
 
+TEST(StillPictureTest, FallsBackWhileThereIsNone) {
+    Window window;
+    window.context.set_window_pictures(true);
+    auto *node = window.add(Type::image);
+    node->set(Prop::width, px(40));
+    node->set(Prop::height, px(20));
+    node->set(Prop::source, Value::text("picture:mail"));
+    node->set(Prop::source, Value::text("/mail.png"), State::fallback);
+    node->set(Prop::refresh_every, px(3));
+    window.frame();
+    EXPECT_FALSE(node->has_state(State::fallback));
+    EXPECT_FALSE(window.tree.needs_gpu());
+    EXPECT_EQ(window.pictures.requests.back().source, "picture:mail");
+    // The compositor has none.
+    auto *mail = window.pictures.last;
+    mail->gone = true;
+    window.context.picture_changed(node->handle());
+    window.frame();
+    EXPECT_TRUE(node->has_state(State::fallback));
+    EXPECT_EQ(window.pictures.requests.back().source, "/mail.png");
+    const auto asked = window.pictures.requests.size();
+    window.context.picture_changed(node->handle());
+    window.frame();
+    EXPECT_EQ(window.pictures.requests.size(), asked);
+    EXPECT_FALSE(window.frame_wanted);
+    // Later it has one.
+    mail->gone = false;
+    window.context.picture_changed(node->handle());
+    window.frame();
+    EXPECT_FALSE(node->has_state(State::fallback));
+    EXPECT_EQ(window.pictures.requests.back().source, "picture:mail");
+    EXPECT_FALSE(window.frame_wanted);
+    // Where windows have no pictures, nobody is asked for one.
+    window.context.set_window_pictures(false);
+    node->set(Prop::source, Value::text("picture:other"));
+    window.frame();
+    EXPECT_TRUE(node->has_state(State::fallback));
+    EXPECT_EQ(window.pictures.requests.back().source, "/mail.png");
+}
+
+TEST(StillPictureTest, AnotherWindowGetsItsChanceAtOnce) {
+    Window window;
+    window.context.set_window_pictures(true);
+    window.pictures.lost = true;
+    auto *node = window.add(Type::image);
+    node->set(Prop::width, px(40));
+    node->set(Prop::height, px(20));
+    node->set(Prop::source, Value::text("picture:mail"));
+    node->set(Prop::source, Value::text("/mail.png"), State::fallback);
+    window.frame();
+    window.frame();
+    EXPECT_TRUE(node->has_state(State::fallback));
+    window.pictures.lost = false;
+    node->set(Prop::source, Value::text("picture:other"));
+    window.frame();
+    EXPECT_FALSE(node->has_state(State::fallback));
+    EXPECT_EQ(window.pictures.requests.back().source, "picture:other");
+}
+
+TEST(StillPictureTest, HidingItMakesItTryAgain) {
+    Window window;
+    window.context.set_window_pictures(true);
+    window.pictures.lost = true;
+    auto *node = window.add(Type::image);
+    node->set(Prop::width, px(40));
+    node->set(Prop::height, px(20));
+    node->set(Prop::source, Value::text("picture:mail"));
+    window.frame();
+    window.frame();
+    EXPECT_TRUE(node->has_state(State::fallback));
+    window.pictures.lost = false;
+    node->set(Prop::visible, Value::boolean(false));
+    window.frame();
+    node->set(Prop::visible, Value::boolean(true));
+    window.frame();
+    EXPECT_FALSE(node->has_state(State::fallback));
+}
+
 } // namespace
 } // namespace minnow::ui

@@ -202,3 +202,67 @@ minnow.command("save", function(text)
   require("minnow.files").write { path = os.getenv("HOME") .. "/minnow-test/drive/note", text = text }
   process.launch { command = { "sleep", "7005" } }
 end)
+
+-- The window switcher from docs/recipes.md, with still pictures of windows.
+do
+  local switch = minnow.state { used = {}, selected = 1 }
+  local switcher
+  minnow.watch(function() return windows.active and windows.active.id end, function(id)
+    if not id then return end
+    local used = { id }
+    for _, other in ipairs(switch.used) do
+      if other ~= id then used[#used + 1] = other end
+    end
+    switch.used = used
+  end)
+  local ordered = minnow.computed(function()
+    local rank = {}
+    for place, id in ipairs(switch.used) do rank[id] = place end
+    local list = {}
+    for _, window in ipairs(windows.all) do list[#list + 1] = window end
+    table.sort(list, function(a, b) return (rank[a.id] or math.huge) < (rank[b.id] or math.huge) end)
+    return list
+  end)
+  local function chosen() return ordered()[switch.selected] end
+  local function move(steps)
+    local count = #ordered()
+    if count > 0 then switch.selected = (switch.selected - 1 + steps) % count + 1 end
+  end
+  switcher = ui.panel {
+    id = "switcher", position = "center", keyboard = "always", close_on_click_outside = true,
+    background = "#1e1e2ef0", color = colors.text, radius = 16, padding = 16,
+    on_open = function() switch.selected = #ordered() > 1 and 2 or 1 end,
+    on_key = function(event)
+      if event.key == "tab" then move(event.shift and -1 or 1) return true end
+      if event.key == "escape" then switcher:close() return true end
+      if event.key == "enter" then
+        local window = chosen()
+        if window then window:focus() end
+        switcher:close()
+        return true
+      end
+    end,
+    content = function()
+      return ui.row {
+        gap = 12, wrap = true, max_width = 1000,
+        ui.each { items = ordered, key = "id", function(window)
+          return ui.column {
+            gap = 8, width = 240, padding = 8, radius = 10,
+            background = function()
+              local selected = chosen()
+              return selected and selected.id == window.id and "#45475a" or "#00000000"
+            end,
+            ui.image {
+              id = "switcher-picture", width = 224, height = 126, radius = 6,
+              source = function() return window.picture or "" end,
+              refresh_every = 5,
+              fallback = { source = "icon:utilities-terminal", padding = 30 },
+            },
+            ui.text { function() return window.title end, shorten = "end" },
+          }
+        end },
+      }
+    end,
+  }
+  minnow.command("switcher", function() switcher:toggle() end)
+end

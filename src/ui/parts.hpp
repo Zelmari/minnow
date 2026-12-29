@@ -33,8 +33,9 @@ inline constexpr std::uint32_t hiding = 1U << 9;       // visible = false, but s
 inline constexpr std::uint32_t entered = 1U << 10;     // has done its State::enter
 inline constexpr std::uint32_t animated = 1U << 11;    // has running values
 inline constexpr std::uint32_t stacked = 1U << 12;     // a box that uses its StackPart
-inline constexpr std::uint32_t special = 1U << 13;     // may need the GPU, see Tree::special_
-inline constexpr std::uint32_t failed = 1U << 14;      // the GPU cannot draw it
+inline constexpr std::uint32_t special = 1U << 13; // may need State::fallback, see Tree::special_
+inline constexpr std::uint32_t failed = 1U
+                                        << 14; // the GPU cannot draw it, or a window has no picture
 inline constexpr std::uint32_t to_sync = style | children | text | inside;
 } // namespace flag
 
@@ -83,9 +84,12 @@ struct StackPart : Part {
 struct PicturePart : Part {
     std::unique_ptr<Picture> picture;
     std::unique_ptr<Picture> next; // another one, or in another size, that is loading
-    bool asked = false;            // for the current source, in this size and color
+    // A window without a picture, while the fallback is shown. It may get one later.
+    std::unique_ptr<Picture> window;
+    bool asked = false; // for the current source, in this size and color
     int width = 0, height = 0;
     paint::Color color;
+    float refresh_every = 0;
 };
 
 struct ShaderPart : Part {
@@ -175,6 +179,11 @@ inline bool holds_children(Type type) noexcept {
 // Whether this is what a window shows right now, and not a file.
 inline bool is_live(std::string_view source) noexcept {
     return source.starts_with(live_prefix);
+}
+
+// Whether this is what a window looked like at one moment.
+inline bool is_still(std::string_view source) noexcept {
+    return source.starts_with(still_prefix);
 }
 
 // Whether a node is the other one, or somewhere inside of it.

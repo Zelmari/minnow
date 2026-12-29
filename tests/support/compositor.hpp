@@ -191,8 +191,14 @@ struct Program {
     Size size;
     std::uint32_t color = 0;
     std::uint32_t format = 0x34325241;
-    enum class Fault : std::uint8_t { none, unknown, wrong_buffer } fault = Fault::none;
-    int captures = 0; // so far
+    enum class Fault : std::uint8_t { none, unknown, wrong_buffer, silent, stopped };
+    Fault fault = Fault::none;
+    bool always = false;                       // the fault stays
+    std::vector<std::uint32_t> shm_formats{0}; // ARGB8888
+    std::optional<std::uint32_t> right{};      // color of the right half
+    std::uint32_t transform = 0;               // as in wl_output
+    int asked = 0;                             // requests for a picture so far
+    int captures = 0;                          // and those that got one
 };
 
 class Compositor {
@@ -248,6 +254,9 @@ class Compositor {
     // Shows something else in it.
     void change_program(Program &program, std::uint32_t color, Size size);
     void remove_program(Program &program);
+    // How many lists of programs and how many captures clients have now.
+    std::size_t program_lists() const noexcept { return program_lists_.size(); }
+    std::size_t running_captures() const noexcept { return captures_.size(); }
 
     void set_blur(bool enabled);
     void finish_frames();
@@ -322,6 +331,7 @@ class Compositor {
     std::vector<std::unique_ptr<Held>> held_;
     std::vector<std::unique_ptr<Capture>> captures_;
     std::vector<std::unique_ptr<ProgramObject>> program_objects_;
+    std::vector<wl_resource *> program_lists_;
     std::vector<std::unique_ptr<Output>> removed_outputs_;
     std::vector<std::unique_ptr<Seat>> removed_seats_;
     bool dying_ = false; // objects vanish in no particular order

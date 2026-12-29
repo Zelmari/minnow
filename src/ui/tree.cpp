@@ -102,14 +102,15 @@ void Context::picture_changed(Handle element) {
     }
     Tree &tree = *node->tree_;
     auto &part = node->part<PicturePart>();
-    if (part.next != nullptr) {
-        // Also if there is no such picture.
+    // The old one may be a window that has changed meanwhile.
+    if (part.next != nullptr && (part.next->image() != nullptr || part.next->lost())) {
         part.picture = std::move(part.next);
     }
     tree.damage(*node);
     if (node->type_ == Type::image) {
         // A picture without a size of its own in the config only knows it now.
         tree.mark(*node, flag::style, flag::inside);
+        tree.check_window(*node);
     }
     tree.request_frame();
 }
@@ -477,6 +478,7 @@ void Tree::forget_layout(Node &node) noexcept {
         edit.stale = true;
     } else if (node.type_ == Type::icon || node.type_ == Type::image) {
         node.part<PicturePart>() = {};
+        node.flags_ &= ~flag::failed; // it may work the next time
     } else if (node.type_ == Type::shader) {
         node.part<ShaderPart>() = {};
     } else if (node.type_ == Type::box || node.type_ == Type::text || node.type_ == Type::button) {

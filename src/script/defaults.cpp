@@ -21,7 +21,7 @@ using ui::State;
 using Group = ui::Defaults::Group;
 
 constexpr std::string_view function_name = "ui.defaults";
-constexpr std::array value_tables{"shadow", "gradient", "change", "gpu"};
+constexpr std::array value_tables{"shadow", "gradient", "change", "gpu", "window_pictures"};
 
 // Options for all elements that are easier to find in the table for tooltips.
 struct TooltipOption {

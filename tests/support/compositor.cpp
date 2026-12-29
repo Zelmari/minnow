@@ -454,7 +454,8 @@ void Surface::commit() {
 // What a client has of a program: an entry of the list, or a source of pictures.
 struct Compositor::ProgramObject {
     Compositor &compositor;
-    Program *program; // null after its end
+    Program *program;             // null after its end
+    wl_resource *entry = nullptr; // of a list
 };
 
 struct Compositor::Capture {
@@ -475,7 +476,9 @@ struct Compositor::Capture {
         ext_image_copy_capture_session_v1_send_buffer_size(
             session, static_cast<std::uint32_t>(program->size.width),
             static_cast<std::uint32_t>(program->size.height));
-        ext_image_copy_capture_session_v1_send_shm_format(session, WL_SHM_FORMAT_ARGB8888);
+        for (const std::uint32_t format : program->shm_formats) {
+            ext_image_copy_capture_session_v1_send_shm_format(session, format);
+        }
         if (!modifiers.empty()) {
             wl_array array{.size = modifiers.size() * 8, .alloc = 0, .data = modifiers.data()};
             ext_image_copy_capture_session_v1_send_dmabuf_format(session, program->format, &array);
@@ -483,34 +486,81 @@ struct Compositor::Capture {
         ext_image_copy_capture_session_v1_send_done(session);
     }
 
+    // In the format of the buffer. Where alpha means nothing, it is 0.
+    void copy_shared(wl_shm_buffer *shared, std::vector<std::uint32_t> row) const {
+        const auto format = wl_shm_buffer_get_format(shared);
+        if (!std::ranges::contains(program->shm_formats, format)) {
+            compositor.faults.emplace_back("a picture in a format that was not offered");
+            return;
+        }
+        const bool swapped = format == WL_SHM_FORMAT_ABGR8888 || format == WL_SHM_FORMAT_XBGR8888;
+        const bool opaque = format == WL_SHM_FORMAT_XRGB8888 || format == WL_SHM_FORMAT_XBGR8888;
+        for (auto &pixel : row) {
+            if (swapped) {
+                pixel = (pixel & 0xff00ff00) | (pixel & 0xff) << 16 | (pixel >> 16 & 0xff);
+            }
+            if (opaque) {
+                pixel &= 0xffffff;
+            }
+        }
+        const auto stride = static_cast<std::size_t>(wl_shm_buffer_get_stride(shared));
+        wl_shm_buffer_begin_access(shared);
+        auto *to = static_cast<std::byte *>(wl_shm_buffer_get_data(shared));
+        for (int y = 0; y < program->size.height; ++y) {
+            std::memcpy(to + static_cast<std::size_t>(y) * stride, row.data(), row.size() * 4);
+        }
+        wl_shm_buffer_end_access(shared);
+    }
+
     // Copies the picture once there is something new.
     void go_on() {
         if (!asked || !changed || program == nullptr) {
             return;
         }
+        const auto fault = program->fault;
+        if (!program->always) {
+            program->fault = Program::Fault::none;
+        }
+        if (fault == Program::Fault::silent) {
+            return;
+        }
         asked = false;
-        const auto &dmabuf = *data_of<Dmabuf>(buffer);
-        const auto fault = std::exchange(program->fault, Program::Fault::none);
+        if (fault == Program::Fault::stopped) {
+            ext_image_copy_capture_session_v1_send_stopped(session);
+            return;
+        }
+        auto *shared = wl_shm_buffer_get(buffer);
+        const Size size = shared != nullptr ? Size{wl_shm_buffer_get_width(shared),
+                                                   wl_shm_buffer_get_height(shared)}
+                                            : data_of<Dmabuf>(buffer)->size;
         if (fault == Program::Fault::unknown) {
             ext_image_copy_capture_frame_v1_send_failed(frame, 0);
             return;
         }
-        if (fault == Program::Fault::wrong_buffer || dmabuf.size != program->size) {
+        if (fault == Program::Fault::wrong_buffer || size != program->size) {
             ext_image_copy_capture_frame_v1_send_failed(frame, 1);
             return;
         }
-        const std::vector<std::uint32_t> row(static_cast<std::size_t>(program->size.width),
-                                             program->color);
-        for (int y = 0; y < program->size.height; ++y) {
-            if (pwrite(dmabuf.file.get(), row.data(), row.size() * 4,
-                       static_cast<off_t>(dmabuf.offset +
-                                          static_cast<std::size_t>(y) * dmabuf.stride)) < 0) {
-                std::abort();
+        std::vector<std::uint32_t> row(static_cast<std::size_t>(program->size.width),
+                                       program->color);
+        if (program->right) {
+            std::fill(row.begin() + program->size.width / 2, row.end(), *program->right);
+        }
+        if (shared != nullptr) {
+            copy_shared(shared, std::move(row));
+        } else {
+            const auto &dmabuf = *data_of<Dmabuf>(buffer);
+            for (int y = 0; y < program->size.height; ++y) {
+                if (pwrite(dmabuf.file.get(), row.data(), row.size() * 4,
+                           static_cast<off_t>(dmabuf.offset +
+                                              static_cast<std::size_t>(y) * dmabuf.stride)) < 0) {
+                    std::abort();
+                }
             }
         }
         changed = false;
         ++program->captures;
-        ext_image_copy_capture_frame_v1_send_transform(frame, 0);
+        ext_image_copy_capture_frame_v1_send_transform(frame, program->transform);
         ext_image_copy_capture_frame_v1_send_damage(frame, 0, 0, program->size.width,
                                                     program->size.height);
         ext_image_copy_capture_frame_v1_send_presentation_time(frame, 0, 0, 0);
@@ -1057,25 +1107,33 @@ struct Compositor::Binder {
         return resource;
     }
 
+    static void list_program(Compositor &self, wl_resource *list, Program &program) {
+        static const struct ext_foreign_toplevel_handle_v1_interface impl{.destroy = destroy};
+        auto *handle = program_object(self, wl_resource_get_client(list),
+                                      ext_foreign_toplevel_handle_v1_interface, 0, &impl, &program);
+        data_of<ProgramObject>(handle)->entry = handle;
+        ext_foreign_toplevel_list_v1_send_toplevel(list, handle);
+        ext_foreign_toplevel_handle_v1_send_identifier(handle, program.identifier.c_str());
+        ext_foreign_toplevel_handle_v1_send_done(handle);
+    }
+
     static void bind_program_list(wl_client *client, void *data, std::uint32_t, std::uint32_t id) {
-        static const struct ext_foreign_toplevel_handle_v1_interface handle_impl{.destroy =
-                                                                                     destroy};
         static const struct ext_foreign_toplevel_list_v1_interface impl{
             .stop =
                 [](wl_client *, wl_resource *resource) {
+                    std::erase(data_of<Compositor>(resource)->program_lists_, resource);
                     ext_foreign_toplevel_list_v1_send_finished(resource);
                 },
             .destroy = destroy,
         };
         auto &self = *static_cast<Compositor *>(data);
         auto *list = wl_resource_create(client, &ext_foreign_toplevel_list_v1_interface, 1, id);
-        wl_resource_set_implementation(list, &impl, data, nullptr);
+        wl_resource_set_implementation(list, &impl, data, [](wl_resource *resource) {
+            std::erase(data_of<Compositor>(resource)->program_lists_, resource);
+        });
+        self.program_lists_.push_back(list);
         for (const auto &program : self.programs) {
-            auto *handle = program_object(self, client, ext_foreign_toplevel_handle_v1_interface, 0,
-                                          &handle_impl, program.get());
-            ext_foreign_toplevel_list_v1_send_toplevel(list, handle);
-            ext_foreign_toplevel_handle_v1_send_identifier(handle, program->identifier.c_str());
-            ext_foreign_toplevel_handle_v1_send_done(handle);
+            list_program(self, list, *program);
         }
     }
 
@@ -1113,6 +1171,9 @@ struct Compositor::Binder {
                         return;
                     }
                     capture->asked = true;
+                    if (capture->program != nullptr) {
+                        ++capture->program->asked;
+                    }
                     capture->go_on();
                 },
         };
@@ -1792,6 +1853,8 @@ Compositor::Compositor(Loop &loop) : Compositor(loop, Options()) {}
 Compositor::Compositor(Loop &loop, Options options)
     : loop_(loop), options_(std::move(options)), display_(wl_display_create()) {
     wl_display_init_shm(display_);
+    wl_display_add_shm_format(display_, WL_SHM_FORMAT_ABGR8888);
+    wl_display_add_shm_format(display_, WL_SHM_FORMAT_XBGR8888);
     for (const std::string_view interface :
          {"wl_compositor", "zxdg_output_manager_v1", "wp_viewporter",
           "wp_fractional_scale_manager_v1", "zwlr_layer_shell_v1", "xdg_wm_base",
@@ -2041,7 +2104,11 @@ Program &Compositor::add_program(Program program) {
             announce(interface);
         }
     }
-    return *programs.emplace_back(std::make_unique<Program>(std::move(program)));
+    auto &added = *programs.emplace_back(std::make_unique<Program>(std::move(program)));
+    for (auto *list : program_lists_) {
+        Binder::list_program(*this, list, added);
+    }
+    return added;
 }
 
 void Compositor::change_program(Program &program, std::uint32_t color, Size size) {
@@ -2063,6 +2130,9 @@ void Compositor::remove_program(Program &program) {
     for (const auto &object : program_objects_) {
         if (object->program == &program) {
             object->program = nullptr;
+            if (object->entry != nullptr) {
+                ext_foreign_toplevel_handle_v1_send_closed(object->entry);
+            }
         }
     }
     for (const auto &capture : captures_) {

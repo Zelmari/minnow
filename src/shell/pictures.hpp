@@ -1,6 +1,7 @@
 #pragma once
 
 #include "image/cache.hpp"
+#include "shell/window_pictures.hpp"
 #include "ui/tree.hpp"
 
 #include <functional>
@@ -24,6 +25,13 @@ class Pictures final : public ui::Pictures {
     void set_elements(ui::Context &elements) noexcept { elements_ = &elements; }
     // Where to look for pictures whose path does not begin with a slash or "~/".
     void set_folder(std::string folder) { folder_ = std::move(folder); }
+    // Where to get still pictures of windows. Without it, there are none. The connection
+    // must outlive this.
+    void set_connection(wayland::Connection &connection);
+    // Takes another picture of this window for everybody who shows one.
+    void take_window(std::string_view identifier);
+    // Null as long as nobody has asked for one.
+    const WindowPictures *windows() const noexcept { return windows_.get(); }
     image::Cache &cache() noexcept { return cache_; }
     // Whether some of them are still on their way.
     bool loading() const noexcept;
@@ -40,6 +48,8 @@ class Pictures final : public ui::Pictures {
     image::Cache cache_;
     std::function<void(const std::string &)> problem_;
     ui::Context *elements_ = nullptr;
+    wayland::Connection *connection_ = nullptr;
+    std::unique_ptr<WindowPictures> windows_;
     std::vector<const Shown *> shown_;
     std::string folder_;
     std::vector<std::size_t> reported_; // hashes of sources

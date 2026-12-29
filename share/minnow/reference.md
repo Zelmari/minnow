@@ -49,7 +49,7 @@ ui.bar {
 - **Typing** needs `autofocus = true` in the entry and a window with the keyboard. A popup with an entry has it if a click opened it. A `ui.panel`, and a popup that a command opens, need `keyboard = "always"`, and `"on_click"` is for something that stays on the desktop. `close_on_click_outside = true` makes a panel go away like a popup.
 - **Keys of the desktop** belong to the compositor. Add `minnow.command("launcher", function() launcher:toggle() end)`, and let the compositor run `minnowctl call launcher`. `minnow doc "Keys, and starting with the session"` has the lines for each compositor.
 - **Several monitors:** a bar is on all of them, and `monitor = "DP-1"` puts it on one. Sizes are logical pixels, so the scale of a monitor needs no work. An `id` that exists once for each monitor should contain `monitor.name`.
-- **The CPU draws everything:** elements, shadows, gradients, pictures and animations. A graphics driver costs more memory than the whole bar, so it is loaded only while one of three things is shown: `ui.shader`, `blur = 12` of an element, or `window.live_picture` in `ui.image`. Use them only if the user wants such an effect, and always with a `fallback` for computers without a graphics card. `minnow check` lists the lines that load the driver, and `minnow shot` shows the `fallback`. `blur = true` on a window is done by the compositor and loads nothing. `minnow doc drawing` has the costs.
+- **The CPU draws everything:** elements, shadows, gradients, pictures and animations. A graphics driver costs more memory than the whole bar, so it is loaded only while one of three things is shown: `ui.shader`, `blur = 12` of an element, or `window.live_picture` in `ui.image`. Use them only if the user wants such an effect, and always with a `fallback` for computers without a graphics card. `minnow check` lists the lines that load the driver, and `minnow shot` shows the `fallback`. `blur = true` on a window is done by the compositor and loads nothing. `minnow doc drawing` has the costs. For window switchers and taskbars, `window.picture` with `refresh_every` and `fallback = { source = "icon:" .. app.icon }` is drawn by the CPU and loads nothing.
 
 ## Rules
 
@@ -701,7 +701,7 @@ Shows a picture from a file.
 
 `source` is a path or a `file://` address, not a web address: load such a picture with `process.run` and `curl` into a file first. A path without `/` or `~` at the beginning starts in the folder of the config. `window.live_picture` from `minnow.windows` is a source as well, and shows what that window shows.
 
-Options that not all elements have: `source`, `fit`.
+Options that not all elements have: `source`, `refresh_every`, `fit`.
 
 ```lua
 ui.image { source = "~/Pictures/cat.jpg", width = 200, height = 120, fit = "cover", radius = 8 }
@@ -933,7 +933,8 @@ Except for `text`, `max_lines`, `shorten` and `shorten_text`, elements inside us
 Icons are as high and wide as their `size`.
 
 - `name`: string, list of strings. The name of an icon, such as `"firefox"`, or the path of a picture, which starts with `/` or `~`. Of a list, it shows the first that exists: `{ app.icon, "application-x-executable" }`. `nil`, `false` and empty names in it are skipped. For `icon`.
-- `source`: string. The path of a picture, or a picture from another program, such as `item.icon` of a tray icon. `~` is your home folder. For `image`.
+- `source`: string. The path of a picture, or a picture from another program, such as `item.icon` of a tray icon. `~` is your home folder. `"icon:firefox"` is an icon by name, which is as large as fits. For `image`.
+- `refresh_every`: number, 0 to 86400. For `window.picture`: takes a new picture after so many seconds while it is shown. `0`: only when it appears, and when `window:take_picture()` asks for it. For `image`.
 - `fit`: `"contain"`, `"cover"`, `"fill"`, `"none"`, default `"contain"`. `"contain"` shows all of it, `"cover"` fills the space and cuts off the rest, `"fill"` stretches it. For `image`.
 
 ### Shaders
@@ -1035,7 +1036,7 @@ Tables with other values for options while something is true: `hover = { backgro
 
 `enter` and `leave` also work on the element that `content` returns: `enter` when the window opens, and the window waits for `leave` before it closes.
 
-- `fallback`: table of options. While it needs the graphics card but cannot use it: for `ui.shader`, `blur` and live pictures of windows.
+- `fallback`: table of options. While something cannot be shown: a shader, `blur` or a live picture of a window without the graphics card, or a window that gives no picture.
 - `hover`: table of options. While the pointer is over it.
 - `focused`: table of options. While it has the keyboard.
 - `pressed`: table of options. While the mouse button is held down on it.
@@ -3836,9 +3837,9 @@ They come from standard protocols, so a taskbar works on Seaside, Sway, labwc, n
 | `maximize` | yes | | yes | yes | yes |
 | `workspace`, `attention`, `move` | yes | yes | | yes | yes |
 | `sandbox` | yes | yes | | | |
-| `live_picture` | yes | yes | yes | | |
+| `picture`, `live_picture` | yes | yes | yes | | |
 
-`live_picture` needs Sway 1.12 or labwc 0.20. On Hyprland nobody has tried it yet.
+Pictures of windows need Sway 1.12 or labwc 0.20. niri 26.04 has no way to get them, and on Hyprland nobody has tried it yet. The compositor decides what they show: it can refuse a window that it protects, and then `fallback` counts.
 
 Titles and app names are chosen by the apps. An app can claim any name, so do not trust them. Minnow updates titles at most ten times a second. While a menu is open, there may be no `active` window. The example of `windows.active` keeps the title.
 
@@ -3895,7 +3896,7 @@ end)
 
 Whether this compositor can do something. The answer updates what is shown.
 
-- `feature`: one of `"focus"`, `"close"`, `"minimize"`, `"maximize"`, `"fullscreen"`, `"move"`, `"workspace"`, `"attention"`, `"sandbox"`, `"live_picture"`. What it should be able to do.
+- `feature`: one of `"focus"`, `"close"`, `"minimize"`, `"maximize"`, `"fullscreen"`, `"move"`, `"workspace"`, `"attention"`, `"sandbox"`, `"picture"`, `"live_picture"`. What it should be able to do.
 
 Returns true or false. Whether it can.
 
@@ -3934,7 +3935,24 @@ One window. `exists` is false once it is gone.
 - `fullscreen`: true or false. Whether it covers the whole monitor. Set it to change that. **Can be set.**
 - `attention`: true or false. Whether its app wants you to look at it.
 - `sandbox`: string or `nil`. The name by which a sandbox such as Flatpak knows the app. Unlike `app_id`, the app cannot fake it. `nil`: No sandbox is known. That does not prove that there is none.
+- `picture`: string or `nil`. What it looked like when an element with this picture appeared. Use it as the `source` of `ui.image`. The processor draws it, so this loads no graphics driver, unlike `live_picture`. `nil`: The compositor cannot do it. For a moment also for a new window, or when windows look exactly the same, because Minnow does not guess.
 - `live_picture`: string or `nil`. What it shows, while it changes. Use it as the `source` of `ui.image`. Only the graphics card can draw this, so Minnow loads its driver while such a picture is on the screen. `nil`: The compositor cannot do it. For a moment also for a new window, or when windows look exactly the same, because Minnow does not guess.
+
+### `window:take_picture()`
+
+Takes a new `picture` for every element that shows one of this window, also if the window is behind others. The old one stays until the new one is there.
+
+Fails if: The compositor cannot do it.
+
+If nothing shows its picture, this does nothing. To take one again and again, use `refresh_every` of `ui.image`.
+
+```lua
+minnow.command("new-pictures", function()
+  if windows.supports("picture") then
+    for _, window in ipairs(windows.all) do window:take_picture() end
+  end
+end)
+```
 
 ### `window:focus()`
 
@@ -3979,6 +3997,7 @@ What a compositor may be able to do with windows.
 - `"workspace"`: `window.workspace` and `windows.on()`
 - `"attention"`: `window.attention`
 - `"sandbox"`: `window.sandbox`
+- `"picture"`: `window.picture` and `window:take_picture()`
 - `"live_picture"`: `window.live_picture`
 
 # minnow.workspaces

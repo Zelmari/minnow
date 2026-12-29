@@ -55,7 +55,7 @@ protocols = declare_dependency(
 wayland = declare_dependency(
   include_directories: include,
   link_with: static_library('minnow-wayland',
-    'activation.cpp', 'clipboard.cpp', 'connection.cpp', 'cursor_image.cpp', 'geometry.cpp',
+    'activation.cpp', 'capture.cpp', 'clipboard.cpp', 'connection.cpp', 'cursor_image.cpp', 'geometry.cpp',
     'idle.cpp', 'keep_awake.cpp', 'keyboard.cpp', 'layer_window.cpp', 'monitor_power.cpp', 'output.cpp', 'popup.cpp', 'seat.cpp',
     'session_lock.cpp', 'shared_memory.cpp', 'toplevel.cpp', 'window.cpp',
     dependencies: [base, protocols, xkbcommon],

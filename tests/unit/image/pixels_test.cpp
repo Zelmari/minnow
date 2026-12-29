@@ -221,6 +221,29 @@ TEST(Raw, ConvertsEveryFormat) {
     EXPECT_EQ(at(*clear, 0, 0), 0x80800020U);
 }
 
+TEST(Raw, ReadsPicturesOfWindowsInEveryOrder) {
+    struct Case {
+        Order order;
+        std::uint32_t given, wanted;
+    };
+    // Where alpha means nothing, it is 0 here.
+    for (const auto [order, given, wanted] :
+         {Case{Order::argb, 0x80402010, 0x80402010}, Case{Order::abgr, 0x80102040, 0x80402010},
+          Case{Order::xrgb, 0x00402010, 0xff402010}, Case{Order::xbgr, 0x00102040, 0xff402010}}) {
+        SCOPED_TRACE(static_cast<int>(order));
+        const std::vector<std::uint32_t> pixels(std::size_t{64} * 64, given);
+        const auto same = from_pixels(pixels.data(), 64, 64, order, as_it_is);
+        ASSERT_TRUE(same);
+        EXPECT_EQ(at(*same, 63, 63), wanted);
+        // Shrinking reads the rows another way.
+        const auto small =
+            from_pixels(pixels.data(), 64, 64, order, {.width = 8, .height = 8, .fit = Fit::cover});
+        ASSERT_TRUE(small);
+        EXPECT_EQ(small->width(), 8);
+        EXPECT_EQ(at(*small, 4, 4), wanted);
+    }
+}
+
 TEST(Raw, RefusesSizesThatDoNotMatchTheData) {
     const std::vector<std::uint8_t> data(64);
     constexpr auto huge = std::numeric_limits<std::int64_t>::max();

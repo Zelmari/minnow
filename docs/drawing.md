@@ -8,6 +8,8 @@
 | Blur inside a window | `blur` of any element, also in `ui.defaults` | [Frosted glass](recipes.md#frosted-glass) |
 | What another window shows | `window.live_picture` as the `source` of `ui.image` | [Previews of all windows](recipes.md#previews-of-all-windows) |
 
+Still pictures of windows need no driver either: `window.picture` is drawn by the processor, see [below](#still-pictures-of-windows).
+
 Blur *behind* a window, such as a bar that is not quite opaque, needs none of this: `blur = true` of the window asks the compositor for it.
 
 Only the window with such an element is drawn by the graphics card. When the last one is gone, the processor draws that window again, and half a minute later the driver is unloaded.
@@ -79,6 +81,58 @@ ui.defaults { gpu = { enabled = false } }
 | `shader_size` | The most words and signs in a shader, once its macros and functions are where they are used. Everything waits while the driver compiles one |
 
 What they are if you say nothing is in [the list of defaults](styling.md#what-minnow-does-if-you-say-nothing). Limits for memory and shaders count from the next time the driver is loaded.
+
+## Still pictures of windows
+
+`window.picture` shows what a window looked like when the element appeared. It suits window switchers and taskbars, where a picture that is a few seconds old is good enough:
+
+```lua
+local ui = require("minnow.ui")
+local windows = require("minnow.windows")
+
+ui.panel {
+  id = "windows",
+  content = function()
+    return ui.row {
+      ui.each {
+        items = function() return windows.all end,
+        key = "id",
+        function(window)
+          return ui.image {
+            source = function() return window.picture or "" end,
+            width = 224, height = 126,
+            refresh_every = 5, -- a new one every 5 seconds while it is on the screen
+            fallback = { source = "icon:firefox" }, -- if the window gives no picture
+          }
+        end,
+      },
+    }
+  end,
+}
+```
+
+- **Nothing runs while nothing is shown.** Minnow asks the compositor for a picture, in ARGB, ABGR, XRGB or XBGR with 8 bits a channel, when an element appears, and again after `refresh_every` seconds, but only if the last one was drawn. Behind the lock screen, on a monitor that is off or in a list that is scrolled away, no new picture is taken. `window:take_picture()` asks for one at once.
+- **A picture is as small as the element.** The compositor gives the whole window, which Minnow makes small at once and then lets go. Elements that show the same window in the same size share one picture.
+- **The whole window counts until it is small.** A window on a 4K monitor is about 32 MiB while its picture is taken. Minnow takes several at the same time only while all of them and the small pictures together fit into `memory`. One is always allowed, so a single large window costs `memory` plus that window, for a moment.
+- **`fallback` counts** if the compositor cannot take pictures, refuses a window, does not answer within `patience` seconds, if the window is turned, wider or higher than 8192 pixels like for live pictures, or larger than 64 MiB, or if the pictures would need more than `memory`. If an earlier picture of the window exists, it stays instead. The log says why, once until the window gives a picture again, for example `No picture of window 7f3a. It did not answer within 'patience' of window_pictures`. A window that closed is no problem and is not logged.
+- **Never on the lock screen** and never in `minnow shot`: there, only `fallback` is shown.
+
+| Entry of `window_pictures` in `ui.defaults` | What it does |
+| --- | --- |
+| `memory` | The most for all pictures together, in MiB, including the windows that are being taken |
+| `at_once` | How many windows are asked at the same time |
+| `patience` | Seconds until a window that does not answer has no picture |
+
+Measured with Sway 1.12 without a screen, in a release build:
+
+| | Memory of Minnow's own |
+| --- | --- |
+| 30 windows of 1920 by 1053 pixels, each shown in 224 by 126 | 2.7 MiB more than the same panel without pictures |
+| After the panel closed | 84 KiB more than before it opened |
+| Whole windows mapped at the same time, 30 of 1920 by 1053 | 27 MiB at most, three at once |
+| The same with four windows of 3840 by 2133 | 32 MiB at most, one at a time. With `memory = 1000`, 96 MiB |
+
+While the panel is closed, Minnow does nothing for its pictures: two wakeups in ten seconds, as without them.
 
 ## Good to know
 

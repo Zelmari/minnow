@@ -27,6 +27,7 @@ Each recipe is a whole config. Copy it into `~/.config/minnow/init.lua`, or into
 - [A shader behind the clock](#a-shader-behind-the-clock)
 - [Frosted glass](#frosted-glass)
 - [Previews of all windows](#previews-of-all-windows)
+- [A window switcher](#a-window-switcher)
 - [Moving from Waybar](#moving-from-waybar)
 - [Keys, and starting with the session](#keys-and-starting-with-the-session)
 
@@ -1925,6 +1926,98 @@ ui.panel {
     }
   end,
 }
+```
+
+## A window switcher
+
+Pictures of all windows, the one you used last first. Bind a key of your compositor to `minnowctl call switcher`. Tab, Shift+Tab and the arrow keys choose, Enter goes there, Escape closes it.
+
+These are still pictures: the processor draws them, so they work without a graphics card, and they cost nothing while the switcher is closed. Each one is taken again every 5 seconds while you look. A window that gives no picture shows the icon of its app. Seaside, Sway and labwc can do this, also for minimized windows and those on other workspaces.
+
+```lua
+local minnow = require("minnow")
+local ui = require("minnow.ui")
+local windows = require("minnow.windows")
+local apps = require("minnow.apps")
+
+local state = minnow.state { used = {}, selected = 1 }
+local switcher
+
+-- The ids of windows, the last one that was active first.
+minnow.watch(function() return windows.active and windows.active.id end, function(id)
+  if not id then return end
+  local used = { id }
+  for _, other in ipairs(state.used) do
+    if other ~= id then used[#used + 1] = other end
+  end
+  state.used = used
+end)
+
+local ordered = minnow.computed(function()
+  local rank = {}
+  for place, id in ipairs(state.used) do rank[id] = place end
+  local list = {}
+  for _, window in ipairs(windows.all) do list[#list + 1] = window end
+  table.sort(list, function(a, b) return (rank[a.id] or math.huge) < (rank[b.id] or math.huge) end)
+  return list
+end)
+
+local function chosen() return ordered()[state.selected] end
+
+local function move(steps)
+  local count = #ordered()
+  if count > 0 then state.selected = (state.selected - 1 + steps) % count + 1 end
+end
+
+local function icon_of(window)
+  local app = apps.find(window.app_id)
+  return "icon:" .. (app and app.icon or "application-x-executable")
+end
+
+switcher = ui.panel {
+  id = "switcher", position = "center", keyboard = "always", close_on_click_outside = true,
+  background = "#1e1e2ef0", color = "#cdd6f4", radius = 16, padding = 16,
+  on_open = function() state.selected = #ordered() > 1 and 2 or 1 end,
+  on_key = function(event)
+    if event.key == "tab" then move(event.shift and -1 or 1) return true end
+    if event.key == "right" then move(1) return true end
+    if event.key == "left" then move(-1) return true end
+    if event.key == "escape" then switcher:close() return true end
+    if event.key == "enter" then
+      local window = chosen()
+      if window then window:focus() end
+      switcher:close()
+      return true
+    end
+  end,
+  content = function()
+    return ui.row {
+      gap = 12, wrap = true, max_width = 1000,
+      ui.each {
+        items = ordered,
+        key = "id",
+        function(window)
+          return ui.column {
+            gap = 8, width = 240, padding = 8, radius = 10,
+            background = function()
+              local selected = chosen()
+              return selected and selected.id == window.id and "#45475a" or "#00000000"
+            end,
+            ui.image {
+              width = 224, height = 126, radius = 6,
+              source = function() return window.picture or "" end,
+              refresh_every = 5,
+              fallback = { source = function() return icon_of(window) end, padding = 30 },
+            },
+            ui.text { function() return window.title end, shorten = "end" },
+          }
+        end,
+      },
+    }
+  end,
+}
+
+minnow.command("switcher", function() switcher:toggle() end)
 ```
 
 ## Moving from Waybar

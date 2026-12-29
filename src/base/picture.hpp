@@ -8,6 +8,19 @@
 
 namespace minnow {
 
+// Begins the name of a still picture of a window in a config. The rest is its
+// identifier in ext_foreign_toplevel_list_v1. Live ones are in gpu_reason.hpp.
+inline constexpr std::string_view still_prefix = "picture:";
+
+// What a config says about still pictures of windows with ui.defaults. Minnow's own
+// values are in src/ui/defaults.toml.
+struct WindowPictureSettings {
+    float memory;   // the most for all that are shown, in MiB
+    float at_once;  // how many windows are asked at the same time
+    float patience; // seconds until a window that does not answer has no picture
+    bool operator==(const WindowPictureSettings &) const = default;
+};
+
 // Premultiplied ARGB, row by row.
 struct Pixels {
     int width = 0;
