@@ -91,7 +91,7 @@ Result<void> LayerWindow::create_role() {
 }
 
 void LayerWindow::destroy_role() noexcept {
-    lent_ = returning_ = false;
+    appeared_ = lent_ = returning_ = false;
     role_.reset();
 }
 
@@ -109,6 +109,11 @@ void LayerWindow::send_keyboard() {
     if (mode == KeyboardMode::on_demand &&
         zwlr_layer_surface_v1_get_version(role_.get()) <
             ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND_SINCE_VERSION) {
+        mode = KeyboardMode::none;
+    }
+    // niri gives the keyboard to a window that wants it on demand as soon as it
+    // appears, even without a click.
+    if (mode == KeyboardMode::on_demand && !appeared_) {
         mode = KeyboardMode::none;
     }
     zwlr_layer_surface_v1_set_keyboard_interactivity(role_.get(), static_cast<std::uint32_t>(mode));
@@ -138,6 +143,14 @@ void LayerWindow::take_keyboard_back() {
     if (lent_ && !popups_need_keyboard()) {
         lent_ = false;
         returning_ = here; // until the compositor has heard of it
+        send_keyboard();
+        changed();
+    }
+}
+
+void LayerWindow::appeared() {
+    appeared_ = true;
+    if (!lent_ && options_.keyboard == KeyboardMode::on_demand) {
         send_keyboard();
         changed();
     }

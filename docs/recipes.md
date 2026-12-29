@@ -1644,4 +1644,4 @@ hl.on("hyprland.start", function() hl.exec_cmd("minnow") end)
 <keybind key="W-d"><action name="Execute" command="minnowctl call launcher" /></keybind>
 ```
 
-`minnow-lock` is [the lock screen](lock-screen.md) of Minnow. As a key of its own it also works if Minnow has a problem.
+`minnow-lock` is [the lock screen](lock-screen.md) of Minnow. As a key of its own it also works if Minnow has a problem. Another screen locker, such as `swaylock -f`, works the same way.

@@ -879,14 +879,16 @@ class PanelTest : public KeyboardTest {
     void toggle_window(const std::string &name) const {
         in_other([&] { EXPECT_EQ(ctl({"call", name}).code, 0); });
     }
-    void start_panel(const std::string &keyboard) {
+    void start_panel(const std::string &keyboard, const std::string &layer = "top") {
         auto config = windows("none", keyboard);
+        config.insert(config.find("close_on_click_outside = true"), "layer = \"" + layer + "\", ");
         config.insert(config.find("close_on_click_outside = true"), R"(content = function()
             return ui.button { width = 200, height = 40, on_click = function() log("in") end,
               on_enter = function() state.over = true end,
               on_leave = function() state.over = false end }
           end, )");
-        start(config + R"(minnow.command("over", function() return tostring(state.over) end))");
+        start(config + R"(minnow.command("over", function() return tostring(state.over) end)
+            minnow.command("panel", function() panel:toggle() end))");
     }
     static void expect_over(const std::string &expected) {
         until([&] { return ctl({"call", "over"}).output.starts_with(expected); });
@@ -1083,6 +1085,23 @@ TEST_P(PanelMouseFocusTest, APanelClosesWhenAnotherProgramGetsTheKeyboard) {
 
 TEST_P(PanelMouseFocusTest, OnlyAClickElsewhereClosesAPanelThatAlwaysHasTheKeyboard) {
     try_panel("always");
+}
+
+// niri would give it the keyboard as soon as it appears, at least on the overlay layer.
+TEST_P(PanelTest, APanelThatACommandOpensLeavesTheKeyboardAlone) {
+    start_panel("on_click", "overlay");
+    ctl({"call", "log"});
+    toggle_window("first");
+    expect_color(monitor(), 600, 400, green);
+    type_into_other();
+    ctl({"call", "panel"});
+    expect_log("panel ");
+    expect_color(monitor(), 1064, 380, blue);
+    type_into_other();
+    // A click still gives it the keyboard.
+    use_panel();
+    close_panel();
+    EXPECT_EQ(log(), "");
 }
 
 TEST_P(PanelTest, APanelKeepsTheKeyboardWhenItsSizeChanges) {

@@ -99,6 +99,7 @@ struct Surface {
 
     // Role state.
     Layer layer;
+    std::uint32_t keyboard_when_mapped = 0; // what layer.keyboard was then
     Output *output = nullptr;
     Positioner positioner;
     Surface *parent = nullptr;
