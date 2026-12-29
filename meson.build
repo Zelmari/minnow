@@ -37,6 +37,9 @@ if get_option('optimization') == '3'
   add_project_arguments('-Os', language: ['c', 'cpp'])
 endif
 add_project_link_arguments('-Wl,--gc-sections', '-Wl,-z,relro,-z,now', language: ['c', 'cpp'])
+# With link-time optimization the code is compiled again while linking, and only with these there
+# the linker can drop the tables and functions that nothing uses.
+add_project_link_arguments('-ffunction-sections', '-fdata-sections', language: ['c', 'cpp'])
 # A twentieth of the size for the list of addresses that the loader has to write at start.
 add_project_link_arguments(cpp.get_supported_link_arguments('-Wl,-z,pack-relative-relocs'),
   language: ['c', 'cpp'])
