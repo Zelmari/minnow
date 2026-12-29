@@ -276,9 +276,8 @@ TEST_P(EffectsTest, WindowsInASandboxAreShownButSeeNothing) {
     EXPECT_EQ(log(), "");
 }
 
-// A picture in two windows at once, here in two bars. Only one of them shows it, and the
-// other shows nothing, not even the fallback. The same happens with a bar on each monitor.
-TEST_P(EffectsTest, DISABLED_APictureCanBeShownTwice) {
+// A picture in two windows at once, here in two bars. Both show it, from one copy.
+TEST_P(EffectsTest, APictureCanBeShownTwice) {
     start_programs();
     tell({"open", "one"});
     start(previews() + R"(
@@ -305,6 +304,21 @@ class TwoMonitorsTest : public EffectsTest {
   protected:
     TwoMonitorsTest() { monitors = 2; }
 };
+
+// The same with a bar on each monitor.
+TEST_P(TwoMonitorsTest, APictureCanBeShownOnEachMonitor) {
+    start_programs();
+    tell({"open", "one"});
+    start(previews());
+    for (const auto *color : {"#ff00ff", "#0000ff"}) {
+        tell({"color", "one", color});
+        const auto argb =
+            0xff000000U | static_cast<std::uint32_t>(std::stoul(color + 1, nullptr, 16));
+        expect_preview(0, argb, "HEADLESS-1");
+        expect_preview(0, argb, "HEADLESS-2");
+    }
+    EXPECT_EQ(log(), "");
+}
 
 // Fails about once in five runs, as the previous one does, after a monitor comes or goes.
 TEST_P(TwoMonitorsTest, DISABLED_PreviewsFollowTheMonitors) {

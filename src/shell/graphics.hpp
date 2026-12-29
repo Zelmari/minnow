@@ -39,12 +39,24 @@ class Graphics {
     // What the config says about it.
     void use(const gpu::Settings &settings);
 
+    // A picture of another window for every element that shows it, so that the compositor
+    // copies the window only once. `changed` tells each of them.
+    struct Live {
+        Live(gpu::Sharing &sharing, const std::string &name, gpu::Reason reason)
+            : window(name), live(sharing, name, std::move(reason), [this] { changed.emit(); }) {}
+        std::string window;
+        Signal<> changed;
+        gpu::LiveWindow live;
+    };
+    std::shared_ptr<Live> live(std::string_view window, gpu::Reason reason);
+
   private:
     gpu::Gpu gpu_;
     gpu::Sharing sharing_; // goes first
     std::string problem_;
     std::optional<gpu::Settings> settings_;
     Loop::Timer tell_; // because a window can give up in the middle of a frame
+    std::vector<std::weak_ptr<Live>> lives_;
     Signal<const Error &>::Listener given_up_;
 };
 
@@ -76,7 +88,8 @@ class WindowEffects final : public ui::Effects {
     struct Preview {
         ui::Handle element;
         std::string window{};
-        std::unique_ptr<gpu::LiveWindow> live{};
+        std::shared_ptr<Graphics::Live> live{};
+        Signal<>::Listener changed{};
     };
     Graphics &graphics_;
     ui::Context &context_;

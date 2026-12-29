@@ -27,6 +27,19 @@ void Graphics::use(const gpu::Settings &settings) {
     }
 }
 
+std::shared_ptr<Graphics::Live> Graphics::live(std::string_view window, gpu::Reason reason) {
+    std::erase_if(lives_, [](const auto &live) { return live.expired(); });
+    // One that is over stays so for those who have it, but a new element tries again.
+    for (const auto &weak : lives_) {
+        if (auto live = weak.lock(); live->window == window && !live->live.over()) {
+            return live;
+        }
+    }
+    auto live = std::make_shared<Live>(sharing_, std::string(window), std::move(reason));
+    lives_.push_back(live);
+    return live;
+}
+
 WindowEffects::WindowEffects(Graphics &graphics, ui::Context &context, wayland::Window &window,
                              gpu::Reason reason, Complain complain)
     : graphics_(graphics), context_(context), window_(window), complain_(std::move(complain)) {
@@ -103,14 +116,16 @@ ui::Effects::Live WindowEffects::live(ui::Node &node, std::string_view window) {
     }
     if (preview->live == nullptr || preview->window != window) {
         preview->window = window;
-        preview->live = std::make_unique<gpu::LiveWindow>(
-            graphics_.sharing(), std::string(window),
-            gpu::Reason{gpu::Feature::live_window, std::string(node.get(ui::Prop::place).text())},
+        preview->live =
+            graphics_.live(window, gpu::Reason{gpu::Feature::live_window,
+                                               std::string(node.get(ui::Prop::place).text())});
+        preview->changed = preview->live->changed.listen(
             [&context = context_, element] { context.live_changed(element); });
     }
-    const auto *picture = preview->live->picture();
+    auto &live = preview->live->live;
+    const auto *picture = live.picture();
     if (picture == nullptr) {
-        return {.over = preview->live->over()};
+        return {.over = live.over()};
     }
     return {.width = picture->width(), .height = picture->height(), .picture = picture};
 }
