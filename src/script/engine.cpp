@@ -172,6 +172,10 @@ std::uint16_t Engine::file_number(std::string_view name) {
     return static_cast<std::uint16_t>(found - files_.begin());
 }
 
+std::string Engine::place_name(std::uint16_t file, std::uint32_t line) const {
+    return std::string(file_name(file)) + ":" + std::to_string(line);
+}
+
 std::string_view Engine::file_name(std::uint16_t number) const noexcept {
     return number < files_.size() ? std::string_view(files_[number]) : std::string_view{};
 }
@@ -705,6 +709,12 @@ void Engine::explain(Problem &problem, std::string_view source) const {
 void Engine::report(Problem problem) {
     if (options_.problem) {
         options_.problem(problem);
+    }
+}
+
+void Engine::report_once(Problem problem) {
+    if (is_new(problem)) {
+        report(std::move(problem));
     }
 }
 

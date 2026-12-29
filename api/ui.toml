@@ -168,7 +168,7 @@ ui.icon { name = "audio-volume-high-symbolic", size = 20 }
 [[element]]
 name = "image"
 summary = "Shows a picture from a file."
-description = "`source` is a path or a `file://` address, not a web address: load such a picture with `process.run` and `curl` into a file first. A path without `/` or `~` at the beginning starts in the folder of the config."
+description = "`source` is a path or a `file://` address, not a web address: load such a picture with `process.run` and `curl` into a file first. A path without `/` or `~` at the beginning starts in the folder of the config. `window.live_picture` from `minnow.windows` is a source as well, and shows what that window shows."
 example = '''
 ui.image { source = "~/Pictures/cat.jpg", width = 200, height = 120, fit = "cover", radius = 8 }
 '''
@@ -210,6 +210,31 @@ name = "graph"
 summary = "A line through a list of numbers, oldest first."
 example = '''
 ui.graph { points = { 1, 5, 3, 8, 6 }, min = 0, max = 10, width = 120, height = 40, fill_color = "#5080d060" }
+'''
+
+[[element]]
+name = "shader"
+summary = "Is painted by a small program of yours that runs on the graphics card."
+description = """
+`code` is GLSL ES 3.00 with a function `vec4 color(vec2 position)`. It returns red, green, blue and alpha from 0 to 1. `position` and `size` are in real pixels, from the top left corner.
+
+Every `uniform float` and `uniform vec4` gets its value from `inputs`. Two have a value of their own if they are not in there: `time`, the seconds since the element appeared, and `scale`, the real pixels in a logical one. A shader that uses `time` is drawn again and again, and one that does not is only drawn when something changes.
+
+Minnow loads the graphics driver while a shader is on the screen, which takes 20 to 32 MiB. If that is not possible or the code has a mistake, the shader draws nothing, and the options in `fallback` count. The page "How Minnow draws" has more about this.
+"""
+example = '''
+ui.shader {
+  width = 200, height = 40, radius = 8,
+  inputs = { strength = 0.5, tint = "#5080d0" },
+  fallback = { background = "#5080d0" },
+  code = [[
+    uniform float strength;
+    uniform vec4 tint;
+    vec4 color(vec2 position) {
+      return vec4(tint.rgb, strength * position.x / size.x);
+    }
+  ]],
+}
 '''
 
 [[element]]
@@ -320,6 +345,7 @@ properties = [
   { name = "border_color", summary = "The color of the border." },
   { name = "shadow", summary = "`{ y = 2, blur = 8, color = \"#00000080\" }`. It also takes `x`, `spread` and `inside = true`. A list of them draws several.", synonyms = ["box_shadow", "shadows", "elevation"] },
   { name = "opacity", summary = "From 0, which cannot be seen, to 1.", synonyms = ["alpha"] },
+  { name = "blur", summary = "Blurs what is behind it inside of the window, as much as `blur()` in CSS. Minnow loads the graphics driver for this, see `ui.shader`. To blur what is behind the window, use the option of the window.", synonyms = ["backdrop_blur", "backdrop_filter", "blur_radius"] },
   { name = "transition", summary = "How long changes take. `0.2` seconds for everything, or `{ background = 0.2, width = { duration = 0.3, easing = \"ease_out\", delay = 0.1 } }`. Easings are `linear`, `ease`, `ease_in`, `ease_out`, `ease_in_out`, or the four numbers of a CSS `cubic-bezier`.", synonyms = ["transitions", "animation", "animate", "animation_duration"] },
   { name = "enter_transition", summary = "How long `enter` takes if `transition` says nothing about it. Written like `transition`." },
   { name = "leave_transition", summary = "The same for `leave`." },
@@ -358,6 +384,16 @@ properties = [
   { name = "name", list = true, summary = "The name of an icon, such as `\"firefox\"`, or the path of a picture, which starts with `/` or `~`. Of a list, it shows the first that exists: `{ app.icon, \"application-x-executable\" }`. `nil`, `false` and empty names in it are skipped.", synonyms = ["icon", "icon_name"] },
   { name = "source", summary = "The path of a picture, or a picture from another program, such as `item.icon` of a tray icon. `~` is your home folder.", synonyms = ["src", "path", "file", "image", "url"] },
   { name = "fit", summary = "`\"contain\"` shows all of it, `\"cover\"` fills the space and cuts off the rest, `\"fill\"` stretches it.", synonyms = ["object_fit", "fill_mode", "content_fit"] },
+]
+
+[[group]]
+name = "Shaders"
+summary = "What `ui.shader` runs on the graphics card."
+properties = [
+  { name = "code", summary = "The program, see `ui.shader`.", synonyms = ["shader", "glsl", "fragment_shader"] },
+  { name = "inputs", summary = "Values for its uniforms by name: `{ strength = 0.5, tint = \"#5080d0\" }`. `true` is 1 and `false` is 0. With `transition`, they change smoothly.", synonyms = ["uniforms", "parameters", "variables"] },
+  { name = "frame_rate", summary = "How many times a second it is drawn while it uses `time`. 0 is as often as the monitor shows a picture.", synonyms = ["fps", "framerate"] },
+  { name = "period", summary = "After so many seconds, `time` starts again at 0. Large numbers would make the movement jerky." },
 ]
 
 [[group]]
@@ -456,6 +492,7 @@ Tables with other values for options while something is true: `hover = { backgro
 `enter` and `leave` also work on the element that `content` returns: `enter` when the window opens, and the window waits for `leave` before it closes.
 """
 properties = [
+  { name = "fallback", summary = "While it needs the graphics card but cannot use it: for `ui.shader`, `blur` and live pictures of windows.", synonyms = ["without_gpu", "otherwise"] },
   { name = "hover", summary = "While the pointer is over it.", synonyms = ["hovered", "on_hover", "hover_style"] },
   { name = "focused", summary = "While it has the keyboard.", synonyms = ["focus_style"] },
   { name = "pressed", summary = "While the mouse button is held down on it.", synonyms = ["active_style"] },
@@ -495,9 +532,9 @@ properties = [
   { name = "on_submit", type = "function(text: string)", summary = "Enter in an entry.", synonyms = ["on_accept", "on_enter_pressed", "on_accepted"] },
 ]
 
-# Known to the element tree, but set by the code behind ui.list.
+# Known to the element tree, but set by the code behind it.
 [internal]
-properties = ["count", "on_row"]
+properties = ["count", "on_row", "place"]
 
 [[record]]
 name = "pointer_event"

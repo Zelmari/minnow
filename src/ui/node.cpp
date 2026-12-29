@@ -74,6 +74,10 @@ bool tidy(const PropInfo &row, Value &value) {
     case Value::Kind::numbers:
         return std::ranges::all_of(value.numbers(),
                                    [](float number) { return std::isfinite(number); });
+    case Value::Kind::inputs:
+        return std::ranges::all_of(value.inputs(), [](const ShaderInput &input) {
+            return input.name.back() == 0 && std::isfinite(input.number);
+        });
     default:
         return true;
     }
@@ -92,6 +96,8 @@ std::unique_ptr<Part> make_part(Type type) {
         return std::make_unique<PicturePart>();
     case Type::entry:
         return std::make_unique<EditPart>();
+    case Type::shader:
+        return std::make_unique<ShaderPart>();
     default:
         return nullptr;
     }
@@ -113,6 +119,7 @@ constexpr unsigned every_state(unsigned states) noexcept {
 Node::Node(Context &context, Type type)
     : context_(context), part_(make_part(type)), slot_(context.take_slot(*this)), type_(type) {
     refresh_input();
+    refresh_gpu();
 }
 
 Node::~Node() {
@@ -403,6 +410,30 @@ void Node::follow(Prop prop) {
         refresh_enabled();
     } else if (prop == Prop::password) {
         part<EditPart>().buffer.set_secret(get(prop).boolean());
+    } else if (prop == Prop::blur || prop == Prop::source || prop == Prop::code) {
+        flags_ &= ~flag::failed; // another one may work
+        refresh_gpu();
+    }
+}
+
+// Whether it may ask for the GPU in one of its states.
+void Node::refresh_gpu() {
+    bool may = type_ == Type::shader;
+    const auto consider = [&](const Value &value) {
+        may |= (value.prop_ == Prop::blur && value.number() > 0) ||
+               (value.prop_ == Prop::source && is_live(value.text()));
+    };
+    if (tree_ != nullptr && tree_->defaults_ != nullptr && tree_->defaults_->blurs()) {
+        each_value(consider);
+    } else {
+        std::ranges::for_each(values_, consider);
+    }
+    if (may == has(flag::special)) {
+        return;
+    }
+    flags_ ^= flag::special;
+    if (tree_ != nullptr) {
+        may ? tree_->special_.push_back(this) : void(std::erase(tree_->special_, this));
     }
 }
 
@@ -435,9 +466,15 @@ void Node::set_state(State state, bool on) {
         }
     });
     const Ring ring_before = ring();
-    states_ = static_cast<std::uint8_t>(on ? states_ | 1U << number : states_ & ~(1U << number));
+    states_ = static_cast<std::uint16_t>(on ? states_ | 1U << number : states_ & ~(1U << number));
     for (const Change &change : changes) {
         if (shares_sides(change.prop) || !(target(change.prop) == change.target)) {
+            // The fallback itself must not be a reason to try again.
+            if (state != State::fallback &&
+                (change.prop == Prop::blur || change.prop == Prop::source ||
+                 change.prop == Prop::code)) {
+                flags_ &= ~flag::failed; // another one may work
+            }
             changed(change.prop, change.visible);
         }
     }
@@ -506,8 +543,12 @@ void Node::refresh_enabled() {
 void Node::enter_tree(Tree *tree) {
     tree_ = tree;
     flags_ |= flag::to_sync;
+    if (has(flag::special)) {
+        tree->special_.push_back(this);
+    }
     if (tree->defaults_ != nullptr) {
         refresh_input();
+        refresh_gpu();
     }
     for (const NodePtr &child : children_) {
         child->enter_tree(tree);

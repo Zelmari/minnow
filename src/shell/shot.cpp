@@ -259,6 +259,7 @@ class Studio final : public script::WindowHost {
         auto drawn = std::make_unique<Drawn>(&window, nullptr, by_user_);
         drawn->scene = std::make_unique<ConfigScene>(toolkit_, *engine_, window, monitor_);
         Reactor::run_effects();
+        drawn->scene->tree().set_gpu(false); // the picture is the same everywhere
         drawn->scene->tree().resize(0, 0, static_cast<float>(options_.scale));
         drawn_.push_back(std::move(drawn));
         return *drawn_.back();

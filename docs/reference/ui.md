@@ -397,7 +397,7 @@ ui.icon { name = "audio-volume-high-symbolic", size = 20 }
 
 Shows a picture from a file.
 
-`source` is a path or a `file://` address, not a web address: load such a picture with `process.run` and `curl` into a file first. A path without `/` or `~` at the beginning starts in the folder of the config.
+`source` is a path or a `file://` address, not a web address: load such a picture with `process.run` and `curl` into a file first. A path without `/` or `~` at the beginning starts in the folder of the config. `window.live_picture` from `minnow.windows` is a source as well, and shows what that window shows.
 
 Options that not all elements have: `source`, `fit`.
 
@@ -455,6 +455,33 @@ Options that not all elements have: `min`, `max`, `points`, `thickness`, `fill_c
 
 ```lua
 ui.graph { points = { 1, 5, 3, 8, 6 }, min = 0, max = 10, width = 120, height = 40, fill_color = "#5080d060" }
+```
+
+### ui.shader
+
+Is painted by a small program of yours that runs on the graphics card.
+
+`code` is GLSL ES 3.00 with a function `vec4 color(vec2 position)`. It returns red, green, blue and alpha from 0 to 1. `position` and `size` are in real pixels, from the top left corner.
+
+Every `uniform float` and `uniform vec4` gets its value from `inputs`. Two have a value of their own if they are not in there: `time`, the seconds since the element appeared, and `scale`, the real pixels in a logical one. A shader that uses `time` is drawn again and again, and one that does not is only drawn when something changes.
+
+Minnow loads the graphics driver while a shader is on the screen, which takes 20 to 32 MiB. If that is not possible or the code has a mistake, the shader draws nothing, and the options in `fallback` count. The page "How Minnow draws" has more about this.
+
+Options that not all elements have: `code`, `inputs`, `frame_rate`, `period`.
+
+```lua
+ui.shader {
+  width = 200, height = 40, radius = 8,
+  inputs = { strength = 0.5, tint = "#5080d0" },
+  fallback = { background = "#5080d0" },
+  code = [[
+    uniform float strength;
+    uniform vec4 tint;
+    vec4 color(vec2 position) {
+      return vec4(tint.rgb, strength * position.x / size.x);
+    }
+  ]],
+}
 ```
 
 ### ui.slider
@@ -569,6 +596,7 @@ A gradient is a list of colors: `{ "#ff0000", "#0000ff", angle = 90 }`. An angle
 - `border_color`: color. The color of the border.
 - `shadow`: table. `{ y = 2, blur = 8, color = "#00000080" }`. It also takes `x`, `spread` and `inside = true`. A list of them draws several.
 - `opacity`: number, 0 to 1, default `1`. From 0, which cannot be seen, to 1.
+- `blur`: number, 0 to 1000. Blurs what is behind it inside of the window, as much as `blur()` in CSS. Minnow loads the graphics driver for this, see `ui.shader`. To blur what is behind the window, use the option of the window.
 - `transition`: number, table, 0 to 60. How long changes take. `0.2` seconds for everything, or `{ background = 0.2, width = { duration = 0.3, easing = "ease_out", delay = 0.1 } }`. Easings are `linear`, `ease`, `ease_in`, `ease_out`, `ease_in_out`, or the four numbers of a CSS `cubic-bezier`.
 - `enter_transition`: number, table, 0 to 60, default `0.2`. How long `enter` takes if `transition` says nothing about it. Written like `transition`.
 - `leave_transition`: number, table, 0 to 60, default `0.2`. The same for `leave`.
@@ -605,6 +633,15 @@ Icons are as high and wide as their `size`.
 - `name`: string, list of strings. The name of an icon, such as `"firefox"`, or the path of a picture, which starts with `/` or `~`. Of a list, it shows the first that exists: `{ app.icon, "application-x-executable" }`. `nil`, `false` and empty names in it are skipped. For `icon`.
 - `source`: string. The path of a picture, or a picture from another program, such as `item.icon` of a tray icon. `~` is your home folder. For `image`.
 - `fit`: `"contain"`, `"cover"`, `"fill"`, `"none"`, default `"contain"`. `"contain"` shows all of it, `"cover"` fills the space and cuts off the rest, `"fill"` stretches it. For `image`.
+
+### Shaders
+
+What `ui.shader` runs on the graphics card. For `shader`.
+
+- `code`: string. The program, see `ui.shader`.
+- `inputs`: table with numbers and colors. Values for its uniforms by name: `{ strength = 0.5, tint = "#5080d0" }`. `true` is 1 and `false` is 0. With `transition`, they change smoothly.
+- `frame_rate`: number, 0 to 1000. How many times a second it is drawn while it uses `time`. 0 is as often as the monitor shows a picture.
+- `period`: number, 0.001 to 1e+06, default `3600`. After so many seconds, `time` starts again at 0. Large numbers would make the movement jerky.
 
 ### Sliders and other values
 
@@ -687,7 +724,7 @@ Pointer, keyboard and accessibility.
 - `double_click_time`: number, 0 to 60, default `0.4`. The most seconds between the two clicks of a double click.
 - `drag_distance`: number, 0 to 1000, default `4`. How far the pointer has to move with the button down until it is a drag and no click.
 - `touch_drag_distance`: number, 0 to 1000, default `8`. The same for a finger, which is less exact.
-- `role`: `"none"`, `"alert"`, `"button"`, `"checkbox"`, `"dialog"`, `"group"`, `"heading"`, `"image"`, `"link"`, `"list"`, `"list_item"`, `"menu"`, `"menu_item"`, `"progress"`, `"radio"`, `"search"`, `"separator"`, `"slider"`, `"status"`, `"switch"`, `"tab"`, `"tab_list"`, `"text"`, `"text_entry"`, `"toolbar"`, default `"button"` for `button`, `"list"` for `list`, `"text"` for `text`, `"image"` for `icon`, `image`, `graph`, `"separator"` for `separator`, `"progress"` for `progress`, `ring`, `"slider"` for `slider`, `"switch"` for `switch`, `"text_entry"` for `entry`. What it is, for programs that read the screen to the user.
+- `role`: `"none"`, `"alert"`, `"button"`, `"checkbox"`, `"dialog"`, `"group"`, `"heading"`, `"image"`, `"link"`, `"list"`, `"list_item"`, `"menu"`, `"menu_item"`, `"progress"`, `"radio"`, `"search"`, `"separator"`, `"slider"`, `"status"`, `"switch"`, `"tab"`, `"tab_list"`, `"text"`, `"text_entry"`, `"toolbar"`, default `"button"` for `button`, `"list"` for `list`, `"text"` for `text`, `"image"` for `icon`, `image`, `graph`, `shader`, `"separator"` for `separator`, `"progress"` for `progress`, `ring`, `"slider"` for `slider`, `"switch"` for `switch`, `"text_entry"` for `entry`. What it is, for programs that read the screen to the user.
 - `label`: string. What such programs read out, for example for a button that only has an icon.
 
 ### States
@@ -696,6 +733,7 @@ Tables with other values for options while something is true: `hover = { backgro
 
 `enter` and `leave` also work on the element that `content` returns: `enter` when the window opens, and the window waits for `leave` before it closes.
 
+- `fallback`: table of options. While it needs the graphics card but cannot use it: for `ui.shader`, `blur` and live pictures of windows.
 - `hover`: table of options. While the pointer is over it.
 - `focused`: table of options. While it has the keyboard.
 - `pressed`: table of options. While the mouse button is held down on it.

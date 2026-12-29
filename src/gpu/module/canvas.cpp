@@ -15,10 +15,8 @@ namespace {
 
 using namespace paint;
 
-constexpr std::size_t shader_size = std::size_t{64} << 10;
-// Words and signs once macros and functions are where they are used, about as many as fit
-// into that size without any. Everything waits while the driver compiles them.
-constexpr double most_words = 20'000;
+// Most words are longer, and so are the lines they are in.
+constexpr double letters_per_word = 4;
 constexpr const char *refused = "The graphics driver cannot compile Minnow's shader: ";
 
 std::size_t bytes_of(const Surface &surface) noexcept {
@@ -111,14 +109,15 @@ Result<void> GlCanvas::prepare() {
     return {};
 }
 
-Result<void> GlCanvas::compile(GlShader &shader, std::string_view source, std::string_view name) {
-    if (source.size() > shader_size) {
+Result<void> GlCanvas::compile(GlShader &shader, std::string_view source,
+                               std::string_view name) const {
+    if (static_cast<double>(source.size()) > shader_size_ * letters_per_word) {
         return failure(std::string(name) + " is too large for a shader");
     }
     if (source.find("#version") != std::string_view::npos) {
         return failure(std::string(name) + ": leave out the #version line");
     }
-    if (expanded_size(source) > most_words) {
+    if (expanded_size(source) > shader_size_) {
         return failure(
             std::string(name) +
             " is too large for a shader once macros and functions are where they are used");

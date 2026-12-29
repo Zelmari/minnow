@@ -67,6 +67,7 @@ class Screen::Monitor final : public wayland::WindowOwner, public ui::Host {
     void fill(const wayland::Monitor &monitor) {
         if (screen_.look_ != nullptr) {
             tree_ = std::make_unique<ui::Tree>(screen_.toolkit_->elements, *this);
+            tree_->set_gpu(false); // a driver must never be what keeps somebody out
             view_ = screen_.look_->show(tree_->root(), monitor);
             view_->update(screen_.unlocker_.status());
             tree_->show();

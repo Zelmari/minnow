@@ -30,7 +30,7 @@ namespace minnow::gpu {
 class LiveWindow {
   public:
     // `identifier` is the name of the window in ext_foreign_toplevel_list_v1. `changed`
-    // runs when there is a new picture, or none any more.
+    // runs when there is a new picture, or when there will be none any more.
     LiveWindow(Sharing &sharing, std::string identifier, Reason reason,
                std::function<void()> changed);
     ~LiveWindow();
@@ -42,6 +42,8 @@ class LiveWindow {
     // the other window stays the same. A few seconds after the last call, only the pixels
     // are kept, so that the driver can be unloaded.
     const Picture *picture();
+    // The other window is gone, or cannot be shown. There will be no picture any more.
+    bool over() const noexcept { return state_ == State::over; }
 
   private:
     struct Events;

@@ -2,6 +2,8 @@
 #include "fixture.hpp"
 #include "shell/control.hpp"
 
+#include <cstdio>
+#include <fcntl.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -114,6 +116,88 @@ TEST_F(ControlTest, TellsSizesWithoutTheRoomForShadows) {
     listen();
     EXPECT_GT(window("minnow-main").pixels.width, 100);
     EXPECT_TRUE(ask("status").contains(R"("width":100,"height":50)")) << ask("status");
+}
+
+TEST_F(ControlTest, TellsWhyTheGraphicsDriverIsLoaded) {
+    gpu = {.module = FAKE_MODULE, .quiet = 1h};
+    start(R"(
+        local minnow, ui = require("minnow"), require("minnow.ui")
+        local state = minnow.state { on = false }
+        minnow.command("on", function() state.on = true end)
+        minnow.command("off", function() state.on = false end)
+        ui.bar { id = "main", height = 30, content = function()
+          return ui.shader { code = "yellow", visible = function() return state.on end }
+        end }
+    )");
+    listen();
+    const auto says = [&](std::string_view text) {
+        const auto status = ask("status");
+        EXPECT_TRUE(status.contains(R"("gpu":)" + std::string(text))) << status;
+    };
+    // As people see it.
+    std::filesystem::create_directory(folder / "minnow");
+    std::filesystem::create_symlink(path(), folder / "minnow" / "test.sock");
+    const auto line = [&] {
+        const auto run = "XDG_RUNTIME_DIR=" + folder.string() +
+                         " WAYLAND_DISPLAY=test " MINNOWCTL " status 2>&1";
+        const std::unique_ptr<std::FILE, int (*)(std::FILE *)> output(popen(run.c_str(), "re"),
+                                                                      pclose);
+        fcntl(fileno(output.get()), F_SETFL, O_NONBLOCK);
+        std::string all;
+        until([&] {
+            char letter = 0;
+            ssize_t size = 0;
+            while ((size = read(fileno(output.get()), &letter, 1)) == 1) {
+                all += letter;
+            }
+            return size == 0;
+        });
+        const auto start = std::min(all.find("Graphics driver: "), all.size());
+        return all.substr(start, all.find('\n', start) - start);
+    };
+    says(R"({"loaded":false,"reasons":[]})");
+    EXPECT_EQ(line(), "Graphics driver: not loaded");
+    command("on");
+    says(R"({"loaded":true,"reasons":[{"need":"a shader","place":"init.lua:7"}]})");
+    EXPECT_EQ(line(), "Graphics driver: loaded for a shader (init.lua:7)");
+    command("off");
+    says(R"({"loaded":true,"reasons":[]})");
+    EXPECT_EQ(line(), "Graphics driver: loaded, but not needed now");
+}
+
+// A blur that goes away slowly is still the element's own, also without ui.defaults.
+class BlurPlaceTest : public ControlTest {
+  protected:
+    std::string reasons_after_hover(const std::string &defaults) {
+        gpu = {.module = FAKE_MODULE, .quiet = 1h};
+        start(R"(
+        local ui = require("minnow.ui")
+        ui.bar { id = "main", height = 30, content = function()
+          return ui.row { ui.box { width = 50, height = 30, hover = { blur = 8 }, transition = { blur = 50 } },
+                          ui.button { width = 50, height = 30 } }
+        end }
+        )" + defaults);
+        listen();
+        auto &bar = window("minnow-main");
+        seat().enter(bar, 10, 10);
+        settle();
+        seat().leave(bar);
+        settle();
+        const auto status = ask("status");
+        const auto start = std::min(status.find(R"("reasons":)"), status.size());
+        return status.substr(start, status.find(']', start) + 1 - start);
+    }
+};
+
+TEST_F(BlurPlaceTest, WithoutDefaults) {
+    EXPECT_EQ(reasons_after_hover(""),
+              R"("reasons":[{"need":"blur inside a window","place":"init.lua:4"}])");
+}
+
+TEST_F(BlurPlaceTest, WithDefaults) {
+    EXPECT_EQ(reasons_after_hover("ui.defaults { button = { blur = 4 } }"),
+              R"("reasons":[{"need":"blur inside a window","place":"init.lua:4"},)"
+              R"({"need":"blur inside a window","place":"init.lua:7"}])");
 }
 
 TEST_F(ControlTest, AnswersQuestions) {

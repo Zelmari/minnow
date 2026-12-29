@@ -480,16 +480,52 @@ TEST_F(CheckTest, KnowsWhatALockScreenCannotDo) {
     EXPECT_TRUE(lock.problems[0].message.contains("describes no lock screen"));
 }
 
+// The driver costs more memory than the rest of a simple bar, so nobody should have to
+// guess what loads it.
+TEST_F(CheckTest, NamesWhatNeedsTheGraphicsCard) {
+    const std::string config = std::string(start) + R"(
+ui.defaults { button = { blur = 4 } }
+ui.bar { content = function() return ui.row {
+  ui.shader { code = "vec4 color(vec2 position) { return vec4(1); }" },
+  ui.box { blur = 0 },
+  ui.box { blur = function() return lamp.percent end },
+  ui.when { condition = function() return false end, function()
+    return ui.image { source = "window:abc" }
+  end },
+} end })";
+    const auto result = check(config);
+    EXPECT_FALSE(result.failed()) << result.text();
+    EXPECT_FALSE(result.lock_screen);
+    EXPECT_TRUE(result.text().contains(
+        R"(Minnow loads the graphics driver while one of these is shown:
+    init.lua:3: blur inside a window
+    init.lua:5: a shader
+    init.lua:7: blur inside a window
+    init.lua:9: a live picture of a window
+)")) << result.text();
+    EXPECT_TRUE(result.json().contains(
+        R"("gpu": [{"file": "init.lua", "line": 3, "need": "blur inside a window"}, {"file")"))
+        << result.json();
+    EXPECT_TRUE(check(config + "\nui.defaults { gpu = { enabled = false } }").gpu.empty());
+    const auto lock = check(R"(local ui = require('minnow.ui')
+ui.lock_screen { content = function() return ui.column { ui.entry { password = true },
+  ui.box { blur = 3 } } end })");
+    EXPECT_TRUE(lock.text().contains("The lock screen does not use the graphics card, so these "
+                                     "show their fallback:\n    init.lua:3: blur"))
+        << lock.text();
+}
+
 TEST_F(CheckTest, WritesJson) {
     const auto json = check("print('a\"\\n\\xff')\nlocal x = lampp.y").json();
     EXPECT_EQ(json, R"({"ok": false, "problems": [
   {"severity": "error", "file": "init.lua", "line": 2, "column": 11, "message": "'lampp' is not declared.", "suggestion": null, "trace": []}
-], "output": ""}
+], "gpu": [], "output": ""}
 )");
-    EXPECT_EQ(check("print('a\"\\n\\xff')").json(),
-              "{\"ok\": true, \"problems\": [\n], \"output\": \"a\\\"\\n\uFFFD\\n\"}\n");
+    EXPECT_EQ(
+        check("print('a\"\\n\\xff')").json(),
+        "{\"ok\": true, \"problems\": [\n], \"gpu\": [], \"output\": \"a\\\"\\n\uFFFD\\n\"}\n");
     EXPECT_EQ(check("print(1)").json(),
-              "{\"ok\": true, \"problems\": [\n], \"output\": \"1\\n\"}\n");
+              "{\"ok\": true, \"problems\": [\n], \"gpu\": [], \"output\": \"1\\n\"}\n");
 }
 
 // Otherwise nobody would notice before a program asks for a password.

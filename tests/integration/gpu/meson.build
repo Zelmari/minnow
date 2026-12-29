@@ -1,9 +1,10 @@
 test('gpu-desktop',
   executable('test-gpu-desktop', 'desktop_test.cpp', libwayland_leak, keep_driver,
     dependencies: [test_desktop, gpu, gtest],
-    cpp_args: '-DMINNOW_BUILT_GPU_MODULE="@0@"'.format(gpu_module.full_path()),
+    cpp_args: ['-DMINNOW_BUILT_GPU_MODULE="@0@"'.format(gpu_module.full_path()),
+      '-DMINNOW_SOFTWARE_GPU="@0@"'.format(software_gpu.full_path())],
   ),
-  depends: gpu_module,
+  depends: [gpu_module, software_gpu, pretend_card],
   suite: 'integration',
   timeout: 180,
 )

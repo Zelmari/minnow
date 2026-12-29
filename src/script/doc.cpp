@@ -321,7 +321,7 @@ Result<std::string> find_doc(const std::string &data, std::string_view name) {
     if (found) {
         return found;
     }
-    for (const std::string page : {"values", "layout", "styling", "files", "recipes"}) {
+    for (const std::string page : {"values", "drawing", "layout", "styling", "files", "recipes"}) {
         const auto text = read_text(data + "/guide/" + page + ".md");
         if (!text) {
             return std::unexpected(text.error());

@@ -60,4 +60,7 @@ class WaylandBackend final : public Desktop::Backend {
     Signal<const wayland::Connection::Global &>::Listener added_, removed_;
 };
 
+// Whether this compositor lets other programs show what is in a window.
+bool can_show_windows(const wayland::Connection &connection);
+
 } // namespace minnow::desktop

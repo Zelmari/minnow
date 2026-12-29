@@ -1,5 +1,6 @@
 #pragma once
 
+#include "base/gpu_reason.hpp"
 #include "ui/props.hpp"
 #include "ui/value.hpp"
 
@@ -7,6 +8,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <string>
 #include <vector>
 
 // What counts if nobody set a property. Minnow's own values are all in
@@ -18,13 +20,15 @@ const Value &initial_value(Type type, Prop prop) noexcept;
 // column.
 const Value &initial_value(Surface surface, Prop prop) noexcept;
 
-// What a shadow, a gradient or a transition is like if it does not say.
+// What a shadow, a gradient or a transition is like if it does not say, and how the
+// GPU is used.
 struct Parts {
     paint::Shadow shadow;
     paint::Fill::Kind gradient;
     float angle; // of gradients of this kind
     float delay;
     Easing easing;
+    gpu::Settings gpu;
 };
 extern const Parts first_parts;
 
@@ -60,12 +64,17 @@ class Defaults {
     const Value *find(Group group, Prop prop, unsigned states) const noexcept;
 
     Parts parts = first_parts;
+    // Whether an element can need the GPU because of them, and the place in the config
+    // that says so.
+    bool blurs() const noexcept { return blurs_; }
+    std::string blur_place;
 
   private:
     friend class Node;
     std::span<const Value> values(Group group) const noexcept { return values_[group.number()]; }
 
     std::array<std::vector<Value>, type_count + surface_count + 1> values_;
+    bool blurs_ = false;
 };
 
 } // namespace minnow::ui

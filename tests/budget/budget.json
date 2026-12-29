@@ -1,7 +1,7 @@
 {
   "shell-empty": {
     "private_kib": 552,
-    "loader_kib": 44,
+    "loader_kib": 48,
     "threads": 1,
     "open_files": 8,
     "gpu_libraries": 0,
@@ -10,7 +10,7 @@
   },
   "shell-bar": {
     "private_kib": 860,
-    "loader_kib": 44,
+    "loader_kib": 48,
     "threads": 1,
     "open_files": 8,
     "gpu_libraries": 0,

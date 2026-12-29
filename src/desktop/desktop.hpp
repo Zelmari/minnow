@@ -119,6 +119,7 @@ enum class Feature : std::uint8_t {
     attention,        // Window::attention
     sandbox,          // Window::sandbox
     identifier,       // Window::identifier
+    live_picture,     // of what a window shows
     move_window,      // to another workspace
     workspaces,       // Desktop::workspaces()
     activate,         // a workspace

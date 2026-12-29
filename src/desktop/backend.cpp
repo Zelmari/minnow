@@ -1,11 +1,15 @@
 #include "desktop/backend.hpp"
 
 #include "ext-foreign-toplevel-list-v1-client.h"
+#include "ext-image-capture-source-v1-client.h"
+#include "ext-image-copy-capture-v1-client.h"
 #include "ext-workspace-v1-client.h"
+#include "linux-dmabuf-v1-client.h"
 #include "wayland/protocols.hpp"
 #include "wlr-foreign-toplevel-management-unstable-v1-client.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <utility>
 
@@ -139,6 +143,7 @@ void WaylandBackend::show_features() {
     desktop_.set_supported(Feature::sandbox,
                            socket && (kind == Kind::seaside || kind == Kind::sway));
     desktop_.set_supported(Feature::identifier, identifiers);
+    desktop_.set_supported(Feature::live_picture, windows && can_show_windows(connection_));
     desktop_.set_supported(Feature::move_window, socket && workspaces);
     desktop_.set_supported(Feature::workspaces, workspaces);
     desktop_.set_supported(Feature::activate, workspaces);
@@ -184,6 +189,16 @@ void WaylandBackend::activate(Workspace &workspace) {
     if (workspaces_) {
         workspaces_->activate(workspace);
     }
+}
+
+bool can_show_windows(const wayland::Connection &connection) {
+    // Minnow only does it with pictures that stay in graphics memory.
+    return connection.version(zwp_linux_dmabuf_v1_interface.name) >= 4 &&
+           std::ranges::all_of(
+               std::array{ext_foreign_toplevel_list_v1_interface.name,
+                          ext_foreign_toplevel_image_capture_source_manager_v1_interface.name,
+                          ext_image_copy_capture_manager_v1_interface.name},
+               [&](const char *name) { return connection.version(name) != 0; });
 }
 
 } // namespace minnow::desktop

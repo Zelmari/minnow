@@ -169,6 +169,7 @@ class Node {
     void leave_layout() noexcept;
     void refresh_input() noexcept;
     void refresh_enabled();
+    void refresh_gpu();
     bool has(Flags flags) const noexcept { return (flags_ & flags) != 0; }
     bool gone() const noexcept;
     void enter_tree(Tree *tree);
@@ -188,7 +189,7 @@ class Node {
     std::uint32_t slot_ = 0;
     Flags flags_ = 0;
     Type type_;
-    std::uint8_t states_ = 1; // one bit for each State
+    std::uint16_t states_ = 1; // one bit for each State
 };
 
 } // namespace minnow::ui

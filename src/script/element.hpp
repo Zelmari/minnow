@@ -50,6 +50,7 @@ struct StateName {
     ui::State state;
 };
 inline constexpr std::array state_names{
+    StateName{ui::Prop::fallback, ui::State::fallback},
     StateName{ui::Prop::hover, ui::State::hover},
     StateName{ui::Prop::pressed, ui::State::pressed},
     StateName{ui::Prop::focused, ui::State::focused},
@@ -60,7 +61,7 @@ inline constexpr std::array state_names{
 };
 // Properties that a config cannot set.
 constexpr bool is_internal(ui::Prop prop) noexcept {
-    return prop == ui::Prop::count || prop == ui::Prop::on_row;
+    return prop == ui::Prop::count || prop == ui::Prop::on_row || prop == ui::Prop::place;
 }
 // Whether an element can have a property in this state.
 bool accepts(ui::Prop prop, ui::Type type, ui::State state) noexcept;
@@ -111,6 +112,9 @@ class Elements {
     const std::shared_ptr<ui::Defaults> &defaults() const noexcept { return defaults_; }
     // Makes them if there are none yet.
     ui::Defaults &change_defaults();
+    const gpu::Settings &settings_for_gpu() const noexcept {
+        return (defaults_ ? defaults_->parts : ui::first_parts).gpu;
+    }
     // Call it after a change: what is on screen looks again.
     void defaults_changed();
     ChangingDefaults *changing_defaults = nullptr; // those that are functions
@@ -142,6 +146,13 @@ class Elements {
     const Step *step = nullptr;
     // While checking a config: every id that an element ever had.
     std::vector<std::string> seen_ids;
+    // Everything that needs the GPU, with its place in the config.
+    std::vector<gpu::Reason> gpu_reasons;
+    // Remembers it for the list, but only while checking.
+    void note_gpu(gpu::Reason reason);
+    // Notes the place if this value needs the GPU, for messages and for the list.
+    void note_gpu(ui::Node &node, ui::Prop prop, const ui::Value &value, std::uint16_t file,
+                  std::uint32_t line);
 
   private:
     friend Content;

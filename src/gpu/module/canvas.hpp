@@ -53,11 +53,12 @@ class GlShader : public Shader {
 // `values`, see shaders.hpp.
 class GlCanvas final : public Canvas {
   public:
-    explicit GlCanvas(std::size_t texture_limit) noexcept : textures_(texture_limit) {}
+    explicit GlCanvas(const DeviceOptions &options) noexcept
+        : textures_(options.texture_limit), shader_size_(options.shader_size) {}
     // Sets up what never changes. Must be called first.
     Result<void> prepare();
     // Fills in a shader made from the source of a user.
-    static Result<void> compile(GlShader &shader, std::string_view source, std::string_view name);
+    Result<void> compile(GlShader &shader, std::string_view source, std::string_view name) const;
 
     // Set by the device: whether the GPU is still there.
     bool (*still_there)(const void *device) noexcept = nullptr;
@@ -156,6 +157,7 @@ class GlCanvas final : public Canvas {
         GLint place = -1, kind = -1, values = -1;
     } main_places_, blur_places_;
     Textures textures_;
+    double shader_size_;
 
     std::vector<paint::Area> damage_;
     State state_;

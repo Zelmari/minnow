@@ -146,6 +146,9 @@ struct DeviceOptions {
     bool software = false;
     // The most graphics memory for glyphs and images, in bytes.
     std::size_t texture_limit = std::size_t{64} << 20;
+    // The most words and signs of a shader, once its macros are expanded. Everything
+    // waits while the driver compiles them.
+    double shader_size = 20'000;
 };
 
 // What the module gives to the program that loads it.

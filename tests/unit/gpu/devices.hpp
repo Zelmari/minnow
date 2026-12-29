@@ -31,7 +31,7 @@ class GpuTest : public testing::TestWithParam<bool> {
             GTEST_SKIP() << "Set MINNOW_TEST_GPU=1 to use the graphics card";
         }
         gpu.emplace(*loop, Gpu::Options{
-                               .module = MINNOW_BUILT_GPU_MODULE,
+                               .module = module,
                                .device = {.software = GetParam(), .texture_limit = texture_limit}});
         use = gpu->use({Feature::shader, "test"});
         const auto opened = use.device();
@@ -54,6 +54,7 @@ class GpuTest : public testing::TestWithParam<bool> {
         return picture;
     }
 
+    std::string module = MINNOW_BUILT_GPU_MODULE;
     std::size_t texture_limit = DeviceOptions{}.texture_limit;
     std::unique_ptr<Loop> loop = std::move(*Loop::create());
     std::optional<Gpu> gpu;

@@ -11,6 +11,7 @@
 ---| '"workspace"' # `window.workspace` and `windows.on()`
 ---| '"attention"' # `window.attention`
 ---| '"sandbox"' # `window.sandbox`
+---| '"live_picture"' # `window.live_picture`
 
 ---One window.
 ---@class minnow.window
@@ -26,6 +27,7 @@
 ---@field fullscreen boolean Whether it covers the whole monitor. Set it to change that.
 ---@field attention boolean Whether its app wants you to look at it.
 ---@field sandbox? string The name by which a sandbox such as Flatpak knows the app. Unlike `app_id`, the app cannot fake it.
+---@field live_picture? string What it shows, while it changes. Use it as the `source` of `ui.image`. Only the graphics card can draw this, so Minnow loads its driver while such a picture is on the screen.
 ---@field exists boolean Whether it is still there.
 local window = {}
 
