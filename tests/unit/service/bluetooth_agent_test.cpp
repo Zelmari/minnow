@@ -415,6 +415,70 @@ TEST_F(BluetoothAgentTest, ForgetsWhatBluezCancels) {
     EXPECT_TRUE(agents.accept(id));
 }
 
+TEST_F(BluetoothAgentTest, RefusesQuestionsThatComeAfterItsPairing) {
+    start_bluez();
+    show();
+    pair("00:00:5E:00:53:01");
+    peer->refuse(pairing[0], "org.bluez.Error.AuthenticationFailed", "Authentication Failed");
+    until([&] { return !paired.empty(); });
+    EXPECT_EQ(wait(ask(question("RequestConfirmation").add("u", 5U))), "org.bluez.Error.Rejected");
+    EXPECT_EQ(wait(ask(question("RequestAuthorization"))), "org.bluez.Error.Rejected");
+    EXPECT_EQ(wait(ask(question("RequestPinCode"))), "org.bluez.Error.Rejected");
+    settle();
+    EXPECT_FALSE(prompt());
+}
+
+TEST_F(BluetoothAgentTest, OnlyBluezMayEndQuestions) {
+    start_bluez();
+    show();
+    pair("00:00:5E:00:53:01");
+    auto confirm = ask(question("RequestConfirmation").add("u", 5U));
+    until_prompt(BluetoothQuestion::confirm);
+    const auto id = prompt()->id;
+    Peer stranger(*loop, daemon.address());
+    EXPECT_EQ(wait(ask(stranger.method(agent, agent_path, agent_interface, "Release"), &stranger)),
+              "org.freedesktop.DBus.Error.AccessDenied");
+    settle();
+    EXPECT_FALSE(confirm->arrived);
+    ASSERT_TRUE(prompt());
+    EXPECT_EQ(prompt()->id, id);
+
+    // BlueZ lets the agent go while it asks.
+    tell(peer->method(agent, agent_path, agent_interface, "Release"));
+    EXPECT_EQ(wait(confirm), "org.bluez.Error.Canceled");
+    until([&] { return !prompt(); });
+    EXPECT_TRUE(agents.accept(id));
+}
+
+TEST_F(BluetoothAgentTest, SaysNothingOnceNobodyReadsThePrompts) {
+    start_bluez();
+    show();
+    pair("00:00:5E:00:53:01");
+    auto confirm = ask(question("RequestConfirmation").add("u", 5U));
+    until_prompt(BluetoothQuestion::confirm);
+    effects.clear();
+    EXPECT_EQ(wait(confirm), "org.bluez.Error.Canceled");
+    until([&] { return registered.back() == "UnregisterAgent"; });
+    // BlueZ may still ask before it hears about that.
+    EXPECT_NE(wait(ask(question("RequestConfirmation").add("u", 5U))), "ok");
+    EXPECT_NE(wait(ask(question("RequestAuthorization"))), "ok");
+}
+
+TEST_F(BluetoothAgentTest, CancelsQuestionsOfOthersWhenItIsNoLongerTheDefault) {
+    start_bluez();
+    agents.set_default(true);
+    show();
+    until([&] { return std::ranges::count(registered, "RequestDefaultAgent") == 1; });
+    auto allow = ask(question("RequestAuthorization"));
+    until_prompt(BluetoothQuestion::allow_pairing);
+    const auto id = prompt()->id;
+    agents.set_default(false);
+    EXPECT_EQ(wait(allow), "org.bluez.Error.Canceled");
+    EXPECT_FALSE(prompt());
+    EXPECT_TRUE(agents.accept(id));
+    EXPECT_EQ(wait(ask(question("RequestAuthorization"))), "org.bluez.Error.Rejected");
+}
+
 TEST_F(BluetoothAgentTest, ForgetsQuestionsOfABluezThatIsGone) {
     start_bluez();
     show();
