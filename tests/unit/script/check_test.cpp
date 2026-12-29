@@ -146,6 +146,18 @@ ui.bar { content = function() return ui.row {
 )");
 }
 
+TEST_F(CheckTest, WhatTheCompositorSupportsIsKnownEarly) {
+    EXPECT_EQ(
+        problems(R"(
+local ui, idle = require("minnow.ui"), require("minnow.idle")
+if idle.available then idle.watch { after = 60 } end
+ui.bar { content = function() return ui.row {
+  ui.text { idle.available and "yes" or "no" },
+} end })"),
+        R"(5:0 warning idle.available is read while 'content' runs, so the whole content is made again each time it changes. To update only one option, give that option a function: function() return ... end
+)");
+}
+
 TEST_F(CheckTest, WarnsAboutFunctionsWhoseResultChanges) {
     const auto found = problems(std::string(start) + R"(
 local time = require("minnow.time")

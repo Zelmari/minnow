@@ -11,6 +11,7 @@ base = declare_dependency(
     'reactive.cpp',
     'remembered.cpp',
     'secret.cpp',
+    'session.cpp',
     'utf8.cpp',
     include_directories: include,
   ),

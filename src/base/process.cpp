@@ -395,7 +395,7 @@ struct Process::Child : std::enable_shared_from_this<Child> {
     Child(Commands &commands, Options &&options)
         : commands(&commands), on_exit(std::move(options.on_exit)),
           output_limit(options.output_limit), timer(commands.loop_, [this] { time_over(); }),
-          collect(options.collect) {
+          collect(options.collect), stays(options.stays) {
         output.on_line = std::move(options.on_line);
         output.collected = &Exit::output;
         errors.on_line = std::move(options.on_error_line);
@@ -488,7 +488,29 @@ struct Process::Child : std::enable_shared_from_this<Child> {
         if (calls == 0) {
             forget_callbacks();
         }
-        stop(default_patience);
+        if (stays) {
+            leave();
+        } else {
+            stop(default_patience);
+        }
+    }
+
+    // Goes without the program. Whoever calls this keeps it alive.
+    void leave() {
+        timer.stop();
+        exit_watch = {};
+        for (auto *stream : {&output, &errors}) {
+            stream->watch = {};
+            stream->fd.reset();
+        }
+        close_input();
+        if (ended || commands == nullptr) {
+            return;
+        }
+        // It stays our child, so somebody has to notice its end.
+        static_cast<void>(
+            commands->loop_.once(std::move(pidfd), [id = pid] { waitpid(id, nullptr, 0); }));
+        std::erase_if(commands->children_, [&](const auto &item) { return item.get() == this; });
     }
 
     Result<void> write(std::string_view text) {
@@ -651,7 +673,7 @@ struct Process::Child : std::enable_shared_from_this<Child> {
             waitid(P_PIDFD, static_cast<id_t>(pidfd.get()), &info, WEXITED | WNOHANG);
             reaped = true;
         }
-        left_others = !stopping && signal_group(0);
+        left_others = !stopping && !stays && signal_group(0);
         if (left_others) {
             return; // they stay until the handle is gone
         }
@@ -679,6 +701,7 @@ struct Process::Child : std::enable_shared_from_this<Child> {
     Exit exit;
     int calls = 0;
     bool collect;
+    bool stays;
     bool close_input_later = false;
     bool stopping = false;
     bool forced = false;
@@ -760,6 +783,14 @@ Commands::Commands(Loop &loop) : loop_(loop) {
 
 Commands::~Commands() {
     auto children = std::exchange(children_, {});
+    std::erase_if(children, [](const auto &child) {
+        if (child->stays) {
+            const auto kept = child;
+            kept->release();
+            kept->commands = nullptr;
+        }
+        return child->stays;
+    });
     for (const auto &child : children) {
         child->release();
         child->commands = nullptr;

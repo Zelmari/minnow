@@ -24,12 +24,14 @@ protocol_files = [
   wayland_protocols / 'staging/fractional-scale/fractional-scale-v1.xml',
   wayland_protocols / 'staging/single-pixel-buffer/single-pixel-buffer-v1.xml',
   wayland_protocols / 'staging/xdg-activation/xdg-activation-v1.xml',
+  wayland_protocols / 'unstable/idle-inhibit/idle-inhibit-unstable-v1.xml',
   wayland_protocols / 'unstable/text-input/text-input-unstable-v3.xml',
   wayland_protocols / 'unstable/xdg-decoration/xdg-decoration-unstable-v1.xml',
   wayland_protocols / 'unstable/xdg-output/xdg-output-unstable-v1.xml',
   wlr_protocols / 'unstable/wlr-data-control-unstable-v1.xml',
   wlr_protocols / 'unstable/wlr-foreign-toplevel-management-unstable-v1.xml',
   wlr_protocols / 'unstable/wlr-layer-shell-unstable-v1.xml',
+  wlr_protocols / 'unstable/wlr-output-power-management-unstable-v1.xml',
 ]
 protocol_headers = []
 protocol_code = []
@@ -54,7 +56,7 @@ wayland = declare_dependency(
   include_directories: include,
   link_with: static_library('minnow-wayland',
     'activation.cpp', 'clipboard.cpp', 'connection.cpp', 'cursor_image.cpp', 'geometry.cpp',
-    'idle.cpp', 'keyboard.cpp', 'layer_window.cpp', 'output.cpp', 'popup.cpp', 'seat.cpp',
+    'idle.cpp', 'keep_awake.cpp', 'keyboard.cpp', 'layer_window.cpp', 'monitor_power.cpp', 'output.cpp', 'popup.cpp', 'seat.cpp',
     'session_lock.cpp', 'shared_memory.cpp', 'toplevel.cpp', 'window.cpp',
     dependencies: [base, protocols, xkbcommon],
     include_directories: include,

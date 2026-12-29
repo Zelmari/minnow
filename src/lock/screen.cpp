@@ -220,7 +220,7 @@ Screen::Screen(wayland::Connection &connection, Options options)
     : loop_(connection.loop()), options_(std::move(options)), connection_(connection),
       unlocker_(loop_, options_.auth_program,
                 {.changed = [this] { show_status(); },
-                 .unlock = [this] { lock_->unlock([this] { end(End::unlocked); }); },
+                 .unlock = [this] { unlock(); },
                  .stuck = [this] { use_built_in_look(); }},
                 options_.patience),
       quiet_(loop_,
@@ -298,6 +298,14 @@ void Screen::lock() {
     for (const auto &monitor : connection_.monitors()) {
         add_monitor(*monitor);
     }
+}
+
+void Screen::unlock() {
+    // The password and somebody who may unlock without it can come together.
+    if (std::exchange(unlocking_, true) || ended_) {
+        return;
+    }
+    lock_->unlock([this] { end(End::unlocked); });
 }
 
 void Screen::add_monitor(const wayland::Monitor &monitor) {

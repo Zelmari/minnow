@@ -16,6 +16,7 @@ Each recipe is a whole config. Copy it into `~/.config/minnow/init.lua`, or into
 - [A power menu](#a-power-menu)
 - [A power menu over the whole screen](#a-power-menu-over-the-whole-screen)
 - [A window that asks for passwords](#a-window-that-asks-for-passwords)
+- [Lock the screen when nobody is there](#lock-the-screen-when-nobody-is-there)
 - [Music in the bar](#music-in-the-bar)
 - [How busy the computer is](#how-busy-the-computer-is)
 - [A timer](#a-timer)
@@ -1118,98 +1119,6 @@ ui.bar {
 }
 ```
 
-## A window that asks for passwords
-
-Programs that need more rights, for example to install updates, ask for your password here. The config never sees it: `on_submit` gets a value that it can only pass on. If another program such as polkit-gnome does this already, the window stays closed until that program ends.
-
-Look at the action before you type: it is what the program gets if the password is right. The program's name and file are only a hint, because a program can call itself anything and, with some effort, make its file look like another one. Other programs that run as you can also draw a window that looks like this one. [`minnow.admin`](reference/admin.md) says what else is not protected. Closing the window before you press Enter never counts as a failed login. If you have a fingerprint reader, read about `ask_at_once` in [`minnow.admin`](reference/admin.md) first.
-
-```lua
-local ui = require("minnow.ui")
-local admin = require("minnow.admin")
-
--- How it goes, and below that everything the system says about it.
-local function text(prompt)
-  local lines = {}
-  if prompt.checking then lines[1] = "Checking…" end
-  if prompt.problem == "rejected" then lines[1] = "That was not right. Try again." end
-  if prompt.problem == "failed" then lines[1] = "The password could not be checked." end
-  if prompt.info ~= "" then lines[#lines + 1] = prompt.info end
-  return table.concat(lines, "\n")
-end
-
--- The file of the program. If another user runs it, only the name it has given itself is known.
-local function who(prompt)
-  if prompt.path ~= "" then return prompt.path end
-  if prompt.program ~= "" then return prompt.program .. " (run by another user)" end
-  return "A program that hides what it is"
-end
-
--- A long text loses its middle, because the end of a command matters as much as its start.
-local function detail(name, value, lines)
-  return ui.row {
-    gap = 8, visible = value ~= "",
-    ui.text { name, width = 70, shrink = 0, opacity = 0.6 },
-    ui.text { value, grow = 1, basis = 0, wrap = "anywhere", max_lines = lines, shorten = "middle", tooltip = value },
-  }
-end
-
-local function button(name, action)
-  return ui.button {
-    name, padding = { x = 14, y = 6 }, radius = 6, background = "#ffffff14",
-    hover = { background = "#ffffff28" }, on_click = action,
-  }
-end
-
-local function ask(prompt)
-  return ui.column {
-    gap = 12,
-    ui.text { prompt.message, size = 15, weight = 700, wrap = true, max_lines = 6 },
-    detail("Program", who(prompt), 3),
-    detail("Runs", prompt.command, 5),
-    detail("Action", prompt.action, 2),
-    ui.row {
-      gap = 6, visible = #prompt.users > 1,
-      ui.each {
-        items = prompt.users,
-        function(user)
-          return ui.button {
-            user, padding = { x = 10, y = 4 }, radius = 6,
-            background = function() return prompt.user == user and "#89b4fa40" or "#ffffff14" end,
-            on_click = function() prompt.user = user end,
-          }
-        end,
-      },
-    },
-    ui.entry {
-      autofocus = true, padding = { x = 10, y = 8 }, radius = 6, background = "#11111b",
-      password = function() return prompt.hidden end,
-      -- Nothing but this prompt can get what is typed here.
-      password_for = prompt,
-      read_only = function() return prompt.checking end,
-      placeholder = function() return prompt.question or "Password of " .. prompt.user end,
-      on_submit = function(password) prompt:answer(password) end,
-    },
-    ui.text { function() return text(prompt) end, color = "#f9e2af", wrap = true, max_lines = 8 },
-    ui.row { gap = 8, justify = "end", button("Cancel", function() prompt:cancel() end) },
-  }
-end
-
-ui.panel {
-  id = "admin", layer = "overlay", position = "center", keyboard = "always", width = 380,
-  background = "#1e1e2e", color = "#cdd6f4", radius = 12, padding = 20,
-  open = function() return admin.prompt ~= nil end,
-  -- Escape.
-  on_close = function() if admin.prompt then admin.prompt:cancel() end end,
-  content = function()
-    return ui.column {
-      -- A new prompt gets new elements, so that nothing typed for one ends up in another.
-      ui.each { items = function() return { admin.prompt } end, key = "id", ask },
-    }
-  end,
-}
-```
-
 ## A power menu over the whole screen
 
 It covers everything, also the bar. Restarting, turning off and logging out ask first. Bind a [key](#keys-and-starting-with-the-session) to `minnowctl call power`, or let a button in the bar open it.
@@ -1218,7 +1127,7 @@ It covers everything, also the bar. Restarting, turning off and logging out ask 
 local minnow = require("minnow")
 local ui = require("minnow.ui")
 local power = require("minnow.power")
-local process = require("minnow.process")
+local lock_screen = require("minnow.lock")
 
 local state = minnow.state { asks = nil, problem = "" }
 local menu
@@ -1229,9 +1138,9 @@ local function tell(text)
 end
 
 local function lock()
-  -- The name of your screen locker, with its options.
-  local ok = pcall(process.launch, { command = { "swaylock", "-f" } })
-  if not ok then tell("The screen locker could not be started") end
+  lock_screen.lock(function(problem)
+    if problem then tell("The screen could not be locked") end
+  end)
 end
 
 local function done(problem)
@@ -1325,6 +1234,167 @@ minnow.command("power", function()
   menu:toggle()
 end)
 ```
+
+## A window that asks for passwords
+
+Programs that need more rights, for example to install updates, ask for your password here. The config never sees it: `on_submit` gets a value that it can only pass on. If another program such as polkit-gnome does this already, the window stays closed until that program ends.
+
+Look at the action before you type: it is what the program gets if the password is right. The program's name and file are only a hint, because a program can call itself anything and, with some effort, make its file look like another one. Other programs that run as you can also draw a window that looks like this one. [`minnow.admin`](reference/admin.md) says what else is not protected. Closing the window before you press Enter never counts as a failed login. If you have a fingerprint reader, read about `ask_at_once` in [`minnow.admin`](reference/admin.md) first.
+
+```lua
+local ui = require("minnow.ui")
+local admin = require("minnow.admin")
+
+-- How it goes, and below that everything the system says about it.
+local function text(prompt)
+  local lines = {}
+  if prompt.checking then lines[1] = "Checking…" end
+  if prompt.problem == "rejected" then lines[1] = "That was not right. Try again." end
+  if prompt.problem == "failed" then lines[1] = "The password could not be checked." end
+  if prompt.info ~= "" then lines[#lines + 1] = prompt.info end
+  return table.concat(lines, "\n")
+end
+
+-- The file of the program. If another user runs it, only the name it has given itself is known.
+local function who(prompt)
+  if prompt.path ~= "" then return prompt.path end
+  if prompt.program ~= "" then return prompt.program .. " (run by another user)" end
+  return "A program that hides what it is"
+end
+
+-- A long text loses its middle, because the end of a command matters as much as its start.
+local function detail(name, value, lines)
+  return ui.row {
+    gap = 8, visible = value ~= "",
+    ui.text { name, width = 70, shrink = 0, opacity = 0.6 },
+    ui.text { value, grow = 1, basis = 0, wrap = "anywhere", max_lines = lines, shorten = "middle", tooltip = value },
+  }
+end
+
+local function button(name, action)
+  return ui.button {
+    name, padding = { x = 14, y = 6 }, radius = 6, background = "#ffffff14",
+    hover = { background = "#ffffff28" }, on_click = action,
+  }
+end
+
+local function ask(prompt)
+  return ui.column {
+    gap = 12,
+    ui.text { prompt.message, size = 15, weight = 700, wrap = true, max_lines = 6 },
+    detail("Program", who(prompt), 3),
+    detail("Runs", prompt.command, 5),
+    detail("Action", prompt.action, 2),
+    ui.row {
+      gap = 6, visible = #prompt.users > 1,
+      ui.each {
+        items = prompt.users,
+        function(user)
+          return ui.button {
+            user, padding = { x = 10, y = 4 }, radius = 6,
+            background = function() return prompt.user == user and "#89b4fa40" or "#ffffff14" end,
+            on_click = function() prompt.user = user end,
+          }
+        end,
+      },
+    },
+    ui.entry {
+      autofocus = true, padding = { x = 10, y = 8 }, radius = 6, background = "#11111b",
+      password = function() return prompt.hidden end,
+      -- Nothing but this prompt can get what is typed here.
+      password_for = prompt,
+      read_only = function() return prompt.checking end,
+      placeholder = function() return prompt.question or "Password of " .. prompt.user end,
+      on_submit = function(password) prompt:answer(password) end,
+    },
+    ui.text { function() return text(prompt) end, color = "#f9e2af", wrap = true, max_lines = 8 },
+    ui.row { gap = 8, justify = "end", button("Cancel", function() prompt:cancel() end) },
+  }
+end
+
+ui.panel {
+  id = "admin", layer = "overlay", position = "center", keyboard = "always", width = 380,
+  background = "#1e1e2e", color = "#cdd6f4", radius = 12, padding = 20,
+  open = function() return admin.prompt ~= nil end,
+  -- Escape.
+  on_close = function() if admin.prompt then admin.prompt:cancel() end end,
+  content = function()
+    return ui.column {
+      -- A new prompt gets new elements, so that nothing typed for one ends up in another.
+      ui.each { items = function() return { admin.prompt } end, key = "id", ask },
+    }
+  end,
+}
+```
+
+## Lock the screen when nobody is there
+
+After 4 minutes the screen gets darker, after 5 it is locked, and after 10 the monitors go off. Before the computer sleeps it is locked as well. A video keeps all of this from happening, and so does the button in the bar.
+
+```lua
+local minnow = require("minnow")
+local ui = require("minnow.ui")
+local idle = require("minnow.idle")
+local lock = require("minnow.lock")
+local monitors = require("minnow.monitors")
+
+lock.before_sleep = true
+lock.lock_on_request = true -- loginctl lock-session
+
+if idle.available then
+  local dim = idle.watch { after = 240 }
+  ui.panel {
+    id = "dim", layer = "overlay", width = "fill", height = "fill", reserve = false,
+    background = "#000000b0", enter = { opacity = 0 }, transition = 1,
+    open = function() return dim.idle and not lock.locked end,
+    content = function() return ui.box {} end,
+  }
+
+  idle.watch { after = 300, on_idle = function() lock.lock() end }
+
+  -- A minute is enough if the screen is locked already.
+  local long, short = idle.watch { after = 600 }, idle.watch { after = 60 }
+  if monitors.can_sleep then
+    minnow.watch(function()
+      monitors.asleep = long.idle or (lock.locked and short.idle)
+    end)
+  end
+end
+
+ui.bar {
+  height = 32, background = "#1e1e2e", color = "#cdd6f4", padding = { x = 8 },
+  content = function()
+    return ui.row {
+      justify = "end", gap = 12,
+      ui.button {
+        function() return idle.keep_awake and "Stays awake" or "May sleep" end,
+        on_click = function()
+          -- Not every compositor can do it.
+          if not pcall(function() idle.keep_awake = not idle.keep_awake end) then
+            print("This compositor cannot keep the computer awake")
+          end
+        end,
+      },
+      ui.button { "Lock", on_click = function() lock.lock() end },
+    }
+  end,
+}
+```
+
+To let the computer sleep after an hour, add this. It is locked before:
+
+```lua
+local power = require("minnow.power")
+idle.watch { after = 3600, on_idle = function() power.suspend() end }
+```
+
+| Compositor | What works |
+|---|---|
+| sway, labwc, Hyprland, niri | Everything |
+| Seaside | Everything except `monitors.asleep`. It turns monitors off by itself, with `[idle]` in its config |
+| Others | Look at `idle.available`, `lock.available` and `monitors.can_sleep`. Without the protocol for it, that part is left out |
+
+If another program does the same, such as `swayidle` or `hypridle`, stop it, or both lock the screen.
 
 ## Music in the bar
 
@@ -1604,7 +1674,7 @@ Minnow does not read the files of Waybar. This is where you find what its module
 | `power-profiles-daemon` | [`power.profile`](reference/power.md) |
 | `mpris` | [Music in the bar](#music-in-the-bar) |
 | `tray` | [`minnow.tray`](reference/tray.md) |
-| `idle_inhibitor` | Does not exist in Minnow yet |
+| `idle_inhibitor` | [`idle.keep_awake`](reference/idle.md) |
 | `custom/...` with `interval` | [`minnow.every`](reference/minnow.md) and [`process.run`](reference/process.md) |
 | `custom/...` without it | [`process.run`](reference/process.md) with `on_line` |
 | `states`, `format-icons` | An `if` in the function of `color`, `background` or the text |
@@ -1629,7 +1699,7 @@ Then let a key run `minnowctl call launcher`. Another key works the same way, an
 ```toml
 [keybinds]
 "Super+Space" = "exec minnowctl call launcher"
-"Super+Escape" = "exec swaylock -f"
+"Super+Escape" = "exec minnow-lock"
 ```
 
 `systemctl --user enable --now minnow` starts Minnow, now and with each login.
@@ -1638,7 +1708,7 @@ Then let a key run `minnowctl call launcher`. Another key works the same way, an
 
 ```
 bindsym $mod+d exec minnowctl call launcher
-bindsym $mod+Escape exec swaylock -f
+bindsym $mod+Escape exec minnow-lock
 exec minnow
 ```
 
@@ -1647,7 +1717,7 @@ exec minnow
 ```kdl
 binds {
     Mod+D { spawn "minnowctl" "call" "launcher"; }
-    Super+Alt+L { spawn "swaylock" "-f"; }
+    Super+Alt+L { spawn "minnow-lock"; }
 }
 ```
 
@@ -1657,7 +1727,7 @@ binds {
 
 ```
 hl.bind("SUPER + D", hl.dsp.exec_cmd("minnowctl call launcher"))
-hl.bind("SUPER + Escape", hl.dsp.exec_cmd("swaylock -f"))
+hl.bind("SUPER + Escape", hl.dsp.exec_cmd("minnow-lock"))
 hl.on("hyprland.start", function() hl.exec_cmd("minnow") end)
 ```
 
@@ -1667,4 +1737,4 @@ hl.on("hyprland.start", function() hl.exec_cmd("minnow") end)
 <keybind key="W-d"><action name="Execute" command="minnowctl call launcher" /></keybind>
 ```
 
-`swaylock` is only an example of a screen locker. Minnow has none of its own.
+`minnow-lock` is [the lock screen](lock-screen.md) of Minnow. As a key of its own it also works if Minnow has a problem. Another screen locker, such as `swaylock -f`, works the same way.

@@ -98,7 +98,7 @@ Read [the style of the API](architecture.md#style-of-the-api) before you pick na
 | Table | What it describes | Must have | Can have |
 |---|---|---|---|
 | top level | The module | `name`, `summary`, `example` | `description`, `always_real`, `provided_by_shell` |
-| `[[field]]` | A value to read | `name`, `type`, `summary` | `unit`, `absent`, `writable`, `default`, `low`, `high`, `sample`, `missing`, `synonyms` |
+| `[[field]]` | A value to read | `name`, `type`, `summary` | `unit`, `absent`, `writable`, `default`, `low`, `high`, `sample`, `missing`, `early`, `synonyms` |
 | `[[function]]` | Something to call | `name`, `summary`, `example` | `description`, `parameters` or `options`, `returns`, `returns_summary`, `errors`, `sample`, `sample_code`, `missing`, `changes`, `raises`, `synonyms` |
 | `[[event]]` | Something to listen to. The name starts with `on_` | `name`, `summary`, `example` | `parameters`, `synonyms` |
 | `[[enum]]` | Words that a value can be | `name`, `summary`, `value` | |
@@ -115,6 +115,7 @@ Read [the style of the API](architecture.md#style-of-the-api) before you pick na
 - `sample` is what `minnow check` and `minnow shot` show instead of the real value. Pick something typical that fits the other samples: the sample window is on the sample monitor `DP-1`. `false` means `nil` for a field that is not a boolean. For objects it is their number from 0, such as `[0, 2]` for a list of them. For a list of records it is a list of tables with the fields that differ.
 - `missing` is what a field has when `available` is false. Fields that can be `nil`, lists and settings need none. A function can have it as well. `minnow check` uses it to see whether a config also works without the thing.
 - `sample_code` is for a function whose answer depends on its arguments, such as a search. It is a Lua function that gets the sample of the module's field `all`, or `nil`, and then the arguments.
+- `early = true` is for a field that has its value while the config loads, such as what the compositor supports. Otherwise `minnow check` warns if a config reads it outside of a function.
 - `changes = true` is for a function whose result changes by itself, such as `time.format`. `minnow check` warns if a config calls it where the result would not stay up to date.
 - `raises` names an event of the module that a function of an object causes, such as the click on a tray icon. `minnow shot` calls its listeners, so that a click shows something.
 

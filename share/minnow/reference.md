@@ -78,8 +78,11 @@ ui.bar {
 - `minnow.brightness`: The brightness of built-in monitors and of keyboards.
 - `minnow.clipboard`: What was copied: text and pictures, with a history.
 - `minnow.files`: Read, write and watch files.
+- `minnow.idle`: Do something when nobody uses the computer, and when somebody returns.
+- `minnow.lock`: Lock the screen, and lock it before the computer sleeps.
 - `minnow.lock_screen`: What the lock screen has to say. Only for `lock.lua`.
 - `minnow.media`: What music and video players are playing, and buttons to control them.
+- `minnow.monitors`: Turn the monitors off, and on again.
 - `minnow.network`: The connection in use, Wi-Fi networks, VPNs and airplane mode.
 - `minnow.notifications`: Receives notifications from programs, for you to show.
 - `minnow.power`: Suspend, restart, turn off, and how the computer trades speed for power.
@@ -2110,6 +2113,153 @@ Why a file could not be written.
 - `"wrong_path"`: Something in the path is not what it should be, such as a file in place of a folder.
 - `"failed"`: Anything else. See the message.
 
+# minnow.idle
+
+Do something when nobody uses the computer, and when somebody returns.
+
+Minnow does nothing by itself: without a config, the screen is not locked and no monitor goes off. The compositor keeps the time, so waiting costs nothing. Whether the screen is locked makes no difference.
+
+Your compositor must support `ext-idle-notify-v1`. Seaside, sway, labwc, Hyprland, niri and KDE do. Look at `available` if your config is for others too.
+
+The recipe (`minnow doc "lock the screen when nobody is there"`) dims the screen, locks it and turns the monitors off.
+
+```lua
+local ui = require("minnow.ui")
+local idle = require("minnow.idle")
+
+ui.bar {
+  content = function()
+    return ui.button {
+      function() return idle.keep_awake and "Stays awake" or "May sleep" end,
+      on_click = function() idle.keep_awake = not idle.keep_awake end,
+    }
+  end,
+}
+```
+
+## Values of minnow.idle
+
+- `available`: true or false. Whether the compositor tells when nobody uses the computer. Without that, `watch` is an error.
+- `keep_awake`: true or false. Set it to `true` to act as if somebody used the computer, for example during a talk. It ends with a reload, unless the config sets it again. An error if the compositor cannot do it: it needs `zwp_idle_inhibit_manager_v1`. **Can be set.** Default: `false`.
+
+## `idle.watch { ... }`
+
+Runs a function when nobody has used the computer for a time, and another one when somebody returns.
+
+- `after`: number, 0.1 to 2592000, seconds. How long nobody must have pressed a key or moved the mouse. **Must be there.**
+- `on_idle`: `function()`. Runs when the time is over.
+- `on_return`: `function()`. Runs when somebody uses the computer again, if the time was over before.
+- `ignore_keep_awake`: true or false. Whether the time also runs while a program, such as a video player, keeps the computer awake. Older compositors cannot do this and go on respecting such programs. Default: `false`.
+
+Returns `idle_watch`. Tells whether the time is over, and can be stopped.
+
+Fails if: The compositor does not tell when nobody uses the computer.
+
+You can have as many as you like, each with its own time. It ends with the part of the config that made it, and you need not keep what it returns.
+
+A video player or another program can ask to keep the computer awake. As long as it does, the time does not run.
+
+If the config is loaded again while nobody is there, a watch with the same `after` goes on where the old one was: `idle` is `true` at once, `on_idle` does not run again, and `on_return` runs when somebody returns. So write what should hold while nobody is there with `idle` and `minnow.watch`, as in the second example. That is always right, also after a reload.
+
+```lua
+idle.watch { after = 600, on_idle = function() lock.lock() end }
+
+-- Darker after 5 minutes, as long as nobody is there.
+local away = idle.watch { after = 300 }
+
+ui.panel {
+  layer = "overlay", width = "fill", height = "fill", background = "#000000a0",
+  open = function() return away.idle end,
+  content = function() return ui.box {} end,
+}
+
+-- Also during a film. It can be stopped.
+local night = idle.watch {
+  after = 7200, ignore_keep_awake = true,
+  on_idle = function() print("Two hours without a key") end,
+  on_return = function() print("Good morning") end,
+}
+require("minnow").command("stay-up", function() night:stop() end)
+```
+
+## idle_watch
+
+Knows whether nobody has used the computer for a time. `exists` is false once it is gone.
+
+- `idle`: true or false. Whether the time is over and nobody has returned.
+
+### `idle_watch:stop()`
+
+Ends it. `idle` is `false` from then on, and no function runs any more.
+
+# minnow.lock
+
+Lock the screen, and lock it before the computer sleeps.
+
+This starts `minnow-lock`, a program of its own that asks for the password. It goes on when Minnow ends, crashes or loads another config. What it looks like is in `lock.lua`, see the lock screen (`minnow doc "lock screen"`).
+
+Nothing here is on by default. Without a config, Minnow never locks the screen.
+
+**Before sleep.** With `before_sleep`, the computer waits until the desktop is hidden, so nobody sees it after waking up. This usually takes less than half a second. It needs logind, which waits for 5 seconds at most (`InhibitDelayMaxSec` in `logind.conf`) and then sleeps in any case. If the screen cannot be locked, the computer sleeps too, and the reason is in the log of Minnow.
+
+**Unlocking from outside.** Leave `unlock_on_request` off unless you need it. logind asks nobody for your password before it passes this request on. Every program that runs as you can send it, also over SSH, and so can the administrator. With it, the lock screen is only as safe as each of these programs. It is meant for things such as a key that you carry with you. It counts for a screen that Minnow locks while this is on. If Minnow ends before the screen is unlocked, only the password opens it.
+
+Your compositor must support `ext-session-lock-v1`. Seaside, sway, labwc, Hyprland and niri do.
+
+```lua
+local ui = require("minnow.ui")
+local lock = require("minnow.lock")
+
+lock.before_sleep = true
+
+ui.bar {
+  content = function()
+    return ui.button {
+      "Lock",
+      visible = function() return lock.available end,
+      on_click = function() lock.lock() end,
+    }
+  end,
+}
+```
+
+## Values of minnow.lock
+
+- `available`: true or false. Whether the compositor can lock the screen and `minnow-lock` is installed.
+- `locked`: true or false. Whether `minnow-lock` has locked the screen, no matter who started it. Minnow cannot know about other lock screens, such as `swaylock`.
+- `before_sleep`: true or false. Set it to `true` to lock the screen before the computer sleeps, whoever sends it to sleep. **Can be set.** Default: `false`.
+- `lock_on_request`: true or false. Set it to `true` to lock the screen when logind asks for it, for example with `loginctl lock-session`. **Can be set.** Default: `false`.
+- `unlock_on_request`: true or false. Set it to `true` to unlock the screen **without a password** when logind asks for it, for example with `loginctl unlock-session`. This is not safe, see above. **Can be set.** Default: `false`.
+
+## `lock.lock([on_done])`
+
+Locks the screen.
+
+- `on_done`: `function(problem, message)`. `problem` is `nil` if the screen is locked. `message` explains it in English, for the log. Write your own words for each `problem`. Can be left out.
+
+It returns at once. `on_done` runs when nobody can see the desktop any more, or when it is clear that the screen was not locked. If the screen is locked already, or about to be, no second lock screen starts.
+
+Without `on_done`, the reason is in the log of Minnow.
+
+```lua
+-- For a key: minnowctl call lock
+minnow.command("lock", function()
+  lock.lock(function(problem, message)
+    if problem then print("The screen is NOT locked", problem, message) end
+  end)
+end)
+```
+
+## lock_problem
+
+Why the screen was not locked.
+
+- `"refused"`: The compositor does not allow it, usually because another lock screen has locked it.
+- `"unsupported"`: The compositor has no way to lock the screen.
+- `"missing"`: `minnow-lock` is not installed.
+- `"timed_out"`: There was no answer in time. The screen may still be locked a little later.
+- `"failed"`: Anything else. See the message.
+
 # minnow.lock_screen
 
 What the lock screen has to say. Only for `lock.lua`.
@@ -2309,6 +2459,35 @@ What a player does at the end.
 - `"none"`: It stops.
 - `"track"`: It plays the same again.
 - `"all"`: It starts with the first one again.
+
+# minnow.monitors
+
+Turn the monitors off, and on again.
+
+To put a window on a monitor, see the options of windows. This module is about their power.
+
+Most compositors do not turn monitors on by themselves when somebody presses a key. So always say when they should go on, best with an idle watch as above. They also go on when Minnow ends, and when a new config does not set this. Only after a crash of Minnow they stay off until it runs again. As a systemd service, that is a second later. If your compositor starts Minnow, nobody starts it again, so give your compositor a key for that, or one that turns the monitors on.
+
+A monitor that you plug in while the others are off goes off too. Some monitors unplug themselves when they are turned off, and come back at once. If one does that twice, it stays on.
+
+Your compositor must support `wlr-output-power-management-unstable-v1`. Sway, labwc, Hyprland and niri do. Seaside does not: it turns monitors off by itself, see `[idle]` in its config.
+
+```lua
+local minnow = require("minnow")
+local idle = require("minnow.idle")
+local monitors = require("minnow.monitors")
+
+-- Off after 10 minutes, and on as soon as somebody returns.
+if monitors.can_sleep then
+  local away = idle.watch { after = 600 }
+  minnow.watch(function() monitors.asleep = away.idle end)
+end
+```
+
+## Values of minnow.monitors
+
+- `can_sleep`: true or false. Whether the compositor lets Minnow turn monitors off.
+- `asleep`: true or false. Set it to `true` to turn all monitors off, and to `false` to turn them on, also if another program has turned them off. `true` is an error if `can_sleep` is `false`. **Can be set.** Default: `false`.
 
 # minnow.network
 

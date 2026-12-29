@@ -34,6 +34,8 @@ class Shell {
         image::CacheOptions images{};
         // Minnow's own program, which checks a config before a reload.
         std::string program{};
+        // minnow-lock.
+        std::string lock_program{};
         // Where messages go. Without it, to the standard error output.
         std::function<void(script::Engine::Level, std::string_view)> log{};
     };

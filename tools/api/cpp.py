@@ -340,7 +340,7 @@ def binding_type(owner, module, full):
     members = owner.members
     marks = {"field": "=", "function": ":", "event": ":"}
     names = "|".join(("*" if "default" in member.table else "+" if member.table.get("writable")
-                      else marks[member.kind]) + member.name
+                      else "!" if member.table.get("early") else marks[member.kind]) + member.name
                      for member in members)
     synonyms = "|".join(f"{word}={member.name}" for member in members
                         for word in member.table.get("synonyms", []))

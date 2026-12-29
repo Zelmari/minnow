@@ -51,8 +51,8 @@ struct Type {
 inline constexpr unsigned missing_sample = 0x10000;
 
 // How members are marked in Type::members. A setting is a field that can be
-// written and has a default.
-inline constexpr char field_mark = '=', writable_mark = '+', setting_mark = '*',
+// written and has a default. An early field has its value while the config loads.
+inline constexpr char field_mark = '=', writable_mark = '+', setting_mark = '*', early_mark = '!',
                       function_mark = ':';
 
 // The modules that are there, such as the battery. They are shared by all

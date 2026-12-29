@@ -44,13 +44,18 @@ std::optional<Member> find_member(const Type &type, std::string_view name) {
     return std::nullopt;
 }
 
-std::string member_name(const Type &type, unsigned wanted) {
+// With its mark.
+std::string_view member_word(const Type &type, unsigned wanted) {
     std::string_view members = type.members;
     std::string_view member;
     for (unsigned number = 0; number <= wanted; ++number) {
         member = next_word(members);
     }
-    return std::string(member.substr(1));
+    return member;
+}
+
+std::string member_name(const Type &type, unsigned wanted) {
+    return std::string(member_word(type, wanted).substr(1));
 }
 
 [[noreturn]] void unknown_member(lua_State *state, const Type &type, int key) {
@@ -247,7 +252,8 @@ int read_member(lua_State *state) {
     const auto number = static_cast<unsigned>(lua_tointeger(state, -1));
     auto &engine = Engine::from(state);
     if (engine.simulated() && type.module) {
-        engine.check_read(state, std::string(type.name) + "." + member_name(type, number), true);
+        engine.check_read(state, std::string(type.name) + "." + member_name(type, number),
+                          !member_word(type, number).starts_with(early_mark));
     }
     auto *source = source_of(state, instance);
     if (source && engine.simulated() &&

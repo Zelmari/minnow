@@ -29,3 +29,13 @@ test(
   timeout: 120,
   suite: 'unit',
 )
+
+fake_lock = executable('fake-lock', '../../support/fake_lock.cpp', dependencies: base)
+lock_program = executable('test-lock-module', 'lock_test.cpp',
+  include_directories: test_include, dependencies: [service, systemd, gtest],
+  cpp_args: '-DMINNOW_FAKE_LOCK_PROGRAM="@0@"'.format(fake_lock.full_path()))
+test('lock-module', lock_program, depends: fake_lock, suite: 'unit', timeout: 120)
+if dbus_broker.found()
+  test('lock-module-broker', lock_program, depends: fake_lock, suite: 'unit', timeout: 120,
+    env: ['MINNOW_TEST_BROKER=1'])
+endif

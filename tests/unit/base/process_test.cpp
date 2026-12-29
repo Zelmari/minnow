@@ -466,6 +466,55 @@ TEST_F(ProcessTest, LaunchedProgramsSurvive) {
     EXPECT_TRUE(until([&] { return !has_children(); })) << "it stays as a zombie";
 }
 
+TEST_F(ProcessTest, SomeProgramsStay) {
+    const auto wait = "echo ready; echo problem >&2; read line; echo $line; exec sleep 1000";
+    std::string lines;
+    const Process::Options options{.on_line = [&](auto line) { lines += line; },
+                                   .on_error_line = [&](auto line) { lines += line; },
+                                   .on_exit = [&](const Exit &) { lines += "end"; },
+                                   .input = true,
+                                   .stays = true};
+    pid_t dropped = 0, kept = 0;
+    std::optional<Process> late;
+    {
+        Commands other(*loop);
+        auto process = other.start(Command::shell(wait), options);
+        ASSERT_TRUE(process);
+        dropped = process->pid();
+        ASSERT_TRUE(until([&] { return lines.size() == 12; }));
+        ASSERT_TRUE(process->write("written\n"));
+        ASSERT_TRUE(until([&] { return lines.ends_with("written"); }));
+        *process = {};
+        auto second = other.start(Command::shell("exec sleep 1000"), options);
+        ASSERT_TRUE(second);
+        kept = second->pid();
+        late = std::move(*second);
+    }
+    late.reset();
+    EXPECT_TRUE(alive(dropped));
+    EXPECT_TRUE(alive(kept));
+    EXPECT_FALSE(lines.ends_with("end"));
+    kill(dropped, SIGKILL);
+    kill(kept, SIGKILL);
+    EXPECT_TRUE(until([] { return !has_children(); })); // no zombies
+}
+
+TEST_F(ProcessTest, ProgramsThatStayTellHowTheyEnd) {
+    std::optional<Process> process;
+    std::optional<Exit> result;
+    auto started = commands.start(Command::shell("exit 3"), {.on_exit =
+                                                                 [&](Exit exit) {
+                                                                     result = std::move(exit);
+                                                                     process.reset();
+                                                                 },
+                                                             .stays = true});
+    ASSERT_TRUE(started);
+    process = std::move(*started);
+    ASSERT_TRUE(until([&] { return result.has_value(); }));
+    EXPECT_EQ(result->code, 3);
+    EXPECT_FALSE(has_children());
+}
+
 TEST_F(ProcessTest, LaunchedProgramsLeaveNoZombies) {
     ASSERT_TRUE(commands.launch(Command::shell("exit 0")));
     ASSERT_TRUE(commands.launch(Command::shell("exit 1")));
