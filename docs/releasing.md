@@ -35,11 +35,17 @@ Lua library and the guide in `share/minnow`, the user service
 link-time optimization and without the tests.
 
 Lua 5.5 and Yoga are built in from `subprojects/`, as everywhere. Ubuntu 26.04
-has a HarfBuzz that is too old and no wlr-protocols, so
+has a HarfBuzz and wayland-protocols that are too old, and no wlr-protocols. So
 `packaging/ubuntu/prepare-build` builds HarfBuzz into Minnow's own library
 folder, `/usr/lib/x86_64-linux-gnu/minnow`, where `minnow` and `minnow-lock`
-find it, and fetches wlr-protocols for the build only. Both are pinned to a
-checksum or a commit there.
+find it, and fetches both protocol collections for the build only. All three
+are pinned to a checksum or a commit there. `packaging/ubuntu/pkg-config` shows
+that HarfBuzz to Minnow alone: librsvg and Pango want Ubuntu's.
+
+After each build, `packaging/ci/check-install` installs the Fedora and Ubuntu
+packages in fresh containers. Every program must find its libraries and start,
+and a config with text and an SVG picture must draw. The pictures are kept with
+the workflow run.
 
 Fontconfig, PipeWire, librsvg and libsystemd are loaded while Minnow runs, so
 the package tools do not find them in the programs. Each recipe lists them by

@@ -3,7 +3,8 @@
 # container, never onto a user's system:
 # - HarfBuzz 13 or newer, with its raster library. It is built into the folder
 #   of Minnow's own libraries, LIBRARY_DIRECTORY, and goes into the package.
-# - wlr-protocols, whose files are read only while building.
+# - wayland-protocols 1.48 or newer, and wlr-protocols, whose files are read only
+#   while building.
 # Usage: packaging/ubuntu/prepare-build LIBRARY_DIRECTORY
 # Afterwards, build Minnow with
 #   PKG_CONFIG=packaging/ubuntu/pkg-config MINNOW_HARFBUZZ=LIBRARY_DIRECTORY \
@@ -22,6 +23,8 @@ cd "$work"
 harfbuzz_version=15.2.0
 harfbuzz_sha256=e2ec49090744383cdbe7df808c1cedaafba06a97be8dc4211fe546ba585f12cb
 wlr_protocols_revision=a741f0ac5d655338a5100fc34bc8cec87d237346
+wayland_protocols_version=1.50
+wayland_protocols_revision=3eab2dccf4bfdd85c16d312a6c8c8fbc2a6e73a8
 
 curl -fsSLO "https://github.com/harfbuzz/harfbuzz/releases/download/$harfbuzz_version/harfbuzz-$harfbuzz_version.tar.xz"
 echo "$harfbuzz_sha256  harfbuzz-$harfbuzz_version.tar.xz" | sha256sum --check --strict
@@ -46,3 +49,12 @@ if [[ $(git -C wlr-protocols rev-parse HEAD) != "$wlr_protocols_revision" ]]; th
     exit 1
 fi
 make -C wlr-protocols install PREFIX=/usr
+
+git clone -q --depth 1 --branch "$wayland_protocols_version" \
+    https://gitlab.freedesktop.org/wayland/wayland-protocols.git wayland-protocols
+if [[ $(git -C wayland-protocols rev-parse HEAD) != "$wayland_protocols_revision" ]]; then
+    echo "Unexpected source revision for wayland-protocols" >&2
+    exit 1
+fi
+meson setup wayland-protocols/build wayland-protocols --prefix=/usr -Dtests=false
+meson install -C wayland-protocols/build
