@@ -47,6 +47,7 @@ Locks the screen until the password of the user is typed.
   --unlock-fd FD   Unlocks without a password when something can be read from this
                    file descriptor. Whoever can write there can unlock.
   --help           Shows this text.
+  --version        Shows the version.
 
 Exit codes: 0 unlocked, or locked with --background. 1 it did not work. 2 wrong
 options. 3 the compositor refused, usually because the screen is locked already.
@@ -362,6 +363,10 @@ int run_in_background(const Options &options, Waiting &waiting) {
 int main(int count, char **arguments) {
     if (count == 2 && std::string_view(arguments[1]) == "--help") {
         std::fputs(help, stdout);
+        return 0;
+    }
+    if (count == 2 && std::string_view(arguments[1]) == "--version") {
+        std::fputs("minnow-lock " MINNOW_VERSION "\n", stdout);
         return 0;
     }
     never_wait_for_readers();
