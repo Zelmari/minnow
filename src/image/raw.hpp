@@ -29,9 +29,11 @@ struct RawImage {
 Result<Pixels> from_raw(const RawImage &raw, const Target &target);
 // The same for pixels that a service has converted already.
 Result<Pixels> from_memory(const minnow::Pixels &source, const Target &target);
-// The same for premultiplied ARGB without gaps between the rows. opaque: the alpha
-// channel means nothing.
-Result<Pixels> from_pixels(const std::uint32_t *pixels, int width, int height, bool opaque,
+// How 32-bit pixels hold their channels, from the highest byte to the lowest. In
+// xrgb and xbgr the highest byte means nothing.
+enum class Order : std::uint8_t { argb, xrgb, abgr, xbgr };
+// The same for premultiplied pixels without gaps between the rows.
+Result<Pixels> from_pixels(const std::uint32_t *pixels, int width, int height, Order order,
                            const Target &target);
 
 } // namespace minnow::image

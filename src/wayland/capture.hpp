@@ -18,11 +18,13 @@ namespace minnow::wayland {
 class Capture {
   public:
     struct Image {
-        // Premultiplied ARGB, row by row. Valid only during the call.
+        // Premultiplied 0xaarrggbb, row by row. Valid only during the call.
         const std::uint32_t *pixels = nullptr;
         Size size;
         // The alpha channel holds nothing useful.
         bool opaque = false;
+        // Red and blue change places: 0xaabbggrr.
+        bool swapped = false;
         // How the picture was turned, as in wl_output::transform.
         std::uint32_t transform = 0;
     };

@@ -473,10 +473,22 @@ struct Compositor::Capture {
         ext_image_copy_capture_session_v1_send_done(session);
     }
 
-    void copy_shared(wl_shm_buffer *shared, const std::vector<std::uint32_t> &row) const {
-        if (!std::ranges::contains(program->shm_formats, wl_shm_buffer_get_format(shared))) {
+    // In the format of the buffer. Where alpha means nothing, it is 0.
+    void copy_shared(wl_shm_buffer *shared, std::vector<std::uint32_t> row) const {
+        const auto format = wl_shm_buffer_get_format(shared);
+        if (!std::ranges::contains(program->shm_formats, format)) {
             compositor.faults.emplace_back("a picture in a format that was not offered");
             return;
+        }
+        const bool swapped = format == WL_SHM_FORMAT_ABGR8888 || format == WL_SHM_FORMAT_XBGR8888;
+        const bool opaque = format == WL_SHM_FORMAT_XRGB8888 || format == WL_SHM_FORMAT_XBGR8888;
+        for (auto &pixel : row) {
+            if (swapped) {
+                pixel = (pixel & 0xff00ff00) | (pixel & 0xff) << 16 | (pixel >> 16 & 0xff);
+            }
+            if (opaque) {
+                pixel &= 0xffffff;
+            }
         }
         const auto stride = static_cast<std::size_t>(wl_shm_buffer_get_stride(shared));
         wl_shm_buffer_begin_access(shared);
@@ -522,7 +534,7 @@ struct Compositor::Capture {
             std::fill(row.begin() + program->size.width / 2, row.end(), *program->right);
         }
         if (shared != nullptr) {
-            copy_shared(shared, row);
+            copy_shared(shared, std::move(row));
         } else {
             const auto &dmabuf = *data_of<Dmabuf>(buffer);
             for (int y = 0; y < program->size.height; ++y) {
@@ -1751,6 +1763,8 @@ Compositor::Compositor(Loop &loop) : Compositor(loop, Options()) {}
 Compositor::Compositor(Loop &loop, Options options)
     : loop_(loop), options_(std::move(options)), display_(wl_display_create()) {
     wl_display_init_shm(display_);
+    wl_display_add_shm_format(display_, WL_SHM_FORMAT_ABGR8888);
+    wl_display_add_shm_format(display_, WL_SHM_FORMAT_XBGR8888);
     for (const std::string_view interface :
          {"wl_compositor", "zxdg_output_manager_v1", "wp_viewporter",
           "wp_fractional_scale_manager_v1", "zwlr_layer_shell_v1", "xdg_wm_base",

@@ -75,6 +75,25 @@ TEST_F(WindowPicturesTest, ShowsAPictureAndNothingRunsAfterwards) {
     EXPECT_EQ(a().commits, commits);
 }
 
+TEST_F(WindowPicturesTest, ColorsStayInEveryFormat) {
+    const std::vector<std::uint32_t> formats{WL_SHM_FORMAT_ABGR8888, WL_SHM_FORMAT_XRGB8888,
+                                             WL_SHM_FORMAT_XBGR8888};
+    std::string names;
+    for (std::size_t i = 0; i < formats.size(); ++i) {
+        auto &program = compositor->add_program({.identifier = "w" + std::to_string(i),
+                                                 .size = {80, 40},
+                                                 .color = green,
+                                                 .right = blue});
+        program.shm_formats = {formats[i]};
+        names += "'w" + std::to_string(i) + "',";
+    }
+    start(bar(names));
+    for (int i = 0; i < 3; ++i) {
+        until([&] { return a().pixel(i * 40 + 5, 10) == green; });
+        EXPECT_EQ(a().pixel(i * 40 + 35, 10), blue);
+    }
+}
+
 TEST_F(WindowPicturesTest, HiddenPicturesAreFreed) {
     auto &mail = add("mail", green);
     start(bar("'mail'", "refresh_every = 5"));

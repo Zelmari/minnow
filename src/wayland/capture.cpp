@@ -15,8 +15,10 @@ namespace {
 // A window may change its size while its picture is taken.
 constexpr int most_attempts = 4;
 
-// Those that need no conversion, the best first.
-constexpr std::array<std::uint32_t, 2> formats{WL_SHM_FORMAT_ARGB8888, WL_SHM_FORMAT_XRGB8888};
+// The best first: with alpha, as windows may be partly clear. Reading the others costs
+// no more, as only the order of the bytes differs.
+constexpr std::array<std::uint32_t, 4> formats{WL_SHM_FORMAT_ARGB8888, WL_SHM_FORMAT_ABGR8888,
+                                               WL_SHM_FORMAT_XRGB8888, WL_SHM_FORMAT_XBGR8888};
 
 } // namespace
 
@@ -59,7 +61,10 @@ struct Capture::State {
         }
         buffer = std::move(*created);
         captured = {
-            .pixels = buffer->pixels(), .size = size, .opaque = *format == WL_SHM_FORMAT_XRGB8888};
+            .pixels = buffer->pixels(),
+            .size = size,
+            .opaque = *format == WL_SHM_FORMAT_XRGB8888 || *format == WL_SHM_FORMAT_XBGR8888,
+            .swapped = *format == WL_SHM_FORMAT_ABGR8888 || *format == WL_SHM_FORMAT_XBGR8888};
         frame.reset(ext_image_copy_capture_session_v1_create_frame(session.get()));
         ext_image_copy_capture_frame_v1_add_listener(frame.get(), &frame_events, this);
         ext_image_copy_capture_frame_v1_attach_buffer(frame.get(), buffer->object());

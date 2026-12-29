@@ -372,6 +372,8 @@ bool WindowPictures::allow(Window &window, std::size_t bytes) {
 }
 
 void WindowPictures::finish(Window &window, const wayland::Capture::Image &image) {
+    using enum image::Order;
+    const auto order = image.swapped ? (image.opaque ? xbgr : abgr) : (image.opaque ? xrgb : argb);
     const auto most = static_cast<double>(settings_.memory) * (1 << 20);
     for (Shown *shown : window.users) {
         shown->small.reset();
@@ -396,8 +398,8 @@ void WindowPictures::finish(Window &window, const wayland::Capture::Image &image
             }
             continue;
         }
-        auto pixels = image::from_pixels(image.pixels, image.size.width, image.size.height,
-                                         image.opaque, shown.target);
+        auto pixels = image::from_pixels(image.pixels, image.size.width, image.size.height, order,
+                                         shown.target);
         if (pixels) {
             shown.small = std::make_shared<Small>(*this, std::move(*pixels), image.size);
         } else {

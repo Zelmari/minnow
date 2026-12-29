@@ -17,7 +17,7 @@ class CaptureTest : public WaylandTest {
     struct Seen {
         std::vector<std::uint32_t> pixels;
         Size size;
-        bool opaque;
+        bool opaque, swapped;
         std::uint32_t transform;
         std::uint32_t at(int x, int y) const {
             return pixels.at(static_cast<std::size_t>(y) * static_cast<std::size_t>(size.width) +
@@ -76,6 +76,7 @@ class CaptureTest : public WaylandTest {
                     seen = {.pixels = {image->pixels, image->pixels + count},
                             .size = image->size,
                             .opaque = image->opaque,
+                            .swapped = image->swapped,
                             .transform = image->transform};
                 } else {
                     problem = image.error().message;
@@ -116,6 +117,37 @@ TEST_F(CaptureTest, HasTheRightPixels) {
     ASSERT_TRUE(seen) << problem;
     EXPECT_TRUE(seen->opaque);
     EXPECT_EQ(seen->transform, std::uint32_t{WL_OUTPUT_TRANSFORM_90});
+}
+
+TEST_F(CaptureTest, TakesTheCommonFormats) {
+    struct Case {
+        std::uint32_t format;
+        bool opaque, swapped;
+        std::uint32_t left, right;
+    };
+    for (const auto &[format, opaque, swapped, left, right] :
+         {Case{WL_SHM_FORMAT_ARGB8888, false, false, violet, dark},
+          Case{WL_SHM_FORMAT_ABGR8888, false, true, 0xffc04080, dark},
+          Case{WL_SHM_FORMAT_XRGB8888, true, false, 0x8040c0, 0},
+          Case{WL_SHM_FORMAT_XBGR8888, true, true, 0xc04080, 0}}) {
+        SCOPED_TRACE(format);
+        program->shm_formats = {WL_SHM_FORMAT_RGB565, format, WL_SHM_FORMAT_XRGB2101010};
+        ASSERT_TRUE(take());
+        ASSERT_TRUE(seen) << problem;
+        EXPECT_EQ(seen->opaque, opaque);
+        EXPECT_EQ(seen->swapped, swapped);
+        EXPECT_EQ(seen->at(0, 0), left);
+        EXPECT_EQ(seen->at(399, 199), right);
+    }
+    // Alpha comes first, then the order that needs no conversion.
+    program->shm_formats = {WL_SHM_FORMAT_XBGR8888, WL_SHM_FORMAT_XRGB8888, WL_SHM_FORMAT_ABGR8888};
+    ASSERT_TRUE(take());
+    ASSERT_TRUE(seen) << problem;
+    EXPECT_FALSE(seen->opaque);
+    program->shm_formats = {WL_SHM_FORMAT_XBGR8888, WL_SHM_FORMAT_XRGB8888};
+    ASSERT_TRUE(take());
+    ASSERT_TRUE(seen) << problem;
+    EXPECT_FALSE(seen->swapped);
 }
 
 TEST_F(CaptureTest, FollowsAWindowThatChangesItsSize) {
