@@ -35,7 +35,7 @@ jobs:
             run: |
               meson setup build --buildtype=debug
               meson compile -C build
-              meson test -C build --print-errorlogs --timeout-multiplier 4
+              meson test -C build --print-errorlogs --max-lines 1000 --timeout-multiplier 4
           - name: memory checks
             run: |
               # cpp_rtti lets the sanitizer check casts between classes.
@@ -43,7 +43,7 @@ jobs:
                 -Dcpp_rtti=true
               meson compile -C build
               UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
-                meson test -C build --print-errorlogs --timeout-multiplier 4
+                meson test -C build --print-errorlogs --max-lines 1000 --timeout-multiplier 4
           # Clang's sanitizers find faults that GCC's miss. Only the unit tests, to stay quick.
           - name: clang
             packages: compiler-rt
@@ -52,7 +52,8 @@ jobs:
               CC="ccache clang" CXX="ccache clang++" meson setup build --buildtype=debug \
                 -Db_sanitize=address,undefined -Dcpp_rtti=true
               UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
-                meson test -C build --suite unit --print-errorlogs --timeout-multiplier 4
+                meson test -C build --suite unit --print-errorlogs --max-lines 1000 \
+                --timeout-multiplier 4
           - name: code 1/3
             part: 1/3
             # clang-tidy needs the generated headers, but none of the programs.
@@ -70,7 +71,7 @@ jobs:
           - name: memory and wakeups
             run: |
               meson setup build --buildtype=release -Db_lto=true
-              meson test -C build --suite budget --print-errorlogs --timeout-multiplier 4
+              meson test -C build --suite budget --print-errorlogs --max-lines 1000 --timeout-multiplier 4
     env:
       PART: ${{ matrix.part }}
       CCACHE_DIR: /home/builder/ccache
