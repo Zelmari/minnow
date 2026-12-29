@@ -45,8 +45,9 @@ class Clipboard {
 
     // Runs from the loop. Fails if the other program takes too long or sends
     // more than the limit. A new read replaces one that is still
-    // running, whose callback then never runs.
-    using Read = std::function<void(Result<std::string> data)>;
+    // running, whose callback then never runs. The callback may move the text
+    // away; what stays behind is wiped after it returns.
+    using Read = std::function<void(Result<std::string> &data)>;
     void read(const std::string &type, Read done, std::size_t limit = limits::clipboard);
     void read_text(Read done) { read(std::string(text_type()), std::move(done)); }
     // The callback of a read that is still running never runs.

@@ -1,6 +1,5 @@
 #include "shell/view.hpp"
 
-#include "base/secret.hpp"
 #include "desktop/compositor.hpp"
 #include "shell/convert.hpp"
 #include "shell/tooltip.hpp"
@@ -223,13 +222,11 @@ void Screen::read_clipboard() {
         pasting_ = nullptr;
         return;
     }
-    clipboard_->read_text([this](Result<std::string> text) {
+    // The clipboard wipes the text afterwards: the entry may be for a password.
+    clipboard_->read_text([this](const Result<std::string> &text) {
         auto *view = std::exchange(pasting_, nullptr);
         if (view && text) {
             view->scene()->tree().paste(*text);
-        }
-        if (text) {
-            wipe(*text); // the entry may be for a password
         }
     });
 }

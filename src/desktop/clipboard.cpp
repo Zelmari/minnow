@@ -261,7 +261,7 @@ void ClipboardHistory::read_content() {
     }
     clipboard_->read(
         type,
-        [this, type](Result<std::string> data) {
+        [this, type](Result<std::string> &data) {
             if (data && running_) {
                 keep(type, std::move(*data));
             } else {
