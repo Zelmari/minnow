@@ -10,7 +10,7 @@ pkgbase = minnow
 	makedepends = ninja
 	makedepends = pkgconf
 	makedepends = python
-	makedepends = wayland-protocols>=1.45
+	makedepends = wayland-protocols>=1.48
 	makedepends = wlr-protocols
 	depends = fontconfig
 	depends = freetype2

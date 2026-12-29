@@ -14,7 +14,7 @@ depends=(
   'libpng' 'librsvg' 'libwebp' 'libxkbcommon' 'mesa' 'pam' 'systemd-libs' 'ttf-dejavu'
   'util-linux' 'wayland' 'yyjson>=0.10' 'zlib'
 )
-makedepends=('git' 'meson>=1.3.0' 'ninja' 'pkgconf' 'python' 'wayland-protocols>=1.45' 'wlr-protocols')
+makedepends=('git' 'meson>=1.3.0' 'ninja' 'pkgconf' 'python' 'wayland-protocols>=1.48' 'wlr-protocols')
 optdepends=('bluez: Bluetooth devices'
             'networkmanager: network and Wi-Fi'
             'pipewire-audio: sound volume and outputs'
