@@ -55,7 +55,7 @@ enum class Protocol : std::uint8_t {
     xdg_output,        // zxdg_output_v1: logical position of monitors
     xdg_shell,         // xdg_wm_base: popups and normal windows
 };
-inline constexpr std::size_t protocol_count = 16;
+inline constexpr std::size_t protocol_count = 18;
 
 // Destroys any protocol object. The compositor hears of it if the protocol has a
 // "destroy" or "release" request for it.
