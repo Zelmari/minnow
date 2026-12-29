@@ -12,9 +12,10 @@ constexpr const char *login_interface = "org.freedesktop.login1.Manager";
 constexpr const char *profiles_name = "org.freedesktop.UPower.PowerProfiles";
 constexpr const char *profiles_path = "/org/freedesktop/UPower/PowerProfiles";
 
+// Arrays rather than pointers, which the loader would have to fill in.
 struct ActionNames {
-    const char *can;
-    const char *run;
+    char can[16];
+    char run[16];
 };
 constexpr std::array<ActionNames, 4> actions = {{{"CanSuspend", "Suspend"},
                                                  {"CanHibernate", "Hibernate"},
