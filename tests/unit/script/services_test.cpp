@@ -267,6 +267,81 @@ TEST_F(ServicesTest, BluetoothPairing) {
     expect("paired\ttrue\tnil\tnil");
 }
 
+TEST_F(ServicesTest, BluetoothLimitsMustMakeSense) {
+    for (const char *wrong : {"0/0", "1/0", "-1/0", "4.9", "61", "3601"}) {
+        for (const char *limit : {"answer_limit", "discovery_limit"}) {
+            const auto text = std::string("require('minnow.bluetooth').") + limit + " = " + wrong;
+            if (limit[0] == 'd' && std::string_view(wrong) == "61") {
+                continue;
+            }
+            EXPECT_FALSE(message(text).empty()) << text;
+        }
+    }
+    start("local bluetooth = require('minnow.bluetooth')\n"
+          "print(bluetooth.answer_limit, bluetooth.discovery_limit)\n");
+    expect("45\t60");
+}
+
+// A config that is loaded again while BlueZ asks never says yes for the user.
+TEST_F(ServicesTest, BluetoothQuestionDuringReload) {
+    const auto peer = offer("org.bluez");
+    const std::string radio = "/org/bluez/hci0";
+    const std::string phone = radio + "/dev";
+    peer->objects[radio]["org.bluez.Adapter1"] = {{"Powered", value("b", 1)}};
+    peer->objects[phone]["org.bluez.Device1"] = {
+        {"Adapter", value("o", radio)}, {"Address", value("s", "00:01")},
+        {"Alias", value("s", "Phone")}, {"Paired", value("b", 0)},
+        {"Connected", value("b", 0)}};
+    std::string agent;
+    std::vector<Message> pairing;
+    peer->on_call = [&](const Message &call) {
+        if (call.interface() == "org.bluez.AgentManager1") {
+            agent = std::string(call.sender());
+            peer->answer(call);
+            return true;
+        }
+        if (call.member() == "Pair") {
+            pairing.push_back(call);
+            return true;
+        }
+        return false;
+    };
+    const std::string config = "local bluetooth = require('minnow.bluetooth')\n"
+                               "minnow.watch(function() print('near', #bluetooth.nearby) end)\n"
+                               "minnow.watch(function()\n"
+                               "  local p = bluetooth.prompt\n"
+                               "  if p then print('prompt', p.question) end\n"
+                               "end)\n";
+    start(config + "minnow.command('pair', function() bluetooth.nearby[1]:pair() end)\n");
+    wait_for([&] { return !agent.empty(); });
+    expect("near\t1");
+    go("pair");
+    wait_for([&] { return pairing.size() == 1; });
+    std::string answer;
+    peer->call(peer->method(agent, "/org/minnow/BluetoothAgent", "org.bluez.Agent1",
+                            "RequestConfirmation")
+                   .add("ou", phone.c_str(), 5U),
+               [&](const Message &reply) {
+                   const auto *error = sd_bus_message_get_error(reply.get());
+                   answer = error && error->name ? error->name : "ok";
+               });
+    expect("prompt\tconfirm");
+
+    // The new config shows the prompt again, or BlueZ hears no.
+    restart();
+    start(config);
+    Reactor::stop_unused_services();
+    wait_for([&] { return !answer.empty() || printed.contains("prompt\tconfirm"); });
+    EXPECT_NE(answer, "ok");
+
+    // A config that fails while it shows the prompt says no as well.
+    restart();
+    ASSERT_FALSE(run("error('broken')"));
+    Reactor::stop_unused_services();
+    wait_for([&] { return !answer.empty(); });
+    EXPECT_EQ(answer, "org.bluez.Error.Canceled");
+}
+
 TEST_F(ServicesTest, Media) {
     constexpr const char *path = "/org/mpris/MediaPlayer2";
     constexpr const char *player = "org.mpris.MediaPlayer2.Player";
