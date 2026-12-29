@@ -35,7 +35,7 @@ jobs:
             run: |
               meson setup build --buildtype=debug
               meson compile -C build
-              meson test -C build --print-errorlogs --timeout-multiplier 4
+              meson test -C build --print-errorlogs --max-lines 1000 --timeout-multiplier 4
           - name: memory checks
             run: |
               # cpp_rtti lets the sanitizer check casts between classes.
@@ -43,7 +43,17 @@ jobs:
                 -Dcpp_rtti=true
               meson compile -C build
               UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
-                meson test -C build --print-errorlogs --timeout-multiplier 4
+                meson test -C build --print-errorlogs --max-lines 1000 --timeout-multiplier 4
+          # Clang's sanitizers find faults that GCC's miss. Only the unit tests, to stay quick.
+          - name: clang
+            packages: compiler-rt
+            run: |
+              # Meson finds ccache by itself only when CC and CXX are not set.
+              CC="ccache clang" CXX="ccache clang++" meson setup build --buildtype=debug \
+                -Db_sanitize=address,undefined -Dcpp_rtti=true
+              UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
+                meson test -C build --suite unit --print-errorlogs --max-lines 1000 \
+                --timeout-multiplier 4
           - name: code 1/3
             part: 1/3
             # clang-tidy needs the generated headers, but none of the programs.
@@ -61,7 +71,7 @@ jobs:
           - name: memory and wakeups
             run: |
               meson setup build --buildtype=release -Db_lto=true
-              meson test -C build --suite budget --print-errorlogs --timeout-multiplier 4
+              meson test -C build --suite budget --print-errorlogs --max-lines 1000 --timeout-multiplier 4
     env:
       PART: ${{ matrix.part }}
       CCACHE_DIR: /home/builder/ccache
@@ -73,9 +83,9 @@ jobs:
           wayland-protocols wlr-protocols libxkbcommon harfbuzz freetype2 fontconfig yyjson lua
           librsvg libpng libjpeg-turbo libwebp pipewire pipewire-audio systemd-libs pam libglvnd cairo pango
           grim sway labwc niri mesa wl-clipboard dbus dbus-broker glib2 libnotify wireplumber
-          adwaita-fonts ttf-dejavu noto-fonts noto-fonts-cjk noto-fonts-emoji
+          adwaita-fonts ttf-dejavu noto-fonts noto-fonts-cjk noto-fonts-emoji ${{ matrix.packages }}
       - uses: actions/checkout@v7
-      - uses: actions/cache@v6
+      - uses: actions/cache/restore@v6
         if: ${{ !matrix.part }} # the code jobs compile nothing
         with:
           path: ${{ env.CCACHE_DIR }}
@@ -111,3 +121,9 @@ jobs:
         run: |
           grep -h -A1 ': Skipped$' build/meson-logs/testlog.txt | grep -v -e '^--$' -e ': Skipped$' |
             sort | uniq -c || echo Nothing
+      # Saved after failed runs too, so the next run need not compile everything again.
+      - uses: actions/cache/save@v6
+        if: ${{ always() && !matrix.part }}
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-${{ matrix.name }}-${{ github.sha }}
