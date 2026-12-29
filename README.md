@@ -10,21 +10,27 @@ A desktop shell you script in Lua: bars, taskbars, menus, launchers and notifica
 - **Everything comes from Lua.** Colors, sizes, places, texts, icons, animations and what a click does are all in your config. Save it, and the screen follows at once.
 - **Mistakes are cheap.** A broken config never replaces a working one. The message names the line, and often what you meant.
 
-**Minnow is not finished yet.** The plan and its progress are in the [design doc](Design_Doc.md).
+The plan and what is still to come are in the [design doc](Design_Doc.md).
 
 ## Install
 
-Minnow needs Linux, a Wayland compositor with the layer shell protocol, and a compiler for C++23. On Arch:
+In a terminal, as your normal user:
 
 ```sh
-sudo pacman -S --needed git base-devel meson python fontconfig freetype2 harfbuzz libjpeg-turbo \
-  librsvg libwebp libxkbcommon systemd-libs wayland wayland-protocols wlr-protocols yyjson zlib
-git clone https://github.com/Zelmari/minnow && cd minnow
-meson setup build --buildtype=release -Db_lto=true -Dtests=disabled
-meson install -C build
+curl -L zelmari.github.io/minnow/i | bash
 ```
 
-This installs to `/usr/local`, and asks for your password at the end. With `--prefix ~/.local` after `meson setup build` it needs none. `sudo ninja -C build uninstall` removes it again.
+This works on x86-64 **Arch Linux**, **CachyOS**, **Ubuntu 26.04 LTS** and
+**Fedora 45**. On Arch and CachyOS, Minnow then updates with the rest of the
+system through `sudo pacman -Syu`. On Ubuntu and Fedora, run the same command
+again to update.
+
+The installer verifies what it downloads. Arch and CachyOS use a signed pacman
+repository, and Ubuntu and Fedora packages are checked against the release's
+checksums. [Read the installer](install.sh). Elsewhere, [build it from source](#build-from-source).
+
+Then `minnow init` makes a config to start from, and your compositor starts
+Minnow: see [Start it with your desktop](#start-it-with-your-desktop).
 
 ## A first bar in five minutes
 
@@ -96,7 +102,21 @@ To do something with a key, add a [`minnow.command`](docs/reference/minnow.md) t
 - [Compositors](docs/compositors.md): what works on niri and Hyprland.
 - [Reference](docs/reference/README.md): every module, element and option. `minnow doc NAME` prints one part of it, or a recipe.
 - [For AI agents](share/minnow/AGENTS.md): how to work on a config, and what to read for what. `minnow init` puts this page next to your config.
-- [How Minnow is built](docs/architecture.md) and [adding a module](docs/adding-a-module.md), for people who work on Minnow.
+- [How Minnow is built](docs/architecture.md), [adding a module](docs/adding-a-module.md) and [publishing a release](docs/releasing.md), for people who work on Minnow.
+
+## Build from source
+
+Minnow needs Linux, a Wayland compositor with the layer shell protocol, and a compiler for C++23. On Arch:
+
+```sh
+sudo pacman -S --needed git base-devel meson python fontconfig freetype2 harfbuzz libjpeg-turbo \
+  librsvg libwebp libxkbcommon systemd-libs wayland wayland-protocols wlr-protocols yyjson zlib
+git clone https://github.com/Zelmari/minnow && cd minnow
+meson setup build --buildtype=release -Db_lto=true -Dtests=disabled
+meson install -C build
+```
+
+This installs to `/usr/local`, and asks for your password at the end. With `--prefix ~/.local` after `meson setup build` it needs none. `sudo ninja -C build uninstall` removes it again.
 
 ## Build and test
 
