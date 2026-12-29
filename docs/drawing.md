@@ -24,9 +24,12 @@ Measured on a Radeon 8060S, before this part was merged. Another card or driver 
 | Unloaded | 4 MiB, 7 to 9 MiB after many times | 1 |
 
 - Loading takes 74 to 92 ms the first time and 25 to 46 ms later. Everything waits for that.
+- A config that never needs the driver costs 8 to 16 KiB more memory than before Minnow knew about the graphics card, and no time at the start. The program file is 108 KiB larger.
 - A shader that does not move causes no frames and wakes nothing up, and the same is true for blur and for a window that stays the same.
 - A shader that uses `time` is drawn again and again. `frame_rate = 15` saves most of that. It rests while nobody can see it: hidden, scrolled away, or with an `opacity` of 0.
 - After five seconds without a change, Minnow lets go of the driver and the picture stays on the screen. If something changes each minute, the driver would be loaded each minute, so it stays longer each time, up to an hour.
+
+With the software renderer of Mesa, which the tests use instead of a card, the driver takes about 40 MiB and a thread for each processor core while it is loaded. After it is unloaded, about 6 MiB stay, and no more after it was loaded again many times. A shader that uses `time` took 3.4 seconds of processor time a minute there, and 0.85 seconds with `frame_rate = 15`.
 
 ## Which line needs it
 
@@ -46,7 +49,7 @@ Graphics driver: loaded for a shader (init.lua:12)
 
 ## Without a graphics card
 
-The config goes on without it. An element that needs the card takes the options in its `fallback`, and Minnow writes one message into its log:
+A driver that draws with the processor, as in most virtual machines, counts as none. The config goes on without it. An element that needs the card takes the options in its `fallback`, and Minnow writes one message into its log:
 
 ```lua
 ui.box {
@@ -55,7 +58,7 @@ ui.box {
 }
 ```
 
-`fallback` counts if there is no driver, if it fails, if the compositor cannot show other windows, if a shader has a mistake, and if the config forbids the card. It also counts in pictures of `minnow shot` and on the [lock screen](lock-screen.md), which never load a driver.
+`fallback` counts if there is no driver, if it fails, if the compositor cannot show other windows, if such a window is larger than 8192 pixels on a side, if a shader has a mistake, and if the config forbids the card. It also counts in pictures of `minnow shot` and on the [lock screen](lock-screen.md), which never load a driver.
 
 After a reset of the graphics card, Minnow draws everything again. After three resets it goes on without the card until you change the config.
 
