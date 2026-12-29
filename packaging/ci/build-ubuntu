@@ -14,7 +14,7 @@ apt-get install -y -qq --no-install-recommends ca-certificates curl git make xz-
 library_dir=/usr/lib/$(dpkg-architecture -qDEB_HOST_MULTIARCH)/minnow
 build=$(mktemp -d); tar -C "$build" -xzf "$archive"; cd "$build"/minnow-*/
 packaging/ubuntu/prepare-build "$library_dir"
-PKG_CONFIG_PATH=$library_dir/pkgconfig LDFLAGS="-Wl,-rpath,$library_dir" \
+PKG_CONFIG=$PWD/packaging/ubuntu/pkg-config MINNOW_HARFBUZZ=$library_dir LDFLAGS="-Wl,-rpath,$library_dir" \
   meson setup build --prefix=/usr --sysconfdir=/etc --libdir="${library_dir%/minnow}" \
   --libexecdir=libexec --buildtype=release -Db_lto=true -Dwerror=false -Dtests=disabled \
   -Dlicensedir=/usr/share/licenses/minnow

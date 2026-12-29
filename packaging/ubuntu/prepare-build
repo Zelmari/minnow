@@ -6,7 +6,8 @@
 # - wlr-protocols, whose files are read only while building.
 # Usage: packaging/ubuntu/prepare-build LIBRARY_DIRECTORY
 # Afterwards, build Minnow with
-#   PKG_CONFIG_PATH=LIBRARY_DIRECTORY/pkgconfig LDFLAGS=-Wl,-rpath,LIBRARY_DIRECTORY
+#   PKG_CONFIG=packaging/ubuntu/pkg-config MINNOW_HARFBUZZ=LIBRARY_DIRECTORY \
+#   LDFLAGS=-Wl,-rpath,LIBRARY_DIRECTORY
 set -euo pipefail
 
 if [[ $# != 1 ]]; then
