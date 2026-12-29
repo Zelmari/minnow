@@ -85,7 +85,7 @@ jobs:
           grim sway labwc niri mesa wl-clipboard dbus dbus-broker glib2 libnotify wireplumber
           adwaita-fonts ttf-dejavu noto-fonts noto-fonts-cjk noto-fonts-emoji ${{ matrix.packages }}
       - uses: actions/checkout@v7
-      - uses: actions/cache@v6
+      - uses: actions/cache/restore@v6
         if: ${{ !matrix.part }} # the code jobs compile nothing
         with:
           path: ${{ env.CCACHE_DIR }}
@@ -121,3 +121,9 @@ jobs:
         run: |
           grep -h -A1 ': Skipped$' build/meson-logs/testlog.txt | grep -v -e '^--$' -e ': Skipped$' |
             sort | uniq -c || echo Nothing
+      # Saved after failed runs too, so the next run need not compile everything again.
+      - uses: actions/cache/save@v6
+        if: ${{ always() && !matrix.part }}
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-${{ matrix.name }}-${{ github.sha }}
