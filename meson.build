@@ -31,6 +31,12 @@ cpp = meson.get_compiler('cpp')
 # Unused code and symbols cost memory in every process.
 add_project_arguments('-fvisibility=hidden', '-ffunction-sections', '-fdata-sections',
   language: ['c', 'cpp'])
+# GCC puts tables of 32 bytes and more at addresses that are multiples of 32, which leaves gaps in
+# the pages that the loader writes into. Only for the build that users get, which clang-tidy does
+# not read.
+align = get_option('optimization') == '3' ? cpp.get_supported_arguments('-malign-data=abi') : []
+add_project_arguments(align, language: ['c', 'cpp'])
+add_project_link_arguments(align, language: ['c', 'cpp'])
 # So does fast code that hardly ever runs. Only what draws is worth it, and asks
 # for it by itself.
 if get_option('optimization') == '3'
