@@ -43,9 +43,6 @@ namespace {
 using namespace minnow::auth;
 
 constexpr const char *service = "minnow-lock";
-// Used if nobody has installed a file for minnow-lock. Without one, PAM would
-// refuse every password.
-constexpr const char *other_service = "login";
 
 struct Pipes {
     int answers = -1;
@@ -188,6 +185,9 @@ int start(const char *name, const pam_conv &conversation, pam_handle_t **pam) no
     // Only in the program for tests.
     return pam_start_confdir(service, name, &conversation, std::getenv("MINNOW_TEST_PAM"), pam);
 #else
+    // Used if nobody has installed a file for minnow-lock. Without one, PAM would
+    // refuse every password.
+    constexpr const char *other_service = "login";
     const bool installed = access("/etc/pam.d/minnow-lock", F_OK) == 0 ||
                            access("/usr/lib/pam.d/minnow-lock", F_OK) == 0;
     return pam_start(installed ? service : other_service, name, &conversation, pam);

@@ -347,6 +347,7 @@ No config can hang Minnow or take all memory, whether by mistake or on purpose. 
 | 64 MiB | All values in Lua |
 | 16 MiB | Data that a module keeps, such as `minnow.settings` |
 | 0.1 seconds | The pause between timers that start each other again and again |
+| 200 nested calls through C, or three quarters of the C stack | Functions that call themselves through metamethods, `pcall`, `gsub` and the like. Our patch to Lua watches the stack too, because frames are much larger in builds with sanitizers |
 
 A C++ function that loops as often as a config says must have a limit too, because only Lua code can be interrupted. `tests/support/runaway.hpp` has the configs that once got past the limits.
 
