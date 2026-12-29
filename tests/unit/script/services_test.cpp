@@ -6,6 +6,7 @@
 #include "fixture.hpp"
 #include "service/battery.hpp"
 #include "service/bluetooth.hpp"
+#include "service/bluetooth_agent.hpp"
 #include "service/media.hpp"
 #include "service/network.hpp"
 #include "service/wifi.hpp"
@@ -185,6 +186,161 @@ TEST_F(ServicesTest, Bluetooth) {
     expect("problem:\tno_answer\tThe device did not answer. Is it on and close?");
     go("off");
     expect("true\tfalse");
+}
+
+TEST_F(ServicesTest, BluetoothPairing) {
+    const auto peer = offer("org.bluez");
+    const std::string radio = "/org/bluez/hci0";
+    const std::string phone = radio + "/dev";
+    peer->objects[radio]["org.bluez.Adapter1"] = {{"Powered", value("b", 1)}};
+    peer->objects[phone]["org.bluez.Device1"] = {
+        {"Adapter", value("o", radio)}, {"Address", value("s", "00:01")},
+        {"Alias", value("s", "Phone")}, {"Icon", value("s", "phone")},
+        {"Paired", value("b", 0)},      {"Connected", value("b", 0)},
+        {"Trusted", value("b", 0)},     {"RSSI", value("n", -70)}};
+    std::string agent;
+    std::vector<Message> pairing;
+    peer->on_call = [&](const Message &call) {
+        if (call.interface() == "org.bluez.AgentManager1") {
+            agent = std::string(call.sender());
+        } else if (call.member() == "Pair") {
+            pairing.push_back(call);
+            return true;
+        } else if (call.member() != "StartDiscovery" && call.member() != "StopDiscovery") {
+            return false;
+        }
+        peer->answer(call);
+        return true;
+    };
+    start("local bluetooth = require('minnow.bluetooth')\n"
+          "bluetooth.discovery_limit = 30\n"
+          "bluetooth.answer_limit = 10\n"
+          "print(bluetooth.discovery_limit, bluetooth.answer_limit, bluetooth.default_agent)\n"
+          "minnow.watch(function()\n"
+          "  for _, d in ipairs(bluetooth.nearby) do\n"
+          "    print('near', d.id, d.name, d.icon, d.signal, d.paired, d.trusted, d.state)\n"
+          "  end\n"
+          "end)\n"
+          "minnow.watch(function()\n"
+          "  local p = bluetooth.prompt\n"
+          "  if p then print('prompt', p.question, p.device_id, p.name, p.icon, p.code, p.entered) "
+          "end\n"
+          "end)\n"
+          "local device\n"
+          "minnow.command('search', function()\n"
+          "  bluetooth.start_discovery(function(...) print('search', ...) end)\n"
+          "end)\n"
+          "minnow.command('pair', function()\n"
+          "  device = bluetooth.nearby[1]\n"
+          "  device:pair(function(...) print('paired', device.paired, ...) end)\n"
+          "end)\n"
+          "minnow.command('answer', function()\n"
+          "  local p = bluetooth.prompt\n"
+          "  print('answer', p:answer('12x'), pcall(p.accept, p))\n"
+          "  print('answer', p:answer('4217'))\n"
+          "end)\n");
+    expect("30\t10\tfalse");
+    expect("near\t00:01\tPhone\tphone\t50\tfalse\tfalse\tdisconnected");
+    go("search");
+    expect("search\tnil\tnil");
+    EXPECT_EQ(peer->count("org.bluez.Adapter1.StartDiscovery"), 1U);
+    wait_for([&] { return !agent.empty(); });
+    go("pair");
+    expect("pairing");
+    wait_for([&] { return pairing.size() == 1; });
+
+    std::string answer;
+    peer->call(
+        peer->method(agent, "/org/minnow/BluetoothAgent", "org.bluez.Agent1", "RequestPasskey")
+            .add("o", phone.c_str()),
+        [&](const Message &reply) {
+            std::uint32_t passkey = 0;
+            answer = reply.read().read(passkey) ? std::to_string(passkey) : "error";
+        });
+    expect("prompt\tenter_passkey\t00:01\tPhone\tphone\t\t0");
+    go("answer");
+    expect("answer\tfalse\tfalse\tThis prompt asks for a code. Give it to answer()\n"
+           "answer\ttrue");
+    wait_for([&] { return answer == "4217"; });
+    peer->change(phone, "org.bluez.Device1", {{"Paired", value("b", 1)}});
+    peer->answer(pairing[0]);
+    expect("paired\ttrue\tnil\tnil");
+}
+
+TEST_F(ServicesTest, BluetoothLimitsMustMakeSense) {
+    for (const char *wrong : {"0/0", "1/0", "-1/0", "4.9", "61", "3601"}) {
+        for (const char *limit : {"answer_limit", "discovery_limit"}) {
+            const auto text = std::string("require('minnow.bluetooth').") + limit + " = " + wrong;
+            if (limit[0] == 'd' && std::string_view(wrong) == "61") {
+                continue;
+            }
+            EXPECT_FALSE(message(text).empty()) << text;
+        }
+    }
+    start("local bluetooth = require('minnow.bluetooth')\n"
+          "print(bluetooth.answer_limit, bluetooth.discovery_limit)\n");
+    expect("45\t60");
+}
+
+// A config that is loaded again while BlueZ asks never says yes for the user.
+TEST_F(ServicesTest, BluetoothQuestionDuringReload) {
+    const auto peer = offer("org.bluez");
+    const std::string radio = "/org/bluez/hci0";
+    const std::string phone = radio + "/dev";
+    peer->objects[radio]["org.bluez.Adapter1"] = {{"Powered", value("b", 1)}};
+    peer->objects[phone]["org.bluez.Device1"] = {{"Adapter", value("o", radio)},
+                                                 {"Address", value("s", "00:01")},
+                                                 {"Alias", value("s", "Phone")},
+                                                 {"Paired", value("b", 0)},
+                                                 {"Connected", value("b", 0)}};
+    std::string agent;
+    std::vector<Message> pairing;
+    peer->on_call = [&](const Message &call) {
+        if (call.interface() == "org.bluez.AgentManager1") {
+            agent = std::string(call.sender());
+            peer->answer(call);
+            return true;
+        }
+        if (call.member() == "Pair") {
+            pairing.push_back(call);
+            return true;
+        }
+        return false;
+    };
+    const std::string config = "local bluetooth = require('minnow.bluetooth')\n"
+                               "minnow.watch(function() print('near', #bluetooth.nearby) end)\n"
+                               "minnow.watch(function()\n"
+                               "  local p = bluetooth.prompt\n"
+                               "  if p then print('prompt', p.question) end\n"
+                               "end)\n";
+    start(config + "minnow.command('pair', function() bluetooth.nearby[1]:pair() end)\n");
+    wait_for([&] { return !agent.empty(); });
+    expect("near\t1");
+    go("pair");
+    wait_for([&] { return pairing.size() == 1; });
+    std::string answer;
+    peer->call(
+        peer->method(agent, "/org/minnow/BluetoothAgent", "org.bluez.Agent1", "RequestConfirmation")
+            .add("ou", phone.c_str(), 5U),
+        [&](const Message &reply) {
+            const auto *error = sd_bus_message_get_error(reply.get());
+            answer = error && error->name ? error->name : "ok";
+        });
+    expect("prompt\tconfirm");
+
+    // The new config shows the prompt again, or BlueZ hears no.
+    restart();
+    start(config);
+    Reactor::stop_unused_services();
+    wait_for([&] { return !answer.empty() || printed.contains("prompt\tconfirm"); });
+    EXPECT_NE(answer, "ok");
+
+    // A config that fails while it shows the prompt says no as well.
+    restart();
+    ASSERT_FALSE(run("error('broken')"));
+    Reactor::stop_unused_services();
+    wait_for([&] { return !answer.empty(); });
+    EXPECT_EQ(answer, "org.bluez.Error.Canceled");
 }
 
 TEST_F(ServicesTest, Media) {
@@ -409,14 +565,24 @@ TEST(ServiceWordsTest, MeanTheSameInLua) {
     SAME(BluetoothState, BluetoothState, connecting);
     SAME(BluetoothState, BluetoothState, connected);
     SAME(BluetoothState, BluetoothState, disconnecting);
+    SAME(BluetoothState, BluetoothState, pairing);
     SAME(BluetoothProblem, BluetoothProblem, no_answer);
     SAME(BluetoothProblem, BluetoothProblem, off);
     SAME(BluetoothProblem, BluetoothProblem, blocked);
     SAME(BluetoothProblem, BluetoothProblem, busy);
     SAME(BluetoothProblem, BluetoothProblem, not_paired);
+    SAME(BluetoothProblem, BluetoothProblem, rejected);
+    SAME(BluetoothProblem, BluetoothProblem, cancelled);
     SAME(BluetoothProblem, BluetoothProblem, denied);
     SAME(BluetoothProblem, BluetoothProblem, unavailable);
     SAME(BluetoothProblem, BluetoothProblem, failed);
+    SAME(BluetoothQuestion, BluetoothQuestion, enter_pin);
+    SAME(BluetoothQuestion, BluetoothQuestion, enter_passkey);
+    SAME(BluetoothQuestion, BluetoothQuestion, show_pin);
+    SAME(BluetoothQuestion, BluetoothQuestion, show_passkey);
+    SAME(BluetoothQuestion, BluetoothQuestion, confirm);
+    SAME(BluetoothQuestion, BluetoothQuestion, allow_pairing);
+    SAME(BluetoothQuestion, BluetoothQuestion, allow_service);
 }
 #undef SAME
 

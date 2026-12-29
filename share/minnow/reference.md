@@ -74,7 +74,7 @@ ui.bar {
 - `minnow.apps`: Installed apps: search them and start them.
 - `minnow.audio`: The volume of speakers, microphones and programs.
 - `minnow.battery`: The battery of this computer, and those of mice, headsets and other devices.
-- `minnow.bluetooth`: The Bluetooth radio and the devices that are paired with it.
+- `minnow.bluetooth`: The Bluetooth radio, its devices, and pairing with new ones.
 - `minnow.brightness`: The brightness of built-in monitors and of keyboards.
 - `minnow.clipboard`: What was copied: text and pictures, with a history.
 - `minnow.files`: Read, write and watch files.
@@ -1767,9 +1767,13 @@ How urgent it is to plug in.
 
 # minnow.bluetooth
 
-The Bluetooth radio and the devices that are paired with it.
+The Bluetooth radio, its devices, and pairing with new ones.
 
-Pair new devices with another program, such as `bluetoothctl`. They appear here right away.
+It needs BlueZ, and never starts it.
+
+**Pairing:** `start_discovery` looks for devices, `nearby` lists them, and `pair` of a device begins. Many devices then need a code or a yes from the user. BlueZ asks Minnow for that while something in your config reads `prompt`, for example in the `open` of a window. Without it, BlueZ asks another program instead, such as blueman. If there is none, BlueZ pairs without any question where the device allows it, so nobody compares a code to see that it is the right device. A question that nobody answers is refused, and nothing is trusted unless you call `trust`.
+
+**Devices choose their names,** so a stranger nearby can use the name of your headphones. Show `id` as well where it matters, and use `max_lines`, because names may be long.
 
 ```lua
 local minnow = require("minnow")
@@ -1814,6 +1818,75 @@ ui.bar {
   end,
 }
 
+-- Looking for new devices. The search ends when this panel closes.
+local add = ui.panel {
+  id = "add-device", position = "center", width = 360, close_on_click_outside = true,
+  on_open = function()
+    bluetooth.start_discovery(function(problem) if problem then print("No search: " .. problem) end end)
+  end,
+  content = function()
+    return ui.column {
+      ui.text { function() return bluetooth.discovering and "Searching" or "Not searching" end },
+      ui.button { "Stop", on_click = function() bluetooth.stop_discovery() end },
+      ui.each {
+        items = function() return bluetooth.nearby end,
+        key = "id",
+        function(device)
+          return ui.button {
+            visible = function() return device.name ~= device.id and device.signal ~= nil end,
+            ui.text { function() return device.name .. " " .. (device.signal or 0) .. "%" end, max_lines = 1 },
+            on_click = function()
+              if device.state == "pairing" then device:cancel_pairing() return end
+              device:pair(function(problem)
+                if problem then print("Not paired: " .. problem) return end
+                -- Lets it connect by itself from now on.
+                if not device.trusted then device:trust(true) end
+                if device.paired then device:connect() end
+              end)
+            end,
+          }
+        end,
+      },
+    }
+  end,
+}
+minnow.command("add-device", function() add:toggle() end)
+
+-- What has to be answered while pairing.
+local questions = {
+  enter_pin = "Type the code of the device", enter_passkey = "Type the number that the device shows",
+  show_pin = "Type this on the device", show_passkey = "Type this on the device",
+  confirm = "Does the device show the same number?",
+  allow_pairing = "May this device pair?", allow_service = "May this device use the computer?",
+}
+ui.panel {
+  id = "bluetooth-question", position = "center", keyboard = "always",
+  open = function() return bluetooth.prompt ~= nil end,
+  content = function()
+    return ui.column {
+      ui.each {
+        items = function() return { bluetooth.prompt } end,
+        key = "id",
+        function(prompt)
+          local enter = prompt.question == "enter_pin" or prompt.question == "enter_passkey"
+          local show = prompt.question == "show_pin" or prompt.question == "show_passkey"
+          return ui.column {
+            ui.icon { name = prompt.icon ~= "" and prompt.icon or "bluetooth" },
+            ui.text { prompt.name .. " (" .. prompt.device_id .. ")", max_lines = 2 },
+            ui.text { questions[prompt.question] },
+            ui.text { prompt.code, visible = prompt.code ~= "" },
+            ui.text { function() return prompt.entered .. " typed" end, visible = prompt.question == "show_passkey" },
+            ui.text { prompt.service, visible = prompt.service ~= "" },
+            ui.entry { visible = enter, autofocus = true, on_submit = function(text) prompt:answer(text) end },
+            ui.button { "Yes", visible = not enter and not show, on_click = function() prompt:accept() end },
+            ui.button { "Cancel", on_click = function() prompt:refuse() end },
+          }
+        end,
+      },
+    }
+  end,
+}
+
 -- For a key: minnowctl call headphones
 minnow.command("headphones", function()
   for _, device in ipairs(bluetooth.devices) do
@@ -1826,17 +1899,61 @@ end)
 
 - `available`: true or false. Whether there is a Bluetooth radio.
 - `enabled`: true or false. Whether the radio is on. Set it to turn it on or off. **Can be set.**
-- `devices`: list of `bluetooth_device`. All paired devices. Connected ones come first.
+- `devices`: list of `bluetooth_device`. All paired devices, and others that are connected. Connected ones come first.
+- `nearby`: list of `bluetooth_device`. Devices that are not paired, in the order in which they were found, so that nothing moves while the user clicks. Reading it does not start a search. Most of them have no name, and those without a `signal` may be gone.
+- `discovering`: true or false. Whether Minnow is looking for devices, see `start_discovery`.
+- `discovery_limit`: number, 5 to 3600, seconds. How long a search takes at most. Searching uses power, and it can disturb the sound of headphones. **Can be set.** Default: `60`.
+- `prompt`: `bluetooth_prompt` or `nil`. What to ask or to show the user while pairing. If there are several, they come one after the other. BlueZ knows Minnow as its *agent* only while something reads this. `nil`: There is nothing to answer or to show.
+- `answer_limit`: number, 5 to 60, seconds. How long the user has for an answer. After that it counts as refused. For a code that is typed on the device, the time begins again with each digit. BlueZ itself waits for 60 seconds. It counts for prompts that open after you set it. **Can be set.** Default: `45`.
+- `default_agent`: true or false. Whether `prompt` also shows what no program on this computer has begun, such as a phone that wants to pair, or a paired device that is not trusted and wants to connect. If it is `false`, Minnow refuses them, as BlueZ does when nobody answers. BlueZ may still ask Minnow if no other program, such as blueman, answers these. Anybody nearby can cause such a prompt while this computer is visible to others. **Can be set.** Default: `false`.
+
+## `bluetooth.start_discovery([on_done])`
+
+Looks for devices, which appear in `nearby`. The search ends after `discovery_limit`, with `stop_discovery`, when Bluetooth is turned off, or some seconds after nothing shows `nearby` anymore. During a search, this starts the time anew.
+
+- `on_done`: `function(problem, message)`. Runs when the search has begun, or could not. Can be left out.
+
+```lua
+require("minnow.bluetooth").start_discovery(function(problem) print(problem or "Searching") end)
+```
+
+## `bluetooth.stop_discovery()`
+
+Ends the search. Other programs may still search.
+
+```lua
+require("minnow.bluetooth").stop_discovery()
+```
 
 ## bluetooth_device
 
-A paired device. `exists` is false once it is gone.
+A device, paired or nearby. It stays the same object when it gets paired. `exists` is false once it is gone.
 
 - `id`: string. Its address.
-- `name`: string. Its name. If it has none, its address, which is the same as `id`.
+- `name`: string. Its name, which the device has chosen. If it has none, its address, which is the same as `id`.
 - `icon`: string. The name of an icon for this kind of device, or empty.
-- `state`: one of `"disconnected"`, `"connecting"`, `"connected"`, `"disconnecting"`. Whether it is connected.
+- `state`: one of `"disconnected"`, `"connecting"`, `"connected"`, `"disconnecting"`, `"pairing"`. Whether it is connected or being paired.
 - `percent`: number, 0 to 100 or `nil`. How full its battery is, if the device tells it over Bluetooth. `devices` of `minnow.battery` knows some more. `nil`: The device does not say.
+- `signal`: number, 0 to 100 or `nil`. How strong its signal is, in steps of 5. `nil`: It has not been heard lately. Usually nobody is searching.
+- `paired`: true or false. Whether it is paired.
+- `trusted`: true or false. Whether it may connect by itself without a question. Change it with `trust`.
+
+### `bluetooth_device:pair([on_done])`
+
+Pairs with it. On the way, `prompt` may have a question. Read `prompt` before, or Minnow does not answer the questions of this pairing. This takes three minutes at most. It is neither trusted nor connected for good afterwards, so most configs call `trust` and `connect` then.
+
+- `on_done`: `function(problem, message)`. Runs when it is over. `problem` is `nil` if the device is paired. The device can be used in here, even if nothing shows it anymore. Can be left out.
+
+### `bluetooth_device:cancel_pairing()`
+
+Ends the attempt to pair. `on_done` of `pair` gets `cancelled`.
+
+### `bluetooth_device:trust([trusted], [on_done])`
+
+Lets it connect by itself from now on, or no longer.
+
+- `trusted`: true or false. Whether it may. Default: `true`.
+- `on_done`: `function(problem, message)`. Runs when it is over. Can be left out.
 
 ### `bluetooth_device:connect([on_done])`
 
@@ -1852,9 +1969,54 @@ Disconnects it.
 
 ### `bluetooth_device:forget([on_done])`
 
-Ends the pairing.
+Ends the pairing. Nearby devices can be forgotten too, until they are found again.
 
 - `on_done`: `function(problem, message)`. Runs when it is over. Can be left out.
+
+## bluetooth_prompt
+
+Something that BlueZ needs to know or to show while pairing. `exists` is false once it is gone.
+
+- `id`: string. Different for each prompt.
+- `question`: one of `"enter_pin"`, `"enter_passkey"`, `"show_pin"`, `"show_passkey"`, `"confirm"`, `"allow_pairing"`, `"allow_service"`. What it is about.
+- `device_id`: string. The address of the device, the same as `id` of a `bluetooth_device`.
+- `name`: string. The name of the device, which it has chosen itself. If it has none, its address.
+- `icon`: string. The name of an icon for this kind of device, or empty.
+- `code`: string. What to show for `show_pin`, `show_passkey` and `confirm`. A number always has six digits, such as `004217`. Otherwise empty.
+- `entered`: whole number. For `show_passkey`: how many digits have been typed on the device. Some devices never say.
+- `service`: string. For `allow_service`: the UUID of what the device wants to use, such as `0000110d-0000-1000-8000-00805f9b34fb` for playing sound. Otherwise empty.
+
+### `bluetooth_prompt:answer(code)`
+
+Answers `enter_pin` or `enter_passkey`. The prompt then closes. If the code is wrong, `on_done` of `pair` says so.
+
+- `code`: string. 1 to 16 letters for a PIN, up to six digits for a passkey.
+
+Returns true or false. `false` if such a code cannot exist, for example because it has letters instead of digits. Then the prompt stays, and the user can try again.
+
+Fails if: The prompt does not ask for a code.
+
+### `bluetooth_prompt:accept()`
+
+Says yes to `confirm`, `allow_pairing` or `allow_service`. Call it only when the user has said so.
+
+Fails if: The prompt asks for a code or shows one.
+
+### `bluetooth_prompt:refuse()`
+
+Says no. For a code that is shown, it ends the pairing.
+
+## bluetooth_question
+
+What BlueZ wants to know, or to show.
+
+- `"enter_pin"`: The user types the code of the device. Old devices have a fixed one in their manual, often `0000`. Use `answer`.
+- `"enter_passkey"`: The user types the number that the device shows. Use `answer`.
+- `"show_pin"`: Show `code`. The user types it on the device.
+- `"show_passkey"`: The same, and `entered` counts the digits.
+- `"confirm"`: Show `code`, and ask whether the device shows the same. Use `accept`.
+- `"allow_pairing"`: A device wants to pair without any code. Use `accept`. Only with `default_agent`.
+- `"allow_service"`: A device that is not trusted wants to use a `service` of this computer. Use `accept`. Only with `default_agent`.
 
 ## bluetooth_problem
 
@@ -1865,6 +2027,8 @@ Why something with a device did not work.
 - `"blocked"`: Airplane mode or a switch turns Bluetooth off.
 - `"busy"`: Bluetooth is still busy with something else.
 - `"not_paired"`: The device is not paired any more.
+- `"rejected"`: The code was wrong, or somebody refused to pair.
+- `"cancelled"`: The user or another program ended it.
 - `"denied"`: The user may not do this.
 - `"unavailable"`: There is no Bluetooth.
 - `"failed"`: Anything else. See the message.

@@ -261,5 +261,277 @@ TEST_F(BluetoothTest, IgnoresNonsense) {
     EXPECT_LE(bluetooth.devices().size(), limits::list);
 }
 
+// Devices that are not paired yet, and the search for them.
+class NearbyTest : public BluetoothTest {
+  protected:
+    void SetUp() override {
+        start_bluez();
+        add_nearby(radio + "/dev_4", "00:04", "Speaker", -40);
+        add_nearby(radio + "/dev_5", "00:05", "Watch", -100);
+        // Answers what is not about a device, and keeps the rest.
+        peer->on_call = [this](const Message &call) {
+            if (call.interface() == adapter && call.member() != "RemoveDevice") {
+                searches.push_back(std::string(call.member()));
+                if (search_error.empty()) {
+                    peer->answer(call);
+                } else {
+                    peer->refuse(call, search_error.c_str(), "No");
+                }
+                return true;
+            }
+            if (call.interface() != device && call.member() != "RemoveDevice") {
+                return false;
+            }
+            asked.push_back(call);
+            return true;
+        };
+    }
+    void add_nearby(const std::string &path, const char *address, const char *name, int rssi) {
+        auto properties = paired(address, name);
+        properties["Paired"] = value("b", 0);
+        properties["RSSI"] = value("n", rssi);
+        peer->objects[path][device] = properties;
+    }
+    std::string near() {
+        std::string text;
+        for (const auto &item : bluetooth.nearby()) {
+            text += item.name + ":" + (item.signal ? std::to_string(*item.signal) : "-") + ":" +
+                    std::string(to_string(item.state)) + " ";
+        }
+        return text;
+    }
+    // Shows the list, as a panel would.
+    void show() {
+        effects.add<Watch>(runs, [this] { bluetooth.nearby(); });
+        until([&] { return !bluetooth.nearby().empty(); });
+    }
+    std::vector<std::string> searches;
+    std::string search_error;
+    int runs = 0;
+};
+
+TEST_F(NearbyTest, ListsDevicesInTheOrderTheyAppeared) {
+    show();
+    EXPECT_EQ(near(), "Neighbour:-:disconnected Speaker:100:disconnected Watch:0:disconnected ");
+    EXPECT_EQ(list(), "Mouse:connected:80 Headset:disconnected ");
+    peer->add(radio + "/dev_6", {{device, paired("00:06", "Aardvark")}});
+    peer->change(radio + "/dev_6", device, {{"Paired", value("b", 0)}, {"RSSI", value("n", -70)}});
+    until([&] { return near().ends_with("Aardvark:50:disconnected "); });
+    // Signals change all the time, but the list is made once for all of them.
+    settle();
+    const int before = runs;
+    for (int i = 0; i < 50; ++i) {
+        peer->change(radio + "/dev_4", device, {{"RSSI", value("n", -41 - i % 3)}});
+    }
+    until([&] { return near().contains("Speaker:95"); });
+    settle();
+    EXPECT_LE(runs - before, 3);
+    peer->remove(radio + "/dev_4", {device});
+    until([&] { return !near().contains("Speaker"); });
+    // Nothing is searched for by reading.
+    EXPECT_TRUE(searches.empty());
+}
+
+TEST_F(NearbyTest, NamesThatMislead) {
+    peer->objects[radio + "/dev_4"][device]["Alias"] = value("s", "00-04");
+    peer->objects[radio + "/dev_5"][device]["Alias"] = value("s", "   ");
+    peer->objects[radio + "/dev_3"][device]["Alias"] =
+        value("s", "My\u202eenohp\u2066 " + std::string(1000, 'x'));
+    peer->objects[radio + "/dev_3"][device]["Icon"] = value("s", "phone\nx\u2067");
+    show();
+    ASSERT_EQ(bluetooth.nearby().size(), 3U);
+    const auto &found = bluetooth.nearby();
+    EXPECT_TRUE(found[0].name.starts_with("My\ufffdenohp\ufffd xxx")) << found[0].name;
+    EXPECT_LE(found[0].name.size(), limits::name);
+    EXPECT_EQ(found[0].icon, "phone x\ufffd");
+    EXPECT_EQ(found[1].name, "00:04");
+    EXPECT_EQ(found[2].name, "00:05");
+}
+
+TEST_F(NearbyTest, SearchesUntilTheLimit) {
+    show();
+    bluetooth.set_discovery_limit(300ms);
+    const auto begin = Loop::Clock::now();
+    bluetooth.start_discovery(note());
+    until([&] { return result == "ok. "; });
+    EXPECT_TRUE(bluetooth.discovering());
+    EXPECT_EQ(searches, std::vector<std::string>{"StartDiscovery"});
+    until([&] { return !bluetooth.discovering(); });
+    EXPECT_GE(Loop::Clock::now() - begin, 300ms);
+    until([&] { return searches.size() == 2; });
+    EXPECT_EQ(searches, (std::vector<std::string>{"StartDiscovery", "StopDiscovery"}));
+
+    // Starting again while it searches only begins the time anew.
+    bluetooth.set_discovery_limit(1h);
+    result.clear();
+    bluetooth.start_discovery(note());
+    bluetooth.start_discovery(note());
+    until([&] { return result == "ok. ok. "; });
+    bluetooth.start_discovery(note());
+    until([&] { return result == "ok. ok. ok. "; });
+    EXPECT_EQ(searches.size(), 3U);
+    bluetooth.stop_discovery();
+    EXPECT_FALSE(bluetooth.discovering());
+    until([&] { return searches.size() == 4; });
+    ASSERT_EQ(searches.size(), 4U);
+    EXPECT_EQ(searches[3], "StopDiscovery");
+    // Stopping twice says nothing more.
+    bluetooth.stop_discovery();
+    settle();
+    EXPECT_EQ(searches.size(), 4U);
+}
+
+TEST_F(NearbyTest, StopsSearchingWhenNobodyShowsTheList) {
+    const Source::Hold hold(bluetooth);
+    until([&] { return bluetooth.available(); });
+    const auto begin = Loop::Clock::now();
+    bluetooth.start_discovery(note());
+    until([&] { return result == "ok. "; });
+    EXPECT_TRUE(bluetooth.discovering());
+    until([&] { return searches.size() == 2; });
+    EXPECT_GE(Loop::Clock::now() - begin, 5s);
+    EXPECT_FALSE(bluetooth.discovering());
+    EXPECT_EQ(searches, (std::vector<std::string>{"StartDiscovery", "StopDiscovery"}));
+}
+
+TEST_F(NearbyTest, SaysWhySearchingFails) {
+    show();
+    search_error = "org.bluez.Error.NotReady";
+    bluetooth.start_discovery(note());
+    until([&] { return !result.empty(); });
+    EXPECT_EQ(problem, BluetoothProblem::off);
+    EXPECT_FALSE(bluetooth.discovering());
+    search_error = "org.bluez.Error.InProgress";
+    result.clear();
+    bluetooth.start_discovery(note());
+    until([&] { return !result.empty(); });
+    EXPECT_EQ(problem, BluetoothProblem::busy);
+
+    // A search that is stopped before it began.
+    search_error.clear();
+    result.clear();
+    bluetooth.start_discovery(note());
+    bluetooth.stop_discovery();
+    until([&] { return !result.empty(); });
+    EXPECT_EQ(problem, BluetoothProblem::cancelled);
+    settle();
+    EXPECT_FALSE(bluetooth.discovering());
+
+    // The radio goes off, or BlueZ goes away.
+    result.clear();
+    bluetooth.start_discovery(note());
+    until([&] { return bluetooth.discovering(); });
+    peer->change(radio, adapter, {{"Powered", value("b", 0)}});
+    until([&] { return !bluetooth.discovering(); });
+    peer->change(radio, adapter, {{"Powered", value("b", 1)}});
+    until([&] { return bluetooth.powered(); });
+    result.clear();
+    bluetooth.start_discovery(note());
+    until([&] { return bluetooth.discovering(); });
+    peer.reset();
+    until([&] { return !bluetooth.discovering() && !bluetooth.available(); });
+    EXPECT_TRUE(bluetooth.nearby().empty());
+    result.clear();
+    bluetooth.start_discovery(note());
+    until([&] { return !result.empty(); });
+    EXPECT_EQ(problem, BluetoothProblem::unavailable);
+}
+
+TEST_F(NearbyTest, Pairs) {
+    show();
+    bluetooth.pair("00:04", note());
+    EXPECT_EQ(near(), "Neighbour:-:disconnected Speaker:100:pairing Watch:0:disconnected ");
+    until([&] { return asked.size() == 1; });
+    EXPECT_EQ(asked[0].member(), "Pair");
+    EXPECT_EQ(asked[0].path(), radio + "/dev_4");
+    // It connects first, and stays in its place.
+    peer->change(radio + "/dev_4", device, {{"Connected", value("b", 1)}});
+    settle();
+    EXPECT_EQ(near(), "Neighbour:-:disconnected Speaker:100:pairing Watch:0:disconnected ");
+    // Only one attempt at a time.
+    bluetooth.pair("00:04", note());
+    until([&] { return problem == BluetoothProblem::busy; });
+    result.clear();
+    peer->change(radio + "/dev_4", device, {{"Paired", value("b", 1)}});
+    peer->answer(asked[0]);
+    until([&] { return result == "ok. "; });
+    EXPECT_EQ(near(), "Neighbour:-:disconnected Watch:0:disconnected ");
+    EXPECT_EQ(list(), "Mouse:connected:80 Speaker:connected Headset:disconnected ");
+    EXPECT_FALSE(bluetooth.devices()[1].trusted);
+
+    result.clear();
+    bluetooth.trust("00:04", true, note());
+    until([&] { return result == "ok. " && bluetooth.devices()[1].trusted; });
+    EXPECT_EQ(peer->count("Set " + radio + "/dev_4"), 1U);
+}
+
+TEST_F(NearbyTest, SaysHowPairingEnded) {
+    show();
+    const auto expect = [&](const char *error, std::optional<BluetoothProblem> expected) {
+        result.clear();
+        problem.reset();
+        bluetooth.pair("00:05", note());
+        until([&] { return !asked.empty(); });
+        if (error) {
+            peer->refuse(asked.back(), error, "No");
+        } else {
+            peer->answer(asked.back());
+        }
+        asked.clear();
+        until([&] { return !result.empty(); });
+        EXPECT_EQ(problem, expected) << error;
+    };
+    using enum BluetoothProblem;
+    expect("org.bluez.Error.AuthenticationCanceled", cancelled);
+    expect("org.bluez.Error.AuthenticationFailed", rejected);
+    expect("org.bluez.Error.AuthenticationRejected", rejected);
+    expect("org.bluez.Error.AuthenticationTimeout", no_answer);
+    expect("org.bluez.Error.ConnectionAttemptFailed", no_answer);
+    expect("org.bluez.Error.InProgress", busy);
+    // Paired already.
+    expect("org.bluez.Error.AlreadyExists", std::nullopt);
+    expect(nullptr, std::nullopt);
+    result.clear();
+    bluetooth.pair("00:09", note());
+    until([&] { return problem == no_answer; });
+
+    // The user cancels.
+    bluetooth.pair("00:05", note());
+    until([&] { return asked.size() == 1; });
+    bluetooth.cancel_pairing("00:05");
+    until([&] { return asked.size() == 2; });
+    EXPECT_EQ(asked[1].member(), "CancelPairing");
+    EXPECT_EQ(asked[1].path(), radio + "/dev_5");
+    peer->refuse(asked[0], "org.bluez.Error.AuthenticationCanceled", "Authentication Canceled");
+    until([&] { return problem == cancelled; });
+    EXPECT_EQ(near(), "Neighbour:-:disconnected Speaker:100:disconnected Watch:0:disconnected ");
+    // A device nearby can be forgotten as well.
+    result.clear();
+    bluetooth.forget("00:05", note());
+    until([&] { return asked.size() == 3; });
+    std::string path;
+    EXPECT_TRUE(asked[2].read().read(path));
+    EXPECT_EQ(path, radio + "/dev_5");
+}
+
+TEST_F(BluetoothTest, NeverStartsBluez) {
+    const auto proof = add_lazy_service("org.bluez");
+    int runs = 0;
+    effects.add<Watch>(runs, [&] {
+        bluetooth.available();
+        bluetooth.powered();
+        bluetooth.devices();
+        bluetooth.nearby();
+        bluetooth.discovering();
+    });
+    bluetooth.start_discovery(note());
+    bluetooth.pair("00:01", note());
+    bluetooth.connect("00:01", note());
+    until([&] { return result.size() > 20; });
+    settle();
+    EXPECT_FALSE(std::filesystem::exists(proof));
+    EXPECT_FALSE(bluetooth.available());
+}
+
 } // namespace
 } // namespace minnow
