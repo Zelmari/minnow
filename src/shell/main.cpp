@@ -176,7 +176,8 @@ int run_shell(const std::string &config) {
         const auto shell = Shell::create(**loop, std::move(*connection),
                                          {.config = *file,
                                           .images = {.helper = place("MINNOW_IMAGE", "")},
-                                          .program = "/proc/self/exe"});
+                                          .program = "/proc/self/exe",
+                                          .lock_program = place("MINNOW_LOCK", MINNOW_LOCK)});
         if (!shell) {
             return fail(shell.error().message);
         }

@@ -171,6 +171,124 @@ constexpr const char *taskbar = R"(
     end)
 )";
 
+// The compositor is a real one, but its monitors are not.
+TEST_P(ShellTest, MonitorsSleepWhileNobodyIsThere) {
+    desktop->move_pointer(100, 100);
+    // Awake lasts only half a second, too short to ask for on a slow computer. So the
+    // config notes each change, in the order in which the compositor tells.
+    start(R"(
+        local minnow = require("minnow")
+        local idle, monitors = require("minnow.idle"), require("minnow.monitors")
+        local notes = {}
+        local function note(text) return function() notes[#notes + 1] = text end end
+        local away = idle.watch { after = 0.5, on_idle = note("away"), on_return = note("back") }
+        -- The same clock, which also runs while the computer is kept awake.
+        idle.watch { after = 1, ignore_keep_awake = true, on_idle = note("later") }
+        minnow.watch(function() monitors.asleep = away.idle end)
+        minnow.command("asleep", function() return tostring(monitors.asleep) end)
+        minnow.command("notes", function()
+            local text = table.concat(notes, " ")
+            notes = {}
+            return text
+        end)
+        minnow.command("awake", function(value) idle.keep_awake = value == "yes" end)
+    )");
+    const auto asleep = [] { return ctl({"call", "asleep"}).output; };
+    std::string notes;
+    const auto note = [&](std::string_view text) {
+        until([&] { return (notes += ctl({"call", "notes"}).output + " ").contains(text); });
+    };
+    const auto off = [&] {
+        if (std::string_view(GetParam()) != "sway") {
+            return -1L; // only Sway tells
+        }
+        const auto text = run({"/usr/bin/env", "swaymsg", "-r", "-t", "get_outputs"}).output;
+        long count = 0;
+        for (std::size_t at = 0; (at = text.find("\"power\": false", at)) != std::string::npos;) {
+            ++at;
+            ++count;
+        }
+        return count;
+    };
+    const auto expect_off = [&](long count) {
+        if (std::string_view(GetParam()) == "sway") {
+            until([&] { return off() == count; });
+        }
+    };
+    name_sway();
+    until([&] { return asleep() == "true\n"; });
+    expect_off(2);
+    ctl({"call", "notes"});
+    desktop->move_pointer(200, 200);
+    note("back");
+    // Sway turns the monitors on first. Should this take longer, or the computer be slow,
+    // they are off again, which the test allows too.
+    std::this_thread::sleep_for(100ms);
+    ctl({"call", "awake", "yes"});
+    ctl({"call", "notes"});
+    notes.clear();
+    desktop->move_pointer(100, 100);
+    note("later");
+    EXPECT_FALSE(notes.contains("away")) << notes;
+    // On a slow computer, the second move may come after that.
+    until([&] { return asleep() == "false\n"; });
+    expect_off(0);
+    ctl({"call", "awake", "no"});
+    until([&] { return asleep() == "true\n"; });
+    expect_off(2);
+    // Nobody else would turn them on.
+    kill(minnow, SIGTERM);
+    EXPECT_EQ(wait(), 0);
+    expect_off(0);
+}
+
+TEST_P(ShellTest, TheLockScreenDoesNotNeedMinnow) {
+    const auto auth = folder / "auth";
+    std::ofstream(auth)
+        << "#!/bin/sh\nMINNOW_FAKE_AUTH='hPassword:|read|expect secret|y|exit 0' exec " MINNOW_FAKE
+        << "\n";
+    std::filesystem::permissions(auth, std::filesystem::perms::owner_all);
+    setenv("MINNOW_TEST_AUTH", auth.c_str(), 1);
+    setenv("MINNOW_IMAGE", MINNOW_IMAGE, 1);
+    setenv("MINNOW_LOCK", MINNOW_LOCK, 1);
+    desktop->add_keyboard();
+    const std::string config = R"(
+        local minnow = require("minnow")
+        local lock = require("minnow.lock")
+        local result = "nothing"
+        minnow.command("lock", function()
+          lock.lock(function(problem, message) result = problem and message or "locked" end)
+        end)
+        minnow.command("result", function() return result end)
+        minnow.command("locked", function() return tostring(lock.locked) end)
+        minnow.watch(function() print(lock.available, lock.locked) end)
+    )";
+    const auto says = [](const char *command, const std::string &answer) {
+        std::string last;
+        const auto deadline = Clock::now() + 20s;
+        while ((last = ctl({"call", command}).output) != answer + "\n" && Clock::now() < deadline) {
+            std::this_thread::sleep_for(20ms);
+        }
+        ASSERT_EQ(last, answer + "\n") << "of " << command;
+    };
+    start(config);
+    EXPECT_EQ(ctl({"call", "locked"}).output, "false\n");
+    ctl({"call", "lock"});
+    ctl({"call", "lock"});
+    says("result", "locked");
+    says("locked", "true");
+    kill(minnow, SIGKILL);
+    wait();
+    start(config);
+    EXPECT_EQ(ctl({"call", "locked"}).output, "true\n");
+    desktop->type("secret");
+    desktop->tap(KEY_ENTER);
+    says("locked", "false");
+    unsetenv("MINNOW_LOCK");
+    unsetenv("MINNOW_IMAGE");
+    unsetenv("MINNOW_TEST_AUTH");
+}
+
 TEST_P(ShellTest, ShowsWindowsAndSwitchesWorkspaces) {
     // Sway makes workspaces when they are needed. labwc has two, shares them
     // between the monitors, and does not tell which windows are on them.
@@ -594,14 +712,16 @@ class PanelTest : public KeyboardTest {
     void toggle_window(const std::string &name) const {
         in_other([&] { EXPECT_EQ(ctl({"call", name}).code, 0); });
     }
-    void start_panel(const std::string &keyboard) {
+    void start_panel(const std::string &keyboard, const std::string &layer = "top") {
         auto config = windows("none", keyboard);
+        config.insert(config.find("close_on_click_outside = true"), "layer = \"" + layer + "\", ");
         config.insert(config.find("close_on_click_outside = true"), R"(content = function()
             return ui.button { width = 200, height = 40, on_click = function() log("in") end,
               on_enter = function() state.over = true end,
               on_leave = function() state.over = false end }
           end, )");
-        start(config + R"(minnow.command("over", function() return tostring(state.over) end))");
+        start(config + R"(minnow.command("over", function() return tostring(state.over) end)
+            minnow.command("panel", function() panel:toggle() end))");
     }
     static void expect_over(const std::string &expected) {
         until([&] { return ctl({"call", "over"}).output.starts_with(expected); });
@@ -798,6 +918,23 @@ TEST_P(PanelMouseFocusTest, APanelClosesWhenAnotherProgramGetsTheKeyboard) {
 
 TEST_P(PanelMouseFocusTest, OnlyAClickElsewhereClosesAPanelThatAlwaysHasTheKeyboard) {
     try_panel("always");
+}
+
+// niri would give it the keyboard as soon as it appears, at least on the overlay layer.
+TEST_P(PanelTest, APanelThatACommandOpensLeavesTheKeyboardAlone) {
+    start_panel("on_click", "overlay");
+    ctl({"call", "log"});
+    toggle_window("first");
+    expect_color(monitor(), 600, 400, green);
+    type_into_other();
+    ctl({"call", "panel"});
+    expect_log("panel ");
+    expect_color(monitor(), 1064, 380, blue);
+    type_into_other();
+    // A click still gives it the keyboard.
+    use_panel();
+    close_panel();
+    EXPECT_EQ(log(), "");
 }
 
 TEST_P(PanelTest, APanelKeepsTheKeyboardWhenItsSizeChanges) {

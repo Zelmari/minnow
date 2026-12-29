@@ -35,7 +35,7 @@ KEYS = {
     "field": {"name": True, "type": True, "summary": True, "unit": False, "absent": False,
               "writable": False, "default": False, "low": False, "high": False,
               "sample": False, "samples": False, "missing": False, "synonyms": False,
-              "example": False},
+              "example": False, "early": False},
     "function": {"name": True, "summary": True, "description": False, "parameters": False,
                  "options": False, "returns": False, "returns_summary": False,
                  "errors": False, "sample": False, "sample_code": False, "missing": False,

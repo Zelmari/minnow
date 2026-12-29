@@ -11,6 +11,7 @@
 #include <fstream>
 #include <functional>
 #include <gtest/gtest.h>
+#include <source_location>
 #include <spawn.h>
 #include <stdexcept>
 #include <string>
@@ -137,11 +138,13 @@ class ShellTest : public testing::TestWithParam<const char *> {
         return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
     }
 
-    static void until(const std::function<bool()> &condition) {
+    static void until(const std::function<bool()> &condition,
+                      std::source_location where = std::source_location::current()) {
         const auto deadline = Clock::now() + 20s;
         while (!condition()) {
             if (Clock::now() > deadline) {
-                throw std::runtime_error("nothing happened");
+                throw std::runtime_error("nothing happened in 20 s, waiting in line " +
+                                         std::to_string(where.line()));
             }
             std::this_thread::sleep_for(20ms);
         }

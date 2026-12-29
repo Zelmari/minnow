@@ -7,3 +7,11 @@ test('wayland-desktop',
   suite: 'integration',
   timeout: 180,
 )
+
+test('wayland-niri',
+  executable('test-wayland-niri', 'niri_test.cpp', libwayland_leak,
+    dependencies: [test_desktop, wayland, gtest],
+  ),
+  suite: 'integration',
+  timeout: 180,
+)

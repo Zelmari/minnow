@@ -140,15 +140,21 @@ void Power::log_out(Bus::Done done) {
              std::chrono::minutes(2), std::move(done));
 }
 
-SleepWatch::SleepWatch(Bus &system, std::function<void(Delay)> before, std::function<void()> after)
-    : bus_(system), before_(std::move(before)), after_(std::move(after)) {
+SleepWatch::SleepWatch(Bus &system, std::function<void(Delay)> before, std::function<void()> after,
+                       std::function<void(std::string_view)> problem)
+    : bus_(system), before_(std::move(before)), after_(std::move(after)),
+      problem_(std::move(problem)) {
     service_.emplace(bus_, login_name, false, [this](const std::string &owner) {
         delay_.reset();
         question_.reset();
         signals_.reset();
         if (owner.empty()) {
+            if (problem_ && !seen_) {
+                problem_("logind is not running");
+            }
             return;
         }
+        seen_ = true;
         signals_ = bus_.match({.sender = owner,
                                .path = login_path,
                                .interface = login_interface,
@@ -177,6 +183,9 @@ void SleepWatch::take_delay() {
                               Fd fd;
                               if (reply && reply->read().read(fd)) {
                                   delay_ = std::make_shared<const Fd>(std::move(fd));
+                              } else if (problem_) {
+                                  problem_(reply ? "logind gave no answer that helps"
+                                                 : reply.error().message);
                               }
                           });
 }

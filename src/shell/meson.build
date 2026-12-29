@@ -29,6 +29,7 @@ shell = declare_dependency(
 )
 minnow_main = files('main.cpp')
 minnow_args = ['-DMINNOW_VERSION="@0@"'.format(meson.project_version()),
+  '-DMINNOW_LOCK="@0@"'.format(get_option('prefix') / get_option('bindir') / 'minnow-lock'),
   '-DMINNOW_DATA_FOLDER="@0@"'.format(get_option('prefix') / get_option('datadir') / 'minnow')]
 minnow = executable('minnow', minnow_main,
   dependencies: shell,
