@@ -110,6 +110,7 @@
 ---@field border_color? (string|fun(): any) The color of the border.
 ---@field shadow? (table|fun(): any) `{ y = 2, blur = 8, color = "#00000080" }`. It also takes `x`, `spread` and `inside = true`. A list of them draws several.
 ---@field opacity? (number|fun(): any) From 0, which cannot be seen, to 1.
+---@field blur? (number|fun(): any) Blurs what is behind it inside of the window, as much as `blur()` in CSS. Minnow loads the graphics driver for this, see `ui.shader`. To blur what is behind the window, use the option of the window.
 ---@field transition? (number|table|fun(): any) How long changes take. `0.2` seconds for everything, or `{ background = 0.2, width = { duration = 0.3, easing = "ease_out", delay = 0.1 } }`. Easings are `linear`, `ease`, `ease_in`, `ease_out`, `ease_in_out`, or the four numbers of a CSS `cubic-bezier`.
 ---@field enter_transition? (number|table|fun(): any) How long `enter` takes if `transition` says nothing about it. Written like `transition`.
 ---@field leave_transition? (number|table|fun(): any) The same for `leave`.
@@ -145,6 +146,7 @@
 ---@field touch_drag_distance? (number|fun(): any) The same for a finger, which is less exact.
 ---@field role? ("none"|"alert"|"button"|"checkbox"|"dialog"|"group"|"heading"|"image"|"link"|"list"|"list_item"|"menu"|"menu_item"|"progress"|"radio"|"search"|"separator"|"slider"|"status"|"switch"|"tab"|"tab_list"|"text"|"text_entry"|"toolbar"|fun(): any) What it is, for programs that read the screen to the user.
 ---@field label? (string|fun(): any) What such programs read out, for example for a button that only has an icon.
+---@field fallback? minnow.style While something cannot be shown: a shader, `blur` or a live picture of a window without the graphics card, or a window that gives no picture.
 ---@field hover? minnow.style While the pointer is over it.
 ---@field focused? minnow.style While it has the keyboard.
 ---@field pressed? minnow.style While the mouse button is held down on it.
@@ -266,7 +268,8 @@
 ---@field name? (string|string[]|fun(): any) The name of an icon, such as `"firefox"`, or the path of a picture, which starts with `/` or `~`. Of a list, it shows the first that exists: `{ app.icon, "application-x-executable" }`. `nil`, `false` and empty names in it are skipped.
 
 ---@class minnow.image_options: minnow.style
----@field source? (string|fun(): any) The path of a picture, or a picture from another program, such as `item.icon` of a tray icon. `~` is your home folder.
+---@field source? (string|fun(): any) The path of a picture, or a picture from another program, such as `item.icon` of a tray icon. `~` is your home folder. `"icon:firefox"` is an icon by name, which is as large as fits.
+---@field refresh_every? (number|fun(): any) For `window.picture`: takes a new picture after so many seconds while it is shown. `0`: only when it appears, and when `window:take_picture()` asks for it.
 ---@field fit? ("contain"|"cover"|"fill"|"none"|fun(): any) `"contain"` shows all of it, `"cover"` fills the space and cuts off the rest, `"fill"` stretches it.
 
 ---@class minnow.spacer_options: minnow.style
@@ -307,6 +310,12 @@
 ---@field natural_width? (number|fun(): any) Its width if nothing else decides: no `width`, no `grow` and nothing that stretches it.
 ---@field natural_height? (number|fun(): any) The same for its height. A `vertical` slider or progress bar is this long.
 
+---@class minnow.shader_options: minnow.style
+---@field code? (string|fun(): any) The program, see `ui.shader`.
+---@field inputs? (table<string, number|boolean|string>|fun(): any) Values for its uniforms by name: `{ strength = 0.5, tint = "#5080d0" }`. `true` is 1 and `false` is 0. With `transition`, they change smoothly.
+---@field frame_rate? (number|fun(): any) How many times a second it is drawn while it uses `time`. 0 is as often as the monitor shows a picture.
+---@field period? (number|fun(): any) After so many seconds, `time` starts again at 0. Large numbers would make the movement jerky.
+
 ---@class minnow.slider_options: minnow.style
 ---@field value? (number|fun(): any) The number that is shown.
 ---@field min? (number|fun(): any) The value at the start. Without it, 0.
@@ -345,7 +354,8 @@
 ---@field caret_color? (string|fun(): any) The line where you type.
 ---@field caret_width? (number|fun(): any) How thick this line is.
 ---@field password_character? (string|fun(): any) What a password entry shows for each letter. `""` shows nothing, so nobody can see how long it is.
----@field password? (boolean|fun(): any) Shows dots, and keeps the text in protected memory. `on_change` gets an empty text.
+---@field password? (boolean|fun(): any) Shows dots, and keeps the text in protected memory. `on_change` gets an empty text, and `on_submit` a value that your config can only pass on to a function that needs a password. The entry is empty again after that.
+---@field password_for? (userdata|fun(): any) The object whose function gets the password, such as `admin.prompt` or a Wi-Fi network. No other object can get it then, not even by mistake. If it changes, what was typed is wiped.
 ---@field read_only? (boolean|fun(): any) The text can be selected but not changed.
 ---@field max_length? (number|fun(): any) The most letters.
 ---@field on_change? (fun(value: any)) The user changed it. The value is a number for `ui.slider`, which calls it again and again while it is dragged, `true` or `false` for `ui.switch`, and a text for `ui.entry`.
@@ -461,6 +471,7 @@
 ---@field progress? minnow.progress_options For every `ui.progress`.
 ---@field ring? minnow.ring_options For every `ui.ring`.
 ---@field graph? minnow.graph_options For every `ui.graph`.
+---@field shader? minnow.shader_options For every `ui.shader`.
 ---@field slider? minnow.slider_options For every `ui.slider`.
 ---@field switch? minnow.switch_options For every `ui.switch`.
 ---@field entry? minnow.entry_options For every `ui.entry`.
@@ -474,6 +485,8 @@
 ---@field shadow? table For the entries of `shadow`.
 ---@field gradient? table For the entries of a gradient.
 ---@field change? table For the entries of `transition`.
+---@field gpu? table For how Minnow uses the graphics card.
+---@field window_pictures? table For how Minnow takes still pictures of windows.
 
 ---An element on screen, from `ui.find`.
 ---@class minnow.element
@@ -632,6 +645,11 @@ function ui.ring(options) end
 ---@param options? minnow.graph_options|string
 ---@return minnow.node
 function ui.graph(options) end
+
+---Is painted by a small program of yours that runs on the graphics card.
+---@param options? minnow.shader_options|string
+---@return minnow.node
+function ui.shader(options) end
 
 ---Lets the user choose a number with the pointer, the wheel or the arrow keys.
 ---@param options? minnow.slider_options|string

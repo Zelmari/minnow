@@ -96,7 +96,7 @@ ui.defaults {
 }
 ```
 
-Every option can be a function, so a theme can change while Minnow runs. Only the tables `shadow`, `gradient` and `change` need plain values, because they are used when another value is read. For a shadow that changes, give `shadow` of an element or its kind a function that returns the whole shadow. Call `ui.defaults` once at the top of `init.lua`. If you call it again, the new values are added.
+Every option can be a function, so a theme can change while Minnow runs. Only the tables `shadow`, `gradient`, `change` and `gpu` need plain values, because they are used when another value is read. For a shadow that changes, give `shadow` of an element or its kind a function that returns the whole shadow. Call `ui.defaults` once at the top of `init.lua`. If you call it again, the new values are added.
 
 **The nearest one counts.** Minnow looks for an option in this order and takes the first it finds:
 
@@ -331,6 +331,10 @@ All defaults of Minnow are in these tables. To change one for everything, write 
 | `shorten` | `"end"` |
 | `shorten_text` | `"…"` |
 | `fit` | `"contain"` |
+| `refresh_every` | `0` |
+| `blur` | `0` |
+| `frame_rate` | `0` |
+| `period` | `3600` |
 | `min` | `0` |
 | `max` | `100` |
 | `step` | `1` |
@@ -463,6 +467,12 @@ All defaults of Minnow are in these tables. To change one for everything, write 
 | `thickness` | `1` |
 | `natural_width` | `100` |
 | `natural_height` | `32` |
+| `role` | `"image"` |
+
+#### `ui.shader`: `shader`
+
+| Option | If you say nothing |
+| --- | --- |
 | `role` | `"image"` |
 
 #### `ui.slider`: `slider`
@@ -607,8 +617,28 @@ All defaults of Minnow are in these tables. To change one for everything, write 
 | --- | --- |
 | `easing` | `"ease"` |
 | `delay` | `0` |
+
+#### How Minnow uses the graphics card: `gpu`
+
+| Option | If you say nothing |
+| --- | --- |
+| `enabled` | `true` |
+| `unload_after` | `30` |
+| `unload_after_at_most` | `3600` |
+| `rest_after` | `5` |
+| `resets` | `3` |
+| `texture_memory` | `64` |
+| `shader_size` | `20000` |
+
+#### How Minnow takes still pictures of windows: `window_pictures`
+
+| Option | If you say nothing |
+| --- | --- |
+| `memory` | `32` |
+| `at_once` | `4` |
+| `patience` | `2` |
 <!-- /defaults -->
 
 ## The graphics card
 
-Minnow draws bars, menus and popups on the CPU. It loads the graphics driver only when something on screen needs it, and `minnow check` tells you which line of your config caused that.
+Minnow draws bars, menus and popups on the processor. It loads the graphics driver only for shaders, blur inside a window and live pictures of windows. [How Minnow draws](drawing.md) says what that costs, which line of your config needs it, and how to forbid it. Still pictures of windows need no driver, and `window_pictures` in `ui.defaults` limits their memory, see [Still pictures of windows](drawing.md#still-pictures-of-windows).

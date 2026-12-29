@@ -2,6 +2,7 @@
 
 #include "paint/raster.hpp"
 #include "shell/activation.hpp"
+#include "shell/graphics.hpp"
 #include "shell/placement.hpp"
 #include "shell/scene.hpp"
 #include "wayland/clipboard.hpp"
@@ -25,7 +26,7 @@ class View;
 // Everything that windows on the same compositor share.
 class Screen {
   public:
-    Screen(Toolkit &toolkit, wayland::Connection &connection);
+    Screen(Toolkit &toolkit, wayland::Connection &connection, gpu::Gpu::Options gpu = {});
     ~Screen();
     Screen(const Screen &) = delete;
     Screen &operator=(const Screen &) = delete;
@@ -33,6 +34,10 @@ class Screen {
     Toolkit &toolkit() const noexcept { return toolkit_; }
     wayland::Connection &connection() const noexcept { return connection_; }
     paint::Raster &raster() noexcept { return raster_; }
+    // Null until a window has needed the GPU.
+    const Graphics *graphics() const noexcept { return graphics_.get(); }
+    // A config was loaded, so what did not work with the GPU may work now.
+    void retry_gpu();
 
     // The last click, key press or touch in one of our windows, if it was just
     // now. The compositor wants to see it before it opens a menu.
@@ -78,10 +83,14 @@ class Screen {
     void read_clipboard();
     void hide_tooltip();
     void empty();
+    Graphics &use_graphics();
+    bool gpu_works() const noexcept { return !graphics_ || graphics_->problem().empty(); }
 
     Toolkit &toolkit_;
     wayland::Connection &connection_;
     paint::Raster raster_;
+    gpu::Gpu::Options gpu_options_;
+    std::unique_ptr<Graphics> graphics_; // goes after all windows
     // First, because windows that go away start the timer.
     Loop::Timer quiet_;
     std::vector<View *> views_;
@@ -166,6 +175,9 @@ class View : public wayland::WindowOwner {
     friend Scene;
     friend Screen;
     void prepare(wayland::Changes &changes) final;
+    // Draws with the GPU from now on, or not any more. Returns whether that changed, so
+    // this frame has to start over.
+    bool switch_drawing();
     void paint(const wayland::Frame &frame) final;
     void resized() final { resized_ = true; }
     void closed() final;
@@ -192,6 +204,7 @@ class View : public wayland::WindowOwner {
     Screen &screen_;
     std::unique_ptr<Scene> scene_;
     std::unique_ptr<wayland::Window> window_;
+    std::unique_ptr<WindowEffects> effects_; // while something in it needs the GPU
     std::optional<paint::Point> pointer_;
     ui::Modifiers modifiers_;
     ui::Handle text_field_;

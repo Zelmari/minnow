@@ -2,7 +2,7 @@
 zlib = dependency('zlib')
 shell = declare_dependency(
   include_directories: include,
-  dependencies: [script, desktop, control_protocol, zlib],
+  dependencies: [script, desktop, gpu, control_protocol, zlib],
   link_with: static_library('minnow-shell',
     'activation.cpp',
     'config.cpp',
@@ -11,6 +11,7 @@ shell = declare_dependency(
     'control.cpp',
     'convert.cpp',
     'ending.cpp',
+    'graphics.cpp',
     'notice.cpp',
     'overlap.cpp',
     'pictures.cpp',
@@ -21,15 +22,18 @@ shell = declare_dependency(
     'shot.cpp',
     'tooltip.cpp',
     'view.cpp',
+    'window_pictures.cpp',
     'windows.cpp',
     include_directories: include,
-    dependencies: [script, desktop, control_protocol, zlib],
+    dependencies: [script, desktop, gpu, control_protocol, zlib],
   ),
 )
-minnow = executable('minnow', 'main.cpp',
+minnow_main = files('main.cpp')
+minnow_args = ['-DMINNOW_VERSION="@0@"'.format(meson.project_version()),
+  '-DMINNOW_LOCK="@0@"'.format(get_option('prefix') / get_option('bindir') / 'minnow-lock'),
+  '-DMINNOW_DATA_FOLDER="@0@"'.format(get_option('prefix') / get_option('datadir') / 'minnow')]
+minnow = executable('minnow', minnow_main,
   dependencies: shell,
-  cpp_args: ['-DMINNOW_VERSION="@0@"'.format(meson.project_version()),
-    '-DMINNOW_LOCK="@0@"'.format(get_option('prefix') / get_option('bindir') / 'minnow-lock'),
-    '-DMINNOW_DATA_FOLDER="@0@"'.format(get_option('prefix') / get_option('datadir') / 'minnow')],
+  cpp_args: minnow_args,
   install: true,
 )

@@ -160,6 +160,36 @@ TEST_F(LoaderTest, StaysLoadedLongerWhenItIsNeededAgainSoon) {
     }
 }
 
+TEST_F(LoaderTest, FollowsTheSettings) {
+    Gpu gpu(*loop, options());
+    Settings settings{.enabled = true,
+                      .unload_after = 60,
+                      .unload_after_at_most = 100,
+                      .rest_after = 5,
+                      .resets = 1,
+                      .texture_memory = 64,
+                      .shader_size = 20000};
+    gpu.use(settings);
+    EXPECT_EQ(gpu.quiet_time(), 1min);
+    const auto load = [&] { return gpu.use(clock_shader); };
+    Gpu::Use use = load();
+    ASSERT_TRUE(use.device());
+    use = {};
+    settings.unload_after = 0;
+    gpu.use(settings); // counts for a driver that is waiting for its end, too
+    until([&] { return !gpu.loaded(); });
+    settings.unload_after = 60;
+    gpu.use(settings);
+    use = load();
+    ASSERT_TRUE(use.device());
+    EXPECT_EQ(gpu.quiet_time(), 100s) << "not longer than the config allows";
+    fake().lost = true;
+    gpu.check();
+    use = {};
+    use = load();
+    EXPECT_FALSE(use.device()) << "one reset is enough";
+}
+
 TEST_F(LoaderTest, KeepsTheModuleAfterManyLoads) {
     {
         Gpu gpu(*loop, options(1ns));

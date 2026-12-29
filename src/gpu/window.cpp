@@ -140,6 +140,22 @@ Result<void> Sharing::offer(const Picture &picture, std::weak_ptr<void> asking, 
     return {};
 }
 
+void Sharing::report(const Reason &reason, const std::string &problem, const char *effect) {
+    if (std::ranges::contains(reported_, problem)) {
+        return;
+    }
+    reported_.push_back(problem);
+    const std::string what = explain({&reason, 1});
+    connection_.report(Error{effect != nullptr
+                                 ? problem + ", so a window with " + what + " " + effect
+                                 : "Minnow leaves out " + what + ": " + problem});
+}
+
+void Sharing::start_over() {
+    reported_.clear();
+    gpu_.forgive();
+}
+
 // WindowBuffers
 
 namespace {
@@ -147,6 +163,9 @@ namespace {
 Damage everything(Size size) {
     return Damage({0, 0, size.width, size.height});
 }
+
+// More are only kept if a single frame needs them.
+constexpr std::size_t most_shaders = 16;
 
 std::vector<paint::Area> areas_of(const Damage &damage) {
     std::vector<paint::Area> result;
@@ -349,8 +368,13 @@ void WindowBuffers::commit(wl_surface *surface, const Damage &damage) {
     const Damage changed = by_gpu == by_gpu_ ? damage : everything(drawing_);
     if (canvas_ != nullptr) {
         const auto ended = std::exchange(canvas_, nullptr)->end();
-        std::erase_if(shaders_,
-                      [](Compiled &compiled) { return !std::exchange(compiled.used, false); });
+        // Most frames change something else, and compiling takes much longer than that.
+        if (shaders_.size() > most_shaders) {
+            std::erase_if(shaders_, [](const Compiled &compiled) { return !compiled.used; });
+        }
+        for (Compiled &compiled : shaders_) {
+            compiled.used = false;
+        }
         if (!ended) {
             go_on_without(ended.error());
             commit_nothing(surface);
@@ -407,15 +431,14 @@ void WindowBuffers::go_on_without(const Error &problem) {
     }
     let_go();
     mode_ = Mode::cpu;
-    sharing_.connection().report(
-        Error{"Minnow leaves out " + explain({&reason_, 1}) + ": " + problem.message});
+    sharing_.report(reason_, problem.message);
+    sharing_.on_given_up.emit(problem);
 }
 
 void WindowBuffers::use_copies(const Error &problem) {
     drop_pictures();
     mode_ = Mode::copied;
-    sharing_.connection().report(Error{problem.message + ", so a window with " +
-                                       explain({&reason_, 1}) + " is slower than it could be"});
+    sharing_.report(reason_, problem.message, "is slower than it could be");
 }
 
 bool WindowBuffers::has_spare() const noexcept {
@@ -424,7 +447,10 @@ bool WindowBuffers::has_spare() const noexcept {
 
 void WindowBuffers::trim() noexcept {
     memory_->trim();
-    if (mode_ == Mode::shared || mode_ == Mode::copied) {
+    // Nobody would ask again for a picture that the compositor has yet to agree to.
+    const bool waits =
+        std::ranges::any_of(buffers_, [](const auto &buffer) { return buffer->object == nullptr; });
+    if (!waits && (mode_ == Mode::shared || mode_ == Mode::copied)) {
         let_go();
     }
 }

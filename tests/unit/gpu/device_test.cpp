@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -13,6 +14,7 @@
 #include <string>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <unistd.h>
 #include <vector>
 
 namespace minnow::gpu {
@@ -174,9 +176,18 @@ TEST_P(DeviceTest, SaysWhenItCannotShare) {
     EXPECT_EQ(device->objects(), 0);
 }
 
-// Only drivers of graphics cards can do that.
+// Only drivers of graphics cards can do that by themselves.
 class SharedPictureTest : public DeviceTest {
   protected:
+    void SetUp() override {
+        if (GetParam()) {
+            if (access("/dev/udmabuf", R_OK | W_OK) != 0) {
+                GTEST_SKIP() << "There is no /dev/udmabuf that may be used";
+            }
+            module = MINNOW_SOFTWARE_GPU;
+        }
+        DeviceTest::SetUp();
+    }
     std::unique_ptr<gpu::Picture> create(std::vector<std::uint64_t> modifiers) {
         auto created = device->create(width, height, argb8888, modifiers);
         EXPECT_TRUE(created) << created.error().message;
@@ -337,9 +348,65 @@ TEST_P(DeviceTest, ManyLoadsLeaveNothingBehind) {
     }
 }
 
+// Before that, each load must not cost more either. Mesa leaves a piece of memory behind
+// each time, which must stay small.
+TEST_P(DeviceTest, LoadsAgainAtNoCost) {
+#ifdef __SANITIZE_ADDRESS__
+    GTEST_SKIP() << "The sanitizer keeps memory that was freed";
+#endif
+    use = {};
+    gpu.emplace(*loop, Gpu::Options{.module = MINNOW_BUILT_GPU_MODULE,
+                                    .quiet = std::chrono::seconds(0),
+                                    .device = {.software = GetParam()}});
+    int memory = 0;
+    for (int i = 0; i < 6; i++) {
+        use = gpu->use({Feature::shader, "test"});
+        const auto opened = use.device();
+        ASSERT_TRUE(opened) << i << ": " << opened.error().message;
+        device = *opened;
+        {
+            const auto shader = device->compile("vec4 color(vec2 at) { return vec4(1); }", "white");
+            ASSERT_TRUE(shader) << shader.error().message;
+            draw(100, 100, [&](Canvas &canvas) {
+                canvas.shader({0, 0, 90, 90}, {}, **shader, {}, 1);
+                canvas.blur({0, 0, 90, 90}, {}, 5);
+            });
+        }
+        use = {};
+        while (gpu->loaded()) {
+            loop->turn(std::chrono::seconds(1));
+        }
+        if (i == 0) {
+            memory = private_kib();
+        }
+    }
+    EXPECT_LT(private_kib(), memory + 1000);
+}
+
+// Huge pages make programs such as games faster. What Minnow does to keep the driver
+// small must not be passed on to the programs it starts.
+TEST_P(DeviceTest, ProgramsStartedLaterHaveHugePages) {
+    if (!std::filesystem::exists("/sys/kernel/mm/transparent_hugepage")) {
+        GTEST_SKIP() << "This system has no huge pages";
+    }
+    const auto shader = device->compile("vec4 color(vec2 at) { return vec4(1); }", "white");
+    ASSERT_TRUE(shader) << shader.error().message;
+    draw(100, 100, [&](Canvas &canvas) {
+        canvas.shader({0, 0, 90, 90}, {}, **shader, {}, 1);
+        canvas.blur({0, 0, 90, 90}, {}, 5);
+    });
+    FILE *const program = popen("exec grep THP_enabled /proc/self/status", "r");
+    ASSERT_NE(program, nullptr);
+    std::array<char, 100> line{};
+    const bool read = std::fgets(line.data(), line.size(), program) != nullptr;
+    pclose(program);
+    ASSERT_TRUE(read);
+    EXPECT_STREQ(line.data(), "THP_enabled:\t1\n");
+}
+
 MINNOW_ON_EVERY_DEVICE(DeviceTest);
 MINNOW_ON_EVERY_DEVICE(SmallDeviceTest);
-INSTANTIATE_TEST_SUITE_P(Card, SharedPictureTest, testing::Values(false));
+MINNOW_ON_EVERY_DEVICE(SharedPictureTest);
 
 } // namespace
 } // namespace minnow::gpu

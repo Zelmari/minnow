@@ -33,9 +33,10 @@ test('gpu', executable('test-gpu',
     # The headers of EGL, but not the library.
     dependencies: [gpu, picture, scenes, gtest,
       dependency('egl').partial_dependency(compile_args: true, includes: true)],
-    cpp_args: '-DMINNOW_BUILT_GPU_MODULE="@0@"'.format(gpu_module.full_path()),
+    cpp_args: ['-DMINNOW_BUILT_GPU_MODULE="@0@"'.format(gpu_module.full_path()),
+      '-DMINNOW_SOFTWARE_GPU="@0@"'.format(software_gpu.full_path())],
   ),
-  depends: gpu_module,
+  depends: [gpu_module, software_gpu],
   suite: 'unit',
   timeout: 120,
 )

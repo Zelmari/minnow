@@ -177,8 +177,8 @@ bool accepts(Prop prop, Element type, ui::State state) noexcept {
 }
 
 std::string_view window_name(WindowKind kind) noexcept {
-    static constexpr std::array names{"ui.bar",    "ui.panel",    "ui.popup",
-                                      "ui.window", "ui.mistakes", "ui.lock_screen"};
+    static constexpr std::array<ShortText<14>, 6> names{
+        "ui.bar", "ui.panel", "ui.popup", "ui.window", "ui.mistakes", "ui.lock_screen"};
     static_assert(names.size() == std::size(window_types));
     return names[static_cast<std::size_t>(kind)];
 }
@@ -199,16 +199,17 @@ class Handler final : public Owned {
 
     std::uint32_t number() const noexcept { return number_; }
     ListRows *rows() const noexcept { return rows_; }
-    // Returns what the function returned.
-    bool run(const ui::Event &event) const;
+    // Returns what the function returned. password: its number, instead of a text.
+    bool run(const ui::Event &event, std::optional<std::uint32_t> password = {}) const;
     // With made up values, to check a config.
-    void rehearse() const;
+    void rehearse(std::optional<std::uint32_t> password) const;
     const Place &place() const noexcept { return place_; }
     void push_function(lua_State *state) const { function_.push(state); }
 
   private:
     void retire() noexcept override { elements_.remove(std::exchange(number_, 0)); }
-    int push_event(lua_State *state, const ui::Event &event) const;
+    int push_event(lua_State *state, const ui::Event &event,
+                   std::optional<std::uint32_t> password) const;
 
     Elements &elements_;
     ListRows *rows_;
@@ -253,12 +254,49 @@ std::string key_name(ui::Key key, std::string_view text) {
     return std::string(text);
 }
 
-constexpr std::array button_names{"left", "right", "middle", "back", "forward", "other"};
-constexpr std::array phase_names{"start", "move", "end"};
+constexpr const char *password_type = "minnow.password";
+
+int refuse_password(lua_State *state) {
+    raise(state, {.message = "a password cannot be read. Give it to a function that needs one"});
+}
+
+int name_password(lua_State *state) {
+    lua_pushliteral(state, "(password)");
+    return 1;
+}
+
+std::string upper(std::string_view name) {
+    std::string result(name);
+    for (char &letter : result) {
+        letter = letter >= 'a' && letter <= 'z' ? static_cast<char>(letter - 32) : letter;
+    }
+    return result;
+}
+
+// Nothing but a number, so there is nothing in Lua that could leak.
+void push_password(lua_State *state, std::uint32_t number) {
+    *static_cast<std::uint32_t *>(lua_newuserdatauv(state, sizeof number, 0)) = number;
+    if (luaL_newmetatable(state, password_type) != 0) {
+        for (const char *use : {"__index", "__newindex", "__len", "__concat", "__call"}) {
+            lua_pushcfunction(state, refuse_password);
+            lua_setfield(state, -2, use);
+        }
+        lua_pushcfunction(state, name_password);
+        lua_setfield(state, -2, "__tostring");
+        lua_pushboolean(state, 0);
+        lua_setfield(state, -2, "__metatable");
+    }
+    lua_setmetatable(state, -2);
+}
+
+// Arrays of characters rather than pointers, which the loader would have to fill in.
+constexpr char button_names[][8]{"left", "right", "middle", "back", "forward", "other"};
+constexpr char phase_names[][8]{"start", "move", "end"};
 
 } // namespace
 
-int Handler::push_event(lua_State *state, const ui::Event &event) const {
+int Handler::push_event(lua_State *state, const ui::Event &event,
+                        std::optional<std::uint32_t> password) const {
     const auto &keys = event.modifiers;
     switch (prop_) {
     case Prop::on_enter:
@@ -277,6 +315,11 @@ int Handler::push_event(lua_State *state, const ui::Event &event) const {
                                   .repeating = event.repeat});
         return 1;
     case Prop::on_submit:
+        if (password) {
+            push_password(state, *password);
+            return 1;
+        }
+        [[fallthrough]];
     case Prop::on_link:
         push(state, event.text);
         return 1;
@@ -299,7 +342,7 @@ int Handler::push_event(lua_State *state, const ui::Event &event) const {
                         .width = static_cast<double>(box.width),
                         .height = static_cast<double>(box.height),
                         .button = button_names[std::min<std::size_t>(
-                            static_cast<std::size_t>(event.button), button_names.size() - 1)],
+                            static_cast<std::size_t>(event.button), std::size(button_names) - 1)],
                         .clicks = event.clicks,
                         .shift = keys.shift,
                         .control = keys.control,
@@ -315,14 +358,14 @@ int Handler::push_event(lua_State *state, const ui::Event &event) const {
     }
 }
 
-bool Handler::run(const ui::Event &event) const {
+bool Handler::run(const ui::Event &event, std::optional<std::uint32_t> password) const {
     auto &engine = elements_.engine();
     auto *state = engine.state();
     const Untracked untracked;
     const Engine::InScope scope(engine, engine.config_scope());
     lua_checkstack(state, 8);
     function_.push(state);
-    const int arguments = push_event(state, event);
+    const int arguments = push_event(state, event, password);
     auto origin = place_.origin(ui::info(prop_).name);
     origin.repeats = false;
     origin.event = true;
@@ -334,7 +377,7 @@ bool Handler::run(const ui::Event &event) const {
     return result;
 }
 
-void Handler::rehearse() const {
+void Handler::rehearse(std::optional<std::uint32_t> password) const {
     if (prop_ == Prop::tooltip) {
         const auto box = elements_.context().create(Element::column);
         const Content content(elements_, *box, *this);
@@ -344,7 +387,8 @@ void Handler::rehearse() const {
          .key = ui::Key::enter,
          .text = prop_ == Prop::on_link ? "https://example.org" : "text",
          .value = 1,
-         .checked = true});
+         .checked = true},
+        password);
 }
 
 std::uint32_t Elements::add(Handler &handler) {
@@ -384,11 +428,91 @@ bool Elements::handle(ui::Node &node, std::uint32_t callback, const ui::Event &e
     if (!found) {
         return false;
     }
-    const auto previous = std::exchange(current_, node.handle());
+    const auto handle = node.handle();
+    const auto previous = std::exchange(current_, handle);
     recent_ = current_;
-    const bool result = found->run(event);
+    if (event.handler != Prop::on_submit || !node.get(Prop::password).boolean()) {
+        const bool result = found->run(event);
+        current_ = previous;
+        return result;
+    }
+    const auto outer = std::exchange(submitted_, {.entry = handle, .number = ++passwords_});
+    const bool result = found->run(event, submitted_.number);
+    // Whoever needed the password has it now.
+    if (auto *entry = submitted_.taken ? context_.find(handle) : nullptr) {
+        entry->clear();
+    }
+    submitted_ = outer;
     current_ = previous;
     return result;
+}
+
+std::expected<std::span<const char>, std::string> Elements::password(std::uint32_t number,
+                                                                     const AnyObject &object) {
+    const auto *entry = number == submitted_.number ? context_.find(submitted_.entry) : nullptr;
+    if (!entry) {
+        return std::unexpected(
+            "is gone. A password is only there while the on_submit function that "
+            "got it runs");
+    }
+    const auto found = std::ranges::find(recipients_, submitted_.entry, &Recipient::entry);
+    if (object.type && found == recipients_.end()) {
+        return std::unexpected("could go anywhere. Write password_for = THE_" +
+                               upper(object.type->name) +
+                               " in its ui.entry, so that nothing else can get it");
+    }
+    if (found != recipients_.end()) {
+        const auto &recipient = **found;
+        // While a config is checked, the object may be missing only there.
+        const bool same = engine_.simulated()
+                              ? object.type && (!recipient.type || recipient.type == object.type)
+                              : object.object && recipient.object.get() == object.object;
+        if (!same) {
+            return std::unexpected("is for something else, see password_for of its ui.entry");
+        }
+    }
+    submitted_.taken = true;
+    return entry->secret();
+}
+
+bool Elements::set_password_for(ui::Node &entry, lua_State *state, int index) {
+    const auto object = any_object_at(state, index);
+    if (!object.type && !lua_isnil(state, index)) {
+        return false;
+    }
+    std::erase_if(recipients_, [&](const auto &item) { return !context_.find(item->entry); });
+    const auto handle = entry.handle();
+    const auto found = std::ranges::find(recipients_, handle, &Recipient::entry);
+    if (found != recipients_.end()) {
+        if (object.object && (*found)->object.get() == object.object) {
+            return true;
+        }
+        recipients_.erase(found);
+        entry.clear();
+    }
+    recipients_.push_back(std::unique_ptr<Recipient>(
+        new Recipient{handle, object.type, Object::Handle(object.object)}));
+    return true;
+}
+
+api::Password Convert<api::Password>::get(lua_State *state, int index, const Expected &expected) {
+    if (lua_type(state, index) == LUA_TSTRING) {
+        return {.bytes = Convert<std::string_view>::get(state, index, expected), .known = true};
+    }
+    const auto *number =
+        static_cast<const std::uint32_t *>(luaL_testudata(state, index, password_type));
+    if (!number) {
+        wrong_type(state, index, expected, "a password from an entry, or a string");
+    }
+    auto *elements = Engine::from(state).elements();
+    if (!elements) {
+        return {};
+    }
+    const auto bytes = elements->password(*number, running_object(state));
+    if (!bytes) {
+        raise(state, {.message = "'" + std::string(expected.name) + "' " + bytes.error()});
+    }
+    return {.bytes = *bytes};
 }
 
 // ----------------------------------------------------------------- Effects
@@ -409,7 +533,7 @@ std::optional<ui::Value> read_parts(Elements &elements, const Place &place, Scop
                      [&] {
                          const auto number =
                              scope.add<Handler>(elements, place, Prop::on_click).number();
-                         engine.rehearse([&elements, number] { elements.rehearse(number); });
+                         engine.rehearse([&elements, number] { elements.rehearse(number, {}); });
                          return number;
                      },
                  .complain =
@@ -418,6 +542,12 @@ std::optional<ui::Value> read_parts(Elements &elements, const Place &place, Scop
                                   std::move(error.word), std::move(error.suggestion));
                      }});
     return reader.read(place.origin("text"), from);
+}
+
+std::string no_object(lua_State *state, int index) {
+    return "must be the object whose function gets the password, such as admin.prompt or a Wi-Fi "
+           "network, got " +
+           kind_of(state, index);
 }
 
 // Keeps one option of an element up to date.
@@ -471,9 +601,17 @@ class PropertyEffect final : public Effect {
         auto *node = elements_.context().find(node_);
         if (node && lua_istable(state, -1) && takes_parts(prop_, place_.type)) {
             show_parts(state);
+        } else if (node && prop_ == Prop::password_for) {
+            if (!elements_.set_password_for(*node, state, lua_gettop(state))) {
+                complain(engine, place_,
+                         "the function for '" + std::string(name) +
+                             "' returned a wrong value: it " + no_object(state, lua_gettop(state)),
+                         std::string(name));
+            }
         } else if (node) {
             auto value = read_value(state, -1, prop_, From::function);
             if (value) {
+                elements_.note_gpu(*node, prop_, *value, place_.file, place_.line);
                 node->set(prop_, std::move(*value), state_);
                 drop_handlers();
             } else {
@@ -1776,13 +1914,19 @@ void Builder::apply(ui::Node &node, Prop prop, ui::State state, int value, const
         lua_pushvalue(state_, value);
         const auto &handler = engine_.scope().add<Handler>(elements_, place, prop);
         node.set(prop, ui::Value::callback(handler.number()), state);
-        engine_.rehearse(
-            [&elements = elements_, number = handler.number()] { elements.rehearse(number); });
+        engine_.rehearse([&elements = elements_, number = handler.number(),
+                          element = node.handle()] { elements.rehearse(number, element); });
         return;
     }
     if (lua_isfunction(state_, value)) {
         lua_pushvalue(state_, value);
         engine_.scope().add<PropertyEffect>(elements_, node, prop, state, place);
+        return;
+    }
+    if (prop == Prop::password_for) {
+        if (!elements_.set_password_for(node, state_, value)) {
+            complain(engine_, place, "'" + name + "' " + no_object(state_, value), name);
+        }
         return;
     }
     if (lua_istable(state_, value) && takes_parts(prop, place.type)) {
@@ -1799,6 +1943,7 @@ void Builder::apply(ui::Node &node, Prop prop, ui::State state, int value, const
         if (prop == Prop::id && engine_.simulated()) {
             elements_.seen_ids.emplace_back(read->text());
         }
+        elements_.note_gpu(node, prop, *read, place.file, place.line);
         node.set(prop, std::move(*read), state);
         return;
     }
@@ -2037,6 +2182,29 @@ class TooltipBlock final : public Block {
 
 } // namespace
 
+void Elements::note_gpu(gpu::Reason reason) {
+    if (engine_.simulated() && !std::ranges::contains(gpu_reasons, reason)) {
+        gpu_reasons.push_back(std::move(reason));
+    }
+}
+
+void Elements::note_gpu(ui::Node &node, Prop prop, const ui::Value &value, std::uint16_t file,
+                        std::uint32_t line) {
+    std::optional<gpu::Feature> feature;
+    if (prop == Prop::code) {
+        feature = gpu::Feature::shader;
+    } else if (prop == Prop::blur && value.number() > 0) {
+        feature = gpu::Feature::blur;
+    } else if (prop == Prop::source && value.text().starts_with(ui::live_prefix)) {
+        feature = gpu::Feature::live_window;
+    }
+    if (feature) {
+        auto place = engine_.place_name(file, line);
+        node.set(Prop::place, ui::Value::text(place));
+        note_gpu({*feature, std::move(place)});
+    }
+}
+
 ui::Defaults &Elements::change_defaults() {
     if (!defaults_) {
         defaults_ = std::make_shared<ui::Defaults>();
@@ -2180,10 +2348,18 @@ Content::~Content() {
     }
 }
 
-void Elements::rehearse(std::uint32_t number) {
+void Elements::rehearse(std::uint32_t number, ui::Handle node) {
     if (const auto *found = handler(number)) {
         const bool previous = set_rehearsing(true);
-        found->rehearse();
+        const auto *element = context_.find(node);
+        const bool password =
+            element && element->type() == ui::Type::entry && element->get(Prop::password).boolean();
+        const auto outer = submitted_;
+        if (password) {
+            submitted_ = {.entry = node, .number = ++passwords_};
+        }
+        found->rehearse(password ? std::optional(submitted_.number) : std::nullopt);
+        submitted_ = outer;
         set_rehearsing(previous);
     }
 }

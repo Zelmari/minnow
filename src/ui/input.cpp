@@ -318,6 +318,9 @@ void Tree::refresh_timer() {
     if (tooltip_ && tooltip_state_ == Tooltip::waiting && (!next || tooltip_time_ < *next)) {
         next = tooltip_time_;
     }
+    if (move_time_ && (!next || *move_time_ < *next)) {
+        next = move_time_;
+    }
     if (next != timer_) {
         timer_ = next;
         host_.wake_at(next);
@@ -327,6 +330,10 @@ void Tree::refresh_timer() {
 void Tree::wake(Time now) {
     now_ = now;
     timer_.reset();
+    if (move_time_ && now >= *move_time_) {
+        move_time_.reset();
+        request_frame();
+    }
     Press &press = presses_[static_cast<std::size_t>(Button::left)];
     if (press.active && press.long_press != Time() && now >= press.long_press) {
         press.long_press = {};

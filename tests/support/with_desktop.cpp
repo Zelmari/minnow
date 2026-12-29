@@ -1,29 +1,37 @@
-// with-desktop [--card] COMPOSITOR PROGRAM...  Runs a program on a compositor
-// without a screen, away from the session it is started in. With --card, the
-// compositor uses the graphics card.
+// with-desktop [--shared|--card] COMPOSITOR PROGRAM...  Runs a program on a compositor
+// without a screen, away from the session it is started in. With --shared, the
+// compositor draws with a software renderer that can share pictures, and with --card,
+// it uses the graphics card.
 
 #include "support/desktop.hpp"
 
 #include <cstdio>
 #include <cstdlib>
-#include <cstring>
 #include <exception>
+#include <string_view>
 #include <sys/wait.h>
 #include <unistd.h>
 
 int main(int count, char **arguments) {
-    const bool with_card = count > 1 && std::strcmp(arguments[1], "--card") == 0;
-    if (with_card) {
+    using Drawing = minnow::test::Desktop::Drawing;
+    const std::string_view first = count > 1 ? arguments[1] : "";
+    const auto drawing = first == "--card"     ? Drawing::card
+                         : first == "--shared" ? Drawing::shared
+                                               : Drawing::cpu;
+    if (drawing == Drawing::shared && !minnow::test::Desktop::can_share()) {
+        std::fprintf(stderr, "This needs /dev/udmabuf, and the headers of wlroots at build time\n");
+        return 77;
+    }
+    if (drawing != Drawing::cpu) {
         arguments++;
         count--;
     }
     if (count < 3) {
-        std::fprintf(stderr, "Usage: with-desktop [--card] COMPOSITOR PROGRAM...\n");
+        std::fprintf(stderr, "Usage: with-desktop [--shared|--card] COMPOSITOR PROGRAM...\n");
         return 2;
     }
     try {
-        const auto desktop =
-            minnow::test::Desktop::start(arguments[1], 1, nullptr, false, with_card);
+        const auto desktop = minnow::test::Desktop::start(arguments[1], 1, nullptr, false, drawing);
         if (desktop == nullptr) {
             std::fprintf(stderr, "%s is not installed\n", arguments[1]);
             return 77; // Meson counts this as skipped.

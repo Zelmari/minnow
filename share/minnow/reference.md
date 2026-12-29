@@ -49,7 +49,7 @@ ui.bar {
 - **Typing** needs `autofocus = true` in the entry and a window with the keyboard. A popup with an entry has it if a click opened it. A `ui.panel`, and a popup that a command opens, need `keyboard = "always"`, and `"on_click"` is for something that stays on the desktop. `close_on_click_outside = true` makes a panel go away like a popup.
 - **Keys of the desktop** belong to the compositor. Add `minnow.command("launcher", function() launcher:toggle() end)`, and let the compositor run `minnowctl call launcher`. `minnow doc "Keys, and starting with the session"` has the lines for each compositor.
 - **Several monitors:** a bar is on all of them, and `monitor = "DP-1"` puts it on one. Sizes are logical pixels, so the scale of a monitor needs no work. An `id` that exists once for each monitor should contain `monitor.name`.
-- **The CPU draws everything:** elements, shadows, gradients, pictures and animations. Loading a graphics driver would cost more memory than the whole bar. Only shaders, blur inside a window and live previews of windows will need the GPU, and this version does not have them yet. `blur = true` on a window is done by the compositor and does not load it.
+- **The CPU draws everything:** elements, shadows, gradients, pictures and animations. A graphics driver costs more memory than the whole bar, so it is loaded only while one of three things is shown: `ui.shader`, `blur = 12` of an element, or `window.live_picture` in `ui.image`. Use them only if the user wants such an effect, and always with a `fallback` for computers without a graphics card. `minnow check` lists the lines that load the driver, and `minnow shot` shows the `fallback`. `blur = true` on a window is done by the compositor and loads nothing. `minnow doc drawing` has the costs. For window switchers and taskbars, `window.picture` with `refresh_every` and `fallback = { source = "icon:" .. app.icon }` is drawn by the CPU and loads nothing.
 
 ## Rules
 
@@ -70,10 +70,11 @@ ui.bar {
 
 - `minnow`: Values that update what is shown, timers, and control over Minnow itself.
 - `minnow.ui`: Windows, and the elements inside them.
+- `minnow.admin`: Asks for a password when a program needs one, for example to install updates.
 - `minnow.apps`: Installed apps: search them and start them.
 - `minnow.audio`: The volume of speakers, microphones and programs.
 - `minnow.battery`: The battery of this computer, and those of mice, headsets and other devices.
-- `minnow.bluetooth`: The Bluetooth radio and the devices that are paired with it.
+- `minnow.bluetooth`: The Bluetooth radio, its devices, and pairing with new ones.
 - `minnow.brightness`: The brightness of built-in monitors and of keyboards.
 - `minnow.clipboard`: What was copied: text and pictures, with a history.
 - `minnow.files`: Read, write and watch files.
@@ -698,9 +699,9 @@ ui.icon { name = "audio-volume-high-symbolic", size = 20 }
 
 Shows a picture from a file.
 
-`source` is a path or a `file://` address, not a web address: load such a picture with `process.run` and `curl` into a file first. A path without `/` or `~` at the beginning starts in the folder of the config.
+`source` is a path or a `file://` address, not a web address: load such a picture with `process.run` and `curl` into a file first. A path without `/` or `~` at the beginning starts in the folder of the config. `window.live_picture` from `minnow.windows` is a source as well, and shows what that window shows.
 
-Options that not all elements have: `source`, `fit`.
+Options that not all elements have: `source`, `refresh_every`, `fit`.
 
 ```lua
 ui.image { source = "~/Pictures/cat.jpg", width = 200, height = 120, fit = "cover", radius = 8 }
@@ -758,6 +759,33 @@ Options that not all elements have: `min`, `max`, `points`, `thickness`, `fill_c
 ui.graph { points = { 1, 5, 3, 8, 6 }, min = 0, max = 10, width = 120, height = 40, fill_color = "#5080d060" }
 ```
 
+### ui.shader
+
+Is painted by a small program of yours that runs on the graphics card.
+
+`code` is GLSL ES 3.00 with a function `vec4 color(vec2 position)`. It returns red, green, blue and alpha from 0 to 1. `position` and `size` are in real pixels, from the top left corner.
+
+Every `uniform float` and `uniform vec4` gets its value from `inputs`. Two have a value of their own if they are not in there: `time`, the seconds since the element appeared, and `scale`, the real pixels in a logical one. A shader that uses `time` is drawn again and again, and one that does not is only drawn when something changes.
+
+Minnow loads the graphics driver while a shader is on the screen, which takes 20 to 32 MiB. If that is not possible or the code has a mistake, the shader draws nothing, and the options in `fallback` count. The page "How Minnow draws" has more about this.
+
+Options that not all elements have: `code`, `inputs`, `frame_rate`, `period`.
+
+```lua
+ui.shader {
+  width = 200, height = 40, radius = 8,
+  inputs = { strength = 0.5, tint = "#5080d0" },
+  fallback = { background = "#5080d0" },
+  code = [[
+    uniform float strength;
+    uniform vec4 tint;
+    vec4 color(vec2 position) {
+      return vec4(tint.rgb, strength * position.x / size.x);
+    }
+  ]],
+}
+```
+
 ### ui.slider
 
 Lets the user choose a number with the pointer, the wheel or the arrow keys.
@@ -797,7 +825,7 @@ The window needs the keyboard: set `keyboard` of a `ui.panel` or `ui.bar` to `"a
 
 It is empty again each time the window opens. After Enter it keeps its text, also a password: `ui.find(id):clear()` empties it. That does not call `on_change`, so empty your own copy too.
 
-Options that not all elements have: `text`, `natural_width`, `placeholder`, `placeholder_color`, `selection_color`, `caret_color`, `caret_width`, `password_character`, `password`, `read_only`, `max_length`, `on_change`, `on_submit`.
+Options that not all elements have: `text`, `natural_width`, `placeholder`, `placeholder_color`, `selection_color`, `caret_color`, `caret_width`, `password_character`, `password`, `password_for`, `read_only`, `max_length`, `on_change`, `on_submit`.
 
 ```lua
 local search = minnow.state { text = "" }
@@ -870,6 +898,7 @@ A gradient is a list of colors: `{ "#ff0000", "#0000ff", angle = 90 }`. An angle
 - `border_color`: color. The color of the border.
 - `shadow`: table. `{ y = 2, blur = 8, color = "#00000080" }`. It also takes `x`, `spread` and `inside = true`. A list of them draws several.
 - `opacity`: number, 0 to 1, default `1`. From 0, which cannot be seen, to 1.
+- `blur`: number, 0 to 1000. Blurs what is behind it inside of the window, as much as `blur()` in CSS. Minnow loads the graphics driver for this, see `ui.shader`. To blur what is behind the window, use the option of the window.
 - `transition`: number, table, 0 to 60. How long changes take. `0.2` seconds for everything, or `{ background = 0.2, width = { duration = 0.3, easing = "ease_out", delay = 0.1 } }`. Easings are `linear`, `ease`, `ease_in`, `ease_out`, `ease_in_out`, or the four numbers of a CSS `cubic-bezier`.
 - `enter_transition`: number, table, 0 to 60, default `0.2`. How long `enter` takes if `transition` says nothing about it. Written like `transition`.
 - `leave_transition`: number, table, 0 to 60, default `0.2`. The same for `leave`.
@@ -904,8 +933,18 @@ Except for `text`, `max_lines`, `shorten` and `shorten_text`, elements inside us
 Icons are as high and wide as their `size`.
 
 - `name`: string, list of strings. The name of an icon, such as `"firefox"`, or the path of a picture, which starts with `/` or `~`. Of a list, it shows the first that exists: `{ app.icon, "application-x-executable" }`. `nil`, `false` and empty names in it are skipped. For `icon`.
-- `source`: string. The path of a picture, or a picture from another program, such as `item.icon` of a tray icon. `~` is your home folder. For `image`.
+- `source`: string. The path of a picture, or a picture from another program, such as `item.icon` of a tray icon. `~` is your home folder. `"icon:firefox"` is an icon by name, which is as large as fits. For `image`.
+- `refresh_every`: number, 0 to 86400. For `window.picture`: takes a new picture after so many seconds while it is shown. `0`: only when it appears, and when `window:take_picture()` asks for it. For `image`.
 - `fit`: `"contain"`, `"cover"`, `"fill"`, `"none"`, default `"contain"`. `"contain"` shows all of it, `"cover"` fills the space and cuts off the rest, `"fill"` stretches it. For `image`.
+
+### Shaders
+
+What `ui.shader` runs on the graphics card. For `shader`.
+
+- `code`: string. The program, see `ui.shader`.
+- `inputs`: table with numbers and colors. Values for its uniforms by name: `{ strength = 0.5, tint = "#5080d0" }`. `true` is 1 and `false` is 0. With `transition`, they change smoothly.
+- `frame_rate`: number, 0 to 1000. How many times a second it is drawn while it uses `time`. 0 is as often as the monitor shows a picture.
+- `period`: number, 0.001 to 1e+06, default `3600`. After so many seconds, `time` starts again at 0. Large numbers would make the movement jerky.
 
 ### Sliders and other values
 
@@ -942,7 +981,8 @@ A line that the user can edit. For `entry`.
 - `caret_color`: color. The line where you type.
 - `caret_width`: number, 0 to 1000, default `1`. How thick this line is.
 - `password_character`: string, default `"•"`. What a password entry shows for each letter. `""` shows nothing, so nobody can see how long it is.
-- `password`: true or false. Shows dots, and keeps the text in protected memory. `on_change` gets an empty text.
+- `password`: true or false. Shows dots, and keeps the text in protected memory. `on_change` gets an empty text, and `on_submit` a value that your config can only pass on to a function that needs a password. The entry is empty again after that.
+- `password_for`: object of a module. The object whose function gets the password, such as `admin.prompt` or a Wi-Fi network. No other object can get it then, not even by mistake. If it changes, what was typed is wiped.
 - `read_only`: true or false. The text can be selected but not changed.
 - `max_length`: number, default `4096`. The most letters.
 
@@ -987,7 +1027,7 @@ Pointer, keyboard and accessibility.
 - `double_click_time`: number, 0 to 60, default `0.4`. The most seconds between the two clicks of a double click.
 - `drag_distance`: number, 0 to 1000, default `4`. How far the pointer has to move with the button down until it is a drag and no click.
 - `touch_drag_distance`: number, 0 to 1000, default `8`. The same for a finger, which is less exact.
-- `role`: `"none"`, `"alert"`, `"button"`, `"checkbox"`, `"dialog"`, `"group"`, `"heading"`, `"image"`, `"link"`, `"list"`, `"list_item"`, `"menu"`, `"menu_item"`, `"progress"`, `"radio"`, `"search"`, `"separator"`, `"slider"`, `"status"`, `"switch"`, `"tab"`, `"tab_list"`, `"text"`, `"text_entry"`, `"toolbar"`, default `"button"` for `button`, `"list"` for `list`, `"text"` for `text`, `"image"` for `icon`, `image`, `graph`, `"separator"` for `separator`, `"progress"` for `progress`, `ring`, `"slider"` for `slider`, `"switch"` for `switch`, `"text_entry"` for `entry`. What it is, for programs that read the screen to the user.
+- `role`: `"none"`, `"alert"`, `"button"`, `"checkbox"`, `"dialog"`, `"group"`, `"heading"`, `"image"`, `"link"`, `"list"`, `"list_item"`, `"menu"`, `"menu_item"`, `"progress"`, `"radio"`, `"search"`, `"separator"`, `"slider"`, `"status"`, `"switch"`, `"tab"`, `"tab_list"`, `"text"`, `"text_entry"`, `"toolbar"`, default `"button"` for `button`, `"list"` for `list`, `"text"` for `text`, `"image"` for `icon`, `image`, `graph`, `shader`, `"separator"` for `separator`, `"progress"` for `progress`, `ring`, `"slider"` for `slider`, `"switch"` for `switch`, `"text_entry"` for `entry`. What it is, for programs that read the screen to the user.
 - `label`: string. What such programs read out, for example for a button that only has an icon.
 
 ### States
@@ -996,6 +1036,7 @@ Tables with other values for options while something is true: `hover = { backgro
 
 `enter` and `leave` also work on the element that `content` returns: `enter` when the window opens, and the window waits for `leave` before it closes.
 
+- `fallback`: table of options. While something cannot be shown: a shader, `blur` or a live picture of a window without the graphics card, or a window that gives no picture.
 - `hover`: table of options. While the pointer is over it.
 - `focused`: table of options. While it has the keyboard.
 - `pressed`: table of options. While the mouse button is held down on it.
@@ -1326,6 +1367,146 @@ When a window gets the keyboard.
 - `"on_click"`: After the user clicked it, until they click another window.
 - `"always"`: As long as it is open.
 
+# minnow.admin
+
+Asks for a password when a program needs one, for example to install updates.
+
+Programs ask polkit, and polkit asks the one program in your session that shows such prompts. Minnow is that program while something in your config reads `prompt`, for example in the `open` of a window. If another one was there first, `taken` is `true`, and Minnow takes over when it ends.
+
+Your config never sees the password. Pass on what `on_submit` of an entry with `password = true` gives you. With `password_for = prompt`, nothing but `answer` of this prompt can get it.
+
+Always offer a way to cancel, because the other program waits until then. Many systems lock an account for some minutes after three failed logins. A prompt that is closed before the user has answered never counts as one, unless you change `ask_at_once`.
+
+Show `action`: it is what polkit allows if the password is right. Programs can choose what they are called, and with some effort even the `path` that Minnow sees: a program can mount another file over its own in a namespace of its own, for example with `unshare`. A program can also become another one after it has asked. So show `path` too, but do not trust it, and use `max_lines` for texts that may be long.
+
+Some things Minnow cannot protect you from. Other programs that run as you can show a window that looks like this prompt, type into it, or change your config. Unlike the lock screen, which checks passwords in a program that others cannot look into, Minnow itself holds this password until polkit has it, so a program of yours can read it from Minnow's memory if `/proc/sys/kernel/yama/ptrace_scope` is 0. With 1 or more, only programs that started Minnow and root can do that.
+
+Minnow starts polkit if it is not running yet, but only once something reads `prompt`.
+
+```lua
+local minnow = require("minnow")
+local ui = require("minnow.ui")
+local admin = require("minnow.admin")
+
+local function problem(prompt)
+  if prompt.problem == "rejected" then return "That did not work (" .. prompt.rejected .. ")\n" end
+  if prompt.problem == "failed" then return "The password could not be checked\n" end
+  return ""
+end
+
+-- What asks: a file, or the name that the program of another user has given itself.
+local function program(prompt)
+  if prompt.path ~= "" then return prompt.path end
+  if prompt.program ~= "" then return prompt.program .. ", run by another user" end
+  return "A program that hides what it is"
+end
+
+ui.panel {
+  id = "admin", position = "center", keyboard = "always",
+  open = function() return admin.prompt ~= nil end,
+  content = function()
+    return ui.column {
+      ui.each {
+        items = function() return { admin.prompt } end,
+        key = "id",
+        function(prompt)
+          return ui.column {
+            ui.icon { name = prompt.icon ~= "" and prompt.icon or "dialog-password" },
+            ui.text { prompt.message, max_lines = 6 },
+            ui.text { program(prompt), max_lines = 2, shorten = "middle" },
+            ui.text { prompt.command, max_lines = 4, shorten = "middle" },
+            ui.text { prompt.action, max_lines = 1 },
+            ui.each {
+              items = function() return prompt.users end,
+              function(user)
+                return ui.button { user, on_click = function() prompt.user = user end }
+              end,
+            },
+            ui.entry {
+              autofocus = true,
+              password = function() return prompt.hidden end,
+              password_for = prompt,
+              placeholder = function() return prompt.question or prompt.user end,
+              read_only = function() return prompt.checking end,
+              on_submit = function(password) prompt:answer(password) end,
+            },
+            ui.text { function() return problem(prompt) .. prompt.info end, max_lines = 8 },
+            ui.button { "Cancel", on_click = function() prompt:cancel() end },
+          }
+        end,
+      },
+    }
+  end,
+}
+
+ui.bar {
+  id = "prompts",
+  content = function()
+    return ui.text {
+      function()
+        if admin.taken then return "Another program asks for passwords" end
+        return admin.available and admin.waiting .. " more" or "No polkit"
+      end,
+    }
+  end,
+}
+
+-- `minnowctl call cancel-prompt` does the same as the button.
+minnow.command("cancel-prompt", function()
+  local prompt = admin.prompt
+  if not prompt then return "No program asks" end
+  prompt:cancel()
+  return "Cancelled " .. prompt.id
+end)
+```
+
+## Values of minnow.admin
+
+- `prompt`: `admin_prompt` or `nil`. What to ask the user. If several programs need a password, they come one after the other. `nil`: No program needs a password.
+- `waiting`: whole number. How many more prompts come after this one.
+- `available`: true or false. Whether prompts come to Minnow. Always `false` while nothing reads `prompt`.
+- `taken`: true or false. Whether another program shows the prompts, so Minnow does not get any.
+- `ask_at_once`: true or false. Whether the system is asked as soon as a prompt opens, and again after a wrong answer. Set it to true if you use a fingerprint reader, or if the system wants a code or shows a text before the password. **Closing a prompt then counts as a failed login on many systems**, and so does picking another user, a reload that removes the prompt, or the end of Minnow. Three of them can lock your account for some minutes. With `false`, the system hears of a prompt only once the user has pressed Enter. **Can be set.** Default: `false`.
+
+## admin_prompt
+
+A program that needs a password. `exists` is false once it is gone.
+
+- `id`: string. Different for each prompt.
+- `message`: string. What it is about, in the user's language. Can be long.
+- `action`: string. polkit's name for what the program wants to do.
+- `icon`: string. The name of an icon that fits, or empty.
+- `program`: string. The program that wants it. If `path` is empty, another user runs it, and this is the name it has given itself. Empty if a program hides what it is or has ended.
+- `path`: string. The file of that program, as the system knows it. Empty if another user runs it, or if it hides its file.
+- `command`: string. What will run with more rights, if someone used `pkexec`. Otherwise empty. Can be long.
+- `users`: list of string. The names of the users whose password is good enough.
+- `user`: string. The user whose password is needed: you, if that is good enough. Set it to one of `users` to pick another one. **Can be set.**
+- `question`: string or `nil`. What the system asks, such as `Password:`. Usually it asks only after the first answer, which then waits for the first question that is `hidden`. If something visible is asked first, such as a name, show it and let the user answer that. `nil`: Nothing needs to be typed right now.
+- `hidden`: true or false. Whether the answer must not be shown. Use it for `password` of the entry.
+- `checking`: true or false. Whether an answer is being checked. Others are ignored until then.
+- `rejected`: whole number. How many answers were wrong so far.
+- `problem`: one of `"rejected"`, `"failed"` or `nil`. What went wrong. The user can simply try again. `nil`: Nothing went wrong since the last answer.
+- `info`: string. All lines the system said about this attempt, such as `Place your finger on the reader`, with line breaks between them. Empty if there are none.
+
+### `admin_prompt:answer(password)`
+
+Answers the question with what was typed, or starts asking the system if there is no question yet. After a problem it tries again. While `checking`, it does nothing.
+
+- `password`: a password from `ui.entry`, or a string. What `on_submit` of an entry with `password = true` and `password_for = prompt` got.
+
+Fails if: It is too long, it is an ordinary string although the question is `hidden`, or `password_for` of the entry is not this prompt.
+
+### `admin_prompt:cancel()`
+
+Tells the program that it does not get what it wants. If the system is waiting for an answer or checks one at that moment, it may count this as a failed login. Right after Enter, before the system has asked, it first hands over the password, so that a right one does not count; then it ends as soon as the system does anything, and the program still gets nothing. A second `cancel` ends it at once.
+
+## admin_problem
+
+Why a password did not help.
+
+- `"rejected"`: It was wrong, or this user may not do it.
+- `"failed"`: It could not be checked. `info` may say why.
+
 # minnow.apps
 
 Installed apps: search them and start them.
@@ -1625,9 +1806,13 @@ How urgent it is to plug in.
 
 # minnow.bluetooth
 
-The Bluetooth radio and the devices that are paired with it.
+The Bluetooth radio, its devices, and pairing with new ones.
 
-Pair new devices with another program, such as `bluetoothctl`. They appear here right away.
+It needs BlueZ, and never starts it.
+
+**Pairing:** `start_discovery` looks for devices, `nearby` lists them, and `pair` of a device begins. Many devices then need a code or a yes from the user. BlueZ asks Minnow for that while something in your config reads `prompt`, for example in the `open` of a window. Without it, BlueZ asks another program instead, such as blueman. If there is none, BlueZ pairs without any question where the device allows it, so nobody compares a code to see that it is the right device. A question that nobody answers is refused, and nothing is trusted unless you call `trust`.
+
+**Devices choose their names,** so a stranger nearby can use the name of your headphones. Show `id` as well where it matters, and use `max_lines`, because names may be long.
 
 ```lua
 local minnow = require("minnow")
@@ -1672,6 +1857,75 @@ ui.bar {
   end,
 }
 
+-- Looking for new devices. The search ends when this panel closes.
+local add = ui.panel {
+  id = "add-device", position = "center", width = 360, close_on_click_outside = true,
+  on_open = function()
+    bluetooth.start_discovery(function(problem) if problem then print("No search: " .. problem) end end)
+  end,
+  content = function()
+    return ui.column {
+      ui.text { function() return bluetooth.discovering and "Searching" or "Not searching" end },
+      ui.button { "Stop", on_click = function() bluetooth.stop_discovery() end },
+      ui.each {
+        items = function() return bluetooth.nearby end,
+        key = "id",
+        function(device)
+          return ui.button {
+            visible = function() return device.name ~= device.id and device.signal ~= nil end,
+            ui.text { function() return device.name .. " " .. (device.signal or 0) .. "%" end, max_lines = 1 },
+            on_click = function()
+              if device.state == "pairing" then device:cancel_pairing() return end
+              device:pair(function(problem)
+                if problem then print("Not paired: " .. problem) return end
+                -- Lets it connect by itself from now on.
+                if not device.trusted then device:trust(true) end
+                if device.paired then device:connect() end
+              end)
+            end,
+          }
+        end,
+      },
+    }
+  end,
+}
+minnow.command("add-device", function() add:toggle() end)
+
+-- What has to be answered while pairing.
+local questions = {
+  enter_pin = "Type the code of the device", enter_passkey = "Type the number that the device shows",
+  show_pin = "Type this on the device", show_passkey = "Type this on the device",
+  confirm = "Does the device show the same number?",
+  allow_pairing = "May this device pair?", allow_service = "May this device use the computer?",
+}
+ui.panel {
+  id = "bluetooth-question", position = "center", keyboard = "always",
+  open = function() return bluetooth.prompt ~= nil end,
+  content = function()
+    return ui.column {
+      ui.each {
+        items = function() return { bluetooth.prompt } end,
+        key = "id",
+        function(prompt)
+          local enter = prompt.question == "enter_pin" or prompt.question == "enter_passkey"
+          local show = prompt.question == "show_pin" or prompt.question == "show_passkey"
+          return ui.column {
+            ui.icon { name = prompt.icon ~= "" and prompt.icon or "bluetooth" },
+            ui.text { prompt.name .. " (" .. prompt.device_id .. ")", max_lines = 2 },
+            ui.text { questions[prompt.question] },
+            ui.text { prompt.code, visible = prompt.code ~= "" },
+            ui.text { function() return prompt.entered .. " typed" end, visible = prompt.question == "show_passkey" },
+            ui.text { prompt.service, visible = prompt.service ~= "" },
+            ui.entry { visible = enter, autofocus = true, on_submit = function(text) prompt:answer(text) end },
+            ui.button { "Yes", visible = not enter and not show, on_click = function() prompt:accept() end },
+            ui.button { "Cancel", on_click = function() prompt:refuse() end },
+          }
+        end,
+      },
+    }
+  end,
+}
+
 -- For a key: minnowctl call headphones
 minnow.command("headphones", function()
   for _, device in ipairs(bluetooth.devices) do
@@ -1684,17 +1938,61 @@ end)
 
 - `available`: true or false. Whether there is a Bluetooth radio.
 - `enabled`: true or false. Whether the radio is on. Set it to turn it on or off. **Can be set.**
-- `devices`: list of `bluetooth_device`. All paired devices. Connected ones come first.
+- `devices`: list of `bluetooth_device`. All paired devices, and others that are connected. Connected ones come first.
+- `nearby`: list of `bluetooth_device`. Devices that are not paired, in the order in which they were found, so that nothing moves while the user clicks. Reading it does not start a search. Most of them have no name, and those without a `signal` may be gone.
+- `discovering`: true or false. Whether Minnow is looking for devices, see `start_discovery`.
+- `discovery_limit`: number, 5 to 3600, seconds. How long a search takes at most. Searching uses power, and it can disturb the sound of headphones. **Can be set.** Default: `60`.
+- `prompt`: `bluetooth_prompt` or `nil`. What to ask or to show the user while pairing. If there are several, they come one after the other. BlueZ knows Minnow as its *agent* only while something reads this. `nil`: There is nothing to answer or to show.
+- `answer_limit`: number, 5 to 60, seconds. How long the user has for an answer. After that it counts as refused. For a code that is typed on the device, the time begins again with each digit. BlueZ itself waits for 60 seconds. It counts for prompts that open after you set it. **Can be set.** Default: `45`.
+- `default_agent`: true or false. Whether `prompt` also shows what no program on this computer has begun, such as a phone that wants to pair, or a paired device that is not trusted and wants to connect. If it is `false`, Minnow refuses them, as BlueZ does when nobody answers. BlueZ may still ask Minnow if no other program, such as blueman, answers these. Anybody nearby can cause such a prompt while this computer is visible to others. **Can be set.** Default: `false`.
+
+## `bluetooth.start_discovery([on_done])`
+
+Looks for devices, which appear in `nearby`. The search ends after `discovery_limit`, with `stop_discovery`, when Bluetooth is turned off, or some seconds after nothing shows `nearby` anymore. During a search, this starts the time anew.
+
+- `on_done`: `function(problem, message)`. Runs when the search has begun, or could not. Can be left out.
+
+```lua
+require("minnow.bluetooth").start_discovery(function(problem) print(problem or "Searching") end)
+```
+
+## `bluetooth.stop_discovery()`
+
+Ends the search. Other programs may still search.
+
+```lua
+require("minnow.bluetooth").stop_discovery()
+```
 
 ## bluetooth_device
 
-A paired device. `exists` is false once it is gone.
+A device, paired or nearby. It stays the same object when it gets paired. `exists` is false once it is gone.
 
 - `id`: string. Its address.
-- `name`: string. Its name. If it has none, its address, which is the same as `id`.
+- `name`: string. Its name, which the device has chosen. If it has none, its address, which is the same as `id`.
 - `icon`: string. The name of an icon for this kind of device, or empty.
-- `state`: one of `"disconnected"`, `"connecting"`, `"connected"`, `"disconnecting"`. Whether it is connected.
+- `state`: one of `"disconnected"`, `"connecting"`, `"connected"`, `"disconnecting"`, `"pairing"`. Whether it is connected or being paired.
 - `percent`: number, 0 to 100 or `nil`. How full its battery is, if the device tells it over Bluetooth. `devices` of `minnow.battery` knows some more. `nil`: The device does not say.
+- `signal`: number, 0 to 100 or `nil`. How strong its signal is, in steps of 5. `nil`: It has not been heard lately. Usually nobody is searching.
+- `paired`: true or false. Whether it is paired.
+- `trusted`: true or false. Whether it may connect by itself without a question. Change it with `trust`.
+
+### `bluetooth_device:pair([on_done])`
+
+Pairs with it. On the way, `prompt` may have a question. Read `prompt` before, or Minnow does not answer the questions of this pairing. This takes three minutes at most. It is neither trusted nor connected for good afterwards, so most configs call `trust` and `connect` then.
+
+- `on_done`: `function(problem, message)`. Runs when it is over. `problem` is `nil` if the device is paired. The device can be used in here, even if nothing shows it anymore. Can be left out.
+
+### `bluetooth_device:cancel_pairing()`
+
+Ends the attempt to pair. `on_done` of `pair` gets `cancelled`.
+
+### `bluetooth_device:trust([trusted], [on_done])`
+
+Lets it connect by itself from now on, or no longer.
+
+- `trusted`: true or false. Whether it may. Default: `true`.
+- `on_done`: `function(problem, message)`. Runs when it is over. Can be left out.
 
 ### `bluetooth_device:connect([on_done])`
 
@@ -1710,9 +2008,54 @@ Disconnects it.
 
 ### `bluetooth_device:forget([on_done])`
 
-Ends the pairing.
+Ends the pairing. Nearby devices can be forgotten too, until they are found again.
 
 - `on_done`: `function(problem, message)`. Runs when it is over. Can be left out.
+
+## bluetooth_prompt
+
+Something that BlueZ needs to know or to show while pairing. `exists` is false once it is gone.
+
+- `id`: string. Different for each prompt.
+- `question`: one of `"enter_pin"`, `"enter_passkey"`, `"show_pin"`, `"show_passkey"`, `"confirm"`, `"allow_pairing"`, `"allow_service"`. What it is about.
+- `device_id`: string. The address of the device, the same as `id` of a `bluetooth_device`.
+- `name`: string. The name of the device, which it has chosen itself. If it has none, its address.
+- `icon`: string. The name of an icon for this kind of device, or empty.
+- `code`: string. What to show for `show_pin`, `show_passkey` and `confirm`. A number always has six digits, such as `004217`. Otherwise empty.
+- `entered`: whole number. For `show_passkey`: how many digits have been typed on the device. Some devices never say.
+- `service`: string. For `allow_service`: the UUID of what the device wants to use, such as `0000110d-0000-1000-8000-00805f9b34fb` for playing sound. Otherwise empty.
+
+### `bluetooth_prompt:answer(code)`
+
+Answers `enter_pin` or `enter_passkey`. The prompt then closes. If the code is wrong, `on_done` of `pair` says so.
+
+- `code`: string. 1 to 16 letters for a PIN, up to six digits for a passkey.
+
+Returns true or false. `false` if such a code cannot exist, for example because it has letters instead of digits. Then the prompt stays, and the user can try again.
+
+Fails if: The prompt does not ask for a code.
+
+### `bluetooth_prompt:accept()`
+
+Says yes to `confirm`, `allow_pairing` or `allow_service`. Call it only when the user has said so.
+
+Fails if: The prompt asks for a code or shows one.
+
+### `bluetooth_prompt:refuse()`
+
+Says no. For a code that is shown, it ends the pairing.
+
+## bluetooth_question
+
+What BlueZ wants to know, or to show.
+
+- `"enter_pin"`: The user types the code of the device. Old devices have a fixed one in their manual, often `0000`. Use `answer`.
+- `"enter_passkey"`: The user types the number that the device shows. Use `answer`.
+- `"show_pin"`: Show `code`. The user types it on the device.
+- `"show_passkey"`: The same, and `entered` counts the digits.
+- `"confirm"`: Show `code`, and ask whether the device shows the same. Use `accept`.
+- `"allow_pairing"`: A device wants to pair without any code. Use `accept`. Only with `default_agent`.
+- `"allow_service"`: A device that is not trusted wants to use a `service` of this computer. Use `accept`. Only with `default_agent`.
 
 ## bluetooth_problem
 
@@ -1723,6 +2066,8 @@ Why something with a device did not work.
 - `"blocked"`: Airplane mode or a switch turns Bluetooth off.
 - `"busy"`: Bluetooth is still busy with something else.
 - `"not_paired"`: The device is not paired any more.
+- `"rejected"`: The code was wrong, or somebody refused to pair.
+- `"cancelled"`: The user or another program ended it.
 - `"denied"`: The user may not do this.
 - `"unavailable"`: There is no Bluetooth.
 - `"failed"`: Anything else. See the message.
@@ -2416,8 +2761,9 @@ local menu = ui.panel {
       },
       ui.entry {
         visible = function() return state.asks ~= nil end,
-        password = true, autofocus = true, placeholder = "Password",
-        on_submit = function(text) if state.asks then connect(state.asks, text) end end,
+        password = true, password_for = function() return state.asks end,
+        autofocus = true, placeholder = "Password",
+        on_submit = function(password) if state.asks then connect(state.asks, password) end end,
       },
       ui.text { function() return state.problem end },
     }
@@ -2484,7 +2830,7 @@ A Wi-Fi network. `exists` is false once it is gone.
 
 Connects to it, and saves it if that works. Another attempt that is still going on is cancelled.
 
-- `password`: string. Needed if the network is neither open nor saved. It also replaces a saved password.
+- `password`: a password from `ui.entry`, or a string. Needed if the network is neither open nor saved. It also replaces a saved password. What an entry with `password = true` gives you needs `password_for = network` in the entry.
 - `on_done`: `function(problem, message)`. Runs when it is over. `problem` is `nil` if it worked. `message` explains it in English, for the log. Write your own words for each `problem`.
 
 ### `wifi_network:forget([on_done])`
@@ -2753,7 +3099,7 @@ Why a notification is gone.
 
 Suspend, restart, turn off, and how the computer trades speed for power.
 
-The system may ask the user for a password first. That needs a polkit agent.
+The system may ask the user for a password first. `minnow.admin` can show that prompt.
 
 Profiles come from `power-profiles-daemon`. Reading them never starts it, because that would stop other programs that save power, such as TLP. Setting `profile` does start it.
 
@@ -3491,6 +3837,9 @@ They come from standard protocols, so a taskbar works on Seaside, Sway, labwc, n
 | `maximize` | yes | | yes | yes | yes |
 | `workspace`, `attention`, `move` | yes | yes | | yes | yes |
 | `sandbox` | yes | yes | | | |
+| `picture`, `live_picture` | yes | yes | yes | | |
+
+Pictures of windows need Sway 1.12 or labwc 0.20. niri 26.04 has no way to get them, and on Hyprland nobody has tried it yet. The compositor decides what they show: it can refuse a window that it protects, and then `fallback` counts.
 
 Titles and app names are chosen by the apps. An app can claim any name, so do not trust them. Minnow updates titles at most ten times a second. While a menu is open, there may be no `active` window. The example of `windows.active` keeps the title.
 
@@ -3547,7 +3896,7 @@ end)
 
 Whether this compositor can do something. The answer updates what is shown.
 
-- `feature`: one of `"focus"`, `"close"`, `"minimize"`, `"maximize"`, `"fullscreen"`, `"move"`, `"workspace"`, `"attention"`, `"sandbox"`. What it should be able to do.
+- `feature`: one of `"focus"`, `"close"`, `"minimize"`, `"maximize"`, `"fullscreen"`, `"move"`, `"workspace"`, `"attention"`, `"sandbox"`, `"picture"`, `"live_picture"`. What it should be able to do.
 
 Returns true or false. Whether it can.
 
@@ -3586,6 +3935,24 @@ One window. `exists` is false once it is gone.
 - `fullscreen`: true or false. Whether it covers the whole monitor. Set it to change that. **Can be set.**
 - `attention`: true or false. Whether its app wants you to look at it.
 - `sandbox`: string or `nil`. The name by which a sandbox such as Flatpak knows the app. Unlike `app_id`, the app cannot fake it. `nil`: No sandbox is known. That does not prove that there is none.
+- `picture`: string or `nil`. What it looked like when an element with this picture appeared. Use it as the `source` of `ui.image`. The processor draws it, so this loads no graphics driver, unlike `live_picture`. `nil`: The compositor cannot do it. For a moment also for a new window, or when windows look exactly the same, because Minnow does not guess.
+- `live_picture`: string or `nil`. What it shows, while it changes. Use it as the `source` of `ui.image`. Only the graphics card can draw this, so Minnow loads its driver while such a picture is on the screen. `nil`: The compositor cannot do it. For a moment also for a new window, or when windows look exactly the same, because Minnow does not guess.
+
+### `window:take_picture()`
+
+Takes a new `picture` for every element that shows one of this window, also if the window is behind others. The old one stays until the new one is there.
+
+Fails if: The compositor cannot do it.
+
+If nothing shows its picture, this does nothing. To take one again and again, use `refresh_every` of `ui.image`.
+
+```lua
+minnow.command("new-pictures", function()
+  if windows.supports("picture") then
+    for _, window in ipairs(windows.all) do window:take_picture() end
+  end
+end)
+```
 
 ### `window:focus()`
 
@@ -3630,6 +3997,8 @@ What a compositor may be able to do with windows.
 - `"workspace"`: `window.workspace` and `windows.on()`
 - `"attention"`: `window.attention`
 - `"sandbox"`: `window.sandbox`
+- `"picture"`: `window.picture` and `window:take_picture()`
+- `"live_picture"`: `window.live_picture`
 
 # minnow.workspaces
 

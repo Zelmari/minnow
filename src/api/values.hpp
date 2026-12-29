@@ -1,10 +1,20 @@
 #pragma once
 
+#include <span>
 #include <string>
 #include <vector>
 
-// Types for window options that are more than a number or a word.
+// Types that are more than a number or a word.
 namespace minnow::api {
+
+// What someone typed into a password entry. The config only passes it on and cannot
+// read it. The bytes are only there until the function that gets them returns, so
+// use them at once or put them into a Secret.
+struct Password {
+    std::span<const char> bytes{};
+    // It was an ordinary string, so the config knows it.
+    bool known = false;
+};
 
 // Clockwise from the top, in logical pixels.
 struct Edges {

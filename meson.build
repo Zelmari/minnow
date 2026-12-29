@@ -31,12 +31,21 @@ cpp = meson.get_compiler('cpp')
 # Unused code and symbols cost memory in every process.
 add_project_arguments('-fvisibility=hidden', '-ffunction-sections', '-fdata-sections',
   language: ['c', 'cpp'])
+# GCC puts tables of 32 bytes and more at addresses that are multiples of 32, which leaves gaps in
+# the pages that the loader writes into. Only for the build that users get, which clang-tidy does
+# not read.
+align = get_option('optimization') == '3' ? cpp.get_supported_arguments('-malign-data=abi') : []
+add_project_arguments(align, language: ['c', 'cpp'])
+add_project_link_arguments(align, language: ['c', 'cpp'])
 # So does fast code that hardly ever runs. Only what draws is worth it, and asks
 # for it by itself.
 if get_option('optimization') == '3'
   add_project_arguments('-Os', language: ['c', 'cpp'])
 endif
 add_project_link_arguments('-Wl,--gc-sections', '-Wl,-z,relro,-z,now', language: ['c', 'cpp'])
+# With link-time optimization the code is compiled again while linking, and only with these there
+# the linker can drop the tables and functions that nothing uses.
+add_project_link_arguments('-ffunction-sections', '-fdata-sections', language: ['c', 'cpp'])
 # A twentieth of the size for the list of addresses that the loader has to write at start.
 add_project_link_arguments(cpp.get_supported_link_arguments('-Wl,-z,pack-relative-relocs'),
   language: ['c', 'cpp'])
@@ -49,7 +58,7 @@ subdir('src')
 # What minnow doc and minnow init read, and type hints for editors. In the repository, guide is a
 # link to docs.
 install_subdir('share/minnow', install_dir: get_option('datadir'), exclude_files: 'guide')
-install_data('docs/values.md', 'docs/layout.md', 'docs/styling.md', 'docs/files.md',
+install_data('docs/values.md', 'docs/drawing.md', 'docs/layout.md', 'docs/styling.md', 'docs/files.md',
   'docs/recipes.md', install_dir: get_option('datadir') / 'minnow' / 'guide')
 configure_file(input: 'data/minnow.service.in', output: 'minnow.service',
   configuration: {'bindir': get_option('prefix') / get_option('bindir')},

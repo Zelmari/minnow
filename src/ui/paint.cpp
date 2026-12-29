@@ -146,10 +146,11 @@ paint::Corners Tree::corners(const Node &node) const noexcept {
             corners.bottom_left * factor};
 }
 
-void Tree::paint(paint::Canvas &canvas, std::span<const paint::Area> areas) {
+void Tree::paint(paint::Canvas &canvas, std::span<const paint::Area> areas, Effects *effects) {
     if (!shown_) {
         return;
     }
+    effects_ = effects;
     // Also clears the areas if a handler has just hidden everything.
     for (const paint::Area &wanted : areas) {
         const paint::Area area = intersection(wanted, {0, 0, width_, height_});
@@ -161,6 +162,7 @@ void Tree::paint(paint::Canvas &canvas, std::span<const paint::Area> areas) {
         paint_node(canvas, *root_, area);
         canvas.pop();
     }
+    effects_ = nullptr;
 }
 
 void Tree::paint_node(paint::Canvas &canvas, Node &node, const paint::Area &area) {
@@ -181,10 +183,17 @@ void Tree::paint_node(paint::Canvas &canvas, Node &node, const paint::Area &area
     const bool plain = !node.get(Prop::background) && !node.get(Prop::shadow) &&
                        node.get(Prop::border_width).number() == 0 &&
                        node.get(Prop::border_width).kind() == Value::Kind::number;
-    const bool alone = plain && node.children_.empty() && node.get(Prop::text).parts().empty() &&
-                       (node.type_ == Type::text || node.type_ == Type::icon ||
-                        node.type_ == Type::image || node.type_ == Type::separator);
+    const bool alone =
+        plain && node.children_.empty() && node.get(Prop::text).parts().empty() &&
+        (node.type_ == Type::text || node.type_ == Type::icon || node.type_ == Type::image ||
+         node.type_ == Type::separator || node.type_ == Type::shader);
     const bool group = opacity < 1 && !alone;
+    const float blur = node.get(Prop::blur).number() * scale_;
+    if (effects_ != nullptr && visible && blur > 0 && !node.has_state(State::fallback)) {
+        // Before the group, in which there is nothing to blur yet. While the
+        // element fades, there is less of it.
+        effects_->blur(to_rect(node.box_), corners(node), blur * opacity);
+    }
     if (group) {
         const paint::Area bounds = intersection(extent(node), area);
         if (empty(bounds)) {
@@ -384,6 +393,9 @@ void Tree::paint_content(paint::Canvas &canvas, Node &node, float opacity) {
     case Type::entry:
         paint_entry(canvas, node);
         break;
+    case Type::shader:
+        paint_shader(node, opacity);
+        break;
     default:
         break;
     }
@@ -459,7 +471,7 @@ void Tree::request_picture(Node &node) {
     auto &part = node.part<PicturePart>();
     const bool icon = node.type_ == Type::icon;
     const std::string_view source = node.get(icon ? Prop::name : Prop::source).text();
-    if (context_.pictures_ == nullptr || source.empty()) {
+    if (context_.pictures_ == nullptr || source.empty() || is_live(source)) {
         part.picture.reset();
         part.next.reset();
         return;
@@ -484,15 +496,18 @@ void Tree::request_picture(Node &node) {
         request.color = node.get(Prop::color).color();
     } else {
         request.fit = node.get(Prop::fit).choice<Fit>();
+        request.refresh_every = node.get(Prop::refresh_every).number();
+        request.window_pictures = &parts().window_pictures;
     }
     if (part.asked && part.width == request.width && part.height == request.height &&
-        part.color == request.color) {
+        part.color == request.color && part.refresh_every == request.refresh_every) {
         return;
     }
     part.asked = true;
     part.width = request.width;
     part.height = request.height;
     part.color = request.color;
+    part.refresh_every = request.refresh_every;
     auto picture = context_.pictures_->request(request, node.handle());
     if (part.picture == nullptr || (picture != nullptr && picture->image() != nullptr)) {
         part.picture = std::move(picture);
@@ -500,21 +515,33 @@ void Tree::request_picture(Node &node) {
     } else {
         part.next = std::move(picture);
     }
+    check_window(node);
 }
 
-void Tree::paint_picture(paint::Canvas &canvas, Node &node, float opacity) {
-    const paint::Rect box = content_box(node);
-    if (box.width < 1 || box.height < 1) {
-        return;
-    }
-    request_picture(node);
+// Without a picture of the window, the fallback counts from the next frame on, until
+// there is one.
+void Tree::check_window(Node &node) {
     auto &part = node.part<PicturePart>();
-    const paint::Image *image = part.picture != nullptr ? part.picture->image() : nullptr;
-    if (image == nullptr || image->width <= 0 || image->height <= 0) {
-        return;
+    if (part.window != nullptr) {
+        if (part.window->lost()) {
+            return;
+        }
+        part.picture = std::move(part.window);
+        part.next.reset();
+        node.flags_ &= ~flag::failed;
+        request_frame();
+    } else if (part.picture != nullptr && part.picture->lost() &&
+               is_still(node.get(Prop::source).text())) {
+        part.window = std::move(part.picture);
+        node.flags_ |= flag::failed;
+        request_frame();
     }
-    const auto width = static_cast<float>(image->width);
-    const auto height = static_cast<float>(image->height);
+}
+
+std::pair<paint::Rect, bool> Tree::fit(const Node &node, int wide, int high) const noexcept {
+    const paint::Rect box = content_box(node);
+    const auto width = static_cast<float>(wide);
+    const auto height = static_cast<float>(high);
     const Fit fit = node.type_ == Type::icon ? Fit::contain : node.get(Prop::fit).choice<Fit>();
     float across = box.width / width;
     float down = box.height / height;
@@ -532,18 +559,51 @@ void Tree::paint_picture(paint::Canvas &canvas, Node &node, float opacity) {
     paint::Rect to{0, 0, width * across, height * down};
     to.x = std::round(box.x + (box.width - to.width) / 2);
     to.y = std::round(box.y + (box.height - to.height) / 2);
+    return {to, to.x < box.x || to.y < box.y || to.x + to.width > box.x + box.width ||
+                    to.y + to.height > box.y + box.height};
+}
+
+void Tree::paint_picture(paint::Canvas &canvas, Node &node, float opacity) {
+    const paint::Rect box = content_box(node);
+    if (box.width < 1 || box.height < 1) {
+        return;
+    }
+    request_picture(node);
+    const auto draw = [&](int width, int height, const auto &with) {
+        const auto [to, outside] = fit(node, width, height);
+        const paint::Corners round = corners(node);
+        if (outside) {
+            canvas.push_clip(box, round);
+        }
+        with(to, outside ? paint::Corners{} : round);
+        if (outside) {
+            canvas.pop();
+        }
+    };
+    if (const std::string_view source = node.get(Prop::source).text(); is_live(source)) {
+        if (effects_ == nullptr) {
+            return;
+        }
+        const auto live = effects_->live(node, source.substr(live_prefix.size()));
+        if (live.over) {
+            node.flags_ |= flag::failed;
+            request_frame(); // with the fallback
+        } else if (live.picture != nullptr) {
+            draw(live.width, live.height, [&](const paint::Rect &to, const paint::Corners &round) {
+                effects_->live(live, to, round, opacity);
+            });
+        }
+        return;
+    }
+    const auto &part = node.part<PicturePart>();
+    const paint::Image *image = part.picture != nullptr ? part.picture->image() : nullptr;
+    if (image == nullptr || image->width <= 0 || image->height <= 0) {
+        return;
+    }
     const paint::Color tint = node.get(Prop::color).color();
-    const bool outside = to.x < box.x || to.y < box.y || to.x + to.width > box.x + box.width ||
-                         to.y + to.height > box.y + box.height;
-    const paint::Corners round = corners(node);
-    if (outside) {
-        canvas.push_clip(box, round);
-    }
-    canvas.image(*image, to, outside ? paint::Corners{} : round, opacity,
-                 part.picture->single_color() ? &tint : nullptr);
-    if (outside) {
-        canvas.pop();
-    }
+    draw(image->width, image->height, [&](const paint::Rect &to, const paint::Corners &round) {
+        canvas.image(*image, to, round, opacity, part.picture->single_color() ? &tint : nullptr);
+    });
 }
 
 void Tree::paint_graph(paint::Canvas &canvas, const Node &node, paint::Color color) {

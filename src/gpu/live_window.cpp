@@ -1,5 +1,6 @@
 #include "gpu/live_window.hpp"
 
+#include "base/limits.hpp"
 #include "ext-foreign-toplevel-list-v1-client.h"
 #include "ext-image-capture-source-v1-client.h"
 #include "ext-image-copy-capture-v1-client.h"
@@ -7,6 +8,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <string>
 #include <utility>
 
 namespace minnow::gpu {
@@ -14,16 +16,6 @@ namespace minnow::gpu {
 using wayland::Callback, wayland::Owned;
 using SourceManager = ext_foreign_toplevel_image_capture_source_manager_v1;
 using CaptureManager = ext_image_copy_capture_manager_v1;
-
-using namespace std::chrono_literals;
-
-namespace {
-
-// As long as windows keep what they need for the next frame.
-constexpr auto quiet_time = 5s;
-constexpr auto quiet_slack = 5s;
-
-} // namespace
 
 // Asks for the list of windows. It must not be destroyed while the compositor may
 // still send a new window, or libwayland gives up the connection. So it outlives its
@@ -65,7 +57,8 @@ struct LiveWindow::Events {
     };
 
     static void buffer_size(LiveWindow &self, std::uint32_t width, std::uint32_t height) {
-        constexpr std::uint32_t most = 1 << 16;
+        // One more than the most, so that done() notices.
+        constexpr auto most = static_cast<std::uint32_t>(limits::image_side) + 1;
         self.next_.width = static_cast<int>(std::min(width, most));
         self.next_.height = static_cast<int>(std::min(height, most));
     }
@@ -85,6 +78,13 @@ struct LiveWindow::Events {
         Wanted next = std::exchange(self.next_, {});
         if (next.format == 0 || next.width == 0 || next.height == 0) {
             self.end("The compositor has no pictures of windows for the GPU");
+            return;
+        }
+        // The other program decides the size, and so how much graphics memory it takes.
+        if (std::max(next.width, next.height) > static_cast<int>(limits::image_side)) {
+            const auto problem =
+                "The window is larger than " + std::to_string(limits::image_side) + " pixels";
+            self.end(problem.c_str());
             return;
         }
         if (next != self.wanted_) {
@@ -151,7 +151,7 @@ const Picture *LiveWindow::picture() {
         capture();
     }
     if (state_ != State::over) {
-        quiet_.start(quiet_time, quiet_slack);
+        quiet_.start(sharing_.rest_after, sharing_.rest_after);
     }
     return newest_ != nullptr ? newest_->picture.get() : nullptr;
 }
@@ -171,6 +171,10 @@ template <class Which> void LiveWindow::drop_buffers(const Which &which) {
 // Both programs still have the memory of the pictures, and the compositor can go on
 // writing into it.
 void LiveWindow::rest() {
+    if (std::ranges::any_of(buffers_,
+                            [](const auto &buffer) { return buffer->object == nullptr; })) {
+        return; // The answer of the compositor goes on from here.
+    }
     resting_ = true;
     if (!use_.active()) {
         return;
@@ -330,6 +334,9 @@ void LiveWindow::add(Device &device) {
             }
             to.object = std::move(object);
             capture();
+            if (!quiet_.running()) {
+                quiet_.start(sharing_.rest_after, sharing_.rest_after);
+            }
         });
     if (!offered) {
         end(offered.error().message.c_str());
@@ -345,15 +352,13 @@ void LiveWindow::end(const char *problem) {
     session_.reset();
     source_.reset();
     stop_search();
-    if (std::exchange(newest_, nullptr) != nullptr) {
-        changed_.start({});
-    }
+    newest_ = nullptr;
+    changed_.start({});
     filling_ = nullptr;
     drop_buffers([](const Buffer &) { return true; });
     use_ = {};
     if (problem != nullptr) {
-        sharing_.connection().report(
-            Error{"Minnow leaves out " + explain({&reason_, 1}) + ": " + problem});
+        sharing_.report(reason_, problem);
     }
 }
 

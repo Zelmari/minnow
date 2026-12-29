@@ -40,7 +40,9 @@ class NetworkItem final : public api::WifiNetwork {
     bool active() override { return value.active; }
     bool connecting() override { return wifi_.connecting() == value.id; }
     void connect(const api::WifiNetworkConnectOptions &options) override {
-        wifi_.connect(value.id, options.password.value_or(""), report(options.on_done, kind_of));
+        const auto password = options.password.value_or(api::Password()).bytes;
+        wifi_.connect(value.id, std::string(password.begin(), password.end()),
+                      report(options.on_done, kind_of));
     }
     void forget(Hear<api::WifiProblem> on_done) override {
         wifi_.forget(value.id, report(std::move(on_done), kind_of_bus));

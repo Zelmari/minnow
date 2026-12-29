@@ -10,7 +10,7 @@ Each folder in `src/` is a library with a narrow job. A part may use only the pa
 
 | Folder | Job | May use |
 |---|---|---|
-| `base` | Event loop, timers, reactive values, commands, files, logging, limits, UTF-8 | nothing |
+| `base` | Event loop, timers, reactive values, commands, files, logging, limits, UTF-8, memory for passwords | nothing |
 | `paint` | Fills a block of memory with shapes, images and glyphs (`Canvas`, `Raster`) | `base` |
 | `text` | Fonts, shaping, right-to-left order, wrapping, glyph cache | `base`, `paint` |
 | `image` | Asks `minnow-image` for icons and pictures and caches the pixels | `base`, `paint` |
@@ -80,6 +80,7 @@ window.request_frame();                   // calls both once the monitor is read
 - **`KeepAwake` has a window.** Compositors only respect an idle inhibitor whose window can be seen, so it shows a single transparent pixel.
 - **Protocols, not names.** `connection.supports(Protocol::layer_shell)` tells what works. Nothing asks which compositor is running, except for what no protocol tells: `desktop` uses the sockets of some compositors, and `Screen::popups_lose_keyboard()` works around a fault of Sway.
 - **Keys of a popup** arrive at different windows: labwc and Seaside send them to the popup, Sway and niri to the bar or panel it belongs to, and to another program if that has no keyboard. So `LayerWindow` borrows the keyboard before such a popup appears, and `Seat` passes keys and input methods on to the innermost popup that wants them. Owners never notice the difference.
+- **Keyboard on demand** is asked for only after the first frame of a bar or panel, because niri gives the keyboard at once to a new window that wants it on demand. What works on which compositor is in [Compositors](compositors.md).
 - **The keyboard costs memory**, about 400 KiB for the layout, so it is only loaded while one of our windows has the focus.
 
 Other parts bind their own protocols with `connection.bind<T>()`.
@@ -96,10 +97,12 @@ A graphics driver costs more memory than the rest of a small bar, so Minnow draw
 | `module/` | `minnow-gpu.so`, opened with `dlopen`. Nothing else may link EGL, OpenGL or GBM |
 
 - **There is always a reason.** Whoever needs the GPU holds a `Gpu::Use` with a feature and a place in the config. `Gpu::reasons()` and `explain()` answer why the driver is loaded: "a shader (bar.lua:12)".
-- **It comes with the first frame and goes when it is quiet.** A few seconds after the last change, `WindowBuffers` lets go of everything except the picture on the screen, which the compositor keeps. A `LiveWindow` that nobody has looked at for as long keeps only its pixels. The driver follows 30 seconds later. If it is needed again soon after that, it stays longer the next time, up to an hour.
+- **It comes with the first frame and goes when it is quiet.** A few seconds after the last change, `WindowBuffers` lets go of everything except the picture on the screen, which the compositor keeps. A `LiveWindow` that nobody has looked at for as long keeps only its pixels. The driver follows 30 seconds later. A config can change these times. If it is needed again soon after that, it stays longer the next time, up to an hour.
 - **Not everything can be unloaded.** AMD's driver takes 20 to 32 MiB. After unloading, about 4 MiB stay, mostly LLVM. After 16 times the module stays as well, which is 3 MiB more, and only the driver in it is closed. Each time takes a little of a reserve that a process has only once.
-- **The CPU can always take over.** Without a driver, after three resets of the GPU, or with a broken shader, the window is drawn without the effect and `Connection::on_problem` says why. If the compositor cannot use pictures of the GPU, it gets copies.
-- **Shaders are limited to what compiles quickly,** because everything waits for it: 64 KiB, and 20,000 words and signs once macros and functions are where they are used. `macros.hpp` counts them first.
+- **The CPU can always take over.** Without a driver, after three resets of the GPU, or with a broken shader, the window is drawn without the effect, and `Connection::on_problem` says why, once for all windows. If the compositor cannot use pictures of the GPU, it gets copies.
+- **Shaders are limited to what compiles quickly,** because everything waits for it: 20,000 words and signs once macros and functions are where they are used, which a config can change. `macros.hpp` counts them first.
+- **A window changes sides by itself.** `ui::Tree::needs_gpu()` says after each update whether something in it needs the GPU. Then `shell::View` gives the window `WindowBuffers` and draws through `WindowEffects`, the shell's `ui::Effects`. When it is over, the window gets shared memory again. `shell::Graphics` holds the `Gpu` for all windows, and does not exist before one needs it.
+- **Without the GPU there is `State::fallback`.** It is a state like `hover`, set by the tree and not by the config, for elements that need the GPU and cannot have it. The lock screen and `minnow shot` always say `Tree::set_gpu(false)`.
 - **A frame can be given up.** The owner may hide a window while it paints and go on drawing. Nothing that it draws from then on has an effect.
 - **Everything from a `Device` goes before its `Use`,** because its code is gone after unloading. The module exports a single name, see `module/exports.map`. Others could keep it from being unloaded.
 - **Blur reaches further than its box.** The result depends on `blur_reach()` pixels around it, so either all of that is damaged or nothing in it.
@@ -113,6 +116,21 @@ Tests use the software renderer of the driver, which works everywhere and never 
 ```sh
 MINNOW_TEST_GPU=1 meson test -C build gpu gpu-desktop
 ```
+
+## Still pictures of windows
+
+`window.picture` is `"picture:IDENTIFIER"`, a source of `ui.image` like a file. The CPU does everything, so it never needs the GPU.
+
+| In `src` | Job |
+|---|---|
+| `wayland/capture` | `Capture`, one picture of one window over ext-image-copy-capture, in shared memory |
+| `shell/window_pictures` | `WindowPictures`, one queue for all elements that show a window |
+
+- **It exists only while it is used.** `shell::Pictures` creates `WindowPictures` for the first request, and it binds the window list only while somebody shows a picture. Without the protocols, nothing is created and `State::fallback` counts.
+- **Small at once.** Each picture is made as small as its element as soon as it arrives, and the whole window is let go. Elements that show the same window in the same size share one `Small`.
+- **Memory has a limit.** `window_pictures.memory` counts the small pictures and the whole windows that are being taken. `Capture` asks `Allow` before it maps a buffer, and waits for `go_on()` if the answer is no. One capture may always run.
+- **Nothing runs unseen.** `refresh_every` takes a new picture only once the last one was drawn (`Shown::seen`), so a lock screen, a monitor that is off or a list scrolled away stops it.
+- **Lost pictures fall back.** An element whose window gives no picture keeps it in `PicturePart::window` while it shows `fallback`, so a later picture can still end the fallback. The lock screen and `minnow shot` never call `Pictures::set_connection()`.
 
 ## Text
 
@@ -211,7 +229,7 @@ Installing or changing icons goes unnoticed until somebody calls `refresh()`, be
 | `layout` | Yoga, sizes of texts, whole pixels |
 | `paint` | Draws elements on a `Canvas` |
 | `input`, `scroll`, `animate` | Pointer, touch and keys, scroll areas and lists, transitions |
-| `edit`, `edit_buffer`, `secret` | Text entries, their history, and passwords |
+| `edit`, `edit_buffer` | Text entries and their history. Passwords are in a `Secret` from `base` |
 | `dump` | The tree as JSON for `minnow tree --json` |
 
 Good to know before changing something:
@@ -220,7 +238,7 @@ Good to know before changing something:
 - **Elements can go away while they are in use.** Hiding, removing or disabling one ends its presses and drags at once, and the first two also take the focus away. The handlers for that run with the next frame, because they can change anything and must not do so in the middle of another change.
 - **What is drawn depends only on whole pixels.** An element that keeps its box does not have to be drawn again. `tests/unit/ui/tree_test.cpp` changes elements at random and compares every partial redraw with a full one.
 - **A list only has the rows that can be seen,** and a few more. It guesses the height of the others. That also counts for a list inside of scroll areas, which is as high as all of its rows. `limits::list_rows` is the most that exist at once.
-- **A password** exists once, in memory that is never swapped out, is not copied to other processes and is wiped after use. `text()` is empty and events do not contain it.
+- **A password** exists once, in memory that is never swapped out, is not copied to other processes and is wiped after use. `text()` is empty and events do not contain it. A config gets a number that means it while `on_submit` runs. `password_for` ties it to one object, and `Elements::password()` refuses all others.
 - **A text with parts is still one element with one layout.** `Value::parts` holds the letters and a list of `StyledPart`, and a text without styles stays a plain string, which costs nothing more. A click runs what a part does only if a part that does the same is under the pointer when the button goes down and when it goes up: a link can consist of several parts. `script/text_parts` reads the tables from Lua.
 - **Elements can be nested 256 deep.**
 - **Yoga is not a browser:** with `aspect_ratio` and `min_width`, it computes the height before `min_width` applies.
@@ -252,10 +270,13 @@ A service in `src/service/` knows nothing about Lua. `NAME_module.cpp` connects 
 - **Sound**: `libpipewire` is loaded when a config first reads the volume, and unloaded afterwards. Programs that play are followed only while something reads the list of them.
 - **Apps** are read when a launcher opens and forgotten when it closes. This is faster than it sounds: 300 apps take 4 ms. Each folder is listed by itself, so that one on a dead drive only hides its own apps.
 - **Settings** never let a default replace a saved value because their file came late. After `get` had nothing to tell, `set` fails until the file has been read. If something in it was missed, the shell loads the config again. It also does that if the config has not loaded because it could not save something.
+- **Passwords for programs** come from polkit, which asks one agent in each session. `Admin` is that agent while something reads `prompt`. Then it also starts polkit, as the second exception to the rule that reading never starts a service, after UPower: the prompts are something Minnow offers to others, and without polkit the first one would fail. `PolkitHelper` passes the password on to polkit's own helper, which asks PAM. `Admin` starts it only for an answer, because PAM counts a conversation without one as a failed login. **Never try this with your own account:** tests use a helper of their own, and the real one is only for a virtual machine.
 - **Brightness** writes to `/sys` if it may, and otherwise asks logind.
 - **Locking**: `ScreenLock` starts `minnow-lock` with `Process::Options::stays`, so that it goes on without Minnow, and gives it a scope of its own like a launched program. logind is asked only if a config sets `before_sleep` or follows its requests.
 - **Idle**: the compositor keeps the time. Watches with the same time share one timer, also those of the old and the new config during a reload, so a reload while nobody is there changes nothing.
 - **Monitors** stay off when a program that has turned them off crashes. So the module leaves a file, `$XDG_RUNTIME_DIR/minnow/DISPLAY.asleep`, while they are off, and the next Minnow turns them on.
+- **Bluetooth** never starts BlueZ. The search belongs to the list of devices nearby (`Bluetooth::Nearby`), so it ends a few seconds after nothing shows that list, and after `discovery_limit` at the latest. Their signals change many times a second, so changes are collected for 100 ms while the list is shown.
+- **Pairing questions**: `BluetoothAgent` is BlueZ's *agent* only while something reads `prompt`, and the default agent only if the config asks. BlueZ makes the first agent its default by itself, and the next one when the default goes away, so questions that no pairing of Minnow has begun are refused unless the config wants them. A question that nobody answers is refused when `answer_limit` is over, so nothing pairs without a yes. While nothing reads `prompt`, `pair()` gets no agent: BlueZ then asks its default agent, or pairs without asking where the device allows it. BlueZ waits 60 seconds for an answer, asks one question at a time, and sends `Cancel` only for the one it waits for. A code to show (`DisplayPasskey`, `DisplayPinCode`) is answered at once, because the device can only go on after that. It ends when the device is paired, the pairing fails, or the user refuses it, which sends `CancelPairing`. Device names are cleaned with `clean_honest_line()`, which also takes out what turns the direction of text.
 - **Programs** that a config starts end with the scope they were started in, together with everything they started. An `Object` learns its scope through `belong_to()`. They are also in the systemd service of Minnow, so nothing of them is left after a crash.
 - **Launched programs**, with `apps.launch` or `process.launch`, are on their own. `AppScopes` asks the systemd of the user to move each one into a scope of its own, `app-minnow-NAME-PID.scope`, once it runs. Nobody waits for that. Without such a systemd, the program stays where it is.
 
@@ -331,7 +352,7 @@ ui.bar {
 | `minnow` | `state`, `computed`, `watch`, `after`, `every`, `command`, `log`, `reload`, `quit` |
 | `minnow.ui` | Windows (`bar`, `panel`, `popup`, `window`) and elements |
 | `minnow.time`, `windows`, `workspaces` | The desktop |
-| `minnow.battery`, `brightness`, `audio`, `network`, `bluetooth`, `media`, `tray`, `system`, `power` | The computer |
+| `minnow.battery`, `brightness`, `audio`, `network`, `bluetooth`, `media`, `tray`, `system`, `power`, `admin` | The computer |
 | `minnow.idle`, `lock`, `monitors` | Nobody there: lock the screen, turn the monitors off |
 | `minnow.process`, `files`, `settings`, `apps`, `clipboard`, `notifications` | Building blocks |
 

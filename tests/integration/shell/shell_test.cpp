@@ -1,180 +1,13 @@
-#include "support/desktop.hpp"
+#include "fixture.hpp"
 
 #include <algorithm>
 #include <array>
-#include <chrono>
-#include <csignal>
-#include <cstdlib>
-#include <fcntl.h>
-#include <filesystem>
-#include <fstream>
-#include <functional>
-#include <gtest/gtest.h>
 #include <linux/input-event-codes.h>
-#include <source_location>
-#include <spawn.h>
-#include <stdexcept>
-#include <string>
 #include <sys/socket.h>
 #include <sys/un.h>
-#include <sys/wait.h>
-#include <thread>
-#include <unistd.h>
-#include <vector>
 
-// The real programs on real compositors: minnow and minnowctl.
 namespace minnow::test {
 namespace {
-
-using namespace std::chrono_literals;
-using Clock = std::chrono::steady_clock;
-
-constexpr std::uint32_t red = 0xffff0000, green = 0xff00ff00, blue = 0xff0000ff;
-
-struct Outcome {
-    int code = -1;
-    std::string output;
-};
-
-class ShellTest : public testing::TestWithParam<const char *> {
-  protected:
-    void SetUp() override {
-        if (std::string_view(GetParam()) == "niri") {
-            outer = Desktop::start("sway", 1);
-            desktop = outer ? Desktop::start("niri", 1, outer.get(), focus_follows_mouse) : nullptr;
-        } else {
-            desktop = Desktop::start(GetParam(), monitors, nullptr, focus_follows_mouse);
-        }
-        if (!desktop) {
-            GTEST_SKIP() << GetParam() << " is not installed";
-        }
-        folder = desktop->folder() / "minnow-test";
-        std::filesystem::create_directories(folder / "config" / "minnow");
-        std::filesystem::create_directories(folder / "run");
-        std::filesystem::permissions(folder / "run", std::filesystem::perms::owner_all);
-        setenv("WAYLAND_DISPLAY", desktop->socket(), 1);
-        setenv("XDG_RUNTIME_DIR", (folder / "run").c_str(), 1);
-        setenv("MINNOW_DATA", MINNOW_DATA, 1);
-        setenv("XDG_CONFIG_HOME", (folder / "config").c_str(), 1);
-    }
-    void TearDown() override {
-        if (minnow > 0) {
-            kill(minnow, SIGTERM);
-            EXPECT_EQ(wait(), 0);
-        }
-        unsetenv("SWAYSOCK");
-    }
-
-    // As in every program that Sway starts.
-    void name_sway() const {
-        for (const auto &file : std::filesystem::directory_iterator(desktop->folder())) {
-            if (file.path().filename().string().starts_with("sway-ipc.")) {
-                setenv("SWAYSOCK", file.path().c_str(), 1);
-            }
-        }
-    }
-
-    static pid_t spawn(std::vector<std::string> arguments, int output) {
-        std::vector<char *> list;
-        for (auto &argument : arguments) {
-            list.push_back(argument.data());
-        }
-        list.push_back(nullptr);
-        posix_spawn_file_actions_t actions;
-        posix_spawn_file_actions_init(&actions);
-        posix_spawn_file_actions_adddup2(&actions, output, 1);
-        posix_spawn_file_actions_adddup2(&actions, output, 2);
-        pid_t pid = -1;
-        const int failed = posix_spawn(&pid, list.front(), &actions, nullptr, list.data(), environ);
-        posix_spawn_file_actions_destroy(&actions);
-        if (failed != 0) {
-            throw std::runtime_error("could not start " + arguments.front());
-        }
-        return pid;
-    }
-    static Outcome run(std::vector<std::string> arguments) {
-        int ends[2];
-        if (pipe2(ends, O_CLOEXEC) != 0) {
-            throw std::runtime_error("no pipe");
-        }
-        const pid_t pid = spawn(std::move(arguments), ends[1]);
-        close(ends[1]);
-        Outcome outcome;
-        std::array<char, 4096> buffer{};
-        for (ssize_t size = 0; (size = read(ends[0], buffer.data(), buffer.size())) > 0;) {
-            outcome.output.append(buffer.data(), static_cast<std::size_t>(size));
-        }
-        close(ends[0]);
-        int status = 0;
-        waitpid(pid, &status, 0);
-        outcome.code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
-        return outcome;
-    }
-    static Outcome ctl(std::vector<std::string> arguments) {
-        arguments.insert(arguments.begin(), MINNOWCTL);
-        return run(std::move(arguments));
-    }
-
-    void write(const std::string &text) const {
-        std::ofstream(folder / "config" / "minnow" / "init.lua") << text;
-    }
-    void start(const std::string &config) {
-        write(config);
-        start_minnow();
-    }
-    void start_minnow() {
-        const int log = open((folder / "log").c_str(), O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
-        minnow = spawn({MINNOW}, log);
-        close(log);
-        until([] { return ctl({"status"}).code == 0; });
-    }
-    std::string log() const {
-        std::ifstream file(folder / "log");
-        return {std::istreambuf_iterator(file), {}};
-    }
-    // The exit code of Minnow.
-    int wait() {
-        int status = 0;
-        until([&] { return waitpid(minnow, &status, WNOHANG) == minnow; });
-        minnow = -1;
-        return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
-    }
-
-    static void until(const std::function<bool()> &condition,
-                      std::source_location where = std::source_location::current()) {
-        const auto deadline = Clock::now() + 20s;
-        while (!condition()) {
-            if (Clock::now() > deadline) {
-                throw std::runtime_error("nothing happened in 20 s, waiting in line " +
-                                         std::to_string(where.line()));
-            }
-            std::this_thread::sleep_for(20ms);
-        }
-    }
-    static bool similar(std::uint32_t a, std::uint32_t b) {
-        const auto close = [&](int shift) {
-            return std::abs(static_cast<int>(a >> shift & 0xff) -
-                            static_cast<int>(b >> shift & 0xff)) <= 8;
-        };
-        return close(16) && close(8) && close(0);
-    }
-    void expect_color(const std::string &monitor, int x, int y, std::uint32_t color) const {
-        std::uint32_t seen = 0;
-        const auto deadline = Clock::now() + 10s;
-        do {
-            std::this_thread::sleep_for(20ms);
-            seen = desktop->screenshot(monitor).at(x, y);
-        } while (!similar(seen, color) && Clock::now() < deadline);
-        EXPECT_TRUE(similar(seen, color))
-            << std::hex << seen << " on " << monitor << std::dec << " at " << x << ", " << y;
-    }
-
-    int monitors = 2; // niri has one
-    bool focus_follows_mouse = false;
-    std::unique_ptr<Desktop> outer, desktop; // the first only for niri
-    std::filesystem::path folder;
-    pid_t minnow = -1;
-};
 
 std::string bar(const std::string &color) {
     return R"(
@@ -293,6 +126,89 @@ TEST_P(ShellTest, ACommandDoesNotWaitForeverIfMinnowHangs) {
     std::ranges::for_each(others, close);
     kill(minnow, SIGCONT);
     until([] { return ctl({"status"}).code == 0; });
+}
+
+// Pictures of three windows of its own, also of those that nobody can see.
+TEST_P(ShellTest, ShowsPicturesOfWindows) {
+    name_sway();
+    start(R"(
+        local minnow = require("minnow")
+        local ui = require("minnow.ui")
+        local windows = require("minnow.windows")
+        local state = minnow.state { color = "#0000ff", shown = true }
+        ui.bar { id = "main", height = 40, background = "#000000", content = function()
+          return ui.row { align = "start", visible = function() return state.shown end,
+            ui.each { items = function() return { "one", "two", "three" } end, function(name)
+              local function window()
+                for _, window in ipairs(windows.all) do
+                  if window.title == name then return window end
+                end
+              end
+              return ui.image { width = 80, height = 40, fit = "fill", shrink = 0,
+                source = function() return window() and window().picture or "" end,
+                refresh_every = name == "one" and 0.2 or 0,
+                fallback = { background = "#ff0000" } }
+            end },
+          }
+        end }
+        for _, name in ipairs { "one", "two", "three" } do
+          ui.window { id = name, title = name, width = 300, height = 200, open = true,
+            background = function() return name == "one" and state.color or "#00ff00" end,
+            content = function() return ui.row {} end }
+        end
+        minnow.command("color", function(color) state.color = color end)
+        minnow.command("show", function(on) state.shown = on == "yes" end)
+        minnow.command("count", function()
+          local count = 0
+          for _, window in ipairs(windows.all) do count = count + (window.picture and 1 or 0) end
+          return tostring(count)
+        end)
+        minnow.command("hide", function(name)
+          if not windows.supports("minimize") then return "no" end
+          for _, window in ipairs(windows.all) do
+            if window.title == name then window.minimized = true end
+          end
+        end)
+        minnow.command("gone", function(name)
+          for _, window in ipairs(windows.all) do
+            if window.title == name then
+              return tostring(window.minimized or (window.workspace and not window.workspace.active))
+            end
+          end
+        end)
+        minnow.command("take", function()
+          for _, window in ipairs(windows.all) do window:take_picture() end
+        end)
+        minnow.command("close", function(name)
+          for _, window in ipairs(windows.all) do
+            if window.title == name then window:close() end
+          end
+        end)
+    )");
+    until([] { return ctl({"call", "count"}).output == "3\n"; });
+    expect_color("HEADLESS-1", 40, 20, blue);
+    expect_color("HEADLESS-1", 120, 20, green);
+    expect_color("HEADLESS-1", 200, 20, green);
+    // It follows the window, slowly.
+    EXPECT_EQ(ctl({"call", "color", "#ff00ff"}).code, 0);
+    expect_color("HEADLESS-1", 40, 20, 0xffff00ff);
+    // One that is hidden still has a picture, also a new one. Sway cannot minimize.
+    const auto hidden = ctl({"call", "hide", "two"});
+    EXPECT_EQ(hidden.code, 0) << hidden.output;
+    if (hidden.output == "no\n") {
+        ASSERT_EQ(run({"/usr/bin/env", "swaymsg", "[title=two] move to workspace second"}).code, 0);
+    }
+    until([] { return ctl({"call", "gone", "two"}).output == "true\n"; });
+    EXPECT_EQ(ctl({"call", "show", "no"}).code, 0);
+    expect_color("HEADLESS-1", 120, 20, 0xff000000);
+    EXPECT_EQ(ctl({"call", "show", "yes"}).code, 0);
+    expect_color("HEADLESS-1", 120, 20, green);
+    EXPECT_EQ(ctl({"call", "take"}).code, 0);
+    expect_color("HEADLESS-1", 120, 20, green);
+    // A closed window has no picture any more, and nothing asks for one.
+    EXPECT_EQ(ctl({"call", "close", "three"}).code, 0);
+    expect_color("HEADLESS-1", 200, 20, 0xff000000);
+    EXPECT_EQ(log(), "");
 }
 
 // Green buttons are active, blue ones are not. The workspaces come first.
@@ -879,14 +795,16 @@ class PanelTest : public KeyboardTest {
     void toggle_window(const std::string &name) const {
         in_other([&] { EXPECT_EQ(ctl({"call", name}).code, 0); });
     }
-    void start_panel(const std::string &keyboard) {
+    void start_panel(const std::string &keyboard, const std::string &layer = "top") {
         auto config = windows("none", keyboard);
+        config.insert(config.find("close_on_click_outside = true"), "layer = \"" + layer + "\", ");
         config.insert(config.find("close_on_click_outside = true"), R"(content = function()
             return ui.button { width = 200, height = 40, on_click = function() log("in") end,
               on_enter = function() state.over = true end,
               on_leave = function() state.over = false end }
           end, )");
-        start(config + R"(minnow.command("over", function() return tostring(state.over) end))");
+        start(config + R"(minnow.command("over", function() return tostring(state.over) end)
+            minnow.command("panel", function() panel:toggle() end))");
     }
     static void expect_over(const std::string &expected) {
         until([&] { return ctl({"call", "over"}).output.starts_with(expected); });
@@ -1083,6 +1001,23 @@ TEST_P(PanelMouseFocusTest, APanelClosesWhenAnotherProgramGetsTheKeyboard) {
 
 TEST_P(PanelMouseFocusTest, OnlyAClickElsewhereClosesAPanelThatAlwaysHasTheKeyboard) {
     try_panel("always");
+}
+
+// niri would give it the keyboard as soon as it appears, at least on the overlay layer.
+TEST_P(PanelTest, APanelThatACommandOpensLeavesTheKeyboardAlone) {
+    start_panel("on_click", "overlay");
+    ctl({"call", "log"});
+    toggle_window("first");
+    expect_color(monitor(), 600, 400, green);
+    type_into_other();
+    ctl({"call", "panel"});
+    expect_log("panel ");
+    expect_color(monitor(), 1064, 380, blue);
+    type_into_other();
+    // A click still gives it the keyboard.
+    use_panel();
+    close_panel();
+    EXPECT_EQ(log(), "");
 }
 
 TEST_P(PanelTest, APanelKeepsTheKeyboardWhenItsSizeChanges) {

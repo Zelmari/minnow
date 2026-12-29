@@ -1,5 +1,6 @@
 #pragma once
 
+#include "base/gpu_reason.hpp"
 #include "paint/canvas.hpp"
 #include "text/text.hpp"
 #include "ui/damage.hpp"
@@ -166,15 +167,17 @@ class Picture {
     virtual paint::Point natural_size() const noexcept = 0;
     // Only the shape counts, and it is drawn in the color of the text.
     virtual bool single_color() const noexcept = 0;
+    // There will be nothing to draw, unless it is reported as changed.
+    virtual bool lost() const noexcept { return false; }
 };
 
 // Icons and pictures by name. The image part does the work.
 class Pictures {
   public:
     struct Request {
-        // The name of an icon, the path of a file, or the name of a
-        // minnow::Picture. For an icon there can be several, each on its own line,
-        // and the first that exists is shown.
+        // The name of an icon, the path of a file, the name of a minnow::Picture, or
+        // still_prefix and the identifier of a window. For an icon there can be several, each on
+        // its own line, and the first that exists is shown.
         std::string_view source;
         bool icon = false;
         // Logical pixels. 0 leaves a side of a picture free.
@@ -182,11 +185,48 @@ class Pictures {
         float scale = 1;
         Fit fit = Fit::contain;
         paint::Color color{}; // of the text around it, for icons that adapt to it
+        // Only for windows: after how many seconds another picture is taken, or 0.
+        float refresh_every = 0;
+        const WindowPictureSettings *window_pictures = nullptr;
     };
     virtual ~Pictures() = default;
     // Call Context::picture_changed() with this element whenever there is
     // something new to draw, but not from inside of this function.
     virtual std::unique_ptr<Picture> request(const Request &request, Handle element) = 0;
+};
+
+using gpu::live_prefix;
+
+// Draws what only the GPU can, on the canvas that was given to Tree::paint().
+class Effects {
+  public:
+    virtual ~Effects() = default;
+    struct Shader {
+        std::string_view code;
+        std::span<const ShaderInput> inputs;
+        float time; // seconds since it appeared
+        float opacity;
+    };
+    enum class Drawn : std::uint8_t {
+        still,
+        moving, // it depends on the time
+        broken, // it has a mistake, and will not work the next time either
+    };
+    // Fills a rounded box.
+    virtual Drawn shader(Node &node, const paint::Rect &rect, const paint::Corners &corners,
+                         const Shader &shader) = 0;
+    // Blurs what is there so far. See blur_reach().
+    virtual void blur(const paint::Rect &rect, const paint::Corners &corners, float deviation) = 0;
+    // What a window shows, in its own pixels. Null while there is nothing. Calls
+    // Context::live_changed() for the element when that changes.
+    struct Live {
+        int width = 0, height = 0;
+        const void *picture = nullptr;
+        bool over = false; // there will never be one
+    };
+    virtual Live live(Node &node, std::string_view window) = 0;
+    virtual void live(const Live &live, const paint::Rect &rect, const paint::Corners &corners,
+                      float opacity) = 0;
 };
 
 // What all trees of a program share. Must outlive every element.
@@ -207,6 +247,15 @@ class Context {
 
     // An icon or picture has loaded, or has other pixels now.
     void picture_changed(Handle element);
+    // The window that this element shows looks different now.
+    void live_changed(Handle element);
+    // Whether windows can be shown live here. If not, elements do not ask for the
+    // GPU because of that.
+    void set_live_windows(bool on) noexcept { live_windows_ = on; }
+    bool live_windows() const noexcept { return live_windows_; }
+    // The same for still pictures of windows, which do not need the GPU.
+    void set_window_pictures(bool on) noexcept { window_pictures_ = on; }
+    bool window_pictures() const noexcept { return window_pictures_; }
     // Measures all text again, after fonts were installed or removed.
     void fonts_changed();
 
@@ -232,6 +281,8 @@ class Context {
     std::uint32_t free_ = 0;
     std::size_t count_ = 0;
     bool reduced_motion_ = false;
+    bool live_windows_ = false;
+    bool window_pictures_ = false;
 };
 
 // The elements of one window.
@@ -269,7 +320,23 @@ class Tree {
     const Damage &update(Time now);
     // Draws what is inside of these areas. They are cleared first. They can be
     // the damage of this frame, or more if the buffer is older.
-    void paint(paint::Canvas &canvas, std::span<const paint::Area> areas);
+    // effects: null if the canvas does not draw with the GPU.
+    void paint(paint::Canvas &canvas, std::span<const paint::Area> areas,
+               Effects *effects = nullptr);
+
+    // Whether something on screen can only be drawn with the GPU, after update().
+    bool needs_gpu() const noexcept { return needs_gpu_; }
+    // What that is, and where in the config.
+    std::vector<gpu::Reason> gpu_reasons() const;
+    // How the config wants it to be used.
+    const gpu::Settings &gpu_settings() const noexcept;
+    // Without the GPU, elements that need it are in State::fallback after the next
+    // update().
+    void set_gpu(bool available);
+
+    // Blur can only be drawn again together with everything it depends on, so this makes
+    // areas larger. Needed again for areas that were joined after update().
+    void widen(Damage &damage) const;
 
     // While hidden, a tree asks for no frames and frees its layout. Elements
     // stay as they are. Trees start hidden.
@@ -395,6 +462,7 @@ class Tree {
     bool uses_text(const Node &node) const noexcept;
     bool ink_stale(const Node &node) const noexcept;
     void request_picture(Node &node);
+    void check_window(Node &node);
     void arrange_stack(Node &node);
     float border(float width) const noexcept;
     paint::Edges borders(const Node &node) const noexcept;
@@ -418,6 +486,18 @@ class Tree {
     void end_scrolling(const Node &around);
     paint::Rect scroll_thumb(const Node &node) const noexcept;
 
+    // effects.cpp
+    static unsigned usual_states(const Node &node) noexcept;
+    static bool wants_still(const Node &node) noexcept;
+    std::optional<gpu::Feature> need(const Node &node) const noexcept;
+    bool possible(const Node &node, gpu::Feature feature) const noexcept;
+    // Returns whether that changed anything.
+    bool refresh_fallback();
+    void refresh_effects(Time now);
+    static bool visible(const Node &node) noexcept;
+    paint::Area blurred_area(const Node &node) const noexcept;
+    void paint_shader(Node &node, float opacity);
+
     // paint.cpp
     void paint_node(paint::Canvas &canvas, Node &node, const paint::Area &area);
     void paint_box(paint::Canvas &canvas, const Node &node);
@@ -432,6 +512,8 @@ class Tree {
     std::pair<text::Layout *, paint::Point> place_text(Node &node);
     void find_ink(Node &node);
     void paint_picture(paint::Canvas &canvas, Node &node, float opacity);
+    // Where a picture of this size goes, and whether something is cut off.
+    std::pair<paint::Rect, bool> fit(const Node &node, int width, int height) const noexcept;
     void paint_graph(paint::Canvas &canvas, const Node &node, paint::Color color);
     void paint_entry(paint::Canvas &canvas, Node &node);
     // The parts of a slider or progress bar, in real pixels.
@@ -495,6 +577,11 @@ class Tree {
     std::vector<Animation> animations_;
     std::vector<Handle> scrolling_; // areas that glide
     std::vector<Node *> leaving_;   // elements that fade out
+    std::vector<Node *> special_;   // elements that may have to use State::fallback
+    Effects *effects_ = nullptr;    // while painting
+    std::optional<Time> move_time_; // for shaders with a frame rate of their own
+    bool gpu_available_ = true;
+    bool needs_gpu_ = false;
     Damage pending_, damage_;
     int width_ = 0, height_ = 0;
     float scale_ = 1;

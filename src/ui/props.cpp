@@ -26,7 +26,9 @@ constexpr auto transitions = bit(Value::Kind::transitions);
 constexpr auto numbers = bit(Value::Kind::numbers);
 constexpr auto parts = bit(Value::Kind::parts);
 constexpr auto part_style = parts; // no text, and one part that says how others look
+constexpr auto inputs = bit(Value::Kind::inputs);
 constexpr auto style = PropInfo::is_style;
+constexpr auto object = PropInfo::is_object;
 } // namespace kinds
 
 namespace elements {
@@ -182,7 +184,7 @@ bool allowed_in(Prop prop, State state) noexcept {
     }
     if (prop == Prop::visible) {
         // Hiding ends the others, which would show it again at once.
-        return state == State::disabled;
+        return state == State::disabled || state == State::fallback;
     }
     switch (info(prop).effect) {
     case Effect::none:
@@ -211,10 +213,13 @@ bool is_common(Prop prop) noexcept {
     case Prop::tooltip:
     case Prop::id:
     case Prop::label:
+    case Prop::code:
+    case Prop::inputs:
+    case Prop::place:
         return false;
     default:
         return !info(prop).accepts(Value::Kind::callback) &&
-               (info(prop).kinds & PropInfo::is_style) == 0;
+               (info(prop).kinds & (PropInfo::is_style | PropInfo::is_object)) == 0;
     }
 }
 
@@ -234,9 +239,11 @@ bool animatable(Prop prop) noexcept {
     }
     const PropInfo &row = info(prop);
     constexpr std::uint32_t smooth = kinds::number | kinds::percent | kinds::color | kinds::edges |
-                                     kinds::corners | kinds::gradient | kinds::shadows;
+                                     kinds::corners | kinds::gradient | kinds::shadows |
+                                     kinds::inputs;
     return (row.kinds & smooth) != 0 && row.effect != Effect::none && row.effect != Effect::input &&
-           prop != Prop::count && prop != Prop::row_height && prop != Prop::max_lines;
+           prop != Prop::count && prop != Prop::row_height && prop != Prop::max_lines &&
+           prop != Prop::frame_rate && prop != Prop::period;
 }
 
 } // namespace minnow::ui

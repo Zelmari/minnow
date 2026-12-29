@@ -6,7 +6,7 @@ A desktop shell you script in Lua: bars, taskbars, menus, launchers and notifica
 
 *Drawn by `minnow shot` from [one Lua file](docs/pictures/shell.lua).*
 
-- **Small.** Minnow draws everything on the CPU. A graphics driver costs more memory than a whole bar, so it will only be loaded for what needs it: shaders, blur inside a window and live previews of windows, which are not there yet. A bar takes about 1 MiB of memory of its own, and nothing wakes up while nothing changes.
+- **Small.** Minnow draws everything on the CPU. A graphics driver costs more memory than a whole bar, so it is [only loaded](docs/drawing.md) while something needs it: shaders, blur inside a window and live previews of windows. A bar takes about 1 MiB of memory of its own, and nothing wakes up while nothing changes.
 - **Everything comes from Lua.** Colors, sizes, places, texts, icons, animations and what a click does are all in your config. Save it, and the screen follows at once.
 - **Mistakes are cheap.** A broken config never replaces a working one. The message names the line, and often what you meant.
 
@@ -87,11 +87,13 @@ To do something with a key, add a [`minnow.command`](docs/reference/minnow.md) t
 ## Docs
 
 - [Values that change](docs/values.md): state, functions and lists. Read this one first.
+- [How Minnow draws](docs/drawing.md): on the processor, and when it loads a graphics driver.
 - [Placing elements](docs/layout.md): rows, columns, sizes and windows.
 - [Colors, fonts and animations](docs/styling.md).
 - [Splitting a config into files](docs/files.md).
 - [Recipes](docs/recipes.md): a calendar, a launcher, a taskbar, a power menu and more, each a whole config.
 - [The lock screen](docs/lock-screen.md): how to lock the screen, and how to change its look.
+- [Compositors](docs/compositors.md): what works on niri and Hyprland.
 - [Reference](docs/reference/README.md): every module, element and option. `minnow doc NAME` prints one part of it, or a recipe.
 - [For AI agents](share/minnow/AGENTS.md): how to work on a config, and what to read for what. `minnow init` puts this page next to your config.
 - [How Minnow is built](docs/architecture.md) and [adding a module](docs/adding-a-module.md), for people who work on Minnow.

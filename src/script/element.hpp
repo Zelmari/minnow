@@ -8,11 +8,13 @@
 
 #include <array>
 #include <cstdint>
+#include <expected>
 #include <functional>
 #include <lua.hpp>
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -29,6 +31,7 @@
 // with a ui::Handle, because a tree may remove elements by itself.
 namespace minnow::script {
 
+struct AnyObject;
 class Block;
 class ChangingDefaults;
 class Content;
@@ -47,6 +50,7 @@ struct StateName {
     ui::State state;
 };
 inline constexpr std::array state_names{
+    StateName{ui::Prop::fallback, ui::State::fallback},
     StateName{ui::Prop::hover, ui::State::hover},
     StateName{ui::Prop::pressed, ui::State::pressed},
     StateName{ui::Prop::focused, ui::State::focused},
@@ -57,7 +61,7 @@ inline constexpr std::array state_names{
 };
 // Properties that a config cannot set.
 constexpr bool is_internal(ui::Prop prop) noexcept {
-    return prop == ui::Prop::count || prop == ui::Prop::on_row;
+    return prop == ui::Prop::count || prop == ui::Prop::on_row || prop == ui::Prop::place;
 }
 // Whether an element can have a property in this state.
 bool accepts(ui::Prop prop, ui::Type type, ui::State state) noexcept;
@@ -88,7 +92,15 @@ class Elements {
     // What a config gets for it. It stays the same object while the config has it.
     api::Element *found(ui::Node &node);
     // Runs a handler with made up values, to check a config.
-    void rehearse(std::uint32_t number);
+    void rehearse(std::uint32_t number, ui::Handle node);
+    // The password with this number. It is gone once its on_submit has returned.
+    // object: whose function asks, if it is one of an object. Then the entry must say
+    // that the password is for this object, and otherwise that it is for none.
+    std::expected<std::span<const char>, std::string> password(std::uint32_t number,
+                                                               const AnyObject &object);
+    // For the option password_for. Takes the object at an index, or nil. If the entry
+    // had another one, what is typed there is wiped. Returns whether it is one.
+    bool set_password_for(ui::Node &entry, lua_State *state, int index);
 
     // All windows of the config, also closed ones.
     std::vector<Window *> windows;
@@ -100,6 +112,9 @@ class Elements {
     const std::shared_ptr<ui::Defaults> &defaults() const noexcept { return defaults_; }
     // Makes them if there are none yet.
     ui::Defaults &change_defaults();
+    const gpu::Settings &settings_for_gpu() const noexcept {
+        return (defaults_ ? defaults_->parts : ui::first_parts).gpu;
+    }
     // Call it after a change: what is on screen looks again.
     void defaults_changed();
     ChangingDefaults *changing_defaults = nullptr; // those that are functions
@@ -131,6 +146,13 @@ class Elements {
     const Step *step = nullptr;
     // While checking a config: every id that an element ever had.
     std::vector<std::string> seen_ids;
+    // Everything that needs the GPU, with its place in the config.
+    std::vector<gpu::Reason> gpu_reasons;
+    // Remembers it for the list, but only while checking.
+    void note_gpu(gpu::Reason reason);
+    // Notes the place if this value needs the GPU, for messages and for the list.
+    void note_gpu(ui::Node &node, ui::Prop prop, const ui::Value &value, std::uint16_t file,
+                  std::uint32_t line);
 
   private:
     friend Content;
@@ -156,6 +178,21 @@ class Elements {
     std::uint32_t generation_ = 0;
     ui::Handle current_, recent_;
     Loop::Hook turn_ends_;
+    // The password entry whose on_submit is running.
+    struct Submitted {
+        ui::Handle entry;
+        std::uint32_t number = 0; // 0: none is running
+        bool taken = false;
+    };
+    Submitted submitted_;
+    // Whom each password is for. Few configs have any.
+    struct Recipient {
+        ui::Handle entry;
+        const Type *type;
+        Object::Handle object;
+    };
+    std::vector<std::unique_ptr<Recipient>> recipients_;
+    std::uint32_t passwords_ = 0;
     bool rehearsing_ = false;
 };
 

@@ -76,6 +76,7 @@ ELEMENT(separator)
 ELEMENT(progress)
 ELEMENT(ring)
 ELEMENT(graph)
+ELEMENT(shader) // needs the GPU
 // Controls
 ELEMENT(slider)
 ELEMENT(switch_)
@@ -165,6 +166,15 @@ PROPERTY(shorten_text, text, text, labels, 0, 0, none)
 PROPERTY(name, text, layout, of(Type::icon), 0, 0, none)
 PROPERTY(source, text, layout, of(Type::image), 0, 0, none)
 PROPERTY(fit, choice, paint, of(Type::image), 0, 0, Fit)
+PROPERTY(refresh_every, number, paint, of(Type::image), 0, 86400, none)
+
+// What only the GPU can draw. The place in the config is for messages.
+PROPERTY(blur, number, paint, all, 0, 1000, none)
+PROPERTY(code, text, paint, of(Type::shader), 0, 0, none)
+PROPERTY(inputs, inputs, paint, of(Type::shader), 0, 0, none)
+PROPERTY(frame_rate, number, paint, of(Type::shader), 0, 1000, none)
+PROPERTY(period, number, paint, of(Type::shader), 0.001f, 1e6f, none)
+PROPERTY(place, text, none, all, 0, 0, none)
 
 // Values. A slider, a progress bar and a ring go from min to max.
 PROPERTY(value, number, paint, meters, -1e9f, 1e9f, none)
@@ -195,6 +205,7 @@ PROPERTY(selection_color, color, paint, of(Type::entry), 0, 0, none)
 PROPERTY(caret_color, color, paint, of(Type::entry), 0, 0, none)
 PROPERTY(caret_width, number, paint, of(Type::entry), 0, 1000, none)
 PROPERTY(password, boolean, layout, of(Type::entry), 0, 0, none)
+PROPERTY(password_for, object, none, of(Type::entry), 0, 0, none)
 PROPERTY(password_character, text, paint, of(Type::entry), 0, 0, none)
 PROPERTY(read_only, boolean, input, of(Type::entry), 0, 0, none)
 PROPERTY(max_length, number, input, of(Type::entry), 1, 65536, none)
@@ -240,6 +251,7 @@ PROPERTY(label, text, none, all, 0, 0, none)
 // Other values for some properties while an element is in this state. In C++
 // they are set one by one with Node::set(prop, value, State::hover). See
 // allowed_in() for the ones that cannot be in there.
+PROPERTY(fallback, style, none, all, 0, 0, none)
 PROPERTY(hover, style, none, all, 0, 0, none)
 PROPERTY(pressed, style, none, all, 0, 0, none)
 PROPERTY(focused, style, none, all, 0, 0, none)

@@ -112,7 +112,8 @@ std::string Tree::dump() const {
         default:
             break;
         }
-        for (const auto &[state, text] : {std::pair{State::hover, "hover"},
+        for (const auto &[state, text] : {std::pair{State::fallback, "fallback"},
+                                          {State::hover, "hover"},
                                           {State::pressed, "pressed"},
                                           {State::disabled, "disabled"}}) {
             if (node.has_state(state)) {

@@ -23,12 +23,18 @@
 //     if (Result<Device *> device = use.device()) { ... }   // loads it now
 namespace minnow::gpu {
 
+Loop::Duration to_duration(float seconds) noexcept;
+
 class Gpu {
   public:
     struct Options {
         std::string module = default_module();
         // How long to keep the driver after its last use.
         Loop::Duration quiet = std::chrono::seconds(30);
+        // The same if something needs it again soon each time.
+        Loop::Duration longest_quiet = std::chrono::hours(1);
+        // After this many resets, one of our own shaders is probably the cause.
+        int most_losses = 3;
         DeviceOptions device{};
     };
 
@@ -79,6 +85,11 @@ class Gpu {
     // How long the driver stays after its last use. Longer than in the options, if it
     // was loaded again soon after it was unloaded.
     Loop::Duration quiet_time() const noexcept { return quiet_time_; }
+
+    // What the config says. A driver that is loaded keeps the limits it has.
+    void use(const Settings &settings) noexcept;
+    // The driver was reset, and not everybody has let go of it yet.
+    bool lost() const noexcept { return lost_; }
 
     // Which GPU to load, so that the compositor can use the same pictures.
     void prefer(dev_t device) noexcept { options_.device.device = device; }

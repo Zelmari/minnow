@@ -1,5 +1,6 @@
 #include "ui/value.hpp"
 
+#include "base/short_text.hpp"
 #include "ui/props.hpp"
 
 #include <algorithm>
@@ -70,7 +71,7 @@ float Easing::at(float time) const noexcept {
 }
 
 const Easing *easing::find(std::string_view name) noexcept {
-    static constexpr std::pair<std::string_view, Easing> names[] = {
+    static constexpr std::pair<ShortText<11>, Easing> names[] = {
         {"linear", linear},           {"ease", ease}, {"ease_in", ease_in}, {"ease_out", ease_out},
         {"ease_in_out", ease_in_out},
     };
@@ -187,6 +188,10 @@ Value Value::parts(std::string_view text, std::span<const StyledPart> parts) {
     return Value(Kind::parts, {.block = block});
 }
 
+Value Value::inputs(std::span<const ShaderInput> inputs) {
+    return make(Kind::inputs, nullptr, 0, inputs.data(), inputs.size_bytes());
+}
+
 bool Value::operator==(const Value &other) const noexcept {
     if (kind_ != other.kind_) {
         return false;
@@ -266,6 +271,10 @@ std::span<const StyledPart> Value::parts() const noexcept {
     }
     const auto *head = reinterpret_cast<const PartsHead *>(data_.block->data());
     return {reinterpret_cast<const StyledPart *>(head + 1), head->count};
+}
+
+std::span<const ShaderInput> Value::inputs() const noexcept {
+    return items<ShaderInput>(Kind::inputs);
 }
 
 paint::Fill Value::fill() const noexcept {

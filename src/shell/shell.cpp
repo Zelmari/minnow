@@ -160,7 +160,7 @@ Result<void> Shell::start() {
         [this](const std::string &message) { log(Level::warning, message); });
     toolkit_->pictures.cache().set_icon_theme(icon_theme());
     toolkit_->pictures.set_folder(options_.config.folder);
-    screen_ = std::make_unique<Screen>(*toolkit_, *connection_);
+    screen_ = std::make_unique<Screen>(*toolkit_, *connection_, options_.gpu);
     text_->on_outdated(loop_, [this] {
         toolkit_->elements.fonts_changed();
         screen_->tidy_later();
@@ -183,11 +183,15 @@ desktop::Desktop &Shell::desktop() {
     if (!desktop_) {
         desktop_ = std::make_unique<desktop::Desktop>(loop_);
         desktop_backend_ = std::make_unique<desktop::WaylandBackend>(*desktop_, *connection_);
+        picture_wanted_ = desktop_->on_picture_wanted.listen(
+            [this](const std::string &window) { toolkit_->pictures.take_window(window); });
     }
     return *desktop_;
 }
 
 void Shell::ready() {
+    toolkit_->elements.set_live_windows(desktop::can_show_windows(*connection_));
+    toolkit_->pictures.set_connection(*connection_);
     if (!connection_->supports(wayland::Protocol::layer_shell)) {
         log(Level::warning, "This compositor has no support for bars and panels "
                             "(wlr-layer-shell). Only normal windows can be shown");
@@ -302,6 +306,7 @@ void Shell::load() {
     }
     const bool news = replace_problems(next->problems());
     if (use) {
+        screen_->retry_gpu();
         next->show(config_.get());
         for (const auto &notice : notices_) {
             notice->forget_config();
@@ -600,6 +605,7 @@ void Shell::describe(yyjson_mut_doc *doc, yyjson_mut_val *result) const {
     }
     auto *commands = yyjson_mut_obj_add_arr(doc, result, "commands");
     auto *windows = yyjson_mut_obj_add_arr(doc, result, "windows");
+    describe_gpu(doc, yyjson_mut_obj_add_obj(doc, result, "gpu"));
     if (!config_) {
         return;
     }
@@ -610,6 +616,29 @@ void Shell::describe(yyjson_mut_doc *doc, yyjson_mut_val *result) const {
         describe(doc, yyjson_mut_arr_add_obj(doc, windows), entry);
     }
     yyjson_mut_obj_add_uint(doc, result, "lua_bytes", config_->engine().memory());
+}
+
+void Shell::describe_gpu(yyjson_mut_doc *doc, yyjson_mut_val *result) const {
+    const auto *graphics = screen_->graphics();
+    yyjson_mut_obj_add_bool(doc, result, "loaded", graphics && graphics->loaded());
+    if (graphics && !graphics->problem().empty()) {
+        add_text(doc, result, "problem", graphics->problem());
+    }
+    // What is on the screen now. The driver may only be there because of the past.
+    std::vector<gpu::Reason> reasons;
+    for (const auto *view : screen_->views()) {
+        for (auto &reason : view->scene()->tree().gpu_reasons()) {
+            if (!std::ranges::contains(reasons, reason)) {
+                reasons.push_back(std::move(reason));
+            }
+        }
+    }
+    auto *list = yyjson_mut_obj_add_arr(doc, result, "reasons");
+    for (const auto &reason : reasons) {
+        auto *entry = yyjson_mut_arr_add_obj(doc, list);
+        add_text(doc, entry, "need", gpu::describe(reason.feature));
+        add_text(doc, entry, "place", reason.place);
+    }
 }
 
 void Shell::describe(yyjson_mut_doc *doc, yyjson_mut_val *result, const Windows::Shown &shown) {

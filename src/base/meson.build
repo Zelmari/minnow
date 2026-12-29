@@ -10,6 +10,7 @@ base = declare_dependency(
     'process.cpp',
     'reactive.cpp',
     'remembered.cpp',
+    'secret.cpp',
     'session.cpp',
     'utf8.cpp',
     include_directories: include,

@@ -8,6 +8,7 @@ test_lamp = declare_dependency(
     include_directories: include_directories('.'), dependencies: script),
 )
 foreach name : [
+  'admin',
   'binding',
   'check',
   'computer',
@@ -16,6 +17,7 @@ foreach name : [
   'engine',
   'memory',
   'parts',
+  'password',
   'services',
   'shelf',
   'state',
@@ -26,8 +28,8 @@ foreach name : [
   program = executable('test-script-' + name, name + '_test.cpp',
     dependencies: [test_lamp, systemd, gtest])
   test('script-' + name, program, suite: 'unit', timeout: 120)
-  if name == 'services' and dbus_broker.found()
-    test('script-services-broker', program, suite: 'unit', env: ['MINNOW_TEST_BROKER=1'])
+  if name in ['admin', 'services'] and dbus_broker.found()
+    test('script-' + name + '-broker', program, suite: 'unit', env: ['MINNOW_TEST_BROKER=1'])
   endif
 endforeach
 test('script-clipboard',

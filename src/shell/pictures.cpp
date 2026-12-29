@@ -12,6 +12,8 @@ namespace {
 
 // The names of pictures from other programs start with this.
 constexpr std::string_view from_programs = "memory:";
+// A picture can also be an icon, for example of an app whose window has no picture.
+constexpr std::string_view icon_prefix = "icon:";
 
 std::string home() {
     const char *folder = std::getenv("HOME");
@@ -67,7 +69,7 @@ class Pictures::Shown final : public ui::Picture {
                 static_cast<float>(handle.natural_height())};
     }
     bool single_color() const noexcept override { return handle.symbolic(); }
-    bool lost() const noexcept {
+    bool lost() const noexcept override {
         return handle.state() == image::State::missing || handle.state() == image::State::failed;
     }
 
@@ -87,9 +89,43 @@ Pictures::Pictures(Loop &loop, image::CacheOptions options,
     : cache_(loop, std::move(options)), problem_(std::move(problem)) {}
 
 std::unique_ptr<ui::Picture> Pictures::request(const Request &request, ui::Handle element) {
+    if (!request.icon && request.source.starts_with(still_prefix)) {
+        if (connection_ == nullptr) {
+            return nullptr;
+        }
+        if (windows_ == nullptr) {
+            windows_ = std::make_unique<WindowPictures>(
+                *connection_, [this](ui::Handle changed) { elements_->picture_changed(changed); },
+                problem_);
+        }
+        return windows_->request(request.source.substr(still_prefix.size()), request, element);
+    }
     auto shown = std::make_unique<Shown>(shown_);
+    if (!request.icon && request.source.starts_with(icon_prefix)) {
+        Request icon = request;
+        icon.source.remove_prefix(icon_prefix.size());
+        icon.icon = true;
+        icon.width = std::min(request.width, request.height);
+        // Without a size, it is not known yet how large it has to be.
+        if (icon.width > 0) {
+            load(*shown, icon, icon.source, element);
+        }
+        return shown;
+    }
     load(*shown, request, request.source, element);
     return shown;
+}
+
+void Pictures::set_connection(wayland::Connection &connection) {
+    const bool supported = wayland::Capture::supported(connection);
+    connection_ = supported ? &connection : nullptr;
+    elements_->set_window_pictures(supported);
+}
+
+void Pictures::take_window(std::string_view identifier) {
+    if (windows_ != nullptr) {
+        windows_->take_again(identifier);
+    }
 }
 
 void Pictures::load(Shown &shown, const Request &request, std::string_view names,

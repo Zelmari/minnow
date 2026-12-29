@@ -9,6 +9,7 @@ for _, book in ipairs(shelf.books) do
     print(book.id, book.title, book.author, book.kind)
     book.title = "New"
     book:open(5)
+    book:lock { password = "1234" }
     book:lend { to = "Ann", days = 3, on_return = function(late) print(late) end }
   end
 end
@@ -84,6 +85,15 @@ local shelf = require("minnow.shelf")
 shelf.weigh(shelf.books, function(weight) print(weight.grams, weight.heaviest, weight.exact) end)
 '''
 
+[[function]]
+name = "unlock"
+summary = "Opens the glass door."
+parameters = [{ name = "password", type = "password", summary = "What the lock wants." }]
+errors = "It is wrong."
+example = '''
+require("minnow.shelf").unlock("1234")
+'''
+
 [[event]]
 name = "on_fall"
 summary = "A book fell off the shelf."
@@ -128,7 +138,7 @@ name = "title"
 type = "string"
 summary = "Its title."
 writable = true
-samples = ["Emma", "Dracula", "Ulysses"]
+samples = ["Emma", "Dracula", "The \"Little\" Book"]
 
 [[object.field]]
 name = "author"
@@ -161,4 +171,11 @@ options = [
   { name = "to", type = "string", summary = "Who gets it.", required = true },
   { name = "days", type = "number", summary = "For how long.", default = 14 },
   { name = "on_return", type = "function(late: boolean)", summary = "It is back." },
+]
+
+[[object.function]]
+name = "lock"
+summary = "Locks its clasp."
+options = [
+  { name = "password", type = "password", summary = "What opens it again.", required = true },
 ]

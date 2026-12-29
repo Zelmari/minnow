@@ -3,6 +3,7 @@
 #include "base/error.hpp"
 #include "wayland/geometry.hpp"
 
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -49,6 +50,12 @@ class Buffers {
     virtual void trim() noexcept = 0;
     // Frees everything. The window is hidden.
     virtual void clear() noexcept = 0;
+
+    // How long a window waits after the last change before it calls trim(). It may
+    // take twice as long, to share a wakeup.
+    virtual std::chrono::steady_clock::duration quiet_time() const noexcept {
+        return std::chrono::seconds(5);
+    }
 
     // Set by the window. Call it whenever the compositor gives a buffer back.
     std::function<void()> available;

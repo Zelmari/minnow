@@ -524,20 +524,38 @@ int raise_sample_event(lua_State *state, const Type &module, const char *event) 
     return 0;
 }
 
-SampleObject sample_object_at(lua_State *state, int index) {
+namespace {
+
+// Whatever its type is, or null if it is something else.
+const Instance *any_instance_at(lua_State *state, int index) {
     if (lua_type(state, index) != LUA_TUSERDATA || !lua_getmetatable(state, index)) {
-        return {};
+        return nullptr;
     }
     // Only the metatables of this file have it.
     const bool known = lua_getfield(state, -1, "__tostring") == LUA_TFUNCTION &&
                        lua_tocfunction(state, -1) == describe;
     lua_pop(state, 2);
-    if (!known) {
-        return {};
-    }
-    const auto &instance = *static_cast<Instance *>(lua_touserdata(state, index));
-    return instance.sample == 0 ? SampleObject{}
-                                : SampleObject{instance.type, instance.sample - 1U};
+    return known ? static_cast<const Instance *>(lua_touserdata(state, index)) : nullptr;
+}
+
+} // namespace
+
+SampleObject sample_object_at(lua_State *state, int index) {
+    const auto *instance = any_instance_at(state, index);
+    return !instance || instance->sample == 0 ? SampleObject{}
+                                              : SampleObject{instance->type, instance->sample - 1U};
+}
+
+AnyObject any_object_at(lua_State *state, int index) {
+    const auto *instance = any_instance_at(state, index);
+    return !instance || instance->type->module
+               ? AnyObject{}
+               : AnyObject{instance->type, static_cast<Object *>(instance->object.get())};
+}
+
+AnyObject running_object(lua_State *state) {
+    const auto *type = static_cast<const Type *>(lua_touserdata(state, lua_upvalueindex(1)));
+    return !type || type->module ? AnyObject{} : any_object_at(state, 1);
 }
 
 void push_changed_sample(lua_State *state, const SampleObject &object) {

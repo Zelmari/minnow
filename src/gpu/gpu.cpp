@@ -13,14 +13,11 @@ namespace {
 
 using namespace std::chrono_literals;
 
-// After this many resets, one of our own shaders is probably the cause.
-constexpr int most_losses = 3;
 // Loading a driver takes a few bytes of a small reserve that every process has for
 // variables of threads, and unloading does not give them back. Without any left, the
 // driver never starts again, which took 195 times with Mesa. So from some time on it
 // is only closed.
 constexpr int most_loads = 16;
-constexpr Loop::Duration longest_quiet = 1h;
 
 std::string last_error() {
     // NOLINTNEXTLINE(concurrency-mt-unsafe): glibc keeps the message for each thread.
@@ -29,6 +26,10 @@ std::string last_error() {
 }
 
 } // namespace
+
+Loop::Duration to_duration(float seconds) noexcept {
+    return std::chrono::duration_cast<Loop::Duration>(std::chrono::duration<double>(seconds));
+}
 
 std::string Gpu::default_module() {
     std::array<char, 4096> program{};
@@ -93,7 +94,7 @@ Result<Device *> Gpu::load(Use &use) {
         }
         return failure("The GPU was reset");
     }
-    if (losses_ >= most_losses) {
+    if (losses_ >= options_.most_losses) {
         return failure(
             "The GPU was reset " + std::to_string(losses_) +
             " times, so Minnow does not use it any more. The last time it was used for " +
@@ -130,9 +131,10 @@ Result<Device *> Gpu::load(Use &use) {
         }
         device_ = std::move(*opened);
         // Something that is drawn once a minute should not load it every time.
-        quiet_time_ = load_ > 0 && Loop::Clock::now() - unloaded_ < 4 * quiet_time_
-                          ? std::min<Loop::Duration>(4 * quiet_time_, longest_quiet)
-                          : options_.quiet;
+        quiet_time_ =
+            load_ > 0 && Loop::Clock::now() - unloaded_ < 4 * quiet_time_
+                ? std::min(4 * quiet_time_, std::max(options_.longest_quiet, options_.quiet))
+                : options_.quiet;
         reasons_.clear();
         load_++;
     }
@@ -157,6 +159,19 @@ void Gpu::drop(Use &use) noexcept {
         unload();
     } else {
         device_->trim();
+        quiet_.start(quiet_time_, quiet_time_ / 4);
+    }
+}
+
+void Gpu::use(const Settings &settings) noexcept {
+    options_.quiet = to_duration(settings.unload_after);
+    options_.longest_quiet = to_duration(settings.unload_after_at_most);
+    options_.most_losses = static_cast<int>(settings.resets);
+    options_.device.texture_limit =
+        static_cast<std::size_t>(static_cast<double>(settings.texture_memory) * (1 << 20));
+    options_.device.shader_size = static_cast<double>(settings.shader_size);
+    quiet_time_ = options_.quiet;
+    if (quiet_.running()) {
         quiet_.start(quiet_time_, quiet_time_ / 4);
     }
 }

@@ -1,6 +1,6 @@
 # They pretend to be the other programs on a bus, with libsystemd itself.
 without_bus = ['apps', 'desktop_entry', 'markup', 'settings', 'system']
-foreach name : ['airplane', 'app_scope', 'apps', 'battery', 'bluetooth', 'brightness', 'bus', 'desktop_entry', 'markup', 'media',
+foreach name : ['admin', 'airplane', 'app_scope', 'apps', 'battery', 'bluetooth', 'bluetooth_agent', 'brightness', 'bus', 'desktop_entry', 'markup', 'media',
     'network', 'notifications', 'power', 'settings', 'system', 'tray']
   program = executable('test-' + name, name + '_test.cpp',
     include_directories: test_include, dependencies: [service, systemd, gtest])
@@ -10,6 +10,11 @@ foreach name : ['airplane', 'app_scope', 'apps', 'battery', 'bluetooth', 'bright
   endif
 endforeach
 
+# Needs no bus.
+test('polkit-helper',
+  executable('test-polkit-helper', 'polkit_helper_test.cpp', dependencies: [service, systemd, gtest]),
+  suite: 'unit',
+)
 fake_sound_card = executable(
   'fake-sound-card',
   'fake_sound_card.cpp',

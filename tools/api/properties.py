@@ -29,8 +29,10 @@ KINDS = {
     "numbers": ("list of numbers", "number[]"),
     "parts": ("list of parts", "table"),
     "part_style": ("table of options", "table"),
+    "inputs": ("table with numbers and colors", "table<string, number|boolean|string>"),
     "style": ("table of options", "table"),
     "callback": ("function that returns an element", "table"),
+    "object": ("object of a module", "userdata"),
 }
 
 
@@ -89,7 +91,7 @@ class Definitions:
         self.single = {without_underscore(name) for name in
                        re.findall(r"case Prop::(\w+):", source[:source.index("return false")])}
         self.single |= {name for name, row in self.properties.items()
-                        if row["kinds"] in (["callback"], ["style"])}
+                        if row["kinds"] in (["callback"], ["style"], ["object"])}
 
     def which(self, expression):
         """The elements meant by "bars | of(Type::ring)"."""

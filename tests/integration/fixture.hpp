@@ -24,11 +24,13 @@ inline constexpr std::uint32_t red = 0xffff0000, green = 0xff00ff00, blue = 0xff
 // Runs each test on a real compositor that has two monitors and no screen.
 class DesktopTest : public testing::TestWithParam<const char *> {
   protected:
+    virtual std::string compositor() const { return GetParam(); }
+
     void SetUp() override {
         // The programs here are quick. A test that hangs should say so.
-        desktop = test::Desktop::start(GetParam(), 2, nullptr, false, with_card);
+        desktop = test::Desktop::start(compositor(), 2, nullptr, false, drawing);
         if (desktop == nullptr) {
-            GTEST_SKIP() << GetParam() << " is not installed";
+            GTEST_SKIP() << compositor() << " is not installed";
         }
         auto connected = Connection::connect(*loop, desktop->socket());
         ASSERT_TRUE(connected) << connected.error().message;
@@ -116,7 +118,7 @@ class DesktopTest : public testing::TestWithParam<const char *> {
     std::optional<std::string> lost;
     bool expect_loss = false;
     std::string expected_problem;
-    bool with_card = false; // let the compositor draw with the graphics card
+    test::Desktop::Drawing drawing = test::Desktop::Drawing::cpu;
     struct {
         Signal<const Error &>::Listener lost, problem;
     } listeners;

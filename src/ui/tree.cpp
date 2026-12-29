@@ -85,6 +85,12 @@ void Context::set_reduced_motion(bool on) {
                 tree->request_frame();
             }
         }
+    } else {
+        for (Tree *tree : trees_) {
+            if (tree->needs_gpu_) {
+                tree->request_frame(); // shaders go on
+            }
+        }
     }
 }
 
@@ -96,14 +102,15 @@ void Context::picture_changed(Handle element) {
     }
     Tree &tree = *node->tree_;
     auto &part = node->part<PicturePart>();
-    if (part.next != nullptr) {
-        // Also if there is no such picture.
+    // The old one may be a window that has changed meanwhile.
+    if (part.next != nullptr && (part.next->image() != nullptr || part.next->lost())) {
         part.picture = std::move(part.next);
     }
     tree.damage(*node);
     if (node->type_ == Type::image) {
         // A picture without a size of its own in the config only knows it now.
         tree.mark(*node, flag::style, flag::inside);
+        tree.check_window(*node);
     }
     tree.request_frame();
 }
@@ -134,6 +141,7 @@ void Tree::use(std::shared_ptr<const Defaults> defaults, std::optional<Surface> 
     surface_ = surface;
     const auto refresh = [](const auto &self, Node &node) -> void {
         node.refresh_input();
+        node.refresh_gpu();
         for (const NodePtr &child : node.children_) {
             self(self, *child);
         }
@@ -243,6 +251,8 @@ void Tree::hide() {
     frame_requested_ = false;
     pointer_inside_ = false;
     animations_ = {};
+    move_time_.reset();
+    needs_gpu_ = false;
     pending_.clear();
     damage_.clear();
     refresh_timer();
@@ -283,17 +293,20 @@ const Damage &Tree::update(Time now) {
         run_ended();
         advance(now);
         advance_scrolling(now);
+        refresh_fallback();
         arrange();
         use_autofocus();
         follow_hover();
         closed = closing_ && !root_->has(flag::animated);
-        if (!unfinished()) {
+        // Rows of lists and what is under the pointer now can need the GPU as well.
+        if (!refresh_fallback() && !unfinished()) {
             break;
         }
     }
     refresh_text_input();
     // Whatever else was asked for on the way is part of this frame.
     frame_requested_ = unfinished() || !animations_.empty() || !scrolling_.empty();
+    refresh_effects(now);
     std::swap(damage_, pending_);
     pending_.clear();
     updating_ = false;
@@ -465,6 +478,9 @@ void Tree::forget_layout(Node &node) noexcept {
         edit.stale = true;
     } else if (node.type_ == Type::icon || node.type_ == Type::image) {
         node.part<PicturePart>() = {};
+        node.flags_ &= ~flag::failed; // it may work the next time
+    } else if (node.type_ == Type::shader) {
+        node.part<ShaderPart>() = {};
     } else if (node.type_ == Type::box || node.type_ == Type::text || node.type_ == Type::button) {
         node.part_.reset();
     }
@@ -497,6 +513,9 @@ void Tree::forget(Node &node) noexcept {
     }
     // Its fading may have been cut short, because something around it was hidden.
     std::erase(leaving_, &node);
+    if (node.has(flag::special)) {
+        std::erase(special_, &node);
+    }
     hover_stale_ = true;
     // Handles to it become invalid by themselves, but the pointer is still over
     // whatever is around it.

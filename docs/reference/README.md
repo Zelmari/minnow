@@ -4,10 +4,11 @@
 
 - [minnow](minnow.md): Values that update what is shown, timers, and control over Minnow itself.
 - [minnow.ui](ui.md): Windows, and the elements inside them.
+- [minnow.admin](admin.md): Asks for a password when a program needs one, for example to install updates.
 - [minnow.apps](apps.md): Installed apps: search them and start them.
 - [minnow.audio](audio.md): The volume of speakers, microphones and programs.
 - [minnow.battery](battery.md): The battery of this computer, and those of mice, headsets and other devices.
-- [minnow.bluetooth](bluetooth.md): The Bluetooth radio and the devices that are paired with it.
+- [minnow.bluetooth](bluetooth.md): The Bluetooth radio, its devices, and pairing with new ones.
 - [minnow.brightness](brightness.md): The brightness of built-in monitors and of keyboards.
 - [minnow.clipboard](clipboard.md): What was copied: text and pictures, with a history.
 - [minnow.files](files.md): Read, write and watch files.

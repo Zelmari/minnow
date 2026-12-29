@@ -14,6 +14,7 @@ class Type:
     BASIC = {"boolean": ("bool", "true or false"), "number": ("double", "number"),
              "integer": ("std::int64_t", "whole number"), "string": ("std::string", "string"),
              "data": ("Data", "any value"),
+             "password": ("Password", "a password from `ui.entry`, or a string"),
              # For windows, see src/api/values.hpp.
              "edges": ("Edges", "number, `{ 4, 8 }` or `{ x = 8 }`"),
              "length": ("Length", 'number or `"fill"`'),
@@ -80,8 +81,9 @@ class Type:
             result = "fun(" + ", ".join(f"{name}: {kind.hint()}"
                                         for name, kind in self.arguments) + ")"
         elif self.kind == "basic":
-            result = {"data": "any", "edges": "number|number[]|table", "length": 'number|"fill"',
-                      "monitor_choice": "string|string[]", "monitor_name": "string|table"}.get(self.base, self.base)
+            result = {"data": "any", "password": "string|userdata", "edges": "number|number[]|table",
+                      "length": 'number|"fill"', "monitor_choice": "string|string[]",
+                      "monitor_name": "string|table"}.get(self.base, self.base)
         else:
             result = "minnow." + self.base
         return result + "?" if self.optional else result
@@ -203,6 +205,13 @@ class Module:
     def custom(self):
         """Whether all of its functions are written by hand, so it needs no interface."""
         return all(member.custom for member in self.members)
+
+    def uses(self, base):
+        """Whether a function takes this type."""
+        return any(parameter.type.base == base for owner in [self, *self.objects]
+                   for member in owner.members
+                   for parameter in [*member.parameters,
+                                     *(member.options.fields if member.options else [])])
 
     def read_members(self, table, where):
         return [Member(self.api, kind, entry, where)

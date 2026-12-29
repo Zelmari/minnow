@@ -100,7 +100,7 @@ def interface(module):
     text += ('#include "base/data.hpp"\n#include "base/error.hpp"\n#include "base/object.hpp"\n'
              '#include "base/reactive.hpp"\n#include "base/signal.hpp"\n')
     text += "".join(f'#include "api/{other}.hpp"\n' for other in others)
-    text += '#include "api/values.hpp"\n' if module.interface else ""
+    text += '#include "api/values.hpp"\n' if module.interface or module.uses("password") else ""
     text += ("\n#include <cstdint>\n#include <functional>\n#include <memory>\n#include <optional>\n"
              "#include <string>\n#include <string_view>\n#include <vector>\n\n"
              "namespace minnow::api {\n\n")
@@ -321,7 +321,7 @@ def binding_code(owner, member):
 
 def api_name(kind, text):
     """Adds the namespace to types from api/."""
-    names = {camel(name) for name in kind.api.names}
+    names = {camel(name) for name in [*kind.api.names, "password"]}
     # Texts in quotes stay as they are.
     return re.sub(r'"(?:\\.|[^"\\])*"|\b(?<!::)[A-Z]\w*\b',
                   lambda word: ("api::" if word[0] in names else "") + word[0], text)

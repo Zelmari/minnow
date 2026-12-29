@@ -442,6 +442,63 @@ Read read_numbers(lua_State *state, int index) {
     return reader.finish(ui::Value::numbers(numbers));
 }
 
+// { strength = 0.5, tint = "#5080d0" }
+Read read_inputs(lua_State *state, int index) {
+    TableReader reader(state, index);
+    std::vector<ui::ShaderInput> inputs;
+    for (lua_pushnil(state); lua_next(state, reader.table()) != 0; lua_pop(state, 1)) {
+        ui::ShaderInput input;
+        if (lua_type(state, -2) != LUA_TSTRING) {
+            return wrong("must have names, such as { strength = 0.5 }");
+        }
+        const std::string_view name = lua_tostring(state, -2);
+        if (name.empty() || name.size() >= input.name.size() || inputs.size() >= 64) {
+            return wrong("can have 64 names with up to 31 letters");
+        }
+        std::ranges::copy(name, input.name.begin());
+        const int value = lua_gettop(state);
+        if (lua_type(state, value) == LUA_TSTRING) {
+            input.is_color = 1;
+            reader.color_at(value, input.color);
+        } else if (lua_isboolean(state, value)) {
+            input.number = lua_toboolean(state, value) != 0 ? 1 : 0;
+        } else if (const double number = lua_tonumber(state, value);
+                   lua_type(state, value) == LUA_TNUMBER && std::isfinite(number)) {
+            input.number = static_cast<float>(std::clamp(number, -1e30, 1e30));
+        } else {
+            return wrong("must have numbers and colors, but '" + std::string(name) + "' is " +
+                             shown_value(state, value),
+                         std::string(name));
+        }
+        inputs.push_back(input);
+    }
+    // Lua has no order, and the same table should give the same value.
+    std::ranges::sort(inputs, {}, &ui::ShaderInput::name);
+    return reader.finish(ui::Value::inputs(inputs));
+}
+
+struct Entry {
+    const char *name;
+    float &value;
+    float low, high;
+};
+constexpr float day = 86400;
+
+// Also adds their names to the list.
+void read_numbers(TableReader &reader, std::string &names, std::initializer_list<Entry> entries) {
+    for (const Entry &entry : entries) {
+        names += std::string(entry.name) + "|";
+        reader.number(entry.name, entry.value);
+        if (!(entry.value >= entry.low && entry.value <= entry.high)) {
+            std::array<char, 100> message;
+            std::snprintf(message.data(), message.size(),
+                          "has a wrong '%s', which must be from %g to %g", entry.name,
+                          static_cast<double>(entry.low), static_cast<double>(entry.high));
+            reader.fail(message.data(), entry.name);
+        }
+    }
+}
+
 } // namespace
 
 std::optional<ValueError> read_parts(lua_State *state, int index, std::string_view table,
@@ -458,6 +515,28 @@ std::optional<ValueError> read_parts(lua_State *state, int index, std::string_vi
             parts.angle = plain_angle(parts.gradient);
         }
         reader.number("angle", parts.angle);
+    } else if (table == "gpu") {
+        std::string names = "enabled|";
+        read_numbers(reader, names,
+                     {
+                         Entry{"unload_after", parts.gpu.unload_after, 0, day},
+                         Entry{"unload_after_at_most", parts.gpu.unload_after_at_most, 0, day},
+                         Entry{"rest_after", parts.gpu.rest_after, 0, day},
+                         Entry{"resets", parts.gpu.resets, 1, 1000},
+                         Entry{"texture_memory", parts.gpu.texture_memory, 1, 65536},
+                         Entry{"shader_size", parts.gpu.shader_size, 1, 1e6F},
+                     });
+        reader.boolean("enabled", parts.gpu.enabled);
+        reader.only(names);
+    } else if (table == "window_pictures") {
+        std::string names;
+        read_numbers(reader, names,
+                     {
+                         Entry{"memory", parts.window_pictures.memory, 0, 1024},
+                         Entry{"at_once", parts.window_pictures.at_once, 1, 100},
+                         Entry{"patience", parts.window_pictures.patience, 0.1F, day},
+                     });
+        reader.only(names);
     } else {
         reader.only("easing|delay|");
         read_easing(reader, parts.easing);
@@ -567,6 +646,9 @@ Read read_table(lua_State *state, int index, const ui::PropInfo &info, From from
     if (info.accepts(Kind::parts) && !info.accepts(Kind::text)) {
         return read_link_style(state, index, from);
     }
+    if (info.accepts(Kind::inputs)) {
+        return read_inputs(state, index);
+    }
     return wrong({});
 }
 
@@ -624,6 +706,7 @@ std::string accepted_values(ui::Prop prop) {
     if (!info.accepts(Kind::text)) {
         add(Kind::parts, "a table such as { underline = true }");
     }
+    add(Kind::inputs, "a table such as { strength = 0.5 }");
     add(Kind::callback, "a function");
     if (info.accepts(Kind::choice)) {
         std::string_view word;

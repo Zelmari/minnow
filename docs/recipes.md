@@ -10,11 +10,13 @@ Each recipe is a whole config. Copy it into `~/.config/minnow/init.lua`, or into
 - [An app launcher](#an-app-launcher)
 - [Clipboard history with search](#clipboard-history-with-search)
 - [Choosing the sound output](#choosing-the-sound-output)
+- [Pairing Bluetooth devices](#pairing-bluetooth-devices)
 - [Popups for volume and brightness](#popups-for-volume-and-brightness)
 - [Notification popups](#notification-popups)
 - [A notification list with a bell](#a-notification-list-with-a-bell)
 - [A power menu](#a-power-menu)
 - [A power menu over the whole screen](#a-power-menu-over-the-whole-screen)
+- [A window that asks for passwords](#a-window-that-asks-for-passwords)
 - [Lock the screen when nobody is there](#lock-the-screen-when-nobody-is-there)
 - [Music in the bar](#music-in-the-bar)
 - [How busy the computer is](#how-busy-the-computer-is)
@@ -22,6 +24,10 @@ Each recipe is a whole config. Copy it into `~/.config/minnow/init.lua`, or into
 - [A clock on the desktop](#a-clock-on-the-desktop)
 - [A to-do list on the desktop](#a-to-do-list-on-the-desktop)
 - [The output of a program](#the-output-of-a-program)
+- [A shader behind the clock](#a-shader-behind-the-clock)
+- [Frosted glass](#frosted-glass)
+- [Previews of all windows](#previews-of-all-windows)
+- [A window switcher](#a-window-switcher)
 - [Moving from Waybar](#moving-from-waybar)
 - [Keys, and starting with the session](#keys-and-starting-with-the-session)
 
@@ -604,6 +610,144 @@ ui.bar {
 ```
 
 Microphones work the same way with `audio.inputs` and `audio.input`. Scrolling stops at 100%. `audio.output:change(5, 150)` goes further.
+
+## Pairing Bluetooth devices
+
+A button in the bar opens a panel that looks for devices nearby. A click on one pairs it, and a second click cancels that. If the device needs a code or a yes, a second panel asks for it. The search ends when the panel closes, or after `discovery_limit`.
+
+```lua
+local minnow = require("minnow")
+local ui = require("minnow.ui")
+local bluetooth = require("minnow.bluetooth")
+
+local colors = { back = "#1e1e2e", text = "#cdd6f4", raised = "#313244", accent = "#89b4fa" }
+local words = {
+  enter_pin = "Type the PIN of the device. Old ones often use 0000.",
+  enter_passkey = "Type the number that the device shows.",
+  show_pin = "Type this code on the device, then press Enter there.",
+  show_passkey = "Type this code on the device, then press Enter there.",
+  confirm = "Does the device show this number?",
+  allow_pairing = "This device wants to pair.",
+  allow_service = "This device wants to use this computer.",
+  rejected = "The code was wrong, or the device said no.",
+  no_answer = "The device did not answer. Is it on and close?",
+}
+-- What the last attempt to pair each device said.
+local last = minnow.state {}
+
+local function device_row(device)
+  return ui.button {
+    justify = "start", gap = 10, padding = 8, radius = 8,
+    hover = { background = "#ffffff20" },
+    ui.icon { name = function() return { device.icon, "bluetooth" } end, size = 20, shrink = 0 },
+    ui.column {
+      grow = 1, shrink = 1,
+      -- Anybody can give a device any name, so the address is shown too.
+      ui.text { function() return device.name end, max_lines = 1 },
+      ui.text { device.id, size = 11, opacity = 0.6 },
+    },
+    ui.text {
+      function()
+        if device.state == "pairing" then return "Cancel" end
+        return last[device.id] or (device.signal and device.signal .. "%" or "")
+      end,
+      color = colors.accent,
+    },
+    on_click = function()
+      if device.state == "pairing" then device:cancel_pairing() return end
+      device:pair(function(problem)
+        last[device.id] = problem and (words[problem] or problem) or nil
+        if not problem then device:trust(true) device:connect() end
+      end)
+    end,
+  }
+end
+
+local search = ui.panel {
+  id = "bluetooth-search", position = "center", width = 360, background = colors.back,
+  color = colors.text, radius = 12, padding = 12, close_on_click_outside = true,
+  on_open = function() bluetooth.start_discovery() end,
+  content = function()
+    return ui.column {
+      gap = 6,
+      ui.row {
+        ui.text { "Devices nearby", weight = 700, grow = 1 },
+        ui.text { function() return bluetooth.discovering and "Searching…" or "" end, opacity = 0.7 },
+      },
+      ui.each {
+        items = function() return bluetooth.nearby end, key = "id",
+        -- Most devices nearby have no name and cannot be paired.
+        function(device)
+          return ui.column { visible = function() return device.name ~= device.id end, device_row(device) }
+        end,
+      },
+      ui.button {
+        "Search again", padding = 6, radius = 6, background = colors.raised,
+        visible = function() return not bluetooth.discovering end,
+        on_click = function() bluetooth.start_discovery() end,
+      },
+    }
+  end,
+}
+
+ui.panel {
+  id = "bluetooth-question", position = "center", width = 320, keyboard = "always",
+  background = colors.back, color = colors.text, radius = 12, padding = 16,
+  open = function() return bluetooth.prompt ~= nil end,
+  content = function()
+    return ui.column {
+      ui.each {
+        items = function() return { bluetooth.prompt } end, key = "id",
+        function(prompt)
+          local enter = prompt.question == "enter_pin" or prompt.question == "enter_passkey"
+          local yes = prompt.question == "confirm" or prompt.question:sub(1, 6) == "allow_"
+          local wrong = minnow.state { value = false }
+          return ui.column {
+            gap = 10,
+            ui.text { prompt.name, weight = 700, max_lines = 2 },
+            ui.text { prompt.device_id, size = 11, opacity = 0.6 },
+            ui.text { words[prompt.question], wrap = true },
+            ui.text { prompt.code, size = 28, visible = prompt.code ~= "" },
+            ui.text {
+              function() return prompt.entered .. " of 6 typed" end,
+              visible = prompt.question == "show_passkey", opacity = 0.7,
+            },
+            ui.entry {
+              visible = enter, autofocus = true, background = colors.raised, padding = 6, radius = 6,
+              on_submit = function(text) wrong.value = not prompt:answer(text) end,
+            },
+            ui.text { "That cannot be the code.", visible = function() return wrong.value end },
+            ui.row {
+              gap = 8, justify = "end",
+              ui.button { "Cancel", padding = 6, radius = 6, on_click = function() prompt:refuse() end },
+              ui.button {
+                "Yes", padding = 6, radius = 6, background = colors.accent, color = colors.back,
+                visible = yes, on_click = function() prompt:accept() end,
+              },
+            },
+          }
+        end,
+      },
+    }
+  end,
+}
+
+ui.bar {
+  height = 32, background = colors.back, color = colors.text, padding = { x = 8 },
+  content = function()
+    return ui.row {
+      justify = "end",
+      ui.button {
+        ui.icon { name = "bluetooth-active-symbolic" }, label = "Add a Bluetooth device",
+        visible = function() return bluetooth.available end,
+        on_click = function() search:toggle() end,
+      },
+    }
+  end,
+}
+```
+
+The question panel reads `bluetooth.prompt` all the time, so BlueZ asks Minnow while this config runs. A question that nobody answers in `answer_limit` seconds counts as no. Questions that no program on this computer has begun, such as a phone that wants to pair, are refused unless you set `bluetooth.default_agent = true`.
 
 ## Popups for volume and brightness
 
@@ -1234,6 +1378,98 @@ minnow.command("power", function()
 end)
 ```
 
+## A window that asks for passwords
+
+Programs that need more rights, for example to install updates, ask for your password here. The config never sees it: `on_submit` gets a value that it can only pass on. If another program such as polkit-gnome does this already, the window stays closed until that program ends.
+
+Look at the action before you type: it is what the program gets if the password is right. The program's name and file are only a hint, because a program can call itself anything and, with some effort, make its file look like another one. Other programs that run as you can also draw a window that looks like this one. [`minnow.admin`](reference/admin.md) says what else is not protected. Closing the window before you press Enter never counts as a failed login. If you have a fingerprint reader, read about `ask_at_once` in [`minnow.admin`](reference/admin.md) first.
+
+```lua
+local ui = require("minnow.ui")
+local admin = require("minnow.admin")
+
+-- How it goes, and below that everything the system says about it.
+local function text(prompt)
+  local lines = {}
+  if prompt.checking then lines[1] = "Checking…" end
+  if prompt.problem == "rejected" then lines[1] = "That was not right. Try again." end
+  if prompt.problem == "failed" then lines[1] = "The password could not be checked." end
+  if prompt.info ~= "" then lines[#lines + 1] = prompt.info end
+  return table.concat(lines, "\n")
+end
+
+-- The file of the program. If another user runs it, only the name it has given itself is known.
+local function who(prompt)
+  if prompt.path ~= "" then return prompt.path end
+  if prompt.program ~= "" then return prompt.program .. " (run by another user)" end
+  return "A program that hides what it is"
+end
+
+-- A long text loses its middle, because the end of a command matters as much as its start.
+local function detail(name, value, lines)
+  return ui.row {
+    gap = 8, visible = value ~= "",
+    ui.text { name, width = 70, shrink = 0, opacity = 0.6 },
+    ui.text { value, grow = 1, basis = 0, wrap = "anywhere", max_lines = lines, shorten = "middle", tooltip = value },
+  }
+end
+
+local function button(name, action)
+  return ui.button {
+    name, padding = { x = 14, y = 6 }, radius = 6, background = "#ffffff14",
+    hover = { background = "#ffffff28" }, on_click = action,
+  }
+end
+
+local function ask(prompt)
+  return ui.column {
+    gap = 12,
+    ui.text { prompt.message, size = 15, weight = 700, wrap = true, max_lines = 6 },
+    detail("Program", who(prompt), 3),
+    detail("Runs", prompt.command, 5),
+    detail("Action", prompt.action, 2),
+    ui.row {
+      gap = 6, visible = #prompt.users > 1,
+      ui.each {
+        items = prompt.users,
+        function(user)
+          return ui.button {
+            user, padding = { x = 10, y = 4 }, radius = 6,
+            background = function() return prompt.user == user and "#89b4fa40" or "#ffffff14" end,
+            on_click = function() prompt.user = user end,
+          }
+        end,
+      },
+    },
+    ui.entry {
+      autofocus = true, padding = { x = 10, y = 8 }, radius = 6, background = "#11111b",
+      password = function() return prompt.hidden end,
+      -- Nothing but this prompt can get what is typed here.
+      password_for = prompt,
+      read_only = function() return prompt.checking end,
+      placeholder = function() return prompt.question or "Password of " .. prompt.user end,
+      on_submit = function(password) prompt:answer(password) end,
+    },
+    ui.text { function() return text(prompt) end, color = "#f9e2af", wrap = true, max_lines = 8 },
+    ui.row { gap = 8, justify = "end", button("Cancel", function() prompt:cancel() end) },
+  }
+end
+
+ui.panel {
+  id = "admin", layer = "overlay", position = "center", keyboard = "always", width = 380,
+  background = "#1e1e2e", color = "#cdd6f4", radius = 12, padding = 20,
+  open = function() return admin.prompt ~= nil end,
+  -- Escape.
+  on_close = function() if admin.prompt then admin.prompt:cancel() end end,
+  content = function()
+    return ui.column {
+      -- A new prompt gets new elements, so that nothing typed for one ends up in another.
+      ui.each { items = function() return { admin.prompt } end, key = "id", ask },
+    }
+  end,
+}
+```
+
 ## Lock the screen when nobody is there
 
 After 4 minutes the screen gets darker, after 5 it is locked, and after 10 the monitors go off. Before the computer sleeps it is locked as well. A video keeps all of this from happening, and so does the button in the bar.
@@ -1563,6 +1799,227 @@ ui.bar {
 }
 ```
 
+## A shader behind the clock
+
+Light that moves slowly behind the time. This needs the graphics card, see [How Minnow draws](drawing.md). Without one, the `fallback` is a plain color. A higher `frame_rate` looks smoother and costs more, and without `time` in the shader nothing is ever drawn again.
+
+```lua
+local ui = require("minnow.ui")
+local time = require("minnow.time")
+
+local light = [[
+  uniform float time;
+  uniform vec4 left;
+  uniform vec4 right;
+  vec4 color(vec2 position) {
+    float x = position.x / size.x;
+    float wave = 0.5 + 0.5 * sin(x * 4.0 + time * 0.8);
+    return mix(left, right, wave);
+  }
+]]
+
+ui.bar {
+  height = 36, background = "#1e1e2e", color = "#ffffff", padding = 4,
+  content = function()
+    return ui.row {
+      justify = "center",
+      ui.box {
+        width = 160, height = 28, align = "center", justify = "center",
+        ui.shader {
+          position = "absolute", left = 0, top = 0, width = 160, height = 28, radius = 14,
+          code = light, frame_rate = 15,
+          inputs = { left = "#5080d0", right = "#a050c0" },
+          fallback = { background = "#5080d0" },
+        },
+        ui.text { function() return time.format("%H:%M") end, weight = 700 },
+      },
+    }
+  end,
+}
+```
+
+## Frosted glass
+
+The cover of the song, and its title on a pane of glass. `blur` is for what the same window has drawn below an element, which needs the graphics card, see [How Minnow draws](drawing.md). The `fallback` is less transparent, so the title can be read without blur too.
+
+```lua
+local ui = require("minnow.ui")
+local media = require("minnow.media")
+
+ui.panel {
+  id = "cover", position = "bottom_right", margin = 16, layer = "bottom",
+  background = "#00000000", color = "#ffffff",
+  open = function() return media.active ~= nil end,
+  content = function()
+    return ui.box {
+      width = 240, height = 240, radius = 16, overflow = "hidden", background = "#313244",
+      ui.image {
+        position = "absolute", left = 0, top = 0, width = 240, height = 240, fit = "cover",
+        source = function() return media.active and media.active.art or "" end,
+      },
+      ui.column {
+        position = "absolute", left = 12, right = 12, bottom = 12, padding = 10, radius = 10,
+        background = "#00000040", blur = 12,
+        fallback = { background = "#1e1e2ee0" },
+        ui.text { function() return media.active and media.active.title or "" end, weight = 700 },
+        ui.text { function() return media.active and media.active.artist or "" end, size = 12 },
+      },
+    }
+  end,
+}
+```
+
+## Previews of all windows
+
+An overview that shows what each window is doing. A click on one goes there. Bind `minnowctl call overview` to a key.
+
+The compositor copies the pictures, and only while the overview is open and something in a window changes. Seaside, Sway and labwc can do this. Where that is not possible, or without a graphics card, there is only the icon of the app. See [How Minnow draws](drawing.md).
+
+```lua
+local minnow = require("minnow")
+local ui = require("minnow.ui")
+local windows = require("minnow.windows")
+local apps = require("minnow.apps")
+
+local state = minnow.state { open = false }
+minnow.command("overview", function() state.open = not state.open end)
+
+local function icon_of(window)
+  local app = apps.find(window.app_id)
+  return { app and app.icon, "application-x-executable" }
+end
+
+ui.panel {
+  id = "overview", keyboard = "always", close_on_click_outside = true,
+  background = "#1e1e2ef0", color = "#cdd6f4", radius = 16, padding = 16,
+  open = function() return state.open end,
+  on_close = function() state.open = false end,
+  content = function()
+    return ui.row {
+      gap = 12, wrap = true, max_width = 1000,
+      ui.each {
+        items = function() return windows.all end,
+        key = "id",
+        function(window)
+          return ui.button {
+            padding = 8, radius = 10, transition = 0.15,
+            hover = { background = "#ffffff18" },
+            on_click = function()
+              window:focus()
+              state.open = false
+            end,
+            ui.column {
+              gap = 8, width = 224,
+              ui.image {
+                width = 224, height = 126, radius = 6, background = "#313244",
+                source = function() return window.live_picture or "" end,
+              },
+              ui.row {
+                gap = 6,
+                ui.icon { name = function() return icon_of(window) end, size = 16, shrink = 0 },
+                ui.text { function() return window.title end, shrink = 1 },
+              },
+            },
+          }
+        end,
+      },
+    }
+  end,
+}
+```
+
+## A window switcher
+
+Pictures of all windows, the one you used last first. Bind a key of your compositor to `minnowctl call switcher`. Tab, Shift+Tab and the arrow keys choose, Enter goes there, Escape closes it.
+
+These are still pictures: the processor draws them, so they work without a graphics card, and they cost nothing while the switcher is closed. Each one is taken again every 5 seconds while you look. A window that gives no picture shows the icon of its app. Seaside, Sway and labwc can do this, also for minimized windows and those on other workspaces.
+
+```lua
+local minnow = require("minnow")
+local ui = require("minnow.ui")
+local windows = require("minnow.windows")
+local apps = require("minnow.apps")
+
+local state = minnow.state { used = {}, selected = 1 }
+local switcher
+
+-- The ids of windows, the last one that was active first.
+minnow.watch(function() return windows.active and windows.active.id end, function(id)
+  if not id then return end
+  local used = { id }
+  for _, other in ipairs(state.used) do
+    if other ~= id then used[#used + 1] = other end
+  end
+  state.used = used
+end)
+
+local ordered = minnow.computed(function()
+  local rank = {}
+  for place, id in ipairs(state.used) do rank[id] = place end
+  local list = {}
+  for _, window in ipairs(windows.all) do list[#list + 1] = window end
+  table.sort(list, function(a, b) return (rank[a.id] or math.huge) < (rank[b.id] or math.huge) end)
+  return list
+end)
+
+local function chosen() return ordered()[state.selected] end
+
+local function move(steps)
+  local count = #ordered()
+  if count > 0 then state.selected = (state.selected - 1 + steps) % count + 1 end
+end
+
+local function icon_of(window)
+  local app = apps.find(window.app_id)
+  return "icon:" .. (app and app.icon or "application-x-executable")
+end
+
+switcher = ui.panel {
+  id = "switcher", position = "center", keyboard = "always", close_on_click_outside = true,
+  background = "#1e1e2ef0", color = "#cdd6f4", radius = 16, padding = 16,
+  on_open = function() state.selected = #ordered() > 1 and 2 or 1 end,
+  on_key = function(event)
+    if event.key == "tab" then move(event.shift and -1 or 1) return true end
+    if event.key == "right" then move(1) return true end
+    if event.key == "left" then move(-1) return true end
+    if event.key == "escape" then switcher:close() return true end
+    if event.key == "enter" then
+      local window = chosen()
+      if window then window:focus() end
+      switcher:close()
+      return true
+    end
+  end,
+  content = function()
+    return ui.row {
+      gap = 12, wrap = true, max_width = 1000,
+      ui.each {
+        items = ordered,
+        key = "id",
+        function(window)
+          return ui.column {
+            gap = 8, width = 240, padding = 8, radius = 10,
+            background = function()
+              local selected = chosen()
+              return selected and selected.id == window.id and "#45475a" or "#00000000"
+            end,
+            ui.image {
+              width = 224, height = 126, radius = 6,
+              source = function() return window.picture or "" end,
+              refresh_every = 5,
+              fallback = { source = function() return icon_of(window) end, padding = 30 },
+            },
+            ui.text { function() return window.title end, shorten = "end" },
+          }
+        end,
+      },
+    }
+  end,
+}
+
+minnow.command("switcher", function() switcher:toggle() end)
+```
+
 ## Moving from Waybar
 
 Minnow does not read the files of Waybar. This is where you find what its modules do:
@@ -1644,4 +2101,4 @@ hl.on("hyprland.start", function() hl.exec_cmd("minnow") end)
 <keybind key="W-d"><action name="Execute" command="minnowctl call launcher" /></keybind>
 ```
 
-`minnow-lock` is [the lock screen](lock-screen.md) of Minnow. As a key of its own it also works if Minnow has a problem.
+`minnow-lock` is [the lock screen](lock-screen.md) of Minnow. As a key of its own it also works if Minnow has a problem. Another screen locker, such as `swaylock -f`, works the same way.

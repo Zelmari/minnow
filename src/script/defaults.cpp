@@ -21,7 +21,7 @@ using ui::State;
 using Group = ui::Defaults::Group;
 
 constexpr std::string_view function_name = "ui.defaults";
-constexpr std::array value_tables{"shadow", "gradient", "change"};
+constexpr std::array value_tables{"shadow", "gradient", "change", "gpu", "window_pictures"};
 
 // Options for all elements that are easier to find in the table for tooltips.
 struct TooltipOption {
@@ -194,6 +194,10 @@ class Reader {
         }
         auto value = read_value(state_, -1, prop, From::config);
         if (value) {
+            if (prop == Prop::blur && value->number() > 0) {
+                elements_.note_gpu({gpu::Feature::blur, engine_.place_name(file_, line_)});
+                elements_.change_defaults().blur_place = engine_.place_name(file_, line_);
+            }
             elements_.change_defaults().set(group, prop, std::move(*value), state);
             return;
         }
@@ -348,6 +352,10 @@ void ChangingDefaults::run() {
         }
         auto value = read_value(state, -1, place.prop, From::function);
         if (value) {
+            if (place.prop == Prop::blur && value->number() > 0) {
+                elements_.note_gpu({gpu::Feature::blur, engine.place_name(file, line)});
+                elements_.change_defaults().blur_place = engine.place_name(file, line);
+            }
             elements_.change_defaults().set(place.group, place.prop, std::move(*value),
                                             place.state);
         } else {

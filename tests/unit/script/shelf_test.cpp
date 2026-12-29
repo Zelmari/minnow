@@ -35,6 +35,7 @@ class PaperBook final : public api::Book {
         return {};
     }
     void lend(const api::BookLendOptions &options) override { lent = options; }
+    void lock(const api::BookLockOptions & /*options*/) override {}
 
     api::BookLendOptions lent;
 
@@ -87,6 +88,7 @@ class WoodShelf final : public api::Shelf {
               .heaviest = books.empty() ? std::nullopt : std::optional(books[0]->title()),
               .exact = true});
     }
+    Result<void> unlock(api::Password /*password*/) override { return {}; }
     void burn(std::size_t index) {
         all.erase(all.begin() + static_cast<std::ptrdiff_t>(index));
         changed(books_field);
@@ -316,8 +318,9 @@ TEST_F(ShelfTest, Simulates) {
                     "shelf.weigh(shelf.books, function(w) print(w.grams, w.exact) end)\n"
                     "shelf.on_fall(function(book, places) print(book.title, #places) end)\n"))
         << all_problems();
-    EXPECT_EQ(printed, "1\tEmma\tnovel\ttrue\n2\tDracula\tnovel\ttrue\n3\tUlysses\tnovel\ttrue\n"
-                       "true\ttrue\n");
+    EXPECT_EQ(printed,
+              "1\tEmma\tnovel\ttrue\n2\tDracula\tnovel\ttrue\n3\tThe \"Little\" Book\tnovel\ttrue\n"
+              "true\ttrue\n");
     printed.clear();
     for (const auto &callback : engine->take_rehearsals()) {
         callback();

@@ -32,6 +32,7 @@ class Shell {
     struct Options {
         ConfigFile config{};
         image::CacheOptions images{};
+        gpu::Gpu::Options gpu{};
         // Minnow's own program, which checks a config before a reload.
         std::string program{};
         // minnow-lock.
@@ -55,6 +56,7 @@ class Shell {
 
     // Tests provide modules of their own here, before the config runs.
     script::Modules &modules() const noexcept { return *modules_; }
+    const Screen &screen() const noexcept { return *screen_; }
     // Null before the first config has worked.
     Config *config() const noexcept { return config_.get(); }
     // The compositor is gone or has thrown Minnow out, which has ended the loop.
@@ -89,6 +91,7 @@ class Shell {
                       bool own_content);
     script::Message mistakes() const;
     void describe(yyjson_mut_doc *doc, yyjson_mut_val *result) const;
+    void describe_gpu(yyjson_mut_doc *doc, yyjson_mut_val *result) const;
     static void describe(yyjson_mut_doc *doc, yyjson_mut_val *result, const Windows::Shown &shown);
     std::string problem_text() const;
 
@@ -100,6 +103,7 @@ class Shell {
     // The open windows and the workspaces. Null until a config asks for them.
     std::unique_ptr<desktop::Desktop> desktop_;
     std::unique_ptr<desktop::WaylandBackend> desktop_backend_;
+    Signal<const std::string &>::Listener picture_wanted_;
     std::unique_ptr<script::Modules> modules_;
     // What configs have saved. Null until one asks for it.
     Settings *settings_ = nullptr;

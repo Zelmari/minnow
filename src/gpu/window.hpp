@@ -6,6 +6,7 @@
 #include "wayland/buffers.hpp"
 #include "wayland/connection.hpp"
 
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -56,6 +57,17 @@ class Sharing {
     using Done = std::function<void(wayland::Owned<wl_buffer>)>;
     Result<void> offer(const Picture &picture, std::weak_ptr<void> asking, Done done);
 
+    // Tells Connection::on_problem why something is left out. If several windows have
+    // the same problem, only the first one says so.
+    void report(const Reason &reason, const std::string &problem, const char *effect = nullptr);
+    // A window has to do without the GPU, so others probably have to as well. This can
+    // come in the middle of a frame.
+    Signal<const Error &> on_given_up;
+    // The config has changed, so everything may be tried again.
+    void start_over();
+    // How long windows keep what they need for the next frame.
+    Loop::Duration rest_after = std::chrono::seconds(5);
+
     wayland::Connection &connection() const noexcept { return connection_; }
     Gpu &gpu() const noexcept { return gpu_; }
 
@@ -80,6 +92,7 @@ class Sharing {
     };
     std::vector<Entry> table_;
     std::vector<std::uint64_t> modifiers_, next_;
+    std::vector<std::string> reported_;
     bool known_ = false;
 };
 
@@ -98,7 +111,7 @@ class WindowBuffers final : public wayland::Buffers {
     // To paint the current frame with. Null outside of paint(), and if the frame has
     // to be painted on the CPU.
     Canvas *canvas() const noexcept { return canvas_; }
-    // Compiles a shader, or finds it again if the last frame used it as well. Only
+    // Compiles a shader, or finds it again if a frame before has used it. Only
     // for paint(), and only valid until its end.
     Result<const Shader *> shader(std::string_view source, std::string_view name);
 
@@ -106,6 +119,7 @@ class WindowBuffers final : public wayland::Buffers {
     Result<void> begin(wayland::Frame &frame) override;
     void commit(wl_surface *surface, const wayland::Damage &damage) override;
     bool has_spare() const noexcept override;
+    Loop::Duration quiet_time() const noexcept override { return sharing_.rest_after; }
     void trim() noexcept override;
     void clear() noexcept override;
 

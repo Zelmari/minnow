@@ -201,6 +201,18 @@ Result<void> Desktop::activate(WorkspaceId workspace) {
     return {};
 }
 
+Result<void> Desktop::take_picture(WindowId window) {
+    const Untracked untracked;
+    auto found = target(window, Feature::picture, "take pictures of windows");
+    if (!found) {
+        return std::unexpected(std::move(found.error()));
+    }
+    if (const auto &identifier = (*found)->identifier; !identifier.empty()) {
+        on_picture_wanted.emit(identifier);
+    }
+    return {};
+}
+
 void Desktop::set_supported(Feature feature, bool supported) {
     const auto number = static_cast<std::uint32_t>(feature);
     if ((supported_ >> number & 1) != static_cast<std::uint32_t>(supported)) {

@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <string>
 #include <string_view>
 
 namespace minnow::script {
@@ -59,6 +60,8 @@ class Scene : public ui::Host {
                                                           ui::Node & /*box*/) {
         return nullptr;
     }
+    // Something that an element at this place in the config draws has a mistake.
+    virtual void complain(std::string_view /*place*/, std::string /*message*/) {}
     void cursor_changed(ui::Cursor cursor) final;
     void tooltip_changed(ui::Node *node) final;
     void copy(std::string_view text, bool primary) final;

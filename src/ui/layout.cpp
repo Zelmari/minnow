@@ -759,6 +759,7 @@ void Tree::arrange() {
 }
 
 paint::Point Tree::content_size(float max_width, float max_height) {
+    refresh_fallback(); // which can have another size
     const paint::Point limit{std::isfinite(max_width) ? std::fmax(max_width, 0.F) : 0,
                              std::isfinite(max_height) ? std::fmax(max_height, 0.F) : 0};
     if (content_known_ && limit.x == content_limit_.x && limit.y == content_limit_.y) {

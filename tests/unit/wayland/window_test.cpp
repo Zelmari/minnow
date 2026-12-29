@@ -258,6 +258,29 @@ TEST_F(WindowTest, HidingFreesEverything) {
     EXPECT_EQ(compositor->surfaces.size(), 0U);
 }
 
+// niri gives the keyboard to a window that wants it on demand when it appears.
+TEST_F(WindowTest, WantsTheKeyboardOnDemandOnlyAfterItAppeared) {
+    Owner owner;
+    auto options = bar();
+    options.keyboard = KeyboardMode::on_demand;
+    const auto window = show(owner, options);
+    EXPECT_TRUE(surface().mapped);
+    EXPECT_EQ(surface().keyboard_when_mapped, 0U);
+    EXPECT_EQ(surface().layer.keyboard, 2U);
+    window->hide();
+    EXPECT_TRUE(window->show());
+    settle();
+    EXPECT_EQ(surface().keyboard_when_mapped, 0U);
+    EXPECT_EQ(surface().layer.keyboard, 2U);
+    // Always is always.
+    options.keyboard = KeyboardMode::exclusive;
+    EXPECT_TRUE(window->change(options));
+    window->hide();
+    EXPECT_TRUE(window->show());
+    settle();
+    EXPECT_EQ(surface().keyboard_when_mapped, 1U);
+}
+
 TEST_F(WindowTest, OldLayerShellsGetNoOnDemandKeyboard) {
     start({.versions = {{"zwlr_layer_shell_v1", 1}}});
     Owner owner;

@@ -185,6 +185,8 @@ class Engine {
     Loop &loop() const noexcept;
 
     void report(Problem problem);
+    // The same, unless this problem was reported before. For code that repeats by itself.
+    void report_once(Problem problem);
     // Reports a mistake that need not stop anything, such as an unknown option.
     void complain(const Origin &origin, Fault fault,
                   Problem::Severity severity = Problem::Severity::error);
@@ -238,6 +240,8 @@ class Engine {
     // Pushes a file as a function, or raises an error.
     void push_file(lua_State *state, const std::string &name);
     std::string_view file_name(std::uint16_t number) const noexcept;
+    // "bar.lua:12"
+    std::string place_name(std::uint16_t file, std::uint32_t line) const;
     const std::vector<std::string> &files() const noexcept { return files_; }
     // The place in the config that is calling a binding right now.
     std::pair<std::uint16_t, std::uint32_t> place(lua_State *state);

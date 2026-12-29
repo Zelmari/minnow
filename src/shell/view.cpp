@@ -42,13 +42,32 @@ std::vector<wayland::Area> rounded(wayland::Size size, const paint::Corners &cor
     return areas;
 }
 
+// Joins areas until none of them cuts through something that is blurred.
+void widen(const ui::Tree &tree, wayland::Damage &damage) {
+    for (bool again = true; again;) {
+        again = false;
+        ui::Damage wanted;
+        for (const auto &area : damage.areas()) {
+            wanted.add(to_paint(area));
+        }
+        tree.widen(wanted);
+        for (const auto &area : wanted.areas()) {
+            if (!damage.contains(to_wayland(area))) {
+                damage.add(to_wayland(area));
+                again = true;
+            }
+        }
+    }
+}
+
 } // namespace
 
 // --- Screen ---
 
-Screen::Screen(Toolkit &toolkit, wayland::Connection &connection)
-    : toolkit_(toolkit), connection_(connection), quiet_(toolkit.loop, [this] { empty(); }),
-      activation_(connection), hook_(toolkit.loop.on_prepare([this] {
+Screen::Screen(Toolkit &toolkit, wayland::Connection &connection, gpu::Gpu::Options gpu)
+    : toolkit_(toolkit), connection_(connection), gpu_options_(std::move(gpu)),
+      quiet_(toolkit.loop, [this] { empty(); }), activation_(connection),
+      hook_(toolkit.loop.on_prepare([this] {
           if (tooltip_ && tooltip_->empty()) {
               hide_tooltip(); // its function returns nothing any more
           }
@@ -57,6 +76,30 @@ Screen::Screen(Toolkit &toolkit, wayland::Connection &connection)
       })) {}
 
 Screen::~Screen() = default;
+
+Graphics &Screen::use_graphics() {
+    if (!graphics_) {
+        graphics_ = std::make_unique<Graphics>(connection_, gpu_options_, [this] {
+            for (const auto *view : views_) {
+                view->window_->request_frame(); // with the fallback
+            }
+        });
+    }
+    return *graphics_;
+}
+
+void Screen::retry_gpu() {
+    if (graphics_) {
+        const bool failed = !graphics_->problem().empty();
+        graphics_->start_over();
+        for (auto *view : views_) {
+            if (failed) {
+                view->effects_.reset(); // it has given up until its window is hidden
+            }
+            view->window_->request_frame();
+        }
+    }
+}
 
 std::optional<wayland::UserAction> Screen::user_action() const {
     if (action_.seat == 0 || Loop::Clock::now() - action_time_ > action_lifetime) {
@@ -222,6 +265,7 @@ void Screen::read_clipboard() {
         pasting_ = nullptr;
         return;
     }
+    // The clipboard wipes the text afterwards: the entry may be for a password.
     clipboard_->read_text([this](const Result<std::string> &text) {
         auto *view = std::exchange(pasting_, nullptr);
         if (view && text) {
@@ -377,6 +421,7 @@ Result<void> View::show() {
         monitor = screen_.connection_.monitor(screen_.likely_monitor());
     }
     scene_->tree().resize(0, 0, static_cast<float>(monitor ? monitor->scale : 1));
+    scene_->tree().set_gpu(screen_.gpu_works());
     arrange();
     if (auto shown = window_->show(); !shown) {
         return shown;
@@ -419,6 +464,7 @@ void View::left() noexcept {
         screen_.pasting_ = nullptr;
     }
     scene_->tree().hide();
+    effects_.reset();
     pointer_.reset();
     text_field_ = {};
     shape_ = {};
@@ -465,6 +511,7 @@ void View::prepare(wayland::Changes &changes) {
     if (holding_) {
         return;
     }
+    scene_->tree().set_gpu(screen_.gpu_works());
     if (arrange() && !fresh) {
         hold();
         return;
@@ -481,12 +528,43 @@ void View::prepare(wayland::Changes &changes) {
     if (jump) {
         elements.set_reduced_motion(false);
     }
+    if (window_->visible() && switch_drawing()) {
+        return;
+    }
     for (const auto &area : damage.areas()) {
         changes.damage.add(to_wayland(area));
+    }
+    if (effects_) {
+        widen(tree, changes.damage);
     }
     if (window_->visible()) {
         describe_areas();
     }
+}
+
+bool View::switch_drawing() {
+    auto &tree = scene_->tree();
+    if (tree.needs_gpu()) {
+        screen_.use_graphics().use(tree.gpu_settings());
+    }
+    if (tree.needs_gpu() == (effects_ != nullptr)) {
+        if (effects_) {
+            effects_->tidy();
+        }
+        return false;
+    }
+    if (effects_) {
+        effects_.reset();
+        return true;
+    }
+    auto reasons = tree.gpu_reasons();
+    effects_ = std::make_unique<WindowEffects>(
+        *screen_.graphics_, screen_.toolkit_.elements, *window_,
+        reasons.empty() ? gpu::Reason{} : std::move(reasons.front()),
+        [this](std::string_view place, std::string message) {
+            scene_->complain(place, std::move(message));
+        });
+    return true;
 }
 
 void View::paint(const wayland::Frame &frame) {
@@ -494,6 +572,9 @@ void View::paint(const wayland::Frame &frame) {
     areas.reserve(frame.repaint.areas().size());
     for (const auto &area : frame.repaint.areas()) {
         areas.push_back(to_paint(area));
+    }
+    if (effects_ && effects_->paint(scene_->tree(), areas)) {
+        return;
     }
     auto &raster = screen_.raster_;
     raster.begin({.data = frame.pixels,

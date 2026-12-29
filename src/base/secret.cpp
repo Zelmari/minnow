@@ -1,11 +1,11 @@
-#include "ui/secret.hpp"
+#include "base/secret.hpp"
 
 #include <algorithm>
 #include <cstring>
 #include <sys/mman.h>
 #include <unistd.h>
 
-namespace minnow::ui {
+namespace minnow {
 
 Secret::~Secret() {
     if (data_ != nullptr) {
@@ -56,4 +56,9 @@ void Secret::erase(std::size_t begin, std::size_t end) noexcept {
     size_ -= removed;
 }
 
-} // namespace minnow::ui
+void wipe(std::string &text) noexcept {
+    explicit_bzero(text.data(), std::min(text.capacity(), Secret::limit));
+    text.clear();
+}
+
+} // namespace minnow

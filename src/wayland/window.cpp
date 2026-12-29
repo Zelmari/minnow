@@ -14,8 +14,6 @@ using namespace std::chrono_literals;
 
 // How long a window must be quiet before it gives up its second buffer, and how
 // much later that may happen to share a wakeup.
-constexpr auto quiet_time = 5s;
-constexpr auto quiet_slack = 5s;
 // How long to wait after there was no buffer for a frame.
 constexpr auto retry_time = 1s;
 
@@ -356,7 +354,11 @@ void Window::draw() {
     const bool everything = std::exchange(resized_, false) || pixels != drawn_size_;
     frame_wanted_ = false;
     Changes changes;
+    const auto *before = buffers_.get();
     owner_.prepare(changes);
+    if (buffers_.get() != before) {
+        return; // set_buffers() has asked for another frame, which paints everything.
+    }
     // Hidden, and perhaps shown again, in which case everything starts over. Or
     // there is more room around it now, and update() comes again.
     if (!configured_ || resized_) {
@@ -379,7 +381,7 @@ void Window::draw() {
         }
         // Getting ready may have loaded something that nobody used.
         if (buffers_->has_spare() && !quiet_.running()) {
-            quiet_.start(quiet_time, quiet_slack);
+            quiet_.start(buffers_->quiet_time(), buffers_->quiet_time());
         }
         return;
     }
@@ -441,13 +443,14 @@ void Window::commit(const Damage &damage, std::optional<std::uint32_t> solid) {
         buffers_->commit(surface_.get(), damage);
         solid_buffer_.reset();
         if (buffers_->has_spare()) {
-            quiet_.start(quiet_time, quiet_slack);
+            quiet_.start(buffers_->quiet_time(), buffers_->quiet_time());
         }
     }
     if (!std::exchange(mapped_, true)) {
         for (auto *popup : popups_) {
             popup->attach_to_parent();
         }
+        appeared();
     }
 }
 

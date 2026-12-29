@@ -13,6 +13,8 @@ VALUES = {
     "shadow": "the entries of `shadow`",
     "gradient": "the entries of a gradient",
     "change": "the entries of `transition`",
+    "gpu": "how Minnow uses the graphics card",
+    "window_pictures": "how Minnow takes still pictures of windows",
 }
 
 
@@ -167,13 +169,18 @@ class Defaults:
         text += rows(elements) + "};\n"
         text += "constexpr std::uint8_t window_values[surface_count][prop_count] = {\n"
         text += rows(windows) + "};\n"
-        shadow, gradient, change = (self.tables[name] for name in VALUES)
+        shadow, gradient, change, gpu, window_pictures = (self.tables[name] for name in VALUES)
         text += "constexpr Parts initial_parts{\n    .shadow = {"
         text += ", ".join(f".{name} = {real(shadow[name])}" for name in ("x", "y", "blur", "spread"))
         text += f", .color = {color(shadow['color'])}, .inside = {shown(shadow['inside'])}}},\n"
         text += f"    .gradient = paint::Fill::Kind::{gradient['kind']},\n"
         text += f"    .angle = {real(gradient['angle'])},\n"
-        text += f"    .delay = {real(change['delay'])},\n    .easing = {easing(change['easing'])}}};\n"
+        text += f"    .delay = {real(change['delay'])},\n    .easing = {easing(change['easing'])},\n"
+        text += "    .gpu = {" + ", ".join(
+            f".{name} = {shown(value) if isinstance(value, bool) else real(value)}"
+            for name, value in gpu.items()) + "},\n"
+        text += "    .window_pictures = {" + ", ".join(
+            f".{name} = {real(value)}" for name, value in window_pictures.items()) + "}};\n"
         return text
 
     # -------------------------------------------------------------------- Docs

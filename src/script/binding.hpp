@@ -106,6 +106,14 @@ struct SampleObject {
     unsigned which = 0;
 };
 SampleObject sample_object_at(lua_State *state, int index);
+// Any object of a module.
+struct AnyObject {
+    const Type *type = nullptr; // null if it is something else
+    Object *object = nullptr;   // null while simulating, or if it is gone
+};
+AnyObject any_object_at(lua_State *state, int index);
+// The one whose function is running, without a type for a function of a module.
+AnyObject running_object(lua_State *state);
 // The same object with values of its own: takes a table with fields from the top
 // of the stack. In it and in the table of own_samples_key, a light userdata
 // stands for nil.
@@ -276,6 +284,12 @@ template <> struct Convert<Data> {
         return data_argument(state, index, expected);
     }
     static void push(lua_State *state, const Data &value) { push_data(state, value); }
+    static void sample(lua_State *state) { lua_pushliteral(state, "text"); }
+};
+
+// For passwords, see api::Password.
+template <> struct Convert<api::Password> {
+    static api::Password get(lua_State *state, int index, const Expected &expected);
     static void sample(lua_State *state) { lua_pushliteral(state, "text"); }
 };
 

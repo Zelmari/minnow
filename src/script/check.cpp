@@ -186,6 +186,9 @@ class Rehearsal final : public WindowHost {
             try_closed(*closed_.front());
         }
         result.elements = static_cast<int>(context_.node_count());
+        if (auto *elements = engine_->elements(); elements->settings_for_gpu().enabled) {
+            result.gpu = std::move(elements->gpu_reasons);
+        }
         if (too_long()) {
             result.problems.push_back(
                 {.severity = Problem::Severity::warning,
@@ -364,6 +367,7 @@ Check check(Loop &loop, const std::string &folder, const std::string &file,
         opened.clear();
         result = run(Rehearsal::Missing::nothing);
     }
+    result.lock_screen = use == Use::lock_screen;
     const auto is_known = [&](const Problem &problem) {
         return std::ranges::any_of(result.problems, [&](const Problem &other) {
             return other.file == problem.file && other.line == problem.line &&
@@ -505,6 +509,16 @@ std::string Check::text() const {
     for (const auto &problem : problems) {
         result += problem.text() + "\n\n";
     }
+    if (!gpu.empty()) {
+        result += lock_screen
+                      ? "The lock screen does not use the graphics card, so these show their "
+                        "fallback:\n"
+                      : "Minnow loads the graphics driver while one of these is shown:\n";
+        for (const auto &reason : gpu) {
+            result += "    " + reason.place + ": " + std::string(describe(reason.feature)) + "\n";
+        }
+        result += '\n';
+    }
     const auto errors = std::ranges::count(problems, Problem::Severity::error, &Problem::severity);
     const auto found = static_cast<std::size_t>(errors);
     result += problems.empty() ? "No problems. "
@@ -533,7 +547,15 @@ std::string Check::json() const {
         }
         result += "]}";
     }
-    return result + "\n], \"output\": " + quoted(output) + "}\n";
+    result += "\n], \"gpu\": [";
+    for (const auto &reason : gpu) {
+        const auto end = reason.place.rfind(':');
+        result += &reason == gpu.data() ? "" : ", ";
+        result += R"({"file": )" + quoted(reason.place.substr(0, end)) + R"(, "line": )" +
+                  reason.place.substr(end + 1) + R"(, "need": )" +
+                  quoted(describe(reason.feature)) + "}";
+    }
+    return result + "], \"output\": " + quoted(output) + "}\n";
 }
 
 Check check_file(Loop &loop, const std::string &folder, const std::string &file,
