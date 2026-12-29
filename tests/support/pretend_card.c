@@ -82,3 +82,13 @@ int drmCloseBufferHandle(int device, uint32_t handle) {
     (void)handle;
     return 0;
 }
+
+// A graphics card tells everybody who reads a picture to wait until it is drawn. The
+// software renderer cannot, so wlroots would say that a picture of a window is ready while
+// it is still being copied, and Minnow would sometimes show it half done. So here the
+// compositor waits for its drawing itself.
+void glFlush(void) {
+    void (*finish)(void);
+    *(void **)&finish = dlsym(RTLD_NEXT, "glFinish");
+    finish();
+}

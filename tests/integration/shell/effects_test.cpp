@@ -216,9 +216,7 @@ TEST_P(EffectsTest, TheProgramCanEndWhileItIsShown) {
     EXPECT_EQ(log(), "");
 }
 
-// Fails about once in five runs: after a change of size, the picture sometimes stays as it was
-// until the window changes again.
-TEST_P(EffectsTest, DISABLED_PreviewsFollowTheSizeOfAWindow) {
+TEST_P(EffectsTest, PreviewsFollowTheSizeOfAWindow) {
     start_programs();
     tell({"open", "two"});
     tell({"open", "one"}); // so none has the whole monitor on Sway
@@ -320,8 +318,7 @@ TEST_P(TwoMonitorsTest, APictureCanBeShownOnEachMonitor) {
     EXPECT_EQ(log(), "");
 }
 
-// Fails about once in five runs, as the previous one does, after a monitor comes or goes.
-TEST_P(TwoMonitorsTest, DISABLED_PreviewsFollowTheMonitors) {
+TEST_P(TwoMonitorsTest, PreviewsFollowTheMonitors) {
     start_programs();
     tell({"open", "one"});
     start(previews({}, R"(monitor = "HEADLESS-1",)"));
