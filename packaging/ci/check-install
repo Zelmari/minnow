@@ -1,0 +1,61 @@
+#!/bin/bash
+# Install a Minnow package in a fresh fedora:45 or ubuntu:26.04 container and check
+# that every program finds its libraries and starts, and that a config with text and
+# an SVG picture draws. Each program may link only one HarfBuzz.
+# Usage: packaging/ci/check-install PACKAGE OUTPUT_DIRECTORY
+#   OUTPUT_DIRECTORY receives the picture it drew.
+set -euo pipefail
+package=$(realpath -- "$1"); out=$(realpath -m -- "$2"); mkdir -p "$out"
+source /etc/os-release
+case $ID in
+  fedora) dnf -y -q install "$package"; libraries=/usr/lib64 ;;
+  ubuntu) export DEBIAN_FRONTEND=noninteractive; apt-get update -qq
+          apt-get install -y -qq "$package" >/dev/null; libraries=/usr/lib/x86_64-linux-gnu ;;
+  *) echo "Not Fedora or Ubuntu" >&2; exit 1 ;;
+esac
+set -x
+
+for program in minnow minnowctl minnow-lock; do "$program" --version; done
+# Every program and library of the package finds what it links.
+for file in /usr/bin/minnow* /usr/libexec/minnow/* "$libraries"/minnow/*.so*; do
+  [[ -L $file ]] && continue
+  missing=$(ldd "$file" | grep 'not found' || true)
+  [[ -z $missing ]] || { echo "$file: $missing" >&2; exit 1; }
+  copies=$(ldd "$file" | grep -c 'libharfbuzz\.so' || true)
+  (( copies <= 1 )) || { echo "$file links $copies HarfBuzz libraries" >&2; exit 1; }
+done
+# Loaded while running, so ldd does not see them.
+for library in libfontconfig.so.1 libpipewire-0.3.so.0 librsvg-2.so.2 libsystemd.so.0 \
+    libEGL.so.1 libgbm.so.1; do
+  ldconfig -p | grep -q "$library" || { echo "$library is missing" >&2; exit 1; }
+done
+ldconfig -p | grep -q libharfbuzz-raster.so.0 || ls "$libraries"/minnow/libharfbuzz-raster.so.0 ||
+  echo "::warning::No libharfbuzz-raster.so.0: color fonts of the newest kind are drawn without colors"
+test -f /etc/pam.d/login
+
+export HOME=$(mktemp -d)
+minnow init
+minnow check
+cat > "$HOME/dot.svg" <<'SVG'
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><circle cx="12" cy="12" r="10" fill="#e01b24"/></svg>
+SVG
+cat > "$HOME/picture.lua" <<LUA
+local ui = require("minnow.ui")
+ui.bar {
+  position = "top", height = 40, background = "#1e1e2e", color = "#cdd6f4",
+  content = function()
+    return ui.row { ui.text { "Minnow on $ID" }, ui.image { source = "$HOME/dot.svg", width = 24, height = 24 } }
+  end,
+}
+LUA
+minnow check "$HOME/picture.lua"
+minnow shot --config "$HOME/picture.lua" --monitor 400x60 "$out/shot-$ID.png" 2>&1 | tee "$HOME/shot.log"
+if grep -i 'could not\|cannot\|not found' "$HOME/shot.log"; then exit 1; fi
+test -s "$out/shot-$ID.png"
+# The image helper links no HarfBuzz, and loads librsvg for SVG files, which brings
+# the distribution's. The libraries that librsvg needs are found without Minnow's
+# RUNPATH, which counts only for the program's own. So it too has one HarfBuzz.
+if ldd /usr/libexec/minnow/minnow-image | grep harfbuzz; then exit 1; fi
+rsvg=$(ldconfig -p | awk '/librsvg-2\.so\.2 / {print $NF; exit}')
+(( $(ldd "$rsvg" | grep -c 'libharfbuzz\.so') == 1 ))
+echo "Minnow works on $PRETTY_NAME"
