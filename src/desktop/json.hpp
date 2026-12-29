@@ -31,7 +31,7 @@ inline std::string_view json_text(yyjson_val *object, const char *key) noexcept 
 }
 
 inline std::optional<std::uint64_t> json_number(yyjson_val *object, const char *key) noexcept {
-    const auto *value = yyjson_obj_get(object, key);
+    auto *value = yyjson_obj_get(object, key);
     return yyjson_is_uint(value) ? std::optional(yyjson_get_uint(value)) : std::nullopt;
 }
 
