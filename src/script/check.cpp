@@ -392,7 +392,7 @@ Check check(Loop &loop, const std::string &folder, const std::string &file,
     return result;
 }
 
-std::string quoted(std::string_view text) {
+std::string json_quoted(std::string_view text) {
     std::string result = "\"";
     for (std::size_t at = 0; at < text.size();) {
         const auto [character, length] = text::decode(text, at);
@@ -535,15 +535,15 @@ std::string Check::json() const {
         result += &problem == problems.data() ? "\n" : ",\n";
         result += R"(  {"severity": )";
         result += problem.severity == Problem::Severity::error ? R"("error")" : R"("warning")";
-        result += R"(, "file": )" + quoted(problem.file);
+        result += R"(, "file": )" + json_quoted(problem.file);
         result += R"(, "line": )" + std::to_string(problem.line);
         result += R"(, "column": )" + std::to_string(problem.column);
-        result += R"(, "message": )" + quoted(problem.message);
+        result += R"(, "message": )" + json_quoted(problem.message);
         result += R"(, "suggestion": )" +
-                  (problem.suggestion.empty() ? "null" : quoted(problem.suggestion));
+                  (problem.suggestion.empty() ? "null" : json_quoted(problem.suggestion));
         result += R"(, "trace": [)";
         for (const auto &entry : problem.trace) {
-            result += (&entry == problem.trace.data() ? "" : ", ") + quoted(entry);
+            result += (&entry == problem.trace.data() ? "" : ", ") + json_quoted(entry);
         }
         result += "]}";
     }
@@ -551,11 +551,11 @@ std::string Check::json() const {
     for (const auto &reason : gpu) {
         const auto end = reason.place.rfind(':');
         result += &reason == gpu.data() ? "" : ", ";
-        result += R"({"file": )" + quoted(reason.place.substr(0, end)) + R"(, "line": )" +
+        result += R"({"file": )" + json_quoted(reason.place.substr(0, end)) + R"(, "line": )" +
                   reason.place.substr(end + 1) + R"(, "need": )" +
-                  quoted(describe(reason.feature)) + "}";
+                  json_quoted(describe(reason.feature)) + "}";
     }
-    return result + "], \"output\": " + quoted(output) + "}\n";
+    return result + "], \"output\": " + json_quoted(output) + "}\n";
 }
 
 Check check_file(Loop &loop, const std::string &folder, const std::string &file,
