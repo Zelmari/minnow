@@ -437,6 +437,57 @@ TEST_F(AdminTest, KeepsAnAnswerThatComesBeforeTheQuestion) {
     }
 }
 
+// Closing the helper before PAM has the password would count as a failed login, even
+// for the right one. polkit grants nothing after a cancel anyway.
+TEST_F(AdminTest, ACancelRightAfterEnterLetsPamHaveThePassword) {
+    start();
+    ask({});
+    EXPECT_TRUE(answer("password"));
+    helper_ready();
+    admin.cancel(prompt->id);
+    EXPECT_TRUE(admin.answer(prompt->id, std::string_view("another"), false));
+    EXPECT_TRUE(admin.pick_user(prompt->id, own_name));
+    settle();
+    EXPECT_EQ(polkit->outcomes["cookie"], "") << "it waits for the question";
+    EXPECT_TRUE(helper.listening);
+    helper.say(password_question);
+    EXPECT_EQ(outcome(), cancelled);
+    until([&] { return !prompt && !helper.listening; });
+    EXPECT_EQ(helper.lines, (std::vector<std::string>{own_name, "cookie", "password"}));
+
+    // Anything else ends it at once, without the password.
+    const std::pair<std::string, std::string> others[] = {
+        {"info", "PAM_TEXT_INFO Place your finger\n"},
+        {"visible", "PAM_PROMPT_ECHO_ON Name: \n"},
+        {"failure", "FAILURE\n"},
+        {"success", "SUCCESS\n"}};
+    for (const auto &[cookie, said] : others) {
+        SCOPED_TRACE(cookie);
+        const int before = helper.attempts;
+        ask({.cookie = cookie});
+        EXPECT_TRUE(answer("password"));
+        until([&] { return helper.attempts > before; });
+        helper_ready();
+        admin.cancel(prompt->id);
+        helper.say(said);
+        EXPECT_EQ(outcome(cookie), cancelled);
+        until([&] { return !prompt && !helper.listening; });
+        EXPECT_EQ(helper.lines.size(), 2U);
+    }
+
+    // A second cancel does not wait.
+    const int before = helper.attempts;
+    ask({.cookie = "twice"});
+    EXPECT_TRUE(answer("password"));
+    until([&] { return helper.attempts > before; });
+    helper_ready();
+    admin.cancel(prompt->id);
+    admin.cancel(prompt->id);
+    EXPECT_EQ(outcome("twice"), cancelled);
+    until([&] { return !prompt && !helper.listening; });
+    EXPECT_EQ(helper.lines.size(), 2U);
+}
+
 TEST_F(AdminTest, RefusesPasswordsThatTheConfigKnows) {
     start();
     ask({});
