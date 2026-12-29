@@ -1,0 +1,59 @@
+name = "minnow.monitors"
+summary = "Turn the monitors off, and on again."
+description = """
+To put a window on a monitor, see [the options of windows](ui.md). This module is about their power.
+
+Most compositors do not turn monitors on by themselves when somebody presses a key. So always say when they should go on, best with an [idle watch](idle.md) as above. They also go on when Minnow ends, and when a new config does not set this. Only after a crash of Minnow they stay off until it runs again. As a systemd service, that is a second later. If your compositor starts Minnow, nobody starts it again, so give your compositor a key for that, or one that turns the monitors on.
+
+A monitor that you plug in while the others are off goes off too. Some monitors unplug themselves when they are turned off, and come back at once. If one does that twice, it stays on.
+
+Your compositor must support `wlr-output-power-management-unstable-v1`. Sway, labwc, Hyprland and niri do. Seaside does not: it turns monitors off by itself, see `[idle]` in its config.
+"""
+provided_by_shell = true
+example = '''
+local minnow = require("minnow")
+local idle = require("minnow.idle")
+local monitors = require("minnow.monitors")
+
+-- Off after 10 minutes, and on as soon as somebody returns.
+if monitors.can_sleep then
+  local away = idle.watch { after = 600 }
+  minnow.watch(function() monitors.asleep = away.idle end)
+end
+'''
+
+[[field]]
+name = "can_sleep"
+type = "boolean"
+early = true
+summary = "Whether the compositor lets Minnow turn monitors off."
+synonyms = ["available", "supported", "can_turn_off"]
+sample = true
+
+[[field]]
+name = "asleep"
+type = "boolean"
+writable = true
+default = false
+summary = "Set it to `true` to turn all monitors off, and to `false` to turn them on, also if another program has turned them off. `true` is an error if `can_sleep` is `false`."
+synonyms = ["off", "on", "power", "dpms", "sleep", "turned_off"]
+sample = false
+example = '''
+-- A command for a key: minnowctl call monitors-off
+local minnow = require("minnow")
+local idle = require("minnow.idle")
+local monitors = require("minnow.monitors")
+
+local away
+minnow.command("monitors-off", function()
+  monitors.asleep = true
+  away = away or idle.watch {
+    after = 1,
+    on_return = function()
+      monitors.asleep = false
+      away:stop()
+      away = nil
+    end,
+  }
+end)
+'''

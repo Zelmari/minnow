@@ -10,10 +10,14 @@
 #include <cstdarg>
 #include <cstring>
 #include <fcntl.h>
+#include <poll.h>
 #include <sys/epoll.h>
 
 namespace minnow::wayland {
 namespace {
+
+// For a compositor that hangs while the program ends.
+constexpr auto last_patience = std::chrono::seconds(1);
 
 struct Known {
     const wl_interface *interface;
@@ -31,8 +35,10 @@ constexpr std::array<Known, protocol_count> known{{
     {&wp_cursor_shape_manager_v1_interface, 1},
     {&zxdg_decoration_manager_v1_interface, 1},
     {&wp_fractional_scale_manager_v1_interface, 1},
+    {&zwp_idle_inhibit_manager_v1_interface, 1},
     {&ext_idle_notifier_v1_interface, 2},
     {&zwlr_layer_shell_v1_interface, 4},
+    {&zwlr_output_power_manager_v1_interface, 1},
     {&ext_session_lock_manager_v1_interface, 1},
     {&wp_single_pixel_buffer_manager_v1_interface, 1},
     {&zwp_text_input_manager_v3_interface, 1},
@@ -154,9 +160,62 @@ Connection::Connection(Loop &loop, wl_display *display)
 Connection::~Connection() {
     if (!lost_) {
         wl_display_flush(display_);
+        if (internal_->wait_at_end) {
+            internal_->wait_for_compositor();
+        }
     }
     internal_.reset();
     wl_display_disconnect(display_);
+}
+
+void Connection::Internal::wait_for_compositor() const {
+    auto *display = connection.display_;
+    // A queue of its own, so that nobody hears of any other event here.
+    const std::unique_ptr<wl_event_queue, void (*)(wl_event_queue *)> queue(
+        wl_display_create_queue(display), wl_event_queue_destroy);
+    const std::unique_ptr<void, void (*)(void *)> wrapper(wl_proxy_create_wrapper(display),
+                                                          wl_proxy_wrapper_destroy);
+    if (!queue || !wrapper) {
+        return;
+    }
+    wl_proxy_set_queue(static_cast<wl_proxy *>(wrapper.get()), queue.get());
+    bool answered = false;
+    constexpr wl_callback_listener listener{.done = [](void *data, wl_callback *, std::uint32_t) {
+        *static_cast<bool *>(data) = true;
+    }};
+    const Owned<wl_callback> sync(wl_display_sync(static_cast<wl_display *>(wrapper.get())));
+    wl_callback_add_listener(sync.get(), &listener, &answered);
+
+    const auto end = Loop::Clock::now() + last_patience;
+    while (!answered) {
+        while (wl_display_prepare_read_queue(display, queue.get()) != 0) {
+            if (wl_display_dispatch_queue_pending(display, queue.get()) < 0) {
+                return;
+            }
+        }
+        if (answered) {
+            wl_display_cancel_read(display);
+            return;
+        }
+        const bool blocked = wl_display_flush(display) < 0 && errno == EAGAIN;
+        pollfd item{.fd = wl_display_get_fd(display),
+                    .events = static_cast<short>(blocked ? POLLIN | POLLOUT : POLLIN),
+                    .revents = 0};
+        const auto left = std::chrono::ceil<std::chrono::milliseconds>(end - Loop::Clock::now());
+        const int count = left.count() > 0 ? poll(&item, 1, static_cast<int>(left.count())) : 0;
+        if (count <= 0 && !(count < 0 && errno == EINTR)) {
+            wl_display_cancel_read(display);
+            return;
+        }
+        if (count < 0 || (item.revents & ~POLLOUT) == 0) {
+            wl_display_cancel_read(display);
+        } else if (wl_display_read_events(display) < 0) {
+            return;
+        }
+        if (wl_display_dispatch_queue_pending(display, queue.get()) < 0) {
+            return;
+        }
+    }
 }
 
 Connection::Internal::Internal(Connection &connection) : connection(connection) {}

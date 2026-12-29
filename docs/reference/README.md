@@ -11,8 +11,11 @@
 - [minnow.brightness](brightness.md): The brightness of built-in monitors and of keyboards.
 - [minnow.clipboard](clipboard.md): What was copied: text and pictures, with a history.
 - [minnow.files](files.md): Read, write and watch files.
+- [minnow.idle](idle.md): Do something when nobody uses the computer, and when somebody returns.
+- [minnow.lock](lock.md): Lock the screen, and lock it before the computer sleeps.
 - [minnow.lock_screen](lock_screen.md): What the lock screen has to say. Only for `lock.lua`.
 - [minnow.media](media.md): What music and video players are playing, and buttons to control them.
+- [minnow.monitors](monitors.md): Turn the monitors off, and on again.
 - [minnow.network](network.md): The connection in use, Wi-Fi networks, VPNs and airplane mode.
 - [minnow.notifications](notifications.md): Receives notifications from programs, for you to show.
 - [minnow.power](power.md): Suspend, restart, turn off, and how the computer trades speed for power.

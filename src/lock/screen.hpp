@@ -49,6 +49,8 @@ class Screen {
     // Goes back to the built-in look, for example because a config is broken. May
     // be called from inside of the look.
     void use_built_in_look();
+    // Unlocks without a password. Not before asked() has run.
+    void unlock();
 
   private:
     class Monitor;
@@ -78,6 +80,7 @@ class Screen {
     bool waiting_ = false; // for the keyboard
     bool told_ = false;    // that the desktop is hidden
     bool plain_ = false;   // it has the built-in look
+    bool unlocking_ = false;
     bool ended_ = false;
     std::vector<std::shared_ptr<void>> listeners_;
 };

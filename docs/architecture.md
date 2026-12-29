@@ -76,6 +76,8 @@ window.request_frame();                   // calls both once the monitor is read
 - **Room for shadows.** `around` in the options is room for a shadow outside of the content. Sizes, margins, reserved space and popups all count from the content, only `size()` and the picture include the room. If just the room changes, the window sends everything together with the next picture, without waiting for the compositor. Positions of the pointer and of fingers count from the content as well, so nothing changes for them. For that, the window notes when the compositor begins to count from the new place. While a button or finger is down, the room above and to the left stays as it is, because some compositors go on counting from the old place. If a layer window has popups, they ask for their new places first (`LayerWindow::move_popups_first()`), and then everything moves in the same frame. At fractional scales the room is rounded up to whole real pixels.
 - **Changes in any order.** The owner may hide or destroy windows in every call, except that `prepare()` and `paint()` may only hide. `closed()` always comes from the loop, never from inside `hide()`.
 - **Nothing blocks.** `Connection::connect` returns at once, and `on_ready` follows. If the compositor is gone, `on_lost` says why.
+- **Last words.** Compositors drop what they have not read when a program is gone. A part that must be heard, such as `MonitorPower`, says so, and then the connection waits for an answer at its end, for a second at most.
+- **`KeepAwake` has a window.** Compositors only respect an idle inhibitor whose window can be seen, so it shows a single transparent pixel.
 - **Protocols, not names.** `connection.supports(Protocol::layer_shell)` tells what works. Nothing asks which compositor is running, except for what no protocol tells: `desktop` uses the sockets of some compositors, and `Screen::popups_lose_keyboard()` works around a fault of Sway.
 - **Keys of a popup** arrive at different windows: labwc and Seaside send them to the popup, Sway and niri to the bar or panel it belongs to, and to another program if that has no keyboard. So `LayerWindow` borrows the keyboard before such a popup appears, and `Seat` passes keys and input methods on to the innermost popup that wants them. Owners never notice the difference.
 - **The keyboard costs memory**, about 400 KiB for the layout, so it is only loaded while one of our windows has the focus.
@@ -251,6 +253,9 @@ A service in `src/service/` knows nothing about Lua. `NAME_module.cpp` connects 
 - **Apps** are read when a launcher opens and forgotten when it closes. This is faster than it sounds: 300 apps take 4 ms. Each folder is listed by itself, so that one on a dead drive only hides its own apps.
 - **Settings** never let a default replace a saved value because their file came late. After `get` had nothing to tell, `set` fails until the file has been read. If something in it was missed, the shell loads the config again. It also does that if the config has not loaded because it could not save something.
 - **Brightness** writes to `/sys` if it may, and otherwise asks logind.
+- **Locking**: `ScreenLock` starts `minnow-lock` with `Process::Options::stays`, so that it goes on without Minnow, and gives it a scope of its own like a launched program. logind is asked only if a config sets `before_sleep` or follows its requests.
+- **Idle**: the compositor keeps the time. Watches with the same time share one timer, also those of the old and the new config during a reload, so a reload while nobody is there changes nothing.
+- **Monitors** stay off when a program that has turned them off crashes. So the module leaves a file, `$XDG_RUNTIME_DIR/minnow/DISPLAY.asleep`, while they are off, and the next Minnow turns them on.
 - **Programs** that a config starts end with the scope they were started in, together with everything they started. An `Object` learns its scope through `belong_to()`. They are also in the systemd service of Minnow, so nothing of them is left after a crash.
 - **Launched programs**, with `apps.launch` or `process.launch`, are on their own. `AppScopes` asks the systemd of the user to move each one into a scope of its own, `app-minnow-NAME-PID.scope`, once it runs. Nobody waits for that. Without such a systemd, the program stays where it is.
 
@@ -327,6 +332,7 @@ ui.bar {
 | `minnow.ui` | Windows (`bar`, `panel`, `popup`, `window`) and elements |
 | `minnow.time`, `windows`, `workspaces` | The desktop |
 | `minnow.battery`, `brightness`, `audio`, `network`, `bluetooth`, `media`, `tray`, `system`, `power` | The computer |
+| `minnow.idle`, `lock`, `monitors` | Nobody there: lock the screen, turn the monitors off |
 | `minnow.process`, `files`, `settings`, `apps`, `clipboard`, `notifications` | Building blocks |
 
 `require` starts nothing. A service starts when one of its fields is first read inside something visible.
@@ -391,6 +397,8 @@ Three processes, each with as little as possible to do:
 - **The config only sees `Status`**: how many letters there are, never which. It gets no keys and no clicks. What it draws is made opaque.
 - **Nobody is waited for.** Messages that nobody reads are lost (`complain.hpp`).
 - **PAM decides how fast somebody can try.** Its delay after a wrong password must not be skipped, so an attempt that has the password goes on after Escape, and only its answer is ignored. An attempt without one ends at once, and no module hears of it, because `pam_faillock` would count it.
+- **Others can see the lock.** Once the desktop is hidden, the supervisor listens on a socket, `$XDG_RUNTIME_DIR/minnow/DISPLAY.lock`, and never accepts anybody. Whoever can connect, or finds its queue full, knows that the screen is locked, and the kernel hangs up when it is over, also after a crash. A file could not do that: it stays, or it looks unlocked too early. The supervisor closes the socket as soon as the desktop can be seen again, or when the compositor is gone, and no lock screen keeps a copy, because one that hangs could outlive the lock.
+- **`--unlock-fd`** is for whoever started it. The end of that program unlocks nothing.
 - **Closed to other programs.** Both programs are installed with mode 0711, so that the kernel lets nobody else of the same user look into them, and switch off core dumps. Libwayland still has the codes of the last keys in its buffer, and PAM modules make copies of their own.
 
 Tests never use the PAM files or accounts of the computer: `tests/support/fake_auth.cpp` takes the place of `minnow-auth`, and `test-minnow-auth` reads PAM files from a folder of the test.

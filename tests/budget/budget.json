@@ -20,14 +20,14 @@
   "lock": {
     "private_kib": 4724,
     "threads": 2,
-    "open_files": 15,
+    "open_files": 16,
     "wakeups_per_minute": 0,
     "cpu_ms_per_minute": 0
   },
   "lock-clock": {
     "private_kib": 4724,
     "threads": 2,
-    "open_files": 16,
+    "open_files": 17,
     "wakeups_per_minute": 4,
     "cpu_ms_per_minute": 6
   },

@@ -14,10 +14,12 @@
 #include "ext-idle-notify-v1-client.h"
 #include "ext-session-lock-v1-client.h"
 #include "fractional-scale-v1-client.h"
+#include "idle-inhibit-unstable-v1-client.h"
 #include "single-pixel-buffer-v1-client.h"
 #include "text-input-unstable-v3-client.h"
 #include "viewporter-client.h"
 #include "wlr-data-control-unstable-v1-client.h"
+#include "wlr-output-power-management-unstable-v1-client.h"
 #include "xdg-activation-v1-client.h"
 #include "xdg-decoration-unstable-v1-client.h"
 #include "xdg-output-unstable-v1-client.h"
@@ -65,8 +67,10 @@ MINNOW_PROTOCOL(ext_data_control_manager_v1, clipboard);
 MINNOW_PROTOCOL(wp_cursor_shape_manager_v1, cursor_shape);
 MINNOW_PROTOCOL(zxdg_decoration_manager_v1, decoration);
 MINNOW_PROTOCOL(wp_fractional_scale_manager_v1, fractional_scale);
+MINNOW_PROTOCOL(zwp_idle_inhibit_manager_v1, idle_inhibit);
 MINNOW_PROTOCOL(ext_idle_notifier_v1, idle_notify);
 MINNOW_PROTOCOL(zwlr_layer_shell_v1, layer_shell);
+MINNOW_PROTOCOL(zwlr_output_power_manager_v1, output_power);
 MINNOW_PROTOCOL(ext_session_lock_manager_v1, session_lock);
 MINNOW_PROTOCOL(wp_single_pixel_buffer_manager_v1, single_pixel);
 MINNOW_PROTOCOL(zwp_text_input_manager_v3, text_input);

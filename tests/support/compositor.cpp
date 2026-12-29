@@ -19,11 +19,13 @@
 #include "ext-image-copy-capture-v1-server.h"
 #include "ext-session-lock-v1-server.h"
 #include "fractional-scale-v1-server.h"
+#include "idle-inhibit-unstable-v1-server.h"
 #include "linux-dmabuf-v1-server.h"
 #include "single-pixel-buffer-v1-server.h"
 #include "text-input-unstable-v3-server.h"
 #include "viewporter-server.h"
 #include "wlr-data-control-unstable-v1-server.h"
+#include "wlr-output-power-management-unstable-v1-server.h"
 #include "xdg-activation-v1-server.h"
 #include "xdg-decoration-unstable-v1-server.h"
 #include "xdg-output-unstable-v1-server.h"
@@ -1558,6 +1560,83 @@ struct Compositor::Binder {
         wl_resource_set_implementation(resource, &impl, data, nullptr);
     }
 
+    static void bind_idle_inhibit(wl_client *client, void *data, std::uint32_t version,
+                                  std::uint32_t id) {
+        static const struct zwp_idle_inhibitor_v1_interface inhibitor{.destroy = destroy};
+        static const struct zwp_idle_inhibit_manager_v1_interface impl{
+            .destroy = destroy,
+            .create_inhibitor =
+                [](wl_client *client, wl_resource *manager, std::uint32_t id,
+                   wl_resource *surface) {
+                    struct Item {
+                        Compositor &compositor;
+                        Surface *surface;
+                        bool counted;
+                    };
+                    auto *self = data_of<Compositor>(manager);
+                    // Like Sway, which looks only once whether the window can be seen.
+                    auto *item = new Item(*self, data_of<Surface>(surface),
+                                          data_of<Surface>(surface)->mapped);
+                    if (item->counted) {
+                        self->inhibitors.push_back(item->surface);
+                    }
+                    auto *resource =
+                        wl_resource_create(client, &zwp_idle_inhibitor_v1_interface, 1, id);
+                    wl_resource_set_implementation(
+                        resource, &inhibitor, item, [](wl_resource *resource) {
+                            const std::unique_ptr<Item> gone(data_of<Item>(resource));
+                            if (!gone->counted) {
+                                return;
+                            }
+                            auto &all = gone->compositor.inhibitors;
+                            if (const auto found = std::ranges::find(all, gone->surface);
+                                found != all.end()) {
+                                all.erase(found);
+                            }
+                        });
+                },
+        };
+        auto *resource = wl_resource_create(client, &zwp_idle_inhibit_manager_v1_interface,
+                                            static_cast<int>(version), id);
+        wl_resource_set_implementation(resource, &impl, data, nullptr);
+    }
+
+    static void bind_output_power(wl_client *client, void *data, std::uint32_t version,
+                                  std::uint32_t id) {
+        static const struct zwlr_output_power_v1_interface power{
+            .set_mode =
+                [](wl_client *, wl_resource *resource, std::uint32_t mode) {
+                    auto *self = data_of<Compositor>(resource);
+                    ++self->power_requests;
+                    for (const auto &item : self->powers) {
+                        if (item->resource == resource) {
+                            self->asleep[item->output] = mode == ZWLR_OUTPUT_POWER_V1_MODE_OFF;
+                        }
+                    }
+                },
+            .destroy = destroy,
+        };
+        static const struct zwlr_output_power_manager_v1_interface impl{
+            .get_output_power =
+                [](wl_client *client, wl_resource *manager, std::uint32_t id, wl_resource *output) {
+                    auto *self = data_of<Compositor>(manager);
+                    auto *resource =
+                        wl_resource_create(client, &zwlr_output_power_v1_interface, 1, id);
+                    self->powers.push_back(
+                        std::make_unique<Power>(resource, data_of<Output>(output)->name));
+                    wl_resource_set_implementation(resource, &power, self, [](wl_resource *gone) {
+                        std::erase_if(data_of<Compositor>(gone)->powers,
+                                      [&](const auto &item) { return item->resource == gone; });
+                    });
+                    zwlr_output_power_v1_send_mode(resource, ZWLR_OUTPUT_POWER_V1_MODE_ON);
+                },
+            .destroy = destroy,
+        };
+        auto *resource = wl_resource_create(client, &zwlr_output_power_manager_v1_interface,
+                                            static_cast<int>(version), id);
+        wl_resource_set_implementation(resource, &impl, data, nullptr);
+    }
+
     static void bind_session_lock(wl_client *client, void *data, std::uint32_t version,
                                   std::uint32_t id) {
         static const struct ext_session_lock_surface_v1_interface surface_impl{
@@ -1716,6 +1795,7 @@ Compositor::Compositor(Loop &loop, Options options)
           "zxdg_decoration_manager_v1", "wp_single_pixel_buffer_manager_v1",
           "ext_background_effect_manager_v1", "wp_cursor_shape_manager_v1",
           "zwp_text_input_manager_v3", "xdg_activation_v1", "ext_idle_notifier_v1",
+          "zwp_idle_inhibit_manager_v1", "zwlr_output_power_manager_v1",
           "ext_session_lock_manager_v1", "ext_data_control_manager_v1", "zwp_linux_dmabuf_v1"}) {
         if (!std::ranges::contains(options_.without, interface)) {
             announce(interface);
@@ -1769,6 +1849,7 @@ void Compositor::freeze(bool frozen) {
 
 void Compositor::read_requests() {
     wl_event_loop_dispatch(wl_display_get_event_loop(display_), 0);
+    wl_display_flush_clients(display_);
 }
 
 void Compositor::accept(Fd client) {
@@ -1811,6 +1892,8 @@ void Compositor::announce(std::string_view interface) {
         {&zwp_text_input_manager_v3_interface, 1, Binder::bind_text_input},
         {&xdg_activation_v1_interface, 1, Binder::bind_activation},
         {&ext_idle_notifier_v1_interface, 2, Binder::bind_idle},
+        {&zwp_idle_inhibit_manager_v1_interface, 1, Binder::bind_idle_inhibit},
+        {&zwlr_output_power_manager_v1_interface, 1, Binder::bind_output_power},
         {&ext_session_lock_manager_v1_interface, 1, Binder::bind_session_lock},
         {&ext_data_control_manager_v1_interface, 1, Binder::bind_clipboard},
         {&zwp_linux_dmabuf_v1_interface, 4, Binder::bind_dmabuf},
