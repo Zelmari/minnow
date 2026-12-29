@@ -21,6 +21,7 @@
 #include <sys/file.h>
 #include <sys/inotify.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <system_error>
 #include <thread>
 #include <unistd.h>
@@ -381,6 +382,8 @@ class Turn {
   private:
     // Of one that does not know its file yet. As long as the others.
     static constexpr std::string_view searching = "not-yet-known----";
+    // How long the others wait for that, in milliseconds.
+    static constexpr int search_patience = 500;
 
     static std::string group_of(const std::string &name) {
         std::array<char, 32> text;
@@ -396,12 +399,16 @@ class Turn {
                       AT_SYMLINK_FOLLOW) == 0 ||
                errno == EEXIST;
     }
-    // A second lock on the same file, held only during the search.
-    static bool lock_search(const Fd &file, short type, bool patient) {
+    // A second lock on the same file, held only during the search. The process that looks
+    // holds the first byte, its helper the second one, and the others wait for both.
+    enum class Holder : std::uint8_t { writer, helper, both };
+    static bool lock_search(const Fd &file, short type, bool patient,
+                            Holder holder = Holder::writer) {
         struct flock lock{};
         lock.l_type = type;
         lock.l_whence = SEEK_SET;
-        lock.l_len = 1;
+        lock.l_start = holder == Holder::helper ? 1 : 0;
+        lock.l_len = holder == Holder::both ? 2 : 1;
         int result = 0;
         do {
             result = fcntl(file.get(), patient ? F_OFD_SETLKW : F_OFD_SETLK, &lock);
@@ -422,24 +429,89 @@ class Turn {
             lock_search(lock_, F_UNLCK, false);
         }
     }
+    // Everybody waits for this. If the answer takes long, a helper tells them that only
+    // those who write to the same drive have to. Asking in another process instead would
+    // leave two of them waiting for the drive, and not even SIGKILL ends them. The helper
+    // takes over the lock of the search, so that nobody waits for the drive if it is
+    // killed.
     void find_file() {
-        // Everybody waits for this. It only changes the copy in this process.
-        errand_patience = std::chrono::milliseconds(500);
-        auto file = Errand::ask(path_, [this] { return real_path(path_); });
-        drive_ = destination(path_).drive;
-        bool ended = false;
-        if (!file) {
-            if (!drive_.empty() && join(group_of(drive_))) {
-                end_search();
-                ended = true;
+        std::array<int, 2> told{-1, -1};
+        std::array<int, 2> heard{-1, -1};
+        Fd told_end, heard_end;
+        pid_t helper = -1;
+        if (pipe2(told.data(), O_CLOEXEC) == 0) {
+            told_end.reset(told[1]);
+            const Fd answer(told[0]);
+            if (pipe2(heard.data(), O_CLOEXEC) == 0) {
+                heard_end.reset(heard[0]);
+                const Fd report(heard[1]);
+                helper = fork();
+                if (helper == 0) {
+                    told_end.reset();
+                    heard_end.reset();
+                    tell_after_patience(answer, report);
+                }
             }
-            file = real_path(path_);
-            drive_ = destination(path_).drive;
         }
+        char ready = 0;
+        ssize_t size = 0;
+        while (helper > 0 && (size = read(heard_end.get(), &ready, 1)) < 0 && errno == EINTR) {
+        }
+        if (size == 1) {
+            lock_search(lock_, F_UNLCK, false);
+        }
+        const auto file = real_path(path_);
+        // Before the helper ends, so that the others always have something to wait for.
+        const bool joined = join(group_of(file));
+        if (!joined) {
+            lock_search(lock_, F_WRLCK, false);
+        }
+        told_end.reset();
+        if (helper > 0) {
+            while (waitpid(helper, nullptr, 0) < 0 && errno == EINTR) {
+            }
+            std::array<char, 256> drive{};
+            // It may have joined the group of the drive.
+            if (const auto size = read(heard_end.get(), drive.data(), drive.size()); size > 0) {
+                const auto group = group_of(std::string(drive.data(), size));
+                if (!std::ranges::contains(groups_, group)) {
+                    groups_.push_back(group);
+                }
+            }
+        }
+        drive_ = destination(path_).drive;
         known_ = true;
-        if (join(group_of(*file)) && !ended) {
+        if (joined) {
             end_search();
         }
+    }
+    [[noreturn]] void tell_after_patience(const Fd &answer, const Fd &report) {
+        const Fd own(
+            open(("/proc/self/fd/" + std::to_string(lock_.get())).c_str(), O_RDWR | O_CLOEXEC));
+        if (!own || !lock_search(own, F_WRLCK, false, Holder::helper) ||
+            write(report.get(), "+", 1) != 1) {
+            _exit(0);
+        }
+        pollfd end{.fd = answer.get(), .events = POLLIN, .revents = 0};
+        int result = 0;
+        while ((result = poll(&end, 1, search_patience)) < 0 && errno == EINTR) {
+        }
+        if (result == 0) {
+            // Only what the kernel remembers, so this never waits for the drive.
+            const auto drive = destination(path_).drive;
+            // Before the name exists, so that the other process removes it in any case.
+            if (!drive.empty() &&
+                write(report.get(), drive.data(), drive.size()) ==
+                    static_cast<ssize_t>(drive.size()) &&
+                join(group_of(drive))) {
+                end_search();
+                _exit(0);
+            }
+            // Without a drive the disk is only slow, and everybody waits as before.
+            while (poll(&end, 1, -1) < 0 && errno == EINTR) {
+            }
+        }
+        _exit(0);
     }
 
     // Whether another one is at its end, or has found its file if that is what its name
@@ -451,7 +523,7 @@ class Turn {
             return errno == ENOENT;
         }
         if (name.starts_with(searching)) {
-            if (!lock_search(other, F_RDLCK, patient)) {
+            if (!lock_search(other, F_RDLCK, patient, Holder::both)) {
                 return false;
             }
         } else {
