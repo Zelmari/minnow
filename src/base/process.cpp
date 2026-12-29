@@ -3,6 +3,7 @@
 #include "base/errand.hpp"
 #include "base/fd.hpp"
 #include "base/files.hpp"
+#include "base/short_text.hpp"
 
 #include <algorithm>
 #include <array>
@@ -32,7 +33,7 @@ constexpr std::size_t max_descendants = 4096;
 constexpr auto patience_at_exit = std::chrono::milliseconds(500);
 
 // These are addressed to Minnow itself and would confuse a program it starts.
-constexpr std::array<std::string_view, 14> private_variables{
+constexpr std::array<ShortText<20>, 14> private_variables{
     "WAYLAND_SOCKET", "XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID", "NOTIFY_SOCKET",
     "LISTEN_FDS",     "LISTEN_PID",           "LISTEN_FDNAMES",     "WATCHDOG_PID",
     "WATCHDOG_USEC",  "INVOCATION_ID",        "JOURNAL_STREAM",     "MANAGERPID",
@@ -264,7 +265,8 @@ Result<Spawned> spawn(const Command &command, const Streams &streams) {
     for (char **entry = environ; *entry != nullptr; ++entry) {
         const std::string_view text(*entry);
         const auto name = text.substr(0, text.find('='));
-        if (std::ranges::find(private_variables, name) == private_variables.end() &&
+        if (std::ranges::none_of(private_variables,
+                                 [&](const auto &variable) { return variable == name; }) &&
             std::ranges::find(command.environment, name, &Command::Variable::name) ==
                 command.environment.end()) {
             environment.push_back(*entry);
