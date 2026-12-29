@@ -26,7 +26,7 @@ class WindowServer {
         wl_resource *resource = nullptr;
     };
 
-    explicit WindowServer(Compositor &compositor) : compositor_(compositor) {
+    explicit WindowServer(Compositor &compositor) {
         display_ = wl_global_get_display(compositor.outputs.front()->global);
         logger_.object = wl_display_add_protocol_logger(
             display_,
@@ -303,7 +303,6 @@ class WindowServer {
         wl_protocol_logger *object = nullptr;
     };
 
-    Compositor &compositor_;
     wl_display *display_;
     Logger logger_;
     wl_global *managers_, *lists_, *workspaces_;

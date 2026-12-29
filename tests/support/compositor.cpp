@@ -30,9 +30,17 @@
 #include "xdg-decoration-unstable-v1-server.h"
 #include "xdg-output-unstable-v1-server.h"
 #include "xdg-shell-server.h"
+// A parameter in this one has a name that C++ reserves.
+#ifdef __clang__
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wkeyword-macro"
+#endif
 #define namespace name_space
 #include "wlr-layer-shell-unstable-v1-server.h"
 #undef namespace
+#ifdef __clang__
+#pragma clang diagnostic pop
+#endif
 
 namespace minnow::test {
 namespace {

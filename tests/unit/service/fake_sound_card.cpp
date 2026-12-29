@@ -34,7 +34,7 @@ struct Card {
                                  {"headphones", "Headphones", "headphones", {1, 0.5F}, true}}};
     int active = 0;
     std::array<spa_param_info, 1> parameters{
-        SPA_PARAM_INFO(SPA_PARAM_Route, SPA_PARAM_INFO_READWRITE)};
+        {{SPA_PARAM_Route, SPA_PARAM_INFO_READWRITE, 0, 0, {}}}};
     pw_main_loop *loop = nullptr;
 };
 
