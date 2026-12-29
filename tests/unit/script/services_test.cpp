@@ -288,10 +288,11 @@ TEST_F(ServicesTest, BluetoothQuestionDuringReload) {
     const std::string radio = "/org/bluez/hci0";
     const std::string phone = radio + "/dev";
     peer->objects[radio]["org.bluez.Adapter1"] = {{"Powered", value("b", 1)}};
-    peer->objects[phone]["org.bluez.Device1"] = {
-        {"Adapter", value("o", radio)}, {"Address", value("s", "00:01")},
-        {"Alias", value("s", "Phone")}, {"Paired", value("b", 0)},
-        {"Connected", value("b", 0)}};
+    peer->objects[phone]["org.bluez.Device1"] = {{"Adapter", value("o", radio)},
+                                                 {"Address", value("s", "00:01")},
+                                                 {"Alias", value("s", "Phone")},
+                                                 {"Paired", value("b", 0)},
+                                                 {"Connected", value("b", 0)}};
     std::string agent;
     std::vector<Message> pairing;
     peer->on_call = [&](const Message &call) {
@@ -318,13 +319,13 @@ TEST_F(ServicesTest, BluetoothQuestionDuringReload) {
     go("pair");
     wait_for([&] { return pairing.size() == 1; });
     std::string answer;
-    peer->call(peer->method(agent, "/org/minnow/BluetoothAgent", "org.bluez.Agent1",
-                            "RequestConfirmation")
-                   .add("ou", phone.c_str(), 5U),
-               [&](const Message &reply) {
-                   const auto *error = sd_bus_message_get_error(reply.get());
-                   answer = error && error->name ? error->name : "ok";
-               });
+    peer->call(
+        peer->method(agent, "/org/minnow/BluetoothAgent", "org.bluez.Agent1", "RequestConfirmation")
+            .add("ou", phone.c_str(), 5U),
+        [&](const Message &reply) {
+            const auto *error = sd_bus_message_get_error(reply.get());
+            answer = error && error->name ? error->name : "ok";
+        });
     expect("prompt\tconfirm");
 
     // The new config shows the prompt again, or BlueZ hears no.
