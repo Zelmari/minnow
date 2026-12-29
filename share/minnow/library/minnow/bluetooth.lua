@@ -42,7 +42,7 @@
 ---@field exists boolean Whether it is still there.
 local bluetooth_device = {}
 
----Pairs with it. On the way, `prompt` may have a question. This takes three minutes at most. It is neither trusted nor connected for good afterwards, so most configs call `trust` and `connect` then.
+---Pairs with it. On the way, `prompt` may have a question. Read `prompt` before, or Minnow does not answer the questions of this pairing. This takes three minutes at most. It is neither trusted nor connected for good afterwards, so most configs call `trust` and `connect` then.
 ---@param on_done? fun(problem: minnow.bluetooth_problem?, message: string?) Runs when it is over. `problem` is `nil` if the device is paired. The device can be used in here, even if nothing shows it anymore.
 function bluetooth_device:pair(on_done) end
 

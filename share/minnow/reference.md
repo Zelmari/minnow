@@ -1626,7 +1626,7 @@ The Bluetooth radio, its devices, and pairing with new ones.
 
 It needs BlueZ, and never starts it.
 
-**Pairing:** `start_discovery` looks for devices, `nearby` lists them, and `pair` of a device begins. Many devices then need a code or a yes from the user. BlueZ asks Minnow for that while something in your config reads `prompt`, for example in the `open` of a window. Without it, only devices that need no answer can be paired. A question that nobody answers is refused, and nothing is trusted unless you call `trust`.
+**Pairing:** `start_discovery` looks for devices, `nearby` lists them, and `pair` of a device begins. Many devices then need a code or a yes from the user. BlueZ asks Minnow for that while something in your config reads `prompt`, for example in the `open` of a window. Without it, BlueZ asks another program instead, such as blueman. If there is none, BlueZ pairs without any question where the device allows it, so nobody compares a code to see that it is the right device. A question that nobody answers is refused, and nothing is trusted unless you call `trust`.
 
 **Devices choose their names,** so a stranger nearby can use the name of your headphones. Show `id` as well where it matters, and use `max_lines`, because names may be long.
 
@@ -1795,7 +1795,7 @@ A device, paired or nearby. It stays the same object when it gets paired. `exist
 
 ### `bluetooth_device:pair([on_done])`
 
-Pairs with it. On the way, `prompt` may have a question. This takes three minutes at most. It is neither trusted nor connected for good afterwards, so most configs call `trust` and `connect` then.
+Pairs with it. On the way, `prompt` may have a question. Read `prompt` before, or Minnow does not answer the questions of this pairing. This takes three minutes at most. It is neither trusted nor connected for good afterwards, so most configs call `trust` and `connect` then.
 
 - `on_done`: `function(problem, message)`. Runs when it is over. `problem` is `nil` if the device is paired. The device can be used in here, even if nothing shows it anymore. Can be left out.
 
