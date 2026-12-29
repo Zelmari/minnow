@@ -48,7 +48,8 @@ jobs:
           - name: clang
             packages: compiler-rt
             run: |
-              CC=clang CXX=clang++ meson setup build --buildtype=debug \
+              # Meson finds ccache by itself only when CC and CXX are not set.
+              CC="ccache clang" CXX="ccache clang++" meson setup build --buildtype=debug \
                 -Db_sanitize=address,undefined -Dcpp_rtti=true
               UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
                 meson test -C build --suite unit --print-errorlogs --timeout-multiplier 4
