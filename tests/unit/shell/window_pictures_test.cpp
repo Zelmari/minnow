@@ -206,11 +206,19 @@ TEST_F(WindowPicturesTest, AWindowThatDoesNotAnswerHasNoPicture) {
     mail.fault = Fault::silent;
     mail.always = true;
     start(bar("'mail'", "refresh_every = 5"));
+    expected = {"No picture of window mail. It did not answer within 'patience' of "
+                "window_pictures"};
     settle();
     EXPECT_NE(a().pixel(5, 10), red) << "too early";
     loop->skip(2s);
     until([&] { return a().pixel(5, 10) == red; });
     EXPECT_EQ(compositor->running_captures(), 0U);
+    // The same problem again is not logged again.
+    pass(5s);
+    EXPECT_EQ(mail.asked, 2);
+    pass(3s);
+    EXPECT_EQ(compositor->running_captures(), 0U);
+    EXPECT_EQ(messages, expected);
     // It gets another chance.
     mail.always = false;
     mail.fault = Fault::none;
@@ -224,6 +232,10 @@ TEST_F(WindowPicturesTest, WhatIsRefusedOrUnknownFallsBack) {
     secret.always = true;
     auto &turned = add("turned", green);
     turned.transform = WL_OUTPUT_TRANSFORM_90;
+    // A window that is not there is no problem: it may have closed.
+    expected = {
+        "No picture of window secret. The compositor could not take a picture of the window",
+        "No picture of window turned. The compositor sent it turned"};
     start(bar("'secret', 'turned', 'nobody', ''"));
     settle();
     for (const int x : {20, 60, 100, 140}) {
@@ -300,6 +312,7 @@ TEST_F(WindowPicturesTest, AFailureLeavesTheOldPicture) {
     start(bar("'mail'", "refresh_every = 5"));
     until([&] { return a().pixel(5, 10) == green; });
     mail.fault = Fault::unknown;
+    expected = {"No picture of window mail. The compositor could not take a picture of the window"};
     pass(6s);
     EXPECT_EQ(mail.asked, 2);
     EXPECT_EQ(a().pixel(5, 10), green);
@@ -312,6 +325,7 @@ TEST_F(WindowPicturesTest, AnotherOneCanBeAskedFor) {
     auto &mail = add("mail", green);
     auto &chat = add("chat", blue);
     chat.fault = Fault::unknown;
+    expected = {"No picture of window chat. The compositor could not take a picture of the window"};
     start(bar("'mail', 'chat'"));
     until([&] { return a().pixel(5, 10) == green && a().pixel(60, 10) == red; });
     compositor->change_program(mail, blue, {80, 40});

@@ -108,10 +108,10 @@ ui.panel {
 }
 ```
 
-- **Nothing runs while nothing is shown.** Minnow asks the compositor for a picture when an element appears, and again after `refresh_every` seconds, but only if the last one was drawn. Behind the lock screen, on a monitor that is off or in a list that is scrolled away, no new picture is taken. `window:take_picture()` asks for one at once.
+- **Nothing runs while nothing is shown.** Minnow asks the compositor for a picture, in ARGB, ABGR, XRGB or XBGR with 8 bits a channel, when an element appears, and again after `refresh_every` seconds, but only if the last one was drawn. Behind the lock screen, on a monitor that is off or in a list that is scrolled away, no new picture is taken. `window:take_picture()` asks for one at once.
 - **A picture is as small as the element.** The compositor gives the whole window, which Minnow makes small at once and then lets go. Elements that show the same window in the same size share one picture.
 - **The whole window counts until it is small.** A window on a 4K monitor is about 32 MiB while its picture is taken. Minnow takes several at the same time only while all of them and the small pictures together fit into `memory`. One is always allowed, so a single large window costs `memory` plus that window, for a moment.
-- **`fallback` counts** if the compositor cannot take pictures, refuses a window, does not answer within `patience` seconds, if the window is turned, wider or higher than 8192 pixels like for live pictures, or larger than 64 MiB, or if the pictures would need more than `memory`. If an earlier picture of the window exists, it stays instead.
+- **`fallback` counts** if the compositor cannot take pictures, refuses a window, does not answer within `patience` seconds, if the window is turned, wider or higher than 8192 pixels like for live pictures, or larger than 64 MiB, or if the pictures would need more than `memory`. If an earlier picture of the window exists, it stays instead. The log says why, once until the window gives a picture again, for example `No picture of window 7f3a. It did not answer within 'patience' of window_pictures`. A window that closed is no problem and is not logged.
 - **Never on the lock screen** and never in `minnow shot`: there, only `fallback` is shown.
 
 | Entry of `window_pictures` in `ui.defaults` | What it does |

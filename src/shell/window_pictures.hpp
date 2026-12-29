@@ -52,7 +52,7 @@ class WindowPictures {
     bool fits(const Window &window, std::size_t bytes) const noexcept;
     bool allow(Window &window, std::size_t bytes);
     void finish(Window &window, const wayland::Capture::Image &image);
-    void give_up(Window &window);
+    void give_up(Window &window, std::string_view why = {});
     void done(Window &window);
     void tell(const std::vector<ui::Handle> &elements);
     void plan(Loop::Clock::time_point reached = {});

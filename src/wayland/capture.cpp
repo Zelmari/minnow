@@ -91,7 +91,7 @@ struct Capture::State {
             self.take();
         }
     }
-    static void stopped(State &self) { self.finish(failure("The window is gone")); }
+    static void stopped(State &self) { self.finish(failure("The window is gone", gone)); }
 
     static void transform(State &self, std::uint32_t transform) {
         self.captured.transform = transform;

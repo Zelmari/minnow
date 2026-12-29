@@ -3,6 +3,7 @@
 #include "wayland/connection.hpp"
 #include "wayland/geometry.hpp"
 
+#include <cerrno>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -33,6 +34,9 @@ class Capture {
     // Asked with the bytes of the whole window before they are taken. If it says no,
     // the capture waits for go_on(). It may not destroy the capture.
     using Allow = std::function<bool(std::size_t bytes)>;
+
+    // The code of the error when the window is gone, which is no fault.
+    static constexpr int gone = ESRCH;
 
     static bool supported(const Connection &connection) noexcept;
     static Result<std::unique_ptr<Capture>> window(Connection &connection,

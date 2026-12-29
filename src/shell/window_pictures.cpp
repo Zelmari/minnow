@@ -155,8 +155,9 @@ class WindowPictures::Shown final : public ui::Picture {
 
 struct WindowPictures::Window {
     Window(WindowPictures &owner, std::string name)
-        : identifier(std::move(name)),
-          patience(owner.connection_.loop(), [this, &owner] { owner.give_up(*this); }) {}
+        : identifier(std::move(name)), patience(owner.connection_.loop(), [this, &owner] {
+              owner.give_up(*this, "It did not answer within 'patience' of window_pictures");
+          }) {}
     std::string identifier;
     std::vector<Shown *> users;
     bool wanted = false;
@@ -164,6 +165,7 @@ struct WindowPictures::Window {
     std::size_t buffer = 0; // the bytes of the whole window while it is taken
     Loop::Timer patience;
     std::optional<Loop::Clock::time_point> asked; // the last time
+    std::string problem;                          // the last one that was logged
 };
 
 void WindowPictures::List::closed(Toplevel &toplevel) {
@@ -338,15 +340,19 @@ bool WindowPictures::start(Window &window) {
     auto capture = wayland::Capture::window(
         connection_, toplevel,
         [this, &window](const Result<wayland::Capture::Image> &image) {
-            if (image && image->transform == WL_OUTPUT_TRANSFORM_NORMAL) {
-                finish(window, *image);
+            if (!image) {
+                give_up(window, image.error().code == wayland::Capture::gone
+                                    ? std::string_view{}
+                                    : std::string_view{image.error().message});
+            } else if (image->transform != WL_OUTPUT_TRANSFORM_NORMAL) {
+                give_up(window, "The compositor sent it turned");
             } else {
-                give_up(window);
+                finish(window, *image);
             }
         },
         [this, &window](std::size_t bytes) { return allow(window, bytes); });
     if (!capture) {
-        give_up(window);
+        give_up(window, capture.error().message);
         return false;
     }
     window.capture = std::move(*capture);
@@ -374,6 +380,7 @@ bool WindowPictures::allow(Window &window, std::size_t bytes) {
 void WindowPictures::finish(Window &window, const wayland::Capture::Image &image) {
     using enum image::Order;
     const auto order = image.swapped ? (image.opaque ? xbgr : abgr) : (image.opaque ? xrgb : argb);
+    window.problem.clear();
     const auto most = static_cast<double>(settings_.memory) * (1 << 20);
     for (Shown *shown : window.users) {
         shown->small.reset();
@@ -414,8 +421,13 @@ void WindowPictures::finish(Window &window, const wayland::Capture::Image &image
     tell(elements);
 }
 
-// What was there before stays.
-void WindowPictures::give_up(Window &window) {
+// What was there before stays. Without a reason, nothing went wrong, as when the
+// window closed.
+void WindowPictures::give_up(Window &window, std::string_view why) {
+    if (!why.empty() && why != window.problem) {
+        window.problem = why;
+        problem_("No picture of window " + window.identifier + ". " + window.problem);
+    }
     std::vector<ui::Handle> elements;
     for (Shown *shown : window.users) {
         const bool lost = shown->small == nullptr;
