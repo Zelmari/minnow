@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <future>
+#include <pthread.h>
 #include <sys/wait.h>
 #include <thread>
 
@@ -252,6 +253,67 @@ TEST_F(EngineTest, LimitsRecursion) {
                       "}) return t.x"),
               "");
     EXPECT_NE(message("return load('return ' .. ('('):rep(1000))()"), "");
+}
+
+// Runs work on a thread with a C stack of the given size.
+void on_stack(std::size_t size, const std::function<void()> &work) {
+    pthread_attr_t attributes;
+    pthread_attr_init(&attributes);
+    pthread_attr_setstacksize(&attributes, size);
+    pthread_t thread{};
+    const int started = pthread_create(
+        &thread, &attributes,
+        [](void *work) -> void * {
+            (*static_cast<const std::function<void()> *>(work))();
+            return nullptr;
+        },
+        const_cast<std::function<void()> *>(&work));
+    pthread_attr_destroy(&attributes);
+    ASSERT_EQ(started, 0);
+    pthread_join(thread, nullptr);
+}
+
+// Each of these calls itself through C until Lua stops it. Running out of the C
+// stack instead would end the shell, also with a smaller stack than usual or
+// the larger frames of a build with sanitizers.
+TEST_F(EngineTest, EndsDeepCallsThroughC) {
+    const std::string self = "local t; t = setmetatable({}, { ";
+    const std::string pair =
+        "local mt = {} local a, b = setmetatable({}, mt), setmetatable({}, mt)\n";
+    const auto deep = [&] {
+        for (const std::string &text : std::initializer_list<std::string>{
+                 self + "__index = function(_, k) return t[k] end }) return t.x",
+                 self + "__newindex = function(_, k, v) t[k] = v end }) t.x = 1",
+                 self + "__call = function(self) local r = self() return r end }) t()",
+                 self + "__tostring = function(self) return tostring(self) end }) print(t)",
+                 self + "__len = function(self) return #self end }) return #t",
+                 self + "__add = function(a, b) return a + b end }) return t + 1",
+                 self + "__concat = function(a, b) return a .. b end }) return t .. 'x'",
+                 self + "__close = function() local x <close> = t end }) local x <close> = t",
+                 pair + "mt.__eq = function(a, b) return a == b end return a == b",
+                 pair + "mt.__lt = function(a, b) return a < b end return a < b",
+                 "local function f(s) return (s:gsub('.', f)) end return f('x')",
+                 "local function f() table.sort({3, 2, 1}, function(a, b) f() return a < b end) "
+                 "end f()",
+                 "local function f() return select(2, pcall(f)) end error(f())",
+                 "local function f() local ok, e = xpcall(f, tostring) assert(ok, e) end f()",
+                 "local function f() coroutine.wrap(f)() end f()",
+                 "local function f() assert(coroutine.resume(coroutine.create(f))) end f()",
+                 "return load('return ' .. ('('):rep(100000) .. '1' .. (')'):rep(100000))()"}) {
+            problems.clear();
+            run(text);
+            EXPECT_EQ(problems.size(), 1U) << text;
+            EXPECT_TRUE(run("print('still fine')")) << all_problems();
+        }
+        EXPECT_TRUE(run("local t = {} for i = 1, 2e5 do t = { t } end print(t, tostring(t))"));
+        const std::string nested = "local t = {} for i = 1, 2e5 do t = { t } end\n";
+        EXPECT_EQ(message(nested + "require('minnow').state(t)"), "tables are nested too deeply");
+        EXPECT_EQ(message(nested + "require('minnow').state({}).x = t"),
+                  "tables are nested too deeply");
+        EXPECT_TRUE(run(nested + "require('minnow').state({ { { { { { t = {} } } } } } })"));
+    };
+    deep();
+    on_stack(std::size_t{1} << 20, deep);
 }
 
 TEST_F(EngineTest, ErrorValuesCanBeAnything) {
