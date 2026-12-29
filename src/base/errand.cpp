@@ -1,4 +1,5 @@
 #include "base/errand.hpp"
+#include "base/pidfd.hpp"
 
 #include "base/pack.hpp"
 #include "base/process.hpp"
@@ -19,7 +20,6 @@
 #include <poll.h>
 #include <spawn.h>
 #include <sys/epoll.h>
-#include <sys/pidfd.h>
 #include <sys/prctl.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>

@@ -1,4 +1,5 @@
 #include "script/check.hpp"
+#include "base/pidfd.hpp"
 
 #include "base/fd.hpp"
 #include "script/element.hpp"
@@ -17,7 +18,6 @@
 #include <new>
 #include <poll.h>
 #include <sys/mman.h>
-#include <sys/pidfd.h>
 #include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/wait.h>

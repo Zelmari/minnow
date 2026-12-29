@@ -1,4 +1,5 @@
 #include "service/polkit_helper.hpp"
+#include "base/pidfd.hpp"
 
 #include "base/fd.hpp"
 #include "base/limits.hpp"
@@ -11,7 +12,6 @@
 #include <cstring>
 #include <spawn.h>
 #include <sys/epoll.h>
-#include <sys/pidfd.h>
 #include <sys/socket.h>
 #include <sys/uio.h>
 #include <sys/un.h>

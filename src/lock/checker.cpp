@@ -1,4 +1,5 @@
 #include "lock/checker.hpp"
+#include "base/pidfd.hpp"
 
 #include "auth/protocol.hpp"
 #include "base/fd.hpp"
@@ -11,7 +12,6 @@
 #include <optional>
 #include <spawn.h>
 #include <sys/epoll.h>
-#include <sys/pidfd.h>
 #include <sys/uio.h>
 #include <sys/wait.h>
 #include <unistd.h>
