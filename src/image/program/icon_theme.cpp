@@ -345,6 +345,26 @@ std::optional<std::string> IconThemes::find_loose(std::string_view name) const {
     return {};
 }
 
+std::optional<std::string> IconThemes::search_theme(std::string_view name, std::string_view wanted,
+                                                    int size, int pixels, int scale,
+                                                    std::vector<std::string_view> &done) {
+    if (done.size() >= chain_limit || std::ranges::contains(done, name)) {
+        return {};
+    }
+    done.push_back(name);
+    Theme *found = theme(name);
+    if (found == nullptr) {
+        return {};
+    }
+    auto path = find_in(*found, wanted, size, pixels, scale);
+    for (std::size_t i = 0; !path && i < found->parents.size(); ++i) {
+        if (found->parents[i] != "hicolor") {
+            path = search_theme(found->parents[i], wanted, size, pixels, scale, done);
+        }
+    }
+    return path;
+}
+
 std::optional<std::string> IconThemes::find(const Query &query) {
     drop_missing();
     if (!query.folder.empty()) {
@@ -368,26 +388,8 @@ std::optional<std::string> IconThemes::find(const Query &query) {
     const auto search = [&](std::string_view wanted) -> std::optional<std::string> {
         // Each theme before its parents, and hicolor after all others.
         std::vector<std::string_view> done;
-        const auto search_theme = [&](this const auto &self,
-                                      std::string_view name) -> std::optional<std::string> {
-            if (done.size() >= chain_limit || std::ranges::contains(done, name)) {
-                return {};
-            }
-            done.push_back(name);
-            Theme *found = theme(name);
-            if (found == nullptr) {
-                return {};
-            }
-            auto path = find_in(*found, wanted, size, pixels, scale);
-            for (std::size_t i = 0; !path && i < found->parents.size(); ++i) {
-                if (found->parents[i] != "hicolor") {
-                    path = self(found->parents[i]);
-                }
-            }
-            return path;
-        };
         for (const auto name : {query.theme, std::string_view("hicolor")}) {
-            if (auto path = search_theme(name)) {
+            if (auto path = search_theme(name, wanted, size, pixels, scale, done)) {
                 return path;
             }
         }
