@@ -3,12 +3,16 @@
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <cstdio>
 #include <fcntl.h>
 #include <filesystem>
 #include <linux/dma-buf.h>
 #include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <sys/prctl.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
+#include <unistd.h>
 #include <utility>
 #include <vector>
 
@@ -25,6 +29,36 @@ bool contains(std::string_view list, std::string_view name) {
         }
     }
     return false;
+}
+
+// Code that the driver generates lives in memory that is writable and executable, and
+// belongs to no file.
+void no_huge_pages_for_generated_code() noexcept {
+    const Fd file(::open("/proc/self/maps", O_RDONLY | O_CLOEXEC));
+    if (!file) {
+        return;
+    }
+    std::string maps;
+    std::array<char, 4096> buffer{};
+    for (ssize_t got = 0; (got = ::read(file.get(), buffer.data(), buffer.size())) > 0;) {
+        maps.append(buffer.data(), static_cast<std::size_t>(got));
+    }
+    // start-end perms offset device inode [path]
+    for (std::size_t at = 0; at < maps.size();) {
+        const std::size_t end = std::min(maps.find('\n', at), maps.size());
+        const std::string_view line(maps.data() + at, end - at);
+        at = end + 1;
+        unsigned long start = 0, stop = 0, inode = 0;
+        std::array<char, 5> perms{};
+        int used = 0;
+        if (std::sscanf(std::string(line).c_str(), "%lx-%lx %4s %*s %*s %lu %n", &start, &stop,
+                        perms.data(), &inode, &used) < 4 ||
+            inode != 0 || static_cast<std::size_t>(used) < line.size() ||
+            std::string_view(perms.data()).substr(0, 3) != "rwx") {
+            continue;
+        }
+        madvise(reinterpret_cast<void *>(start), stop - start, MADV_NOHUGEPAGE);
+    }
 }
 
 template <class F> F function(const char *name) {
@@ -231,6 +265,7 @@ Result<std::unique_ptr<Device>> GlDevice::open(const DeviceOptions &options) {
         if (auto opened = device->open_software(); !opened) {
             return std::unexpected(std::move(opened.error()));
         }
+        device->draw_once_without_huge_pages();
         return device;
     }
     const auto cards = graphics_cards(options.device);
@@ -300,6 +335,28 @@ Result<void> GlDevice::open_software() {
         }
     }
     return failure("There is no graphics driver that uses the CPU");
+}
+
+// llvmpipe maps 10 MiB for the code it generates the first time it draws, and leaves that
+// behind when it is unloaded. With transparent huge pages, the few bytes it uses of it
+// would take 2 MiB after every load. Huge pages stay off only while it draws here, since
+// the programs that Minnow starts would inherit that.
+void GlDevice::draw_once_without_huge_pages() noexcept {
+    const int before = prctl(PR_GET_THP_DISABLE, 0, 0, 0, 0);
+    if (before == 0 && prctl(PR_SET_THP_DISABLE, 1, 0, 0, 0) != 0) {
+        return;
+    }
+    std::uint32_t pixel = 0;
+    const paint::Area all{0, 0, 1, 1};
+    if (canvas_.begin(paint::Pixels{&pixel, 1, 1, 1}, std::span(&all, 1))) {
+        canvas_.box({0, 0, 1, 1}, {.top_left = 0.5F},
+                    {.kind = paint::Fill::Kind::solid, .color = {255, 255, 255, 128}});
+        (void)canvas_.end();
+    }
+    no_huge_pages_for_generated_code();
+    if (before == 0) {
+        prctl(PR_SET_THP_DISABLE, 0, 0, 0, 0);
+    }
 }
 
 bool GlDevice::has(const char *extension) const {

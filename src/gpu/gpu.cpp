@@ -5,7 +5,6 @@
 #include <cassert>
 #include <dlfcn.h>
 #include <malloc.h>
-#include <sys/prctl.h>
 #include <unistd.h>
 #include <utility>
 
@@ -109,9 +108,6 @@ Result<Device *> Gpu::load(Use &use) {
         // Drivers have many threads. If each gets memory of its own, much of it is never
         // given back.
         mallopt(M_ARENA_MAX, 1);
-        // Mesa maps 10 MiB for code each time it is loaded, and never gives it back. With
-        // huge pages, the few bytes it uses of that take 2 MiB each time.
-        prctl(PR_SET_THP_DISABLE, 1, 0, 0, 0);
         // Nothing of the module may be left when it is unloaded, and its names are of
         // no use to others.
         if (library_ == nullptr) {

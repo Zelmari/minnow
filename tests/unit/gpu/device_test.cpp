@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -380,6 +381,27 @@ TEST_P(DeviceTest, LoadsAgainAtNoCost) {
         }
     }
     EXPECT_LT(private_kib(), memory + 1000);
+}
+
+// Huge pages make programs such as games faster. What Minnow does to keep the driver
+// small must not be passed on to the programs it starts.
+TEST_P(DeviceTest, ProgramsStartedLaterHaveHugePages) {
+    if (!std::filesystem::exists("/sys/kernel/mm/transparent_hugepage")) {
+        GTEST_SKIP() << "This system has no huge pages";
+    }
+    const auto shader = device->compile("vec4 color(vec2 at) { return vec4(1); }", "white");
+    ASSERT_TRUE(shader) << shader.error().message;
+    draw(100, 100, [&](Canvas &canvas) {
+        canvas.shader({0, 0, 90, 90}, {}, **shader, {}, 1);
+        canvas.blur({0, 0, 90, 90}, {}, 5);
+    });
+    FILE *const program = popen("exec grep THP_enabled /proc/self/status", "r");
+    ASSERT_NE(program, nullptr);
+    std::array<char, 100> line{};
+    const bool read = std::fgets(line.data(), line.size(), program) != nullptr;
+    pclose(program);
+    ASSERT_TRUE(read);
+    EXPECT_STREQ(line.data(), "THP_enabled:\t1\n");
 }
 
 MINNOW_ON_EVERY_DEVICE(DeviceTest);

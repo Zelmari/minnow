@@ -42,6 +42,7 @@ class GlDevice final : public Device {
 
     Result<void> open_graphics_card(const std::string &path);
     Result<void> open_software();
+    void draw_once_without_huge_pages() noexcept;
     Result<void> start();
     bool has(const char *extension) const;
 
