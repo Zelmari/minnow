@@ -1122,7 +1122,7 @@ ui.bar {
 
 Programs that need more rights, for example to install updates, ask for your password here. The config never sees it: `on_submit` gets a value that it can only pass on. If another program such as polkit-gnome does this already, the window stays closed until that program ends.
 
-Look at the file and the action before you type: a program can call itself anything, but it cannot choose those. Closing the window before you press Enter never counts as a failed login. If you have a fingerprint reader, read about `ask_at_once` in [`minnow.admin`](reference/admin.md) first.
+Look at the action before you type: it is what the program gets if the password is right. The program's name and file are only a hint, because a program can call itself anything and, with some effort, make its file look like another one. Other programs that run as you can also draw a window that looks like this one. [`minnow.admin`](reference/admin.md) says what else is not protected. Closing the window before you press Enter never counts as a failed login. If you have a fingerprint reader, read about `ask_at_once` in [`minnow.admin`](reference/admin.md) first.
 
 ```lua
 local ui = require("minnow.ui")

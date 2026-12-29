@@ -10,7 +10,9 @@ Your config never sees the password. Pass on what `on_submit` of an entry with `
 
 Always offer a way to cancel, because the other program waits until then. Many systems lock an account for some minutes after three failed logins. A prompt that is closed before the user has answered never counts as one, unless you change `ask_at_once`.
 
-Programs can choose what they are called. Show `path` and `action`, which they cannot choose, and use `max_lines` for texts that may be long. Even the path is no proof: a program can become another one after it has asked.
+Show `action`: it is what polkit allows if the password is right. Programs can choose what they are called, and with some effort even the `path` that Minnow sees: a program can mount another file over its own in a namespace of its own, for example with `unshare`. A program can also become another one after it has asked. So show `path` too, but do not trust it, and use `max_lines` for texts that may be long.
+
+Some things Minnow cannot protect you from. Other programs that run as you can show a window that looks like this prompt, type into it, or change your config. Unlike the lock screen, which checks passwords in a program that others cannot look into, Minnow itself holds this password until polkit has it, so a program of yours can read it from Minnow's memory if `/proc/sys/kernel/yama/ptrace_scope` is 0. With 1 or more, only programs that started Minnow and root can do that.
 
 Minnow starts polkit if it is not running yet, but only once something reads `prompt`.
 
