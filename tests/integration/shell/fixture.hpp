@@ -57,7 +57,7 @@ class ShellTest : public testing::TestWithParam<const char *> {
     void TearDown() override {
         if (minnow > 0) {
             kill(minnow, SIGTERM);
-            EXPECT_EQ(wait(), 0);
+            EXPECT_EQ(wait(), 0) << log();
         }
         unsetenv("SWAYSOCK");
     }

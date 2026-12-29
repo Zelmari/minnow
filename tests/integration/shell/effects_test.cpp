@@ -153,10 +153,11 @@ class EffectsTest : public ShellTest {
     }
     static bool loaded() { return driver().contains(": loaded"); }
     // Files of a driver that are in its memory.
-    static bool has_driver(pid_t process) {
+    static bool has_driver(pid_t process, bool mesa_counts = true) {
         std::ifstream maps("/proc/" + std::to_string(process) + "/maps");
         const std::string text{std::istreambuf_iterator(maps), {}};
-        return text.contains("libEGL") || text.contains("libgallium") || text.contains("-gpu.so");
+        return (mesa_counts && (text.contains("libEGL") || text.contains("libgallium"))) ||
+               text.contains("-gpu.so");
     }
     bool sway() const { return std::string_view(GetParam()) == "sway"; }
 
@@ -487,7 +488,12 @@ TEST_P(CopiedEffectsTest, ThereAreNoPreviews) {
     EXPECT_EQ(ctl({"call", "possible", "one"}).output, "false\n");
     expect_preview(0, black, first());
     EXPECT_FALSE(loaded());
+#ifdef __SANITIZE_ADDRESS__
+    // This Minnow keeps Mesa loaded for the leak checker, but not its own module.
+    EXPECT_FALSE(has_driver(minnow, false));
+#else
     EXPECT_FALSE(has_driver(minnow));
+#endif
     EXPECT_EQ(log(), "");
 }
 

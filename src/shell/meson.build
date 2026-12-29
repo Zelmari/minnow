@@ -27,9 +27,11 @@ shell = declare_dependency(
     dependencies: [script, desktop, gpu, control_protocol, zlib],
   ),
 )
-minnow = executable('minnow', 'main.cpp',
+minnow_main = files('main.cpp')
+minnow_args = ['-DMINNOW_VERSION="@0@"'.format(meson.project_version()),
+  '-DMINNOW_DATA_FOLDER="@0@"'.format(get_option('prefix') / get_option('datadir') / 'minnow')]
+minnow = executable('minnow', minnow_main,
   dependencies: shell,
-  cpp_args: ['-DMINNOW_VERSION="@0@"'.format(meson.project_version()),
-    '-DMINNOW_DATA_FOLDER="@0@"'.format(get_option('prefix') / get_option('datadir') / 'minnow')],
+  cpp_args: minnow_args,
   install: true,
 )
