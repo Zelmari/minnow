@@ -25,11 +25,13 @@ if get_option('buildtype') == 'release'
   endforeach
   # The keeper and the lock screen itself. A good part is the picture that the
   # compositor shows, 3600 KiB on this monitor. After a change there are two for
-  # some seconds, so the clock always changes at the same moment here, once in 45
-  # seconds. That is three wakeups: the time, the end of the frame, and letting go
-  # of the second picture.
+  # some seconds, so each minute that is watched starts 15 seconds before the clock
+  # changes. That is three wakeups: the time, the end of the frame, and letting go
+  # of the second picture. One change costs a few milliseconds, which a shared
+  # computer sometimes takes much longer for, so the middle of three minutes counts.
   # 'lock-clock' has no config on purpose, which shows the plain lock screen.
-  foreach name, times : {'lock': ['--seconds', '10'], 'lock-clock': ['--seconds', '45', '--minute-after', '15']}
+  lock_clock = ['--seconds', '60', '--minute-after', '15', '--rounds', '3']
+  foreach name, times : {'lock': ['--seconds', '10'], 'lock-clock': lock_clock}
     test('budget-' + name, with_desktop,
       args: ['sway', python] + budget + [name, '--children', '--settle', '20'] + times + [
         '--', test_minnow_lock],
@@ -39,7 +41,7 @@ if get_option('buildtype') == 'release'
       },
       depends: fake_auth,
       suite: 'budget', is_parallel: false,
-      timeout: 180,
+      timeout: 300,
     )
   endforeach
   text_memory = executable('text-memory', 'text_memory.cpp', dependencies: text)
