@@ -1,9 +1,11 @@
 #include "base/picture.hpp"
 #include "files.hpp"
 #include "image/cache.hpp"
+#include "image/known.hpp"
 #include "image/protocol.hpp"
 #include "slow_drive.hpp"
 #include "support/drives.hpp"
+#include "support/mounting.hpp"
 
 #include <algorithm>
 #include <cerrno>
@@ -349,6 +351,20 @@ TEST_F(CacheTest, NoticesChangedFiles) {
     until_loaded(fresh);
     EXPECT_EQ(middle(fresh), 0xff0000ffU);
     EXPECT_EQ(middle(old), 0xffff0000U);
+}
+
+TEST_F(CacheTest, NoticesChangedFilesWhileOthersMountSomething) {
+    std::filesystem::create_directory(files.path() + "/mounted");
+    const testing::Mounting mounting(files.path() + "/mounted");
+    const auto file = files.write("a.png", make_png(8, 8, 0xffff0000));
+    const auto end = Loop::Clock::now() + 20s;
+    for (int disturbed = 0; mounting.running() && disturbed < 200 && Loop::Clock::now() < end;) {
+        disturbed += testing::Mounting::disturbs(file.c_str()) ? 1 : 0;
+        ASSERT_EQ(look_up(file).state, Known::State::file) << disturbed;
+    }
+    if (!mounting.running()) {
+        GTEST_SKIP() << "This needs user namespaces";
+    }
 }
 
 TEST_F(CacheTest, FilesTheKernelIsUnsureAboutAreCheckedOutside) {
@@ -1154,19 +1170,25 @@ TEST_F(CacheTest, EndlessFilesTakeTurns) {
         << "it had to wait for them";
 }
 
-TEST_F(CacheTest, ManyEndlessFilesDoNotHoldUpOthers) {
-    // More than the helper gets at one time.
-    constexpr int count = 90;
-    const auto file = files.write("endless.svg", endless_svg());
+TEST_F(CacheTest, ManyFilesThatNeedTheFullShareDoNotHoldUpOthers) {
+    // These take all turns, and then the first one keeps the full share for seconds.
     std::vector<Handle> endless;
-    for (int i = 0; i < count; ++i) {
-        endless.push_back(request(file, 16 + i));
+    const auto drawing = files.write("endless.svg", endless_svg());
+    for (int i = 0; i < 3; ++i) {
+        endless.push_back(request(drawing, 16 + i));
+    }
+    // These fail at once, and wait for the full share to try again. They are more than
+    // the helper gets at one time.
+    std::vector<Handle> broken;
+    const auto half = files.write("broken.png", make_png(8, 8, 0xffff0000).substr(0, 40));
+    for (int i = 0; i < 90; ++i) {
+        broken.push_back(request(half, 16 + i));
     }
     const auto red = request(files.write("red.png", make_png(8, 8, 0xffff0000)));
     until_loaded(red);
     EXPECT_EQ(middle(red), 0xffff0000U);
     EXPECT_GT(std::ranges::count_if(
-                  endless, [](const Handle &handle) { return handle.state() == State::loading; }),
+                  broken, [](const Handle &handle) { return handle.state() == State::loading; }),
               64)
         << "it had to wait until some of them had failed";
 }

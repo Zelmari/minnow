@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <fcntl.h>
 #include <filesystem>
+#include <fstream>
 #include <linux/filter.h>
 #include <linux/seccomp.h>
 #include <optional>
@@ -38,12 +39,14 @@ class ReadWriteTest : public testing::LoopFixture {
             setenv("XDG_RUNTIME_DIR", runtime.c_str(), 1);
         }
     }
+    const pid_t test = getpid();
     const std::string runtime =
         std::getenv("XDG_RUNTIME_DIR") ? std::getenv("XDG_RUNTIME_DIR") : "";
 
-    // For a change that must take long. If a test fails, it ends anyway.
+    // For a change that must take long. If a test fails or is stopped, it ends anyway.
     void wait_for_go() const {
-        for (int i = 0; i < 30000 && access(path("go").c_str(), F_OK) != 0; ++i) {
+        for (int i = 0; i < 30000 && kill(test, 0) == 0 && access(path("go").c_str(), F_OK) != 0;
+             ++i) {
             std::this_thread::sleep_for(1ms);
         }
     }
@@ -725,6 +728,95 @@ TEST_F(ReadWriteTest, EveryCallbackHearsAboutADeadDrive) {
     });
 }
 
+// The processes below this one that have not ended, each with the number of the system
+// call it is in.
+std::string processes_below(pid_t parent) {
+    std::string found;
+    std::ifstream list("/proc/" + std::to_string(parent) + "/task/" + std::to_string(parent) +
+                       "/children");
+    for (pid_t pid = 0; list >> pid;) {
+        std::string stat;
+        std::getline(std::ifstream("/proc/" + std::to_string(pid) + "/stat"), stat);
+        if (stat.empty() || stat.substr(stat.rfind(')') + 2, 1) == "Z") {
+            continue;
+        }
+        std::string call;
+        std::ifstream("/proc/" + std::to_string(pid) + "/syscall") >> call;
+        found += std::to_string(pid) + " in " + call + "; " + processes_below(pid);
+    }
+    return found;
+}
+
+// Not even SIGKILL ends a process that waits for a dead drive, so each one counts.
+TEST_F(ReadWriteTest, OneProcessWaitsForATextOnADeadDrive) {
+    testing::with_drives(folder, [&](testing::Drives &drives) {
+        setenv("XDG_RUNTIME_DIR", folder.c_str(), 1);
+        FileWriter writer(*loop);
+        writer.write(drives.dead + "/a", "1");
+        bool written = false;
+        writer.write(path("b"), "1", [&](const Result<void> &result) { written = bool(result); });
+        ASSERT_TRUE(until([&] { return written; }));
+        const auto one = [] { return std::ranges::count(processes_below(getpid()), ';') == 1; };
+        EXPECT_TRUE(until(one)) << processes_below(getpid());
+        drives.connection.reset();
+        // Also the names that the helper of the process gave it.
+        EXPECT_TRUE(until([&] { return fs::is_empty(path("minnow/writing")); }));
+    });
+}
+
+// The processes that a process has started.
+std::vector<pid_t> children_of(pid_t parent) {
+    std::vector<pid_t> found;
+    std::ifstream list("/proc/" + std::to_string(parent) + "/task/" + std::to_string(parent) +
+                       "/children");
+    for (pid_t pid = 0; list >> pid;) {
+        found.push_back(pid);
+    }
+    return found;
+}
+
+// Whoever kills the helper of one that waits for a dead drive must not hold up the others.
+TEST_F(ReadWriteTest, NobodyElseWaitsForADeadDriveIfTheHelperIsKilled) {
+    testing::with_drives(folder, [&](testing::Drives &drives) {
+        setenv("XDG_RUNTIME_DIR", folder.c_str(), 1);
+        const auto searches = [&] {
+            return std::ranges::any_of(
+                fs::directory_iterator(path("minnow/writing")), [](const auto &entry) {
+                    return entry.path().filename().string().starts_with("not-yet-known");
+                });
+        };
+        // The helper is caught before it has told the others, unless the computer is busy.
+        bool caught = false;
+        for (int attempt = 0; attempt < 10 && !caught; ++attempt) {
+            FileWriter writer(*loop);
+            writer.write(drives.dead + "/" + std::to_string(attempt), "1");
+            pid_t helper = 0;
+            for (int i = 0; i < 20000 && helper == 0; ++i) {
+                for (const pid_t pid : children_of(getpid())) {
+                    std::string call;
+                    std::ifstream("/proc/" + std::to_string(pid) + "/syscall") >> call;
+                    const auto below = children_of(pid);
+                    // In readlink() on the drive.
+                    if (call == std::to_string(SYS_readlink) && below.size() == 1 &&
+                        kill(below.front(), SIGSTOP) == 0) {
+                        helper = below.front();
+                    }
+                }
+                std::this_thread::sleep_for(1ms);
+            }
+            ASSERT_GT(helper, 0);
+            caught = searches();
+            kill(helper, SIGKILL);
+        }
+        ASSERT_TRUE(caught) << "the helper was always faster";
+        FileWriter writer(*loop);
+        bool written = false;
+        writer.write(path("b"), "1", [&](const Result<void> &result) { written = bool(result); });
+        EXPECT_TRUE(until([&] { return written; }));
+        drives.connection.reset();
+    });
+}
+
 class WatchTest : public testing::LoopFixture {
   protected:
     // Counts the calls for a file or folder.
@@ -1012,35 +1104,45 @@ TEST_F(WatchTest, ADeadDriveHoldsUpNothing) {
 
 TEST_F(WatchTest, SeesChangesOnOtherDrives) {
     testing::with_drives(folder, [&](testing::Drives &drives) {
-        for (const auto patience : {20000ms, 0ms}) {
-            drive_patience = patience;
-            FileWatcher watcher(*loop);
-            const auto file = drives.live + "/new/folder/a";
-            int count = 0;
-            {
-                auto watch = watcher.file(file, [&] { ++count; }, settle);
-                ASSERT_TRUE(watch);
-                if (patience == 0ms) {
-                    // Nobody knows what happened before it was watched.
-                    ASSERT_TRUE(until([&] { return count == 1; }));
+        fs::create_directory(path("real"));
+        {
+            testing::SlowFolder slow(drives.connection.get(), path("real"));
+            for (const bool late : {false, true}) {
+                drive_patience = late ? 0ms : 20s;
+                const auto &drive = late ? drives.dead : drives.live;
+                FileWatcher watcher(*loop);
+                const auto file = drive + "/new/folder/a";
+                int count = 0;
+                {
+                    if (late) {
+                        slow.hang();
+                    }
+                    auto watch = watcher.file(file, [&] { ++count; }, settle);
+                    ASSERT_TRUE(watch);
+                    if (late) {
+                        // Nobody knows what happened before it was watched.
+                        slow.go_on();
+                        ASSERT_TRUE(until([&] { return count == 1; }));
+                        count = 0;
+                    }
+                    run_for(settle * 3);
+                    EXPECT_EQ(count, 0);
+                    fs::create_directories(drive + "/new/folder");
+                    std::ofstream(file) << "1";
+                    ASSERT_TRUE(until([&] { return count > 0; }));
+                    run_for(500ms);
                     count = 0;
+                    std::ofstream(file) << "2";
+                    ASSERT_TRUE(until([&] { return count > 0; }));
+                    run_for(500ms);
+                    count = 0;
+                    fs::remove(file);
+                    ASSERT_TRUE(until([&] { return count > 0; }));
                 }
-                run_for(settle * 3);
-                EXPECT_EQ(count, 0);
-                fs::create_directories(drives.live + "/new/folder");
-                std::ofstream(file) << "1";
-                ASSERT_TRUE(until([&] { return count > 0; }));
-                run_for(500ms);
-                count = 0;
-                std::ofstream(file) << "2";
-                ASSERT_TRUE(until([&] { return count > 0; }));
-                run_for(500ms);
-                count = 0;
-                fs::remove(file);
-                ASSERT_TRUE(until([&] { return count > 0; }));
+                fs::remove_all(drive + "/new");
             }
-            fs::remove_all(drives.live + "/new");
         }
+        drives.connection.reset();
     });
 }
 

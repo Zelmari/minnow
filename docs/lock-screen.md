@@ -20,6 +20,33 @@ You can go on typing while a password is being checked.
 
 After a wrong password, PAM waits a moment, so that nobody can try many. Escape does not skip that: you can type at once, but the next check starts when the last one has ended, or after 8 seconds.
 
+## From your config
+
+Minnow never locks the screen by itself. Your `init.lua` says when:
+
+```lua
+local idle = require("minnow.idle")
+local lock = require("minnow.lock")
+
+lock.before_sleep = true
+idle.watch { after = 300, on_idle = function() lock.lock() end }
+```
+
+- [minnow.lock](reference/lock.md) starts `minnow-lock` and tells whether the screen is locked.
+- [minnow.idle](reference/idle.md) notices when nobody uses the computer.
+- [A recipe](recipes.md#lock-the-screen-when-nobody-is-there) also dims the screen and turns the monitors off.
+
+The lock screen does not need Minnow once it runs. It stays when Minnow ends, crashes or loads another config, and the next Minnow sees that the screen is locked. If another program such as `swaylock` has locked it, `lock.locked` is `false`, and `lock.lock()` fails with the problem `refused`.
+
+## From another program
+
+```sh
+minnow-lock --ready-fd 3 3>&1    # writes an empty line once the desktop is hidden
+minnow-lock --unlock-fd 3 3<pipe # unlocks when something can be read, without a password
+```
+
+Use `--unlock-fd` only if you know who can write there. With `minnow.lock`, that is nobody, unless your config sets `unlock_on_request`. Read [why it is off](reference/lock.md) before you do.
+
 ## What it looks like
 
 Without a config you get a clock, the password, Caps Lock, the keyboard layout and messages. To change that, create `lock.lua` next to `init.lua`. Files that you load with `require`, such as a `theme.lua`, work in both.

@@ -1,4 +1,5 @@
 #include "base/loop.hpp"
+#include "base/session.hpp"
 #include "support/desktop.hpp"
 #include "support/drives.hpp"
 #include "support/owner.hpp"
@@ -16,7 +17,9 @@
 #include <gtest/gtest.h>
 #include <linux/input-event-codes.h>
 #include <map>
+#include <poll.h>
 #include <set>
+#include <source_location>
 #include <stdexcept>
 #include <sys/resource.h>
 #include <sys/wait.h>
@@ -41,6 +44,7 @@ struct Launch {
     std::vector<std::string> options{};
     bool unread = false; // it writes messages into a pipe that nobody reads
     int ready = 0;       // the number for --ready-fd, or any
+    int unlock = -1;     // for --unlock-fd, as its standard input
     std::vector<std::pair<std::string, std::string>> environment{};
     rlim_t files = 1024, most_files = 4096; // how many may be open
 };
@@ -77,6 +81,9 @@ class Program {
                 fcntl(number, F_SETFD, 0);
             } else {
                 dup2(ready[1], number);
+            }
+            if (how.unlock >= 0) {
+                dup2(how.unlock, 0);
             }
             for (const auto &[name, value] : how.environment) {
                 setenv(name.c_str(), value.c_str(), 1);
@@ -191,17 +198,25 @@ class LockTest : public ::testing::TestWithParam<const char *> {
         until([&] { return shows(green, "HEADLESS-1") && shows(green, "HEADLESS-2"); });
         check(usual);
     }
+    // For find_lock().
+    void look_at_the_desktop() const {
+        setenv("XDG_RUNTIME_DIR", desktop->folder().c_str(), 1);
+        setenv("WAYLAND_DISPLAY", desktop->socket(), 1);
+    }
     void TearDown() override {
+        unsetenv("WAYLAND_DISPLAY");
         if (HasFailure() && program) {
             std::printf("minnow-lock said:\n%s\n", program->log().c_str());
         }
     }
 
-    void until(const std::function<bool()> &condition) {
+    void until(const std::function<bool()> &condition,
+               std::source_location caller = std::source_location::current()) {
         const auto deadline = Loop::Clock::now() + 30s;
         while (!condition()) {
             if (Loop::Clock::now() > deadline) {
-                throw std::runtime_error("nothing happened");
+                throw std::runtime_error("nothing happened in line " +
+                                         std::to_string(caller.line()));
             }
             loop->turn(20ms);
         }
@@ -254,6 +269,23 @@ class LockTest : public ::testing::TestWithParam<const char *> {
             return picture.pixels.begin() + std::ptrdiff_t{y} * picture.width;
         };
         return {row(375), row(405)};
+    }
+    // The built-in look without its clock, which can change at any time.
+    std::vector<std::uint32_t> below_clock() const {
+        const auto picture = desktop->screenshot("HEADLESS-1");
+        return {picture.pixels.begin() + std::ptrdiff_t{300} * picture.width, picture.pixels.end()};
+    }
+    // How many characters its entry shows. The cursor is higher than the dots.
+    int dots() const {
+        const auto picture = desktop->screenshot("HEADLESS-1");
+        int result = 0;
+        bool inside = false;
+        for (int x = 480; x < 800; ++x) {
+            const bool dot = picture.at(x, 340) == 0xffffffff && picture.at(x, 334) != 0xffffffff;
+            result += dot && !inside ? 1 : 0;
+            inside = dot;
+        }
+        return result;
     }
     bool hidden(const std::string &monitor) const {
         return std::ranges::count(desktop->screenshot(monitor).pixels, green) == 0;
@@ -517,6 +549,55 @@ TEST_P(LockTest, ASecondOneIsRefused) {
     expect_unlocked();
 }
 
+// Only for whoever started it, and also after a crash.
+TEST_P(LockTest, UnlocksWhenItsStarterSaysSo) {
+    for (const bool crash : {false, true}) {
+        int ends[2];
+        ASSERT_EQ(pipe2(ends, O_CLOEXEC), 0);
+        start({.options = {"--unlock-fd", "0"}, .unlock = ends[0]});
+        close(ends[0]);
+        until([&] { return program->locked() || program->ended(); });
+        ASSERT_FALSE(program->ended()) << program->log();
+        if (crash) {
+            kill(*program->screens().begin(), SIGKILL);
+        }
+        ASSERT_EQ(write(ends[1], "\n", 1), 1);
+        expect_unlocked();
+        close(ends[1]);
+    }
+}
+
+TEST_P(LockTest, StaysLockedWhenItsStarterEnds) {
+    int ends[2];
+    ASSERT_EQ(pipe2(ends, O_CLOEXEC), 0);
+    start({.options = {"--unlock-fd", "0"}, .unlock = ends[0]});
+    close(ends[0]);
+    until([&] { return program->locked() || program->ended(); });
+    close(ends[1]);
+    until([&] { return shows_lock("HEADLESS-1") && shows_lock("HEADLESS-2"); });
+    pass(300ms);
+    EXPECT_FALSE(program->ended()) << program->log();
+    expect_hidden();
+    enter("secret");
+    expect_unlocked();
+}
+
+TEST_P(LockTest, OthersCanSeeThatItIsLocked) {
+    look_at_the_desktop();
+    EXPECT_FALSE(find_lock());
+    lock();
+    const auto seen = find_lock();
+    EXPECT_TRUE(seen);
+    kill(*program->screens().begin(), SIGKILL); // it comes back
+    until([&] { return shows_lock("HEADLESS-1") && shows_lock("HEADLESS-2"); });
+    EXPECT_TRUE(find_lock());
+    enter("secret");
+    expect_unlocked();
+    pollfd item{.fd = seen.end.get(), .events = POLLIN, .revents = 0};
+    EXPECT_EQ(poll(&item, 1, 0), 1);
+    EXPECT_FALSE(find_lock());
+}
+
 TEST_P(LockTest, ReturnsOnceTheDesktopIsHidden) {
     start({.options = {"--background"}});
     until([&] { return program->ended().has_value(); });
@@ -538,8 +619,8 @@ TEST_P(LockTest, ThePointerDoesNothing) {
     lock();
     until([&] { return shows_lock("HEADLESS-1") && shows_lock("HEADLESS-2"); });
     desktop->type("sec");
-    pass(200ms);
-    const auto before = desktop->screenshot("HEADLESS-1").pixels;
+    until([&] { return dots() == 3; });
+    const auto before = below_clock();
     // Over the entry, where another program has a menu, a selection or a tooltip.
     desktop->move_pointer(505, 340);
     for (const std::uint32_t button : {BTN_LEFT, BTN_RIGHT, BTN_MIDDLE}) {
@@ -549,7 +630,7 @@ TEST_P(LockTest, ThePointerDoesNothing) {
     }
     desktop->scroll(15, 1);
     pass(1200ms);
-    until([&] { return desktop->screenshot("HEADLESS-1").pixels == before; });
+    until([&] { return below_clock() == before; });
     enter("ret");
     expect_unlocked();
 }
@@ -558,8 +639,12 @@ TEST_P(LockTest, EndsWithTheCompositor) {
     if (GetParam() != std::string_view("sway")) {
         GTEST_SKIP() << "takes 20 seconds, and is the same everywhere";
     }
+    look_at_the_desktop();
     lock();
+    EXPECT_TRUE(find_lock());
     desktop->signal(SIGKILL);
+    until([&] { return !find_lock(); });
+    EXPECT_FALSE(program->ended()) << "a new desktop is not locked, even while it still tries";
     until([&] { return program->ended().has_value(); });
     EXPECT_NE(program->ended(), 0);
 }
@@ -763,6 +848,7 @@ TEST_P(LockTest, WorksWithoutTheFontsOfTheUser) {
 }
 
 TEST_P(LockTest, WorksWithoutTheComposeSequencesOfTheUser) {
+    look_at_the_desktop();
     without_answers([&](const std::string &drive) {
         lock({.environment = {{"XCOMPOSEFILE", drive + "/XCompose"}, {"LC_ALL", "en_US.UTF-8"}}});
         // It hangs with the first key, and so does the next one.
@@ -781,6 +867,7 @@ TEST_P(LockTest, WorksWithoutTheComposeSequencesOfTheUser) {
         enter("secret");
         until([&] { return program->ended().has_value(); });
         EXPECT_EQ(program->ended(), 0) << program->log();
+        EXPECT_FALSE(find_lock()) << "those that hang must not keep it announced";
     });
 }
 

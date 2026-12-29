@@ -42,9 +42,11 @@ enum class Protocol : std::uint8_t {
     cursor_shape,      // wp_cursor_shape_v1
     decoration,        // zxdg_decoration_v1: title bars drawn by the compositor
     fractional_scale,  // wp_fractional_scale_v1
+    idle_inhibit,      // zwp_idle_inhibit_unstable_v1: keep the computer awake
     idle_notify,       // ext_idle_notify_v1
     image_capture,     // ext_image_copy_capture_v1: pictures of windows
     layer_shell,       // zwlr_layer_shell_v1: bars and panels
+    output_power,      // zwlr_output_power_management_v1: turn monitors off
     session_lock,      // ext_session_lock_v1
     single_pixel,      // wp_single_pixel_buffer_v1
     text_input,        // zwp_text_input_v3: input methods

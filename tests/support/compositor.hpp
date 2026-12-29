@@ -99,6 +99,7 @@ struct Surface {
 
     // Role state.
     Layer layer;
+    std::uint32_t keyboard_when_mapped = 0; // what layer.keyboard was then
     Output *output = nullptr;
     Positioner positioner;
     Surface *parent = nullptr;
@@ -173,6 +174,12 @@ struct Idle {
     bool input_only;
 };
 
+// Somebody who can turn a monitor off.
+struct Power {
+    wl_resource *resource;
+    std::string output;
+};
+
 struct Lock {
     wl_resource *resource = nullptr;
     bool locked = false, unlocked = false, taken_back = false;
@@ -222,7 +229,7 @@ class Compositor {
     void throw_out();
     // Stops reading and writing, as if it hangs.
     void freeze(bool frozen);
-    // Reads what clients have sent so far, while nothing else runs.
+    // Reads what clients have sent so far and answers, while nothing else runs.
     void read_requests();
     // Ends as if it crashed.
     void die();
@@ -288,6 +295,10 @@ class Compositor {
     std::vector<std::unique_ptr<Seat>> seats;
     std::vector<std::unique_ptr<Surface>> surfaces;
     std::vector<std::unique_ptr<Idle>> idles;
+    std::vector<Surface *> inhibitors; // windows that keep the computer awake, once mapped
+    std::vector<std::unique_ptr<Power>> powers;
+    std::map<std::string, bool> asleep; // each monitor that was told
+    int power_requests = 0;
     std::vector<std::unique_ptr<Program>> programs;
     std::vector<std::string> activations; // tokens used
     std::vector<std::string> token_requests;

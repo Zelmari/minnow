@@ -93,6 +93,7 @@ To do something with a key, add a [`minnow.command`](docs/reference/minnow.md) t
 - [Splitting a config into files](docs/files.md).
 - [Recipes](docs/recipes.md): a calendar, a launcher, a taskbar, a power menu and more, each a whole config.
 - [The lock screen](docs/lock-screen.md): how to lock the screen, and how to change its look.
+- [Compositors](docs/compositors.md): what works on niri and Hyprland.
 - [Reference](docs/reference/README.md): every module, element and option. `minnow doc NAME` prints one part of it, or a recipe.
 - [For AI agents](share/minnow/AGENTS.md): how to work on a config, and what to read for what. `minnow init` puts this page next to your config.
 - [How Minnow is built](docs/architecture.md) and [adding a module](docs/adding-a-module.md), for people who work on Minnow.
