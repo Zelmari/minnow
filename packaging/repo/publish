@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Publish an Arch package to the [minnow] pacman repository: the GitHub release
+# tagged "repo". The repository holds only the newest package; pacman upgrades to it.
+# Usage: packaging/repo/publish PACKAGE.pkg.tar.zst
+# Needs: gh (logged in), repo-add, and the signing key in $MINNOW_REPO_GNUPGHOME
+# (default ~/.local/share/minnow-repo/gnupg). MINNOW_REPO_RELEASE picks another release
+# for the repository (default "repo"), for example to test the release workflow.
+set -euo pipefail
+
+if [[ $# != 1 || ! -f $1 ]]; then
+    printf 'Usage: %s PACKAGE.pkg.tar.zst\n' "$0" >&2
+    exit 2
+fi
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+key=$(awk -F'"' '/^key_fingerprint=/{print $2}' "$here/../../install.sh")
+export GNUPGHOME=${MINNOW_REPO_GNUPGHOME:-$HOME/.local/share/minnow-repo/gnupg}
+gpg --list-secret-keys "$key" >/dev/null || { printf 'Signing key %s is missing from %s\n' "$key" "$GNUPGHOME" >&2; exit 1; }
+
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+package=$(basename -- "$1")
+cp -- "$1" "$work/$package"
+cd "$work"
+gpg --batch --yes --local-user "$key" --detach-sign --no-armor "$package"
+repo-add --quiet --sign --key "$key" minnow.db.tar.gz "$package"
+# GitHub release assets cannot be symlinks: upload the real database files under pacman's names.
+for name in db files; do
+    rm -f "minnow.$name" "minnow.$name.sig"
+    cp "minnow.$name.tar.gz" "minnow.$name"
+    cp "minnow.$name.tar.gz.sig" "minnow.$name.sig"
+done
+
+repo=${GITHUB_REPOSITORY:-Zelmari/minnow}
+release=${MINNOW_REPO_RELEASE:-repo}
+if ! gh release view "$release" --repo "$repo" >/dev/null 2>&1; then
+    gh release create "$release" --repo "$repo" --title 'Arch package repository' --latest=false \
+        --notes 'Pacman repository for Minnow on Arch Linux and CachyOS. Install with the one-line command in the README; updates then arrive with `pacman -Syu`.'
+fi
+# Remove packages from earlier releases so the repository holds only this one.
+gh release view "$release" --repo "$repo" --json assets --jq '.assets[].name' |
+    grep -E '^minnow-.*\.pkg\.tar\.zst(\.sig)?$' | grep -vxF -e "$package" -e "$package.sig" |
+    while read -r old; do gh release delete-asset "$release" "$old" --repo "$repo" --yes; done || true
+gh release upload "$release" --repo "$repo" --clobber \
+    "$package" "$package.sig" minnow.db minnow.db.sig minnow.files minnow.files.sig
+printf 'Published %s to the [minnow] repository (release %s).\n' "$package" "$release"
