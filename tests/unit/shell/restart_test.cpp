@@ -1,4 +1,5 @@
 #include "base/process.hpp"
+#include "ext-idle-notify-v1-server.h"
 #include "support/compositor.hpp"
 
 #include <chrono>
@@ -33,8 +34,18 @@ class RestartTest : public testing::Test {
         std::ofstream(folder / "init.lua") << R"(
             require("minnow.ui").bar { id = "main", height = 30,
               content = function() return require("minnow.ui").row {} end }
+            local monitors = require("minnow.monitors")
+            require("minnow.idle").watch {
+              after = 600,
+              on_idle = function() monitors.asleep = true end,
+              on_return = function() monitors.asleep = false end,
+            }
         )";
         listen();
+        start();
+    }
+    void start() {
+        ended.reset();
         auto started = commands.start(
             {.arguments = {MINNOW, "--config", folder.string()},
              .environment = {{"WAYLAND_DISPLAY", socket_path()}, {"XDG_RUNTIME_DIR", folder}}},
@@ -100,6 +111,33 @@ TEST_F(RestartTest, ComesBackOnceAfterItWasThrownOut) {
     until([this] { return ended.has_value(); });
     EXPECT_EQ(ended->code, 1) << log;
     EXPECT_EQ(connections, 2);
+}
+
+// Its config waits for somebody to return, but nobody tells the next Minnow.
+TEST_F(RestartTest, TurnsTheMonitorsOnAfterACrash) {
+    const auto leave = [this] {
+        until([this] { return !compositor->idles.empty() && shows_bar(); });
+        ext_idle_notification_v1_send_idled(compositor->idles.front()->resource);
+        until([this] { return compositor->asleep["TEST-1"]; });
+    };
+    leave();
+    minnow.send_signal(SIGKILL);
+    until([this] { return ended.has_value(); });
+    EXPECT_TRUE(compositor->asleep["TEST-1"]);
+    start();
+    until([this] { return !compositor->asleep["TEST-1"]; });
+    leave();
+    compositor->throw_out();
+    until([this] { return connections == 3 && !compositor->asleep["TEST-1"]; });
+    // Others may turn them off, too.
+    leave();
+    minnow.send_signal(SIGTERM);
+    until([this] { return ended.has_value(); });
+    EXPECT_FALSE(compositor->asleep["TEST-1"]);
+    const int requests = compositor->power_requests;
+    start();
+    until([this] { return connections == 4 && shows_bar(); });
+    EXPECT_EQ(compositor->power_requests, requests);
 }
 
 TEST_F(RestartTest, EndsWithTheCompositor) {

@@ -209,13 +209,28 @@ TEST_F(AppsTest, RemembersWhatIsUsed) {
 TEST_F(AppsTest, SurvivesABrokenHistory) {
     add("system/a.desktop", "A", "Exec=" + program() + "\n");
     add("system/b.desktop", "B", "Exec=" + program() + "\n");
-    for (const std::string text :
-         {"", "[1]", "{\"a.desktop\": 5}", "{\"a.desktop\": {\"score\": -5, \"time\": \"x\"}}",
-          "{\"a.desktop\": {\"score\": 1e999}}", "{\"a.desktop\": {\"score\": 1"}) {
+    for (const std::string &text : std::initializer_list<std::string>{
+             "", " ", "null", "5", "\"text\"", "[1]", "{}", "{\"a.desktop\": 5}",
+             "{\"a.desktop\": {\"score\": -5, \"time\": \"x\"}}",
+             "{\"a.desktop\": {\"score\": 1e999}}", "{\"a.desktop\": {\"score\": 1",
+             "{\"a\xff.desktop\": {\"score\": 1}}", std::string(100'000, '['),
+             // Too large to read.
+             std::format(R"({{"b.desktop": {{"score": 9, "time": {}}}, "x": "{}"}})",
+                         std::time(nullptr), std::string(std::size_t{2} << 20, 'x'))}) {
         put("state/apps.json", text);
         create();
-        EXPECT_EQ(ids(), (Lines{"a.desktop", "b.desktop"})) << text;
+        EXPECT_EQ(ids(), (Lines{"a.desktop", "b.desktop"})) << text.substr(0, 40);
     }
+    // Times as far in the past as a number can go are long ago, not now.
+    for (const auto *time : {"-9223372036854775808", "9223372036854775808"}) {
+        put("state/apps.json", std::format(R"({{"a.desktop": {{"score": 9, "time": {}}},
+                            "b.desktop": {{"score": 1, "time": {}}}}})",
+                                           time, std::time(nullptr)));
+        create();
+        EXPECT_EQ(ids(), (Lines{"b.desktop", "a.desktop"})) << time;
+    }
+    std::filesystem::remove(options.history);
+    create();
     ASSERT_TRUE(apps->launch("b.desktop"));
     EXPECT_EQ(ids(), (Lines{"b.desktop", "a.desktop"}));
     ASSERT_TRUE(until([&] { return text_of(options.history).contains("b.desktop"); }));

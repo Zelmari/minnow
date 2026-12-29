@@ -77,6 +77,27 @@ TEST_F(ErrandTest, FindsTheFileBehindANewLink) {
     }
 }
 
+// While another program mounts something, the kernel follows no path for a moment.
+// Then the name of the link must not count as the file.
+TEST_F(ErrandTest, FindsTheFileBehindANewLinkWhileOthersMountSomething) {
+    const auto file = put("a", "");
+    std::filesystem::create_directory(path("mounted"));
+    const testing::Mounting mounting(path("mounted"));
+    const auto end = Loop::Clock::now() + 20s;
+    int disturbed = 0;
+    for (int i = 0; (i < 20000 || disturbed < 2000) && Loop::Clock::now() < end; ++i) {
+        std::filesystem::remove(path("link"));
+        std::filesystem::create_symlink("a", path("link"));
+        disturbed += testing::Mounting::disturbs(file.c_str()) ? 1 : 0;
+        const auto found = destination(folder + "/./link");
+        ASSERT_EQ(found.path, file) << i;
+        ASSERT_TRUE(found.certain) << i;
+    }
+    if (disturbed == 0 && !mounting.running()) {
+        GTEST_SKIP() << "This needs user namespaces";
+    }
+}
+
 // Or Minnow takes a dead drive for a folder of this computer, and waits for it.
 TEST_F(ErrandTest, KnowsDrivesWhileOthersMountSomething) {
     std::filesystem::create_directory(path("mounted"));

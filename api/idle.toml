@@ -1,0 +1,121 @@
+name = "minnow.idle"
+summary = "Do something when nobody uses the computer, and when somebody returns."
+description = """
+Minnow does nothing by itself: without a config, the screen is not locked and no monitor goes off. The compositor keeps the time, so waiting costs nothing. Whether the screen is locked makes no difference.
+
+Your compositor must support `ext-idle-notify-v1`. Seaside, sway, labwc, Hyprland, niri and KDE do. Look at `available` if your config is for others too.
+
+The [recipe](../recipes.md#lock-the-screen-when-nobody-is-there) dims the screen, locks it and turns the monitors off.
+"""
+provided_by_shell = true
+example = '''
+local ui = require("minnow.ui")
+local idle = require("minnow.idle")
+
+ui.bar {
+  content = function()
+    return ui.button {
+      function() return idle.keep_awake and "Stays awake" or "May sleep" end,
+      on_click = function() idle.keep_awake = not idle.keep_awake end,
+    }
+  end,
+}
+'''
+
+[[field]]
+name = "available"
+type = "boolean"
+early = true
+summary = "Whether the compositor tells when nobody uses the computer. Without that, `watch` is an error."
+sample = true
+example = '''
+local idle = require("minnow.idle")
+
+if idle.available then
+  idle.watch { after = 600, on_idle = function() print("Nobody there for ten minutes") end }
+else
+  print("This compositor does not tell")
+end
+'''
+
+[[field]]
+name = "keep_awake"
+type = "boolean"
+writable = true
+default = false
+summary = "Set it to `true` to act as if somebody used the computer, for example during a talk. It ends with a reload, unless the config sets it again. An error if the compositor cannot do it: it needs `zwp_idle_inhibit_manager_v1`."
+synonyms = ["inhibit", "inhibited", "caffeine", "awake", "stay_awake"]
+sample = false
+example = '''
+-- The computer stays awake while music plays.
+local minnow = require("minnow")
+local idle = require("minnow.idle")
+local media = require("minnow.media")
+
+minnow.watch(function()
+  local player = media.active
+  idle.keep_awake = player ~= nil and player.status == "playing"
+end)
+'''
+
+[[function]]
+name = "watch"
+summary = "Runs a function when nobody has used the computer for a time, and another one when somebody returns."
+description = """
+You can have as many as you like, each with its own time. It ends with the part of the config that made it, and you need not keep what it returns.
+
+A video player or another program can ask to keep the computer awake. As long as it does, the time does not run.
+
+If the config is loaded again while nobody is there, a watch with the same `after` goes on where the old one was: `idle` is `true` at once, `on_idle` does not run again, and `on_return` runs when somebody returns. So write what should hold while nobody is there with `idle` and `minnow.watch`, as in the second example. That is always right, also after a reload.
+"""
+options = [
+  { name = "after", type = "number", unit = "seconds", required = true, low = 0.1, high = 2592000, summary = "How long nobody must have pressed a key or moved the mouse.", synonyms = ["time", "timeout", "seconds", "delay"] },
+  { name = "on_idle", type = "function()?", summary = "Runs when the time is over.", synonyms = ["on_timeout", "callback", "on_idled"] },
+  { name = "on_return", type = "function()?", summary = "Runs when somebody uses the computer again, if the time was over before.", synonyms = ["on_resume", "on_active", "on_resumed", "on_activity"] },
+  { name = "ignore_keep_awake", type = "boolean", default = false, summary = "Whether the time also runs while a program, such as a video player, keeps the computer awake. Older compositors cannot do this and go on respecting such programs.", synonyms = ["ignore_inhibitors", "ignore_inhibitor"] },
+]
+returns = "idle_watch"
+returns_summary = "Tells whether the time is over, and can be stopped."
+errors = "The compositor does not tell when nobody uses the computer."
+synonyms = ["on_idle", "after", "timeout", "notify", "listen"]
+example = '''
+local idle = require("minnow.idle")
+local lock = require("minnow.lock")
+
+idle.watch { after = 600, on_idle = function() lock.lock() end }
+
+-- Darker after 5 minutes, as long as nobody is there.
+local ui = require("minnow.ui")
+local away = idle.watch { after = 300 }
+
+ui.panel {
+  layer = "overlay", width = "fill", height = "fill", background = "#000000a0",
+  open = function() return away.idle end,
+  content = function() return ui.box {} end,
+}
+
+-- Also during a film. It can be stopped.
+local night = idle.watch {
+  after = 7200, ignore_keep_awake = true,
+  on_idle = function() print("Two hours without a key") end,
+  on_return = function() print("Good morning") end,
+}
+require("minnow").command("stay-up", function() night:stop() end)
+'''
+
+[[object]]
+name = "idle_watch"
+summary = "Knows whether nobody has used the computer for a time."
+samples = 1
+
+[[object.field]]
+name = "idle"
+type = "boolean"
+summary = "Whether the time is over and nobody has returned."
+sample = false
+synonyms = ["away", "active", "is_idle"]
+
+[[object.function]]
+name = "stop"
+summary = "Ends it. `idle` is `false` from then on, and no function runs any more."
+synonyms = ["cancel", "remove", "destroy"]

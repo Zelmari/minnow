@@ -5,8 +5,11 @@
 #include "wayland/activation.hpp"
 #include "wayland/clipboard.hpp"
 #include "wayland/idle.hpp"
+#include "wayland/keep_awake.hpp"
+#include "wayland/monitor_power.hpp"
 #include "wayland/session_lock.hpp"
 #include "wlr-data-control-unstable-v1-server.h"
+#include "wlr-output-power-management-unstable-v1-server.h"
 
 #include "base/limits.hpp"
 
@@ -217,6 +220,159 @@ TEST_F(IdleTest, NeedsTheProtocolAndASeat) {
     EXPECT_FALSE(IdleWatch::create(*connection, {.after = 1min}, [](bool) {}));
     start({.seat = false});
     EXPECT_FALSE(IdleWatch::create(*connection, {.after = 1min}, [](bool) {}));
+}
+
+class KeepAwakeTest : public WaylandTest {};
+
+TEST_F(KeepAwakeTest, CountsOnlyWhileItExists) {
+    auto awake = KeepAwake::create(*connection);
+    ASSERT_TRUE(awake) << awake.error().message;
+    until([&] { return compositor->window_count() == 1 && compositor->window()->mapped; });
+    settle();
+    auto &window = *compositor->window();
+    EXPECT_EQ(compositor->inhibitors, std::vector{&window});
+    // Nobody can see or touch it.
+    EXPECT_EQ(window.size(), (Size{1, 1}));
+    EXPECT_EQ(window.pixel(0, 0), 0U);
+    EXPECT_EQ(window.input, std::vector<Area>());
+    EXPECT_EQ(window.layer.zone, -1);
+    awake->reset();
+    settle();
+    EXPECT_TRUE(compositor->inhibitors.empty());
+    EXPECT_EQ(compositor->window_count(), 0U);
+}
+
+TEST_F(KeepAwakeTest, MovesToAnotherMonitor) {
+    const auto awake = KeepAwake::create(*connection);
+    until([&] { return compositor->window_count() == 1 && compositor->window()->mapped; });
+    compositor->remove_output(*compositor->outputs.front());
+    until([&] { return compositor->inhibitors.empty(); });
+    settle();
+    compositor->add_output({.compositor = *compositor, .name = "TEST-2"});
+    until([&] { return compositor->inhibitors.size() == 1; });
+    until([&] { return compositor->window()->mapped; });
+    // The compositor closes it for another reason.
+    compositor->window()->close();
+    until([&] { return compositor->inhibitors.empty(); });
+    until([&] { return compositor->inhibitors.size() == 1; });
+    settle();
+    EXPECT_EQ(compositor->window_count(), 1U);
+}
+
+TEST_F(KeepAwakeTest, WorksWithoutBuffersOfOneColor) {
+    start({.without = {"wp_single_pixel_buffer_manager_v1"}});
+    const auto awake = KeepAwake::create(*connection);
+    ASSERT_TRUE(awake);
+    until([&] { return compositor->window_count() == 1 && compositor->window()->mapped; });
+    EXPECT_EQ(compositor->window()->pixel(0, 0), 0U);
+}
+
+TEST_F(KeepAwakeTest, NeedsProtocols) {
+    for (const char *name : {"zwp_idle_inhibit_manager_v1", "zwlr_layer_shell_v1"}) {
+        start({.without = {name}});
+        const auto awake = KeepAwake::create(*connection);
+        ASSERT_FALSE(awake);
+        EXPECT_TRUE(awake.error().message.contains(name)) << awake.error().message;
+    }
+}
+
+class MonitorPowerTest : public WaylandTest {
+  protected:
+    void SetUp() override {
+        WaylandTest::SetUp();
+        compositor->add_output({.compositor = *compositor, .name = "TEST-2", .x = 1920});
+        until([&] { return connection->monitors().size() == 2; });
+        power.emplace(*connection,
+                      [this](const Error &error) { complaints.push_back(error.message); });
+    }
+    void TearDown() override {
+        power.reset();
+        WaylandTest::TearDown();
+    }
+    using Asleep = std::map<std::string, bool>;
+    void plug_in(const char *name) {
+        compositor->add_output({.compositor = *compositor, .name = name, .x = 4000});
+        until([&] { return connection->monitor(name) != nullptr; });
+        settle();
+    }
+    void unplug(std::string_view name) {
+        for (const auto &output : compositor->outputs) {
+            if (output->name == name) {
+                compositor->remove_output(*output);
+                break;
+            }
+        }
+        until([&] { return connection->monitor(name) == nullptr; });
+        compositor->asleep.erase(std::string(name));
+    }
+    std::optional<MonitorPower> power;
+    std::vector<std::string> complaints;
+};
+
+TEST_F(MonitorPowerTest, TurnsAllOffAndOn) {
+    settle();
+    EXPECT_EQ(compositor->power_requests, 0);
+    ASSERT_TRUE(power->set_asleep(true));
+    ASSERT_TRUE(power->set_asleep(true));
+    settle();
+    EXPECT_EQ(compositor->asleep, (Asleep{{"TEST-1", true}, {"TEST-2", true}}));
+    EXPECT_EQ(compositor->power_requests, 2);
+    ASSERT_TRUE(power->set_asleep(false));
+    settle();
+    EXPECT_EQ(compositor->asleep, (Asleep{{"TEST-1", false}, {"TEST-2", false}}));
+    EXPECT_TRUE(compositor->powers.empty());
+    // Somebody else may have turned them off.
+    ASSERT_TRUE(power->set_asleep(false));
+    settle();
+    EXPECT_EQ(compositor->power_requests, 6);
+}
+
+TEST_F(MonitorPowerTest, LeavesNoneOffWhenItGoes) {
+    ASSERT_TRUE(power->set_asleep(true));
+    settle();
+    power.reset();
+    settle();
+    EXPECT_EQ(compositor->asleep, (Asleep{{"TEST-1", false}, {"TEST-2", false}}));
+}
+
+TEST_F(MonitorPowerTest, NewOnesGoOffButNotForever) {
+    ASSERT_TRUE(power->set_asleep(true));
+    plug_in("TEST-3");
+    EXPECT_EQ(compositor->asleep["TEST-3"], true);
+    unplug("TEST-2");
+    plug_in("TEST-2");
+    EXPECT_EQ(compositor->asleep["TEST-2"], true);
+    // One that unplugs itself each time.
+    unplug("TEST-2");
+    plug_in("TEST-2");
+    EXPECT_FALSE(compositor->asleep.contains("TEST-2"));
+    ASSERT_TRUE(power->set_asleep(false));
+    settle();
+    EXPECT_EQ(compositor->asleep,
+              (Asleep{{"TEST-1", false}, {"TEST-2", false}, {"TEST-3", false}}));
+    plug_in("TEST-4");
+    EXPECT_FALSE(compositor->asleep.contains("TEST-4"));
+}
+
+TEST_F(MonitorPowerTest, SaysWhichOneDoesNotFollow) {
+    ASSERT_TRUE(power->set_asleep(true));
+    settle();
+    zwlr_output_power_v1_send_failed(compositor->powers.back()->resource);
+    settle();
+    ASSERT_EQ(complaints.size(), 1U);
+    EXPECT_TRUE(complaints[0].contains("TEST-2")) << complaints[0];
+    EXPECT_EQ(compositor->powers.size(), 1U);
+}
+
+TEST_F(MonitorPowerTest, NeedsTheProtocol) {
+    power.reset();
+    start({.without = {"zwlr_output_power_manager_v1"}});
+    power.emplace(*connection, [](const Error &) {});
+    const auto result = power->set_asleep(true);
+    ASSERT_FALSE(result);
+    EXPECT_TRUE(result.error().message.contains("zwlr_output_power_manager_v1"));
+    EXPECT_FALSE(power->asleep());
+    EXPECT_TRUE(power->set_asleep(false)); // they are on
 }
 
 // Focus tokens
