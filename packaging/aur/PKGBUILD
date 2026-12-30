@@ -1,6 +1,6 @@
 # Maintainer: Zelmari
 pkgname=minnow
-pkgver=1.0.0
+pkgver=1.1.0
 pkgrel=1
 pkgdesc='Desktop shell for Wayland, scripted in Lua: bars, panels, menus, notifications and a lock screen'
 arch=('x86_64')
@@ -24,7 +24,7 @@ optdepends=('bluez: Bluetooth devices'
 backup=('etc/pam.d/minnow-lock')
 # Minnow asks Meson for link-time optimization itself, and builds for size.
 options=('!lto')
-_release_tag=v1.0.0
+_release_tag=v1.1.0
 source=("$pkgname-$pkgver::git+$url.git#tag=$_release_tag")
 sha256sums=('SKIP')
 

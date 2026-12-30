@@ -1,6 +1,6 @@
 pkgbase = minnow
 	pkgdesc = Desktop shell for Wayland, scripted in Lua: bars, panels, menus, notifications and a lock screen
-	pkgver = 1.0.0
+	pkgver = 1.1.0
 	pkgrel = 1
 	url = https://github.com/Zelmari/minnow
 	arch = x86_64
@@ -40,7 +40,7 @@ pkgbase = minnow
 	optdepends = upower: battery
 	options = !lto
 	backup = etc/pam.d/minnow-lock
-	source = minnow-1.0.0::git+https://github.com/Zelmari/minnow.git#tag=v1.0.0
+	source = minnow-1.1.0::git+https://github.com/Zelmari/minnow.git#tag=v1.1.0
 	sha256sums = SKIP
 
 pkgname = minnow
