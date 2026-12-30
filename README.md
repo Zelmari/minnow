@@ -29,7 +29,7 @@ again to update.
 
 ![The installer finishing on Arch Linux](docs/pictures/install.png)
 
-Then make a config to start from, and let your compositor start Minnow. On
+Then make an empty config to start from, and let your compositor start Minnow. On
 Seaside:
 
 ```sh
@@ -90,9 +90,10 @@ made from the recipes.
 
 ## A first bar in five minutes
 
-1. `minnow init` creates `~/.config/minnow/init.lua` with a small bar.
+1. `minnow init` creates `~/.config/minnow/init.lua`. It is empty, so Minnow
+   shows nothing yet.
 2. `minnow` in a terminal starts it.
-3. Open `init.lua` in an editor and replace it with this:
+3. Open `init.lua` in an editor and put this in it:
 
 ```lua
 local minnow = require("minnow")
