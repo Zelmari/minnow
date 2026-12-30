@@ -14,7 +14,7 @@ These exist so Minnow can work well, but all except step 4 help any shell on Sea
 
 ## 1.1 The steps, in order
 
-**All nine steps are done and merged into Seaside's `main`.** Nothing of it is in a release yet. What is left is trying them on real hardware, together with Minnow.
+**All nine steps are done and released in Seaside 2.3.0 (29 December 2026).** What is left is trying them on real hardware, together with Minnow.
 
 | Step | Change | Size | Minnow needs it for |
 |---|---|---|---|
@@ -432,7 +432,7 @@ Starts after Part 1. **A feature is finished only when** it has a description, a
 | 11 | **More compositors and services:** Hyprland, niri and Sway IPC, Bluetooth pairing, admin password prompts, clipboard history, still window previews | **1.0** |
 
 **Where it stands** (29 December 2026)
-- **In `main`:** steps 1 to 8, which is everything planned for 0.1, and parts 8 to 13 below. Of 1.0, only real computers, Hyprland and a 24-hour run are left. The release itself has not been made. The shell runs a whole bar with workspaces, a taskbar, tray, clock, sound, network, media, clipboard history, a launcher and notifications, reloads on every save, and is tested on Seaside in a VM with every larger change.
+- **In `main`:** steps 1 to 8, which is everything planned for 0.1, and parts 8 to 13 below. **Released as 1.0.0 on 30 December 2026,** for Arch, Fedora 45 and Ubuntu 26.04, installed with `curl -L zelmari.github.io/minnow/i | bash`. Not yet tried: real computers, Hyprland and a 24-hour run. The shell runs a whole bar with workspaces, a taskbar, tray, clock, sound, network, media, clipboard history, a launcher and notifications, reloads on every save, and is tested on Seaside in a VM with every larger change.
 - **From here on one to three parts at a time,** roughly in the order below, chosen so that none waits for another. A part is finished when it is tested, reviewed by someone other than its author, and merged by a pull request. Building many parts at once was fast, but the last steps (review, fixes, merging) piled up.
 - **Checks, since 29 December:** as in Seaside, GitHub checks nothing by itself. Each branch is checked with its own tests, the sanitizers and a run on Seaside in the VM before its review ends. GitHub's jobs still run when started by hand, for example before a release. Finished branches are collected in `integration/rest` and reach `main` in one pull request.
 - **Memory of their own:** the empty program needs about 0.2 MiB, a small Lua config without a window about 0.45 MiB, and two bars on Seaside with a taskbar and tray 1.8 MiB. Nothing wakes up while nothing changes.
@@ -836,7 +836,7 @@ We have reported nothing. The strongest candidates are the two lock-screen reloa
 - Docs that AI agents can work from: ten of twelve test configs were right at the first attempt, and all twelve ran
 
 ## Minnow: what is left, one to three parts at a time
-**Until 0.1: all seven are done.** What is left is the release itself
+**Until 0.1: all seven are done.** Released together with 1.0
 1. **Seaside fixes:** menus of a bar stay open, unplugging a monitor never ends Seaside (**done**)
 2. **Everything configurable,** also the defaults (**done**)
 3. **Notifications:** fix what the review found (**done**)
@@ -845,7 +845,7 @@ We have reported nothing. The strongest candidates are the two lock-screen reloa
 6. **The shell:** comes back by itself, shadows, typing in popups, more tests on Seaside (**done**)
 7. **Docs trial:** AI agents write configs from the docs alone (**done**)
 
-**Until 1.0**
+**Until 1.0: released as 1.0.0 on 30 December 2026**
 
 8. Text with bold, colored and clickable parts (**done**)
 9. Less memory for modules that aren't used (**done**)
