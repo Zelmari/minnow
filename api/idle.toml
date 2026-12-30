@@ -5,7 +5,7 @@ Minnow does nothing by itself: without a config, the screen is not locked and no
 
 Your compositor must support `ext-idle-notify-v1`. Seaside, sway, labwc, Hyprland, niri and KDE do. Look at `available` if your config is for others too.
 
-The [recipe](../recipes.md#lock-the-screen-when-nobody-is-there) dims the screen, locks it and turns the monitors off.
+The [example config](../example-configs.md#lock-the-screen-when-nobody-is-there) dims the screen, locks it and turns the monitors off.
 """
 provided_by_shell = true
 example = '''

@@ -19,7 +19,7 @@ test('shell-restart',
   depends: minnow,
   suite: 'unit',
 )
-# Runs the recipe in docs/recipes.md.
+# Runs the example config in docs/example-configs.md.
 test('shell-levels',
   executable('test-shell-levels', 'levels_test.cpp', script_examples, libwayland_leak,
     include_directories: include_directories('../script'),

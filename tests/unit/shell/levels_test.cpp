@@ -8,7 +8,7 @@
 #include <algorithm>
 #include <cmath>
 
-// The popups for volume and brightness in docs/recipes.md, with pretended
+// The popups for volume and brightness in docs/example-configs.md, with pretended
 // devices.
 namespace minnow::shell {
 namespace {
@@ -91,13 +91,13 @@ struct FakeBrightness final : api::Brightness {
     std::optional<double> light = 60, keys = 0;
 };
 
-const std::string &recipe() {
+const std::string &example() {
     const auto found = std::ranges::find_if(script::examples(), [](const auto &example) {
-        return example.place.starts_with("docs/recipes.md") &&
+        return example.place.starts_with("docs/example-configs.md") &&
                example.code.contains("id = \"levels\"");
     });
     if (found == script::examples().end()) {
-        throw std::runtime_error("the recipe is gone");
+        throw std::runtime_error("the example config is gone");
     }
     return found->code;
 }
@@ -105,14 +105,14 @@ const std::string &recipe() {
 std::string replaced(std::string text, std::string_view from, std::string_view to) {
     const auto at = text.find(from);
     if (at == std::string::npos) {
-        throw std::runtime_error("the recipe has no " + std::string(from));
+        throw std::runtime_error("the example config has no " + std::string(from));
     }
     return text.replace(at, from.size(), to);
 }
 
-// The recipe with other times, and a command that tells how often it appeared.
+// The example config with other times, and a command that tells how often it appeared.
 std::string popup(std::string_view seconds = "20", std::string_view settle = "0.05") {
-    auto text = replaced(recipe(), "seconds = 1.5", "seconds = " + std::string(seconds));
+    auto text = replaced(example(), "seconds = 1.5", "seconds = " + std::string(seconds));
     text = replaced(text, "settle = 1,", "settle = " + std::string(settle) + ",");
     return replaced(text, "ui.panel(look.window)", R"(
         local times = 0
@@ -324,7 +324,7 @@ TEST_F(LevelsTest, NothingRunsWhileItIsClosed) {
 }
 
 TEST_F(LevelsTest, CanBeDrawnWithoutADesktop) {
-    write(recipe());
+    write(example());
     const auto shot = take_shot(*loop, {.config = {.folder = folder.string()},
                                         .images = {.helper = MINNOW_IMAGE},
                                         .window = "levels"});

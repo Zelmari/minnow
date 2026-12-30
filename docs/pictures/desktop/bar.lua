@@ -11,7 +11,7 @@ local button = {
   hover = { background = theme.raised },
 }
 
--- A calendar under the clock, like the recipe "A clock with a calendar".
+-- A calendar under the clock, like the example config "A clock with a calendar".
 local shown = minnow.state { offset = 0 } -- months from now
 
 local function first_of_month()

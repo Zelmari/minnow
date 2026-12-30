@@ -56,7 +56,7 @@ test('script-doc',
     cpp_args: '-DMINNOW_DATA="' + meson.project_source_root() / 'share/minnow' + '"'),
   suite: 'unit',
 )
-# Runs the recipe in docs/recipes.md too.
+# Runs the example config in docs/example-configs.md too.
 script_notifications = executable('test-script-notifications', 'notifications_test.cpp', script_examples,
   include_directories: include_directories('.'), dependencies: [test_lamp, systemd, gtest])
 test('script-notifications', script_notifications, suite: 'unit')

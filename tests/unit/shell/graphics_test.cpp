@@ -587,15 +587,17 @@ TEST_F(SoftwareGraphicsTest, ShowsWhereAShaderHasAMistake) {
     expected = messages;
 }
 
-// They are run as they are in docs/recipes.md. Lists of windows and players are empty here.
-TEST_F(SoftwareGraphicsTest, TheRecipesWork) {
-    const auto recipe = [](std::string_view word) {
+// They are run as they are in docs/example-configs.md. Lists of windows and players are
+// empty here.
+TEST_F(SoftwareGraphicsTest, TheExampleConfigsWork) {
+    const auto config = [](std::string_view word) {
         const auto found = std::ranges::find_if(script::examples(), [&](const auto &example) {
-            return example.place.starts_with("docs/recipes.md") && example.code.contains(word);
+            return example.place.starts_with("docs/example-configs.md") &&
+                   example.code.contains(word);
         });
         return found == script::examples().end() ? std::string() : found->code;
     };
-    start(recipe("ui.shader"));
+    start(config("ui.shader"));
     ASSERT_TRUE(loaded());
     const auto &bar = *compositor->window();
     const int before = bar.painted;
@@ -604,10 +606,10 @@ TEST_F(SoftwareGraphicsTest, TheRecipesWork) {
     EXPECT_NE(left, bar.pixel(bar.pixels.width / 2 + 60, 18));
     until([&] { return bar.painted > before + 3; });
 
-    write(recipe("blur = 12"));
+    write(config("blur = 12"));
     shell->reload();
     settle();
-    write(recipe("live_picture"));
+    write(config("live_picture"));
     shell->reload();
     settle();
     command("overview");

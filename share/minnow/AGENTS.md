@@ -7,7 +7,7 @@ Minnow is a desktop shell for Wayland: bars, menus, launchers, notifications and
 1. **Read what you need, not everything.** This page is the start and the index. Then:
    - `minnow doc ui` lists all windows, elements and options by name. Read it before your first config.
    - `minnow doc ui.popup tray "Size and place"` explains modules, elements, groups of options or single names in full. Each part fits into one read.
-   - `minnow doc recipes` lists whole configs to copy from, and `minnow doc "An app launcher"` prints one.
+   - `minnow doc "example configs"` lists whole configs to copy from, and `minnow doc "An app launcher"` prints one.
    - To search, use `grep` on `/usr/share/minnow/reference.md`. Don't read that file as a whole, it has more than 130 KB.
 2. **Never guess a name.** Names from CSS, GTK or other shells often differ.
 3. **Write the config.** `init.lua` may load other files of its folder: `require("theme")` loads `theme.lua`.
@@ -121,4 +121,4 @@ ui.bar {
 - `minnow doc drawing`: what loads the graphics driver, what that costs, and how to forbid it.
 - `minnow doc styling`: colors, shared styles, defaults, animations, themes that change.
 - `minnow doc "Splitting a config into files"`.
-- `minnow doc recipes`: calendar, taskbar, launcher, volume popups, notifications, power menu, locking the screen when nobody is there, music, a bar that hides itself, a to-do list, and what the modules of Waybar are called here.
+- `minnow doc "example configs"`: calendar, taskbar, launcher, volume popups, notifications, power menu, locking the screen when nobody is there, music, a bar that hides itself, a to-do list, and what the modules of Waybar are called here.

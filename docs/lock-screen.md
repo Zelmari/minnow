@@ -34,7 +34,7 @@ idle.watch { after = 300, on_idle = function() lock.lock() end }
 
 - [minnow.lock](reference/lock.md) starts `minnow-lock` and tells whether the screen is locked.
 - [minnow.idle](reference/idle.md) notices when nobody uses the computer.
-- [A recipe](recipes.md#lock-the-screen-when-nobody-is-there) also dims the screen and turns the monitors off.
+- [An example config](example-configs.md#lock-the-screen-when-nobody-is-there) also dims the screen and turns the monitors off.
 
 The lock screen does not need Minnow once it runs. It stays when Minnow ends, crashes or loads another config, and the next Minnow sees that the screen is locked. If another program such as `swaylock` has locked it, `lock.locked` is `false`, and `lock.lock()` fails with the problem `refused`.
 

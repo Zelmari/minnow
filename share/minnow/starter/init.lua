@@ -1,7 +1,7 @@
 -- Your Minnow config. It is empty, so Minnow shows nothing yet.
 -- Minnow reloads this file when you save it.
 --
--- "minnow doc recipes" lists whole configs to copy from, such as a bar,
+-- 'minnow doc "example configs"' lists whole configs to copy from, such as a bar,
 -- and "minnow doc ui" lists every window and element.
 -- "minnow check" finds mistakes, and "minnow doc NAME" explains every name.
 -- AGENTS.md in this folder is for AI agents that change the config for you.

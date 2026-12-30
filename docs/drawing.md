@@ -2,11 +2,11 @@
 
 **The processor draws, not the graphics card.** Bars, menus, text, icons, shadows, round corners and animations need no graphics driver. A driver costs more memory than a whole bar, so Minnow loads it only while one of these is on the screen:
 
-| What | How to get it | Recipe |
+| What | How to get it | Example config |
 | --- | --- | --- |
-| A shader | [`ui.shader`](reference/ui.md) | [A shader behind the clock](recipes.md#a-shader-behind-the-clock) |
-| Blur inside a window | `blur` of any element, also in `ui.defaults` | [Frosted glass](recipes.md#frosted-glass) |
-| What another window shows | `window.live_picture` as the `source` of `ui.image` | [Previews of all windows](recipes.md#previews-of-all-windows) |
+| A shader | [`ui.shader`](reference/ui.md) | [A shader behind the clock](example-configs.md#a-shader-behind-the-clock) |
+| Blur inside a window | `blur` of any element, also in `ui.defaults` | [Frosted glass](example-configs.md#frosted-glass) |
+| What another window shows | `window.live_picture` as the `source` of `ui.image` | [Previews of all windows](example-configs.md#previews-of-all-windows) |
 
 Still pictures of windows need no driver either: `window.picture` is drawn by the processor, see [below](#still-pictures-of-windows).
 
