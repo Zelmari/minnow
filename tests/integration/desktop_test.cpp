@@ -3,6 +3,7 @@
 #include "wayland/window.hpp"
 
 #include <algorithm>
+#include <cstdio>
 #include <functional>
 #include <gtest/gtest.h>
 #include <memory>
@@ -441,12 +442,25 @@ class NiriTest : public DesktopTest {
     }
 };
 
+// The version that `niri --version` prints, such as 26.04, or 0 if it cannot be read.
+double niri_version() {
+    std::unique_ptr<FILE, int (*)(FILE *)> out{popen("niri --version", "r"), pclose};
+    double version = 0;
+    if (out && std::fscanf(out.get(), "niri %lf", &version) != 1) {
+        version = 0;
+    }
+    return version;
+}
+
 TEST_F(NiriTest, WindowsAndTheirWorkspaces) {
     show_taskbar();
     until([&] { return taskbar->workspaces.size() == 2; });
     EXPECT_EQ(taskbar->workspace_names(), (Names{"chat", "2"}));
-    EXPECT_EQ(supported(), (std::vector<bool>{true, true, false, true, true, true, true, false,
-                                              true, false, false, true, true, true}));
+    // niri offers pictures of single windows from 26.12 on.
+    std::vector<bool> expected{true, true, false, true, true, true, true, false,
+                               true, false, false, true, true, true};
+    expected[static_cast<int>(Feature::picture)] = niri_version() >= 26.12;
+    EXPECT_EQ(supported(), expected);
     auto &one = open_and_wait("one");
     open_and_wait("two");
     until([&] { return taskbar->active() == "two" && taskbar->workspace_of("two") == "chat"; });
