@@ -1,5 +1,6 @@
 #include "base/fd.hpp"
 #include "base/limits.hpp"
+#include "base/pidfd.hpp"
 #include "image/known.hpp"
 #include "image/program/decode.hpp"
 #include "image/program/disk_cache.hpp"
@@ -28,7 +29,6 @@
 #include <string>
 #include <sys/eventfd.h>
 #include <sys/mman.h>
-#include <sys/pidfd.h>
 #include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>

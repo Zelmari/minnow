@@ -18,6 +18,7 @@ Tried with niri 26.04 and Hyprland 0.57.2, with configs made of the [recipes](re
 | Tooltips | works | works |
 | Window list: focus, close, maximize, fullscreen, move to a workspace | works | works |
 | Minimizing a window | compositor can't | compositor can't |
+| Still pictures of windows | offered from niri 26.12 on, not tried | not tried |
 | Workspaces, and switching them | works | works |
 | Notifications | Minnow's fault, fixed | works |
 | Popups for volume and brightness | works, without sound | works |

@@ -1,4 +1,5 @@
 #include "text/finder.hpp"
+#include "base/pidfd.hpp"
 
 #include "base/fd.hpp"
 
@@ -17,7 +18,6 @@
 #include <poll.h>
 #include <signal.h>
 #include <sys/epoll.h>
-#include <sys/pidfd.h>
 #include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/socket.h>

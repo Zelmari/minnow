@@ -1,0 +1,19 @@
+#!/bin/bash
+# Build the Minnow RPM inside a fedora:45 container.
+# Usage: packaging/ci/build-fedora SOURCE_ARCHIVE OUTPUT_DIRECTORY
+#   SOURCE_ARCHIVE is the minnow-VERSION.tar.gz from packaging/prepare-source.
+set -euxo pipefail
+archive=$(realpath -- "$1"); out=$(realpath -m -- "$2")
+dnf -y -q install gcc gcc-c++ meson ninja-build pkgconf-pkg-config python3 rpm-build \
+  wayland-devel wayland-protocols-devel wlr-protocols-devel libxkbcommon-devel harfbuzz-devel \
+  freetype-devel fontconfig-devel yyjson-devel zlib-ng-compat-devel libpng-devel turbojpeg-devel \
+  libwebp-devel librsvg2-devel pam-devel systemd-devel pipewire-devel mesa-libgbm-devel \
+  libglvnd-devel
+build=$(mktemp -d); tar -C "$build" -xzf "$archive"; cd "$build"/minnow-*/
+meson setup build --prefix=/usr --sysconfdir=/etc --libdir=lib64 --libexecdir=libexec \
+  --buildtype=release -Db_lto=true -Dwerror=false -Dtests=disabled \
+  -Dlicensedir=/usr/share/licenses/minnow
+ninja -C build -k 0 -j"$(nproc)"
+for program in shell/minnow ctl/minnowctl lock/minnow-lock; do "build/src/$program" --version; done
+mkdir -p "$out"; packaging/fedora/build-package build "$out"
+ls -l "$out"

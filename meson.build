@@ -2,7 +2,7 @@ project(
   'minnow',
   'c',
   'cpp',
-  version: '0.0.1',
+  version: '1.0.0',
   license: 'MIT',
   license_files: 'LICENSE',
   meson_version: '>=1.3.0',

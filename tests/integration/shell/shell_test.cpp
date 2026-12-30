@@ -86,6 +86,11 @@ TEST_P(ShellTest, ProgramsEndWithTheRightCode) {
     EXPECT_EQ(ctl({}).code, 2);
     EXPECT_EQ(ctl({"nonsense"}).code, 2);
     EXPECT_EQ(ctl({"--help"}).code, 0);
+    for (const char *program : {MINNOW, MINNOWCTL, MINNOW_LOCK}) {
+        const auto version = run({program, "--version"});
+        EXPECT_EQ(version.code, 0) << program;
+        EXPECT_TRUE(version.output.ends_with(" " MINNOW_VERSION "\n")) << version.output;
+    }
     const auto none = run({MINNOW});
     EXPECT_EQ(none.code, 1);
     EXPECT_TRUE(none.output.contains("minnow/init.lua") && none.output.contains("minnow init"))

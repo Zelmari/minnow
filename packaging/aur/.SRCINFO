@@ -1,0 +1,46 @@
+pkgbase = minnow
+	pkgdesc = Desktop shell for Wayland, scripted in Lua: bars, panels, menus, notifications and a lock screen
+	pkgver = 1.0.0
+	pkgrel = 1
+	url = https://github.com/Zelmari/minnow
+	arch = x86_64
+	license = MIT
+	makedepends = git
+	makedepends = meson>=1.3.0
+	makedepends = ninja
+	makedepends = pkgconf
+	makedepends = python
+	makedepends = wayland-protocols>=1.48
+	makedepends = wlr-protocols
+	depends = fontconfig
+	depends = freetype2
+	depends = gcc-libs
+	depends = glibc
+	depends = harfbuzz>=13
+	depends = libglvnd
+	depends = libjpeg-turbo
+	depends = libpipewire
+	depends = libpng
+	depends = librsvg
+	depends = libwebp
+	depends = libxkbcommon
+	depends = mesa
+	depends = pam
+	depends = systemd-libs
+	depends = ttf-dejavu
+	depends = util-linux
+	depends = wayland
+	depends = yyjson>=0.10
+	depends = zlib
+	optdepends = bluez: Bluetooth devices
+	optdepends = networkmanager: network and Wi-Fi
+	optdepends = pipewire-audio: sound volume and outputs
+	optdepends = polkit: admin password prompts
+	optdepends = power-profiles-daemon: power profiles
+	optdepends = upower: battery
+	options = !lto
+	backup = etc/pam.d/minnow-lock
+	source = minnow-1.0.0::git+https://github.com/Zelmari/minnow.git#tag=v1.0.0
+	sha256sums = SKIP
+
+pkgname = minnow

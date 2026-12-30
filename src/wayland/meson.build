@@ -4,7 +4,7 @@ xkbcommon = dependency('xkbcommon', version: '>=1.5')
 wayland_scanner = find_program(
   dependency('wayland-scanner', native: true).get_variable('wayland_scanner'),
 )
-wayland_protocols = dependency('wayland-protocols', version: '>=1.45').get_variable('pkgdatadir')
+wayland_protocols = dependency('wayland-protocols', version: '>=1.48').get_variable('pkgdatadir')
 wlr_protocols = dependency('wlr-protocols').get_variable('pkgdatadir')
 
 # Protocols for all parts. Code that nobody uses does not end up in a program.

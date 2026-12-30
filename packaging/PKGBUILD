@@ -1,0 +1,49 @@
+# Stage this recipe and its exact source archive with packaging/prepare-source.
+pkgname=minnow
+pkgver=@PACKAGE_VERSION@
+pkgrel=1
+pkgdesc='Desktop shell for Wayland, scripted in Lua: bars, panels, menus, notifications and a lock screen'
+arch=('x86_64')
+url='https://github.com/Zelmari/minnow'
+# Minnow, and the copies of Lua 5.5 and Yoga that it builds in.
+license=('MIT')
+# Fontconfig, PipeWire, librsvg and libsystemd are loaded while running, so the
+# linker does not list them.
+depends=(
+  'fontconfig' 'freetype2' 'gcc-libs' 'glibc' 'harfbuzz>=13' 'libglvnd' 'libjpeg-turbo' 'libpipewire'
+  'libpng' 'librsvg' 'libwebp' 'libxkbcommon' 'mesa' 'pam' 'systemd-libs' 'ttf-dejavu'
+  'util-linux' 'wayland' 'yyjson>=0.10' 'zlib'
+)
+makedepends=('meson>=1.3.0' 'ninja' 'pkgconf' 'python' 'wayland-protocols>=1.48' 'wlr-protocols')
+optdepends=('bluez: Bluetooth devices'
+            'networkmanager: network and Wi-Fi'
+            'pipewire-audio: sound volume and outputs'
+            'polkit: admin password prompts'
+            'power-profiles-daemon: power profiles'
+            'upower: battery')
+backup=('etc/pam.d/minnow-lock')
+# Minnow asks Meson for link-time optimization itself, and builds for size.
+options=('!lto')
+source=("$pkgname-$pkgver.tar.gz")
+sha256sums=('@SOURCE_SHA256@')
+
+build() {
+  cd "$srcdir/$pkgname-$pkgver"
+  # -O2 would replace the -Os that Minnow chose for less memory. The other flags stay.
+  CFLAGS=${CFLAGS//-O2/} CXXFLAGS=${CXXFLAGS//-O2/} \
+    arch-meson --buildtype=release -Db_lto=true -Dwerror=false -Dtests=disabled \
+    -Dlicensedir=/usr/share/licenses/$pkgname . build
+  meson compile -C build
+}
+
+check() {
+  cd "$srcdir/$pkgname-$pkgver"
+  build/src/shell/minnow --version
+  build/src/ctl/minnowctl --version
+  build/src/lock/minnow-lock --version
+}
+
+package() {
+  cd "$srcdir/$pkgname-$pkgver"
+  meson install -C build --no-rebuild --destdir "$pkgdir"
+}

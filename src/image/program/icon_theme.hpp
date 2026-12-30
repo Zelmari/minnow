@@ -51,6 +51,10 @@ class IconThemes {
 
     // Null if there is no such theme.
     Theme *theme(std::string_view name);
+    // In this theme or its parents, except hicolor. done holds the themes already searched.
+    std::optional<std::string> search_theme(std::string_view name, std::string_view wanted,
+                                            int size, int pixels, int scale,
+                                            std::vector<std::string_view> &done);
     std::optional<std::string> find_in(Theme &theme, std::string_view name, int size, int pixels,
                                        int scale);
     std::optional<std::string> find_loose(std::string_view name) const;

@@ -6,4 +6,5 @@ control_protocol = declare_dependency(
   dependencies: [base, yyjson],
 )
 minnowctl = executable('minnowctl', 'main.cpp', dependencies: [base, control_protocol],
+  cpp_args: '-DMINNOW_VERSION="@0@"'.format(meson.project_version()),
   install: true)

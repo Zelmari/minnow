@@ -28,6 +28,7 @@ constexpr const char *usage =
   status [--json]        What is on screen, and what is wrong with the config
   tree [WINDOW]          The elements of all windows, or of one, as JSON
   call NAME [TEXT...]    Run a command that the config added with minnow.command()
+  --version              Print the version of minnowctl
 
 It ends with 0 if that worked, with 1 if not, with 2 if it was called in a wrong
 way, and with 3 if Minnow is not running.
@@ -150,6 +151,10 @@ int run(std::span<char *const> arguments) {
     const std::string_view method = arguments.empty() ? "" : arguments.front();
     if (method == "--help" || method == "-h") {
         print(usage);
+        return EXIT_SUCCESS;
+    }
+    if (method == "--version" && arguments.size() == 1) {
+        print("minnowctl " MINNOW_VERSION "\n");
         return EXIT_SUCCESS;
     }
     const auto rest = arguments.subspan(arguments.empty() ? 0 : 1);

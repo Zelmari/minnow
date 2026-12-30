@@ -42,7 +42,7 @@ std::string compact(const yyjson_val *value) {
     return result;
 }
 
-std::string quoted(std::string_view name) {
+std::string json_quoted(std::string_view name) {
     yyjson_val value{};
     unsafe_yyjson_set_strn(&value, name.data(), name.size());
     return compact(&value);
@@ -56,7 +56,7 @@ bool blank(std::string_view text) {
 constexpr std::string_view start = "{";
 constexpr std::string_view end = "\n}\n";
 void add_line(std::string &text, std::string_view name, std::string_view json) {
-    text.append("\n  ").append(quoted(name)).append(": ").append(json).append(",");
+    text.append("\n  ").append(json_quoted(name)).append(": ").append(json).append(",");
 }
 
 // Of a file with a mistake.
@@ -145,7 +145,7 @@ Result<void> Settings::set(std::string_view name, std::string_view json) {
     if (auto allowed = may_change(); !allowed) {
         return allowed;
     }
-    if (quoted(name).empty()) {
+    if (json_quoted(name).empty()) {
         return failure("Could not save a setting: its name is not valid UTF-8", EINVAL);
     }
     const auto document = parse(json, YYJSON_READ_BIGNUM_AS_RAW);
