@@ -28,6 +28,7 @@ Each example is a whole config. Copy it into `~/.config/minnow/init.lua`, or int
 - [Frosted glass](#frosted-glass)
 - [Previews of all windows](#previews-of-all-windows)
 - [A window switcher](#a-window-switcher)
+- [Colors from the wallpaper](#colors-from-the-wallpaper)
 - [Moving from Waybar](#moving-from-waybar)
 - [Keys, and starting with the session](#keys-and-starting-with-the-session)
 
@@ -2019,6 +2020,61 @@ switcher = ui.panel {
 
 minnow.command("switcher", function() switcher:toggle() end)
 ```
+
+## Colors from the wallpaper
+
+Seaside picks colors from the wallpaper and writes them to `~/.cache/seaside/colors/` (see [Colors from the wallpaper](https://github.com/Zelmari/seaside/blob/main/docs/user-guide.md#colors-from-the-wallpaper) in its guide). `colors.sh` there has one line for each color, such as `accent='#d9821e'`. Read it with `minnow.files`, and the bar changes with the wallpaper. Until the file exists, the colors after `or` are used.
+
+The names are `background`, `surface`, `surface_variant`, `foreground`, `foreground_muted`, `accent`, `accent_variant`, `on_accent`, `color0` to `color15`, and `accent_100` (light) to `accent_900` (dark). They follow `color_scheme` in Seaside's `[appearance]`.
+
+```lua
+local ui = require("minnow.ui")
+local time = require("minnow.time")
+local files = require("minnow.files")
+local workspaces = require("minnow.workspaces")
+
+local function wallpaper(name, fallback)
+  local text = files.read("~/.cache/seaside/colors/colors.sh") or ""
+  return text:match("\n" .. name .. "='(#%x+)'") or fallback
+end
+
+ui.bar {
+  height = 36, padding = { x = 8 }, transition = 0.3,
+  background = function() return wallpaper("background", "#1e1e2e") end,
+  color = function() return wallpaper("foreground", "#cdd6f4") end,
+  content = function(monitor)
+    return ui.row {
+      gap = 4,
+      ui.each {
+        items = function() return workspaces.on(monitor) end,
+        key = "id",
+        function(workspace)
+          return ui.button {
+            function() return workspace.name end,
+            padding = { x = 10, y = 4 }, radius = 99, transition = 0.15,
+            background = function()
+              return workspace.active and wallpaper("accent", "#89b4fa") or wallpaper("surface", "#313244")
+            end,
+            color = function()
+              return workspace.active and wallpaper("on_accent", "#11111b") or wallpaper("foreground", "#cdd6f4")
+            end,
+            on_click = function() workspace:activate() end,
+          }
+        end,
+      },
+      ui.row {
+        grow = 1, justify = "end",
+        ui.text {
+          function() return time.format("%H:%M") end,
+          weight = 700, color = function() return wallpaper("accent", "#89b4fa") end,
+        },
+      },
+    }
+  end,
+}
+```
+
+Seaside can tell when the colors change, too: `seasidectl events colors.changed` prints a line for each change, with all colors in JSON.
 
 ## Moving from Waybar
 

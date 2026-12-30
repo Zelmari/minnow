@@ -259,6 +259,8 @@ ui.bar {
 
 If your colors never change, a plain table is simpler and does the same without functions.
 
+On Seaside, the colors can come from the wallpaper: see [Colors from the wallpaper](example-configs.md#colors-from-the-wallpaper).
+
 ## What Minnow does if you say nothing
 
 All defaults of Minnow are in these tables. To change one for everything, write it into the table of `ui.defaults` with the name in the heading. To change it in one place, give the option to that element or window. Options that say what one element shows or does, such as `text`, `value`, `checked` and `enabled`, have no place in `ui.defaults`. What they start with is in [the reference](reference/ui.md).
