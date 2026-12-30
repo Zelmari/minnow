@@ -192,11 +192,16 @@ std::unique_ptr<Desktop> Desktop::start(const std::string &compositor, int monit
             throw std::runtime_error(compositor + " did not start: " +
                                      std::string(std::istreambuf_iterator<char>(text), {}));
         }
+        // A compositor may make more than one socket. The first one that answers is used, and
+        // no connection is left open behind it.
         for (const auto &entry : std::filesystem::directory_iterator(self->folder_)) {
             const auto name = entry.path().filename().string();
-            if (name.starts_with("wayland-") && !name.ends_with(".lock")) {
-                self->socket_ = entry.path().string();
-                self->display_ = wl_display_connect(self->socket_.c_str());
+            if (self->display_ == nullptr && name.starts_with("wayland-") &&
+                !name.ends_with(".lock")) {
+                self->display_ = wl_display_connect(entry.path().c_str());
+                if (self->display_ != nullptr) {
+                    self->socket_ = entry.path().string();
+                }
             }
         }
         std::this_thread::sleep_for(10ms);
