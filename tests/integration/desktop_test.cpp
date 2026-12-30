@@ -457,8 +457,8 @@ TEST_F(NiriTest, WindowsAndTheirWorkspaces) {
     until([&] { return taskbar->workspaces.size() == 2; });
     EXPECT_EQ(taskbar->workspace_names(), (Names{"chat", "2"}));
     // niri offers pictures of single windows from 26.12 on.
-    std::vector<bool> expected{true, true, false, true, true, true, true, false,
-                               true, false, false, true, true, true};
+    std::vector<bool> expected{true,  true, false, true,  true, true, true,
+                               false, true, false, false, true, true, true};
     expected[static_cast<int>(Feature::picture)] = niri_version() >= 26.12;
     EXPECT_EQ(supported(), expected);
     auto &one = open_and_wait("one");
