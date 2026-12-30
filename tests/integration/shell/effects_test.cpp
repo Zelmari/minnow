@@ -95,11 +95,15 @@ class EffectsTest : public ShellTest {
     }
     void TearDown() override {
         if (HasFailure() && desktop) {
-            std::ifstream other(other_ / "log"), compositor(desktop->folder() / "log");
+            // As text: an empty file put in as a stream would stop std::cerr.
+            const auto text = [](const std::filesystem::path &file) {
+                std::ifstream stream(file);
+                return std::string(std::istreambuf_iterator(stream), {});
+            };
             std::cerr << "Log of minnow:\n"
                       << log() << "Log of the other program:\n"
-                      << other.rdbuf() << "Log of " << GetParam() << ":\n"
-                      << compositor.rdbuf();
+                      << text(other_ / "log") << "Log of " << GetParam() << ":\n"
+                      << text(desktop->folder() / "log");
         }
         if (programs_ > 0) {
             kill(programs_, SIGKILL);
