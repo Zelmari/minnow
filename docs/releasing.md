@@ -29,7 +29,8 @@ the packages do not change, and the pacman repository keeps the name that
 ## What the packages contain
 
 All five programs (`minnow`, `minnowctl`, `minnow-lock`, and `minnow-auth` and
-`minnow-image` in `libexec/minnow`), the graphics module `minnow-gpu.so`, the
+`minnow-image` in `/usr/libexec/minnow`, on Arch in `/usr/lib/minnow`), the
+graphics module `minnow-gpu.so`, the
 Lua library and the guide in `share/minnow`, the user service
 `minnow.service` and `/etc/pam.d/minnow-lock`. They are release builds with
 link-time optimization and without the tests.
