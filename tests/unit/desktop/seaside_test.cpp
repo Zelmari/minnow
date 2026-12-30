@@ -22,7 +22,7 @@ class SeasideTest : public AdapterTest {
   protected:
     void start(std::string_view answer = windows) {
         connect(Compositor::Kind::seaside, folder.path + "/socket");
-        until([&] { return server.last() && count(server.last()->received, "\n") == 2; });
+        until([&] { return server.last() && count(server.last()->received, "\n") == 3; });
         send("{\"v\":1,\"id\":1,\"seq\":57,\"ok\":true,\"result\":{\"events\":[]}}\n");
         send(answer);
         until([&] { return changes != 0 || ended; });
@@ -84,7 +84,7 @@ TEST_F(SeasideTest, IgnoresWhatItAlreadyKnowsOrDoesNotKnow) {
 
 TEST_F(SeasideTest, EventsBeforeTheAnswerAreNotLost) {
     connect(Compositor::Kind::seaside, folder.path + "/socket");
-    until([&] { return server.last() && count(server.last()->received, "\n") == 2; });
+    until([&] { return server.last() && count(server.last()->received, "\n") == 3; });
     event(56, "window.destroyed", R"({"window_id":12})");
     EXPECT_EQ(changes, 0);
     send(windows);
@@ -97,10 +97,10 @@ TEST_F(SeasideTest, MovesInTheBackgroundIfItCan) {
     server.last()->received.clear();
     compositor->move(12, "5", "DP-1");
     settle();
-    EXPECT_EQ(server.last()->received, R"({"v":1,"id":3,"method":"action.window_move_background",)"
+    EXPECT_EQ(server.last()->received, R"({"v":1,"id":4,"method":"action.window_move_background",)"
                                        R"("params":{"window_id":12,"workspace_id":5}})"
                                        "\n");
-    send("{\"v\":1,\"id\":3,\"seq\":58,\"ok\":true,\"result\":{\"accepted\":true,\"changed\":true}}"
+    send("{\"v\":1,\"id\":4,\"seq\":58,\"ok\":true,\"result\":{\"accepted\":true,\"changed\":true}}"
          "\n");
     settle();
     EXPECT_EQ(count(server.last()->received, "\n"), 1U);
@@ -109,9 +109,9 @@ TEST_F(SeasideTest, MovesInTheBackgroundIfItCan) {
     compositor->move(12, "6", "DP-1");
     settle();
     server.last()->received.clear();
-    send("{\"v\":1,\"id\":4,\"seq\":58,\"ok\":false,\"error\":{\"code\":\"invalid_state\"}}\n");
+    send("{\"v\":1,\"id\":5,\"seq\":58,\"ok\":false,\"error\":{\"code\":\"invalid_state\"}}\n");
     settle();
-    EXPECT_EQ(server.last()->received, R"({"v":1,"id":5,"method":"action.window_to_workspace",)"
+    EXPECT_EQ(server.last()->received, R"({"v":1,"id":6,"method":"action.window_to_workspace",)"
                                        R"("params":{"window_id":12,"workspace_id":6}})"
                                        "\n");
 }
@@ -127,10 +127,56 @@ TEST_F(SeasideTest, DoesNotRepeatOtherFailuresOrMoveToOddNames) {
     EXPECT_EQ(server.last()->received, "");
     compositor->move(12, "3", "");
     settle();
-    send("{\"v\":1,\"id\":3,\"seq\":58,\"ok\":false,\"error\":{\"code\":\"no_target\"}}\n");
+    send("{\"v\":1,\"id\":4,\"seq\":58,\"ok\":false,\"error\":{\"code\":\"no_target\"}}\n");
     settle();
     EXPECT_EQ(count(server.last()->received, "\n"), 1U);
     EXPECT_FALSE(ended);
+}
+
+// Every monitor has its own workspaces 1 to 10.
+constexpr std::string_view two_outputs =
+    R"({"v":1,"id":3,"seq":57,"ok":true,"result":{"outputs":[)"
+    R"({"id":"out-1","connector":"DP-1","connected":true,"enabled":true},)"
+    R"({"id":"out-2","connector":"HDMI-A-1","connected":true,"enabled":true}]}})"
+    "\n";
+
+TEST_F(SeasideTest, KeepsTheWorkspacesOfEachMonitorApart) {
+    start();
+    EXPECT_NE(server.last()->received.find(R"("method":"query.outputs")"), std::string::npos);
+    EXPECT_EQ(compositor->workspaces().size(), 10U);
+    EXPECT_EQ(compositor->workspaces().front().monitor, "");
+    send(two_outputs);
+    until([&] { return changes == 2; });
+    ASSERT_EQ(compositor->workspaces().size(), 20U);
+    EXPECT_EQ(compositor->workspaces()[2].monitor, "DP-1");
+    EXPECT_EQ(compositor->workspaces()[12].monitor, "HDMI-A-1");
+    EXPECT_EQ(compositor->workspaces()[12].name, "3");
+
+    event(58, "window.changed",
+          R"({"window_id":12,"workspace_id":3,"output_id":"out-2","attention":false})");
+    const auto *found = window(12);
+    ASSERT_TRUE(found && found->workspace);
+    EXPECT_EQ(*found->workspace, compositor->workspaces()[12].key);
+    EXPECT_NE(*found->workspace, compositor->workspaces()[2].key);
+
+    server.last()->received.clear();
+    compositor->move(12, "4", "HDMI-A-1");
+    settle();
+    EXPECT_EQ(server.last()->received, R"({"v":1,"id":4,"method":"action.window_move_background",)"
+                                       R"("params":{"window_id":12,"workspace_id":4,)"
+                                       R"("output_id":"out-2"}})"
+                                       "\n");
+
+    // An unplugged monitor takes its workspaces along, after Seaside is asked.
+    server.last()->received.clear();
+    event(59, "output.changed", R"({"output_id":"out-2","connected":false})");
+    EXPECT_NE(server.last()->received.find(R"("method":"query.outputs")"), std::string::npos);
+    send(R"({"v":1,"id":5,"seq":59,"ok":true,"result":{"outputs":[)"
+         R"({"id":"out-1","connector":"DP-1","connected":true,"enabled":true},)"
+         R"({"id":"out-2","connector":"HDMI-A-1","connected":false,"enabled":false}]}})"
+         "\n");
+    until([&] { return compositor->workspaces().size() == 10U; });
+    EXPECT_EQ(compositor->workspaces().front().monitor, "");
 }
 
 TEST_F(SeasideTest, EndsWithTheConnection) {
