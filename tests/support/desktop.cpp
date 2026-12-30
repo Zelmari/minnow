@@ -12,9 +12,12 @@
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
+#include <filesystem>
 #include <fstream>
 #include <linux/input-event-codes.h>
 #include <stdexcept>
+#include <string>
+#include <string_view>
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -34,6 +37,22 @@ using namespace std::chrono_literals;
 
 bool installed(const std::string &program) {
     return std::system(("command -v " + program + " >/dev/null 2>&1").c_str()) == 0;
+}
+
+// Where a program is in PATH, or empty.
+std::filesystem::path find_program(const std::string &program) {
+    const char *path = std::getenv("PATH"); // NOLINT(concurrency-mt-unsafe)
+    std::string_view rest = path != nullptr ? path : "";
+    while (!rest.empty()) {
+        const auto end = rest.find(':');
+        const std::filesystem::path candidate =
+            std::filesystem::path(rest.substr(0, end)) / program;
+        if (access(candidate.c_str(), X_OK) == 0) {
+            return candidate;
+        }
+        rest = end == std::string_view::npos ? "" : rest.substr(end + 1);
+    }
+    return {};
 }
 
 } // namespace
@@ -246,6 +265,18 @@ void Desktop::launch(const std::string &compositor, int monitors, const Desktop 
                      Drawing drawing) {
     const auto folder = folder_.string(), file = folder + "/config", log = folder + "/log";
     const auto count = std::to_string(monitors);
+    // Distributions give sway and labwc the capability to raise their priority, and then
+    // the loader ignores LD_PRELOAD. A copy has no capabilities, so the pretended card
+    // is loaded into that.
+    std::string program = compositor;
+    if (drawing == Drawing::shared) {
+        const auto found = find_program(compositor);
+        if (found.empty()) {
+            throw std::runtime_error("cannot find " + compositor);
+        }
+        program = (folder_ / compositor).string();
+        std::filesystem::copy_file(found, program);
+    }
     int stop[2], started[2];
     if (pipe2(stop, O_CLOEXEC) != 0 || pipe2(started, O_CLOEXEC) != 0) {
         throw std::runtime_error("cannot create a pipe");
@@ -293,11 +324,11 @@ void Desktop::launch(const std::string &compositor, int monitors, const Desktop 
         dup2(output, 1);
         dup2(output, 2);
         if (compositor == "sway") {
-            execlp("sway", "sway", "--unsupported-gpu", "--config", file.c_str(), nullptr);
+            execlp(program.c_str(), "sway", "--unsupported-gpu", "--config", file.c_str(), nullptr);
         } else if (compositor == "niri") {
             execlp("niri", "niri", "--config", (folder + "/config.kdl").c_str(), nullptr);
         } else {
-            execlp(compositor.c_str(), compositor.c_str(), "-C", folder.c_str(), nullptr);
+            execlp(program.c_str(), compositor.c_str(), "-C", folder.c_str(), nullptr);
         }
         std::perror(compositor.c_str());
         _exit(127);
