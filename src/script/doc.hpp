@@ -13,8 +13,8 @@
 namespace minnow::script {
 
 // The part of the reference about a name: "battery", "ui.text", "timer:stop",
-// "gap" or "Looks", or else the page or heading of the guide: "recipes" or "An app
-// launcher". What is too long to read at once becomes a list of what is in it.
+// "gap" or "Looks", or else the page or heading of the guide: "example configs" or
+// "An app launcher". What is too long to read at once becomes a list of what is in it.
 // AGENTS.md without a name. If nothing fits, the error suggests a name.
 Result<std::string> find_doc(const std::string &data, std::string_view name);
 // The same for one text that has the format of reference.md. All of it without a name.

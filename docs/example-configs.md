@@ -1,6 +1,6 @@
-# Recipes
+# Example configs
 
-Each recipe is a whole config. Copy it into `~/.config/minnow/init.lua`, or into [a file of its own](files.md) that you load with `require`.
+Each example is a whole config. Copy it into `~/.config/minnow/init.lua`, or into [a file of its own](files.md) that you load with `require`.
 
 - [A clock with a calendar](#a-clock-with-a-calendar)
 - [A bar with workspaces, volume and battery](#a-bar-with-workspaces-volume-and-battery)
@@ -1215,7 +1215,7 @@ ui.bar {
 }
 ```
 
-For popups too, add the recipe above. Both are in the same corner, so close the popups while the list is open: use `#notifications.popups > 0 and not list.is_open` in its `minnow.watch`.
+For popups too, add the example above. Both are in the same corner, so close the popups while the list is open: use `#notifications.popups > 0 and not list.is_open` in its `minnow.watch`.
 
 ## A power menu
 

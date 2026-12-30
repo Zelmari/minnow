@@ -109,8 +109,8 @@ TEST(Doc, ExplainsTheOptionsOfAnElement) {
 // Tools of AI agents show only the beginning of a longer text.
 TEST(Doc, EveryPartFitsIntoOneRead) {
     std::vector<std::string> names{
-        "",        "values",  "drawing",         "layout",
-        "styling", "recipes", "An app launcher", "Splitting a config into files"};
+        "",        "values",          "drawing",         "layout",
+        "styling", "example configs", "An app launcher", "Splitting a config into files"};
     std::ifstream file(MINNOW_DATA "/reference.md");
     for (std::string line; std::getline(file, line);) {
         if (line.starts_with("# minnow") || line.starts_with("### ui.")) {
@@ -120,6 +120,7 @@ TEST(Doc, EveryPartFitsIntoOneRead) {
     EXPECT_GT(names.size(), 45U);
     EXPECT_TRUE(find_doc(MINNOW_DATA, "values")->starts_with("# Values that change"));
     EXPECT_TRUE(find_doc(MINNOW_DATA, "files")->starts_with("# minnow.files"));
+    EXPECT_TRUE(find_doc(MINNOW_DATA, "example configs")->starts_with("# Example configs"));
     for (const auto &name : names) {
         const auto found = find_doc(MINNOW_DATA, name);
         ASSERT_TRUE(found) << found.error().message;

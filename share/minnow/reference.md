@@ -2324,7 +2324,7 @@ Minnow does nothing by itself: without a config, the screen is not locked and no
 
 Your compositor must support `ext-idle-notify-v1`. Seaside, sway, labwc, Hyprland, niri and KDE do. Look at `available` if your config is for others too.
 
-The recipe (`minnow doc "lock the screen when nobody is there"`) dims the screen, locks it and turns the monitors off.
+The example config (`minnow doc "lock the screen when nobody is there"`) dims the screen, locks it and turns the monitors off.
 
 ```lua
 local ui = require("minnow.ui")
@@ -2886,7 +2886,7 @@ Why something with a network did not work.
 
 Receives notifications from programs, for you to show.
 
-Minnow keeps the list and handles time limits, replies and broken programs. How a popup looks is up to you: it is made of ordinary elements. The recipe Notification popups (`minnow doc "notification popups"`) has buttons, pictures and answers too.
+Minnow keeps the list and handles time limits, replies and broken programs. How a popup looks is up to you: it is made of ordinary elements. The example config Notification popups (`minnow doc "notification popups"`) has buttons, pictures and answers too.
 
 Notifications arrive as long as something reads this module, such as a `minnow.watch` that opens the panel with the popups. Only one program can receive them. If another one does, `available` is false and `blocked_by` says which. Minnow takes over as soon as that program ends.
 

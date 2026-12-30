@@ -1,10 +1,10 @@
 # Compositors
 
-Minnow is made for Seaside, but it only needs standard Wayland protocols, so it works with other compositors too. This page says what was tried on niri and Hyprland, and what they cannot do. How to start Minnow with each of them is in the [README](../README.md#start-it-with-your-desktop), and keys are in [Keys, and starting with the session](recipes.md#keys-and-starting-with-the-session).
+Minnow is made for Seaside, but it only needs standard Wayland protocols, so it works with other compositors too. This page says what was tried on niri and Hyprland, and what they cannot do. How to start Minnow with each of them is in the [README](../README.md#start-it-with-your-desktop), and keys are in [Keys, and starting with the session](example-configs.md#keys-and-starting-with-the-session).
 
 ## What works
 
-Tried with niri 26.04 and Hyprland 0.57.2, with configs made of the [recipes](recipes.md).
+Tried with niri 26.04 and Hyprland 0.57.2, with configs made of the [example configs](example-configs.md).
 
 | | niri | Hyprland |
 |---|---|---|

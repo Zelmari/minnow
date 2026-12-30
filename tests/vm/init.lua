@@ -203,7 +203,7 @@ minnow.command("save", function(text)
   process.launch { command = { "sleep", "7005" } }
 end)
 
--- The window switcher from docs/recipes.md, with still pictures of windows.
+-- The window switcher from docs/example-configs.md, with still pictures of windows.
 do
   local switch = minnow.state { used = {}, selected = 1 }
   local switcher

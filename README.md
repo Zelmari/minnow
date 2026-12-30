@@ -66,9 +66,9 @@ turns off or logs out.
 
 ![Opening the power menu from the bar, choosing Restart, then cancelling](docs/pictures/power.gif)
 
-Each of these is a [recipe](docs/recipes.md): a whole config to copy and
-change. The desktop in these pictures is [one folder of Lua](docs/pictures/desktop/),
-made from the recipes.
+Each of these is an [example config](docs/example-configs.md): a whole config to
+copy and change. The desktop in these pictures is
+[one folder of Lua](docs/pictures/desktop/), made from the example configs.
 
 **And also:**
 
@@ -154,21 +154,21 @@ With systemd, `journalctl --user -u minnow` shows its messages, and it starts
 again if it should ever crash. To do something with a key, add a
 [`minnow.command`](docs/reference/minnow.md) to your config, and let the
 compositor run `minnowctl call NAME` for that key.
-[Keys for each compositor](docs/recipes.md#keys-and-starting-with-the-session)
+[Keys for each compositor](docs/example-configs.md#keys-and-starting-with-the-session)
 
 ## Docs
 
 - [Values that change](docs/values.md): state, functions and lists. Read this
   one first.
-- [Recipes](docs/recipes.md): a calendar, a launcher, a taskbar, a power menu
-  and more, each a whole config.
+- [Example configs](docs/example-configs.md): a calendar, a launcher, a taskbar, a
+  power menu and more, each a whole config.
 - [Placing elements](docs/layout.md), [colors, fonts and animations](docs/styling.md),
   and [splitting a config into files](docs/files.md).
 - [How Minnow draws](docs/drawing.md): on the processor, and when it loads a
   graphics driver.
 - [The lock screen](docs/lock-screen.md) and [compositors](docs/compositors.md).
 - [Reference](docs/reference/README.md): every module, element and option.
-  `minnow doc NAME` prints one part of it, or a recipe.
+  `minnow doc NAME` prints one part of it, or an example config.
 - [For AI agents](share/minnow/AGENTS.md): how to work on a config.
 - [How Minnow is built](docs/architecture.md), [adding a module](docs/adding-a-module.md)
   and [publishing a release](docs/releasing.md), for people who work on Minnow.

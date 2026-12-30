@@ -7,7 +7,7 @@
 #include <gtest/gtest.h>
 #include <sstream>
 
-// Notifications used from Lua, and the popups in docs/recipes.md. What the
+// Notifications used from Lua, and the popups in docs/example-configs.md. What the
 // service does is tested without Lua.
 namespace minnow::script {
 namespace {
@@ -142,19 +142,19 @@ class NotificationsTest : public Stage {
     std::unique_ptr<App> app;
 };
 
-std::string list_recipe() {
+std::string list_example() {
     for (const auto &example : examples()) {
-        if (example.place.starts_with("docs/recipes.md") &&
+        if (example.place.starts_with("docs/example-configs.md") &&
             example.code.contains("id = \"notification-list\"")) {
             return example.code;
         }
     }
-    return "error('the recipe is gone')";
+    return "error('the example config is gone')";
 }
 
-std::string recipe() {
+std::string example() {
     for (const auto &example : examples()) {
-        if (example.place.starts_with("docs/recipes.md") &&
+        if (example.place.starts_with("docs/example-configs.md") &&
             example.code.contains("notifications.takes_replies = true")) {
             // The clock of the test keeps running.
             auto code = example.code;
@@ -162,7 +162,7 @@ std::string recipe() {
             return code.replace(code.find(format), format.size(), "time = \"now\"");
         }
     }
-    return "error('the recipe is gone')";
+    return "error('the example config is gone')";
 }
 
 TEST_F(NotificationsTest, EverythingCanBeRead) {
@@ -253,8 +253,8 @@ notifications.on_closed(function(n, reason) print("closed", n.title, reason) end
     EXPECT_EQ(app->heard(), "NotificationClosed(4) ");
 }
 
-TEST_F(NotificationsTest, RecipeShowsPopups) {
-    ASSERT_TRUE(run(recipe(), "init.lua")) << all_problems();
+TEST_F(NotificationsTest, ExampleShowsPopups) {
+    ASSERT_TRUE(run(example(), "init.lua")) << all_problems();
     until([&] { return is_running(); });
     EXPECT_EQ(content("notifications"), "closed");
     send({.app = "Chat",
@@ -294,8 +294,8 @@ TEST_F(NotificationsTest, RecipeShowsPopups) {
     then("require('minnow.notifications').dismiss_all()");
 }
 
-TEST_F(NotificationsTest, RecipeTellsWhereEachLinkLeads) {
-    ASSERT_TRUE(run(list_recipe(), "init.lua")) << all_problems();
+TEST_F(NotificationsTest, ExampleTellsWhereEachLinkLeads) {
+    ASSERT_TRUE(run(list_example(), "init.lua")) << all_problems();
     update();
     until([&] { return is_running(); });
     const std::string address = "https://x.org/" + std::string(1000, 'x');
@@ -326,8 +326,8 @@ TEST_F(NotificationsTest, RecipeTellsWhereEachLinkLeads) {
     EXPECT_EQ(all_problems(), "");
 }
 
-TEST_F(NotificationsTest, RecipeShowsAllOneAfterTheOther) {
-    ASSERT_TRUE(run(recipe(), "init.lua")) << all_problems();
+TEST_F(NotificationsTest, ExampleShowsAllOneAfterTheOther) {
+    ASSERT_TRUE(run(example(), "init.lua")) << all_problems();
     until([&] { return is_running(); });
     const auto shows = [&](const std::string &title) {
         return content("notifications").contains("text'" + title + "'");
@@ -350,8 +350,8 @@ TEST_F(NotificationsTest, RecipeShowsAllOneAfterTheOther) {
     EXPECT_EQ(all_problems(), "");
 }
 
-TEST_F(NotificationsTest, RecipeReactsToTheMouse) {
-    ASSERT_TRUE(run(recipe(), "init.lua")) << all_problems();
+TEST_F(NotificationsTest, ExampleReactsToTheMouse) {
+    ASSERT_TRUE(run(example(), "init.lua")) << all_problems();
     until([&] { return is_running(); });
     const Note question = {.title = "Coming?",
                            .actions = {"default", "", "yes", "Yes", "no", "No"}};
@@ -375,8 +375,8 @@ TEST_F(NotificationsTest, RecipeReactsToTheMouse) {
     EXPECT_EQ(all_problems(), "");
 }
 
-TEST_F(NotificationsTest, RecipeSendsAnswers) {
-    ASSERT_TRUE(run(recipe(), "init.lua")) << all_problems();
+TEST_F(NotificationsTest, ExampleSendsAnswers) {
+    ASSERT_TRUE(run(example(), "init.lua")) << all_problems();
     until([&] { return is_running(); });
     send({.title = "Anna", .actions = {"inline-reply", "Reply"}});
     update();
@@ -395,9 +395,9 @@ TEST_F(NotificationsTest, RecipeSendsAnswers) {
     EXPECT_EQ(all_problems(), "");
 }
 
-TEST_F(NotificationsTest, RecipeOpensLinks) {
+TEST_F(NotificationsTest, ExampleOpensLinks) {
     const auto opened = stand_in("xdg-open");
-    ASSERT_TRUE(run(recipe(), "init.lua")) << all_problems();
+    ASSERT_TRUE(run(example(), "init.lua")) << all_problems();
     until([&] { return is_running(); });
     const std::string link = "https://x.org/$(touch y);a b";
     send({.title = "x", .body = "<a href=\"" + link + "\">a</a> <a href=\"--help\">b</a>"});
@@ -428,8 +428,8 @@ TEST_F(NotificationsTest, ExamplePlaysNamesAndFiles) {
     EXPECT_EQ(all_problems(), "");
 }
 
-TEST_F(NotificationsTest, RecipeSleepsWithoutPopups) {
-    ASSERT_TRUE(run(recipe(), "init.lua")) << all_problems();
+TEST_F(NotificationsTest, ExampleSleepsWithoutPopups) {
+    ASSERT_TRUE(run(example(), "init.lua")) << all_problems();
     until([&] { return is_running(); });
     send({.title = "x"});
     then("require('minnow.notifications').dismiss_all()");
