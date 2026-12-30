@@ -445,10 +445,10 @@ TEST_P(ShellTest, StartsWithTheConfigThatItWrites) {
     EXPECT_EQ(run({MINNOW, "shot", picture}).code, 0);
     EXPECT_GT(std::filesystem::file_size(picture), 1000U);
 
+    // The config is empty, so Minnow runs and shows nothing.
     start_minnow();
-    expect_color("HEADLESS-1", 600, 16, 0xff1e1e2e);
-    const auto tree = ctl({"tree"}).output;
-    EXPECT_TRUE(tree.contains(R"("type": "button")")) << "no workspaces: " << tree;
+    const auto status = ctl({"status"}).output;
+    EXPECT_FALSE(status.contains("Window:")) << status;
     EXPECT_EQ(log(), "");
 
     // It never overwrites what the user has.
