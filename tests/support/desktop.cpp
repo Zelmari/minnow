@@ -146,6 +146,38 @@ bool Desktop::can_share() {
     return *PRETEND_CARD != 0 && access("/dev/udmabuf", R_OK | W_OK) == 0;
 }
 
+namespace {
+
+// Whether the compositor at this socket offers what a test needs to control it.
+bool can_control(const char *socket) {
+    wl_display *display = wl_display_connect(socket);
+    if (display == nullptr) {
+        return false;
+    }
+    struct Found {
+        bool monitors = false, pointer = false;
+    } found;
+    static constexpr wl_registry_listener listener{
+        .global =
+            [](void *data, wl_registry *, std::uint32_t, const char *interface, std::uint32_t) {
+                auto *found = static_cast<Found *>(data);
+                found->monitors |=
+                    std::strcmp(interface, zwlr_output_manager_v1_interface.name) == 0;
+                found->pointer |=
+                    std::strcmp(interface, zwlr_virtual_pointer_manager_v1_interface.name) == 0;
+            },
+        .global_remove = [](void *, wl_registry *, std::uint32_t) {},
+    };
+    wl_registry *registry = wl_display_get_registry(display);
+    wl_registry_add_listener(registry, &listener, &found);
+    const bool answered = wl_display_roundtrip(display) >= 0;
+    wl_registry_destroy(registry);
+    wl_display_disconnect(display);
+    return answered && found.monitors && found.pointer;
+}
+
+} // namespace
+
 std::unique_ptr<Desktop> Desktop::start(const std::string &compositor, int monitors,
                                         const Desktop *outer, bool focus_follows_mouse,
                                         Drawing drawing) {
@@ -192,12 +224,12 @@ std::unique_ptr<Desktop> Desktop::start(const std::string &compositor, int monit
             throw std::runtime_error(compositor + " did not start: " +
                                      std::string(std::istreambuf_iterator<char>(text), {}));
         }
-        // A compositor may make more than one socket. The first one that answers is used, and
-        // no connection is left open behind it.
+        // A compositor may make more than one socket, and not every one lets a test control it.
+        // The first one that does is used, and no connection is left open behind it.
         for (const auto &entry : std::filesystem::directory_iterator(self->folder_)) {
             const auto name = entry.path().filename().string();
             if (self->display_ == nullptr && name.starts_with("wayland-") &&
-                !name.ends_with(".lock")) {
+                !name.ends_with(".lock") && can_control(entry.path().c_str())) {
                 self->display_ = wl_display_connect(entry.path().c_str());
                 if (self->display_ != nullptr) {
                     self->socket_ = entry.path().string();
