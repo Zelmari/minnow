@@ -69,27 +69,27 @@ wlroots 0.20.2 already has helpers for steps 2, 3, 5 and 9. It has none for step
 **Status:** done and merged.
 
 - **Where it is:** `WorkspaceList` in `src/workspace_list.cpp`. `sync()` runs after every projection and sends only what changed. It also runs when a window asks for attention, because nothing on screen moves then and no projection follows.
-- **What bars see:** workspaces 1 to 10, always all ten, in one group per monitor. With two monitors the primary has 1 to 5 and the other 6 to 10. With one it has all ten, and with none they are in no group.
+- **What bars see:** one group per monitor, each with that monitor's own workspaces 1 to 10. An unplugged monitor's group and workspaces go away, and with no monitor there are none. (Until Seaside's per-monitor workspaces, two monitors split one set of ten, 1 to 5 and 6 to 10.)
 - **States:** *active* means shown on its monitor, so with two monitors two workspaces are active. *Urgent* means a window on it wants attention.
-- **What they can do:** switch to a workspace, exactly like `seasidectl workspace N`. Create, remove, move and deactivate are not offered and do nothing.
+- **What they can do:** switch to a workspace, exactly like `seasidectl workspace N --monitor OUTPUT_ID`. Create, remove, move and deactivate are not offered and do nothing.
 - **Order for sorting:** the position (1 to 10) is sent as a number too, because sorted by name 10 comes before 2.
 - **Security:** the same rules and the same `accepts_requests` check as step 2. The lock screen (step 9) must refuse these requests too.
 
 **For Minnow's workspace buttons,** seen with Waybar in the VMs:
 - The first `done` after connecting can list groups that have no monitor yet. The monitors follow with their own `done`, so do not treat the first one as complete.
 - A workspace can be active and urgent at once. The theme needs a colour for that.
-- A monitor that comes back does not become primary again, so workspaces 1 to 5 stay on the other one. That is how Seaside worked before this step.
+- A monitor that is unplugged leaves its windows on the same numbers of the primary monitor. When it comes back, they go back to it and it shows what it showed before.
 
 **What the standard cannot say,** so Minnow gets it from Seaside's IPC:
 - which workspaces have windows, and which window is on which workspace
 - which of the two active workspaces has the keyboard
-- anything about the scratchpad. While it is open, no workspace of the primary monitor is active, and Minnow must not treat that as an error.
+- anything about the scratchpad. While it is open, no workspace of the monitor that shows it is active, and Minnow must not treat that as an error.
 
 ### Step 4: Seaside IPC
 **Status:** done and merged. The reference is `docs/ipc.md` in Seaside.
 
 No standard says which workspace a window is on, so Minnow gets that from Seaside's IPC.
-- **Window rows gained** `output_id` (the monitor), `identifier` (links a window to its live thumbnail) and `sandbox` (the Flatpak app it belongs to, or null).
+- **Window rows gained** `output_id` (the monitor, which together with `workspace_id` names the workspace, since every monitor has its own 1 to 10), `identifier` (links a window to its live thumbnail) and `sandbox` (the Flatpak app it belongs to, or null).
 - **`window.mapped` carries the whole row,** so a new window needs no extra query.
 - **`window.metadata_changed`** reports a new title, app ID or icon. `UpdateLimiter` in `src/update_limiter.cpp` sends the first change at once, then at most one per 100 ms for each window, and always the last. The window lists for taskbars and thumbnails use it too. In the VM, 8 million titles in 4 seconds became 40 events, and Waybar stayed connected.
 - **`events.subscribe`** takes an optional list of event names. Seaside does not even build an event nobody asked for.

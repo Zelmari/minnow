@@ -10,6 +10,9 @@ namespace minnow::desktop {
 
 namespace {
 
+constexpr std::size_t most_outputs = 16;
+constexpr std::size_t longest_output_name = 64;
+
 // See docs/ipc.md in Seaside.
 class Seaside final : public Compositor {
   public:
@@ -27,23 +30,34 @@ class Seaside final : public Compositor {
         self->channel_ = std::move(*channel);
         // Subscribing before asking misses nothing. Titles are not needed, so
         // they do not wake us either.
-        self->subscription_ = self->request(
-            "events.subscribe",
-            R"({"events":["window.mapped","window.unmapped","window.destroyed","window.changed"]})");
+        self->subscription_ =
+            self->request("events.subscribe", R"({"events":["window.mapped","window.unmapped",)"
+                                              R"("window.destroyed","window.changed",)"
+                                              R"("output.changed"]})");
         self->query_ = self->request("query.windows", "{}");
+        self->outputs_query_ = self->request("query.outputs", "{}");
         return self;
     }
 
-    bool move(std::uint64_t window, const std::string &workspace, const std::string &) override {
+    bool move(std::uint64_t window, const std::string &workspace,
+              const std::string &monitor) override {
         std::uint64_t number = 0;
         const auto *end = workspace.data() + workspace.size();
         if (const auto [rest, error] = std::from_chars(workspace.data(), end, number);
             error != std::errc() || rest != end) {
             return false;
         }
+        // Each monitor has its own workspaces 1 to 10. Without a monitor,
+        // Seaside counts on the window's own.
+        std::string output;
+        if (const auto found = std::ranges::find(outputs_, monitor, &Output::connector);
+            !monitor.empty() && found != outputs_.end()) {
+            output = found->id;
+        }
         // This leaves the view alone, but only works between hidden workspaces.
-        moves_.push_back({request("action.window_move_background", move_parameters(window, number)),
-                          window, number});
+        moves_.push_back(
+            {request("action.window_move_background", move_parameters(window, number, output)),
+             window, number, output});
         return true;
     }
 
@@ -52,17 +66,87 @@ class Seaside final : public Compositor {
         std::uint64_t request;
         std::uint64_t window;
         std::uint64_t workspace;
+        std::string output;
     };
 
-    explicit Seaside(Handler handler) : Compositor(std::move(handler)) {
-        for (std::uint64_t number = 1; number <= 10; ++number) {
-            workspaces_.push_back({.key = number, .name = std::to_string(number), .monitor = {}});
+    struct Output {
+        std::string id;
+        std::string connector;
+        bool connected = false;
+    };
+
+    explicit Seaside(Handler handler) : Compositor(std::move(handler)) { list_workspaces(); }
+
+    static std::string move_parameters(std::uint64_t window, std::uint64_t workspace,
+                                       const std::string &output) {
+        auto text = R"({"window_id":)" + std::to_string(window) + R"(,"workspace_id":)" +
+                    std::to_string(workspace);
+        if (!output.empty()) {
+            text += R"(,"output_id":")" + output + '"';
         }
+        return text + "}";
     }
 
-    static std::string move_parameters(std::uint64_t window, std::uint64_t workspace) {
-        return R"({"window_id":)" + std::to_string(window) + R"(,"workspace_id":)" +
-               std::to_string(workspace) + "}";
+    // The monitors in the order Seaside first named them. Workspace keys are
+    // 16 apart for each, so the first monitor has keys 1 to 10.
+    std::uint64_t output_index(std::string_view id) {
+        const auto found = std::ranges::find(outputs_, id, &Output::id);
+        if (found != outputs_.end()) {
+            return static_cast<std::uint64_t>(found - outputs_.begin());
+        }
+        if (id.empty() || outputs_.size() >= most_outputs) {
+            return 0;
+        }
+        outputs_.push_back({.id = std::string(id), .connector = {}, .connected = false});
+        return outputs_.size() - 1;
+    }
+
+    // Names repeat on every monitor, so they also need the monitor once there
+    // are several.
+    bool list_workspaces() {
+        std::vector<std::size_t> shown;
+        for (std::size_t index = 0; index < outputs_.size(); ++index) {
+            if (outputs_[index].connected) {
+                shown.push_back(index);
+            }
+        }
+        const bool several = shown.size() > 1;
+        if (shown.empty()) {
+            shown.push_back(0);
+        }
+        std::vector<Workspace> next;
+        for (const auto index : shown) {
+            for (std::uint64_t number = 1; number <= 10; ++number) {
+                next.push_back({.key = index * 16 + number,
+                                .name = std::to_string(number),
+                                .monitor = several ? outputs_[index].connector : ""});
+            }
+        }
+        if (next == workspaces_) {
+            return false;
+        }
+        workspaces_ = std::move(next);
+        return true;
+    }
+
+    bool read_outputs(yyjson_val *result) {
+        std::size_t i, count;
+        yyjson_val *row;
+        for (auto &output : outputs_) {
+            output.connected = false;
+        }
+        yyjson_arr_foreach(yyjson_obj_get(result, "outputs"), i, count, row) {
+            const auto id = json_text(row, "id");
+            if (id.empty() || id.size() > longest_output_name) {
+                continue;
+            }
+            auto &output = outputs_[output_index(id)];
+            if (output.id == id) {
+                output.connector = clean_line(json_text(row, "connector"), longest_output_name);
+                output.connected = json_true(row, "connected") && json_true(row, "enabled");
+            }
+        }
+        return list_workspaces();
     }
 
     std::uint64_t request(std::string_view method, std::string_view parameters) {
@@ -101,7 +185,12 @@ class Seaside final : public Compositor {
     void answer(yyjson_val *message) {
         const auto id = json_number(message, "id").value_or(0);
         const bool succeeded = json_true(message, "ok");
-        if (id == query_ && succeeded) {
+        if (id == outputs_query_) {
+            outputs_query_ = 0;
+            if (succeeded && read_outputs(yyjson_obj_get(message, "result")) && complete_) {
+                handler_.changed();
+            }
+        } else if (id == query_ && succeeded) {
             sequence_ = json_number(message, "seq").value_or(0);
             std::size_t i, count;
             yyjson_val *row;
@@ -117,14 +206,22 @@ class Seaside final : public Compositor {
                    move != moves_.end()) {
             const auto window = move->window;
             const auto workspace = move->workspace;
+            const auto output = move->output;
             moves_.erase(move);
             if (json_text(yyjson_obj_get(message, "error"), "code") == "invalid_state") {
-                request("action.window_to_workspace", move_parameters(window, workspace));
+                request("action.window_to_workspace", move_parameters(window, workspace, output));
             }
         }
     }
 
     bool apply(std::string_view event, yyjson_val *data) {
+        if (event == "output.changed") {
+            // The event has no connector, so ask again.
+            if (!outputs_query_) {
+                outputs_query_ = request("query.outputs", "{}");
+            }
+            return false;
+        }
         const auto id = json_number(data, "window_id");
         if (!id) {
             return false;
@@ -161,8 +258,12 @@ class Seaside final : public Compositor {
         return put(std::move(window));
     }
 
-    static void update(Window &window, yyjson_val *row) {
-        window.workspace = json_number(row, "workspace_id");
+    void update(Window &window, yyjson_val *row) {
+        const auto number = json_number(row, "workspace_id");
+        const auto output = json_text(row, "output_id");
+        window.workspace = number && *number >= 1 && *number <= 10
+                               ? std::optional(output_index(output) * 16 + *number)
+                               : std::nullopt;
         window.attention = json_true(row, "attention");
     }
 
@@ -170,8 +271,10 @@ class Seaside final : public Compositor {
     std::uint64_t last_request_ = 0;
     std::uint64_t subscription_ = 0;
     std::uint64_t query_ = 0;
+    std::uint64_t outputs_query_ = 0;
     std::uint64_t sequence_ = 0;
     std::vector<Move> moves_;
+    std::vector<Output> outputs_;
     bool complete_ = false;
 };
 
