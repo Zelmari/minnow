@@ -30,7 +30,7 @@ constexpr const char *usage = R"(Usage: minnow [--config FILE]
 Shows the windows that a config describes, and reloads it when it changes.
 FILE is ~/.config/minnow/init.lua if it is not given.
 
-  minnow init [FOLDER]           Write a small config to start from
+  minnow init [FOLDER]           Write an empty config to start from
   minnow check [--json] [FILE]   Find mistakes in a config without showing it
   minnow shot PICTURE.png        Draw a config with sample values into a file.
                                  "minnow shot --help" lists its options

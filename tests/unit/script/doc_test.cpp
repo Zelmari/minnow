@@ -142,7 +142,7 @@ class Init : public testing::Test {
     std::string folder;
 };
 
-TEST_F(Init, WritesAConfigThatWorks) {
+TEST_F(Init, WritesAnEmptyConfigThatWorks) {
     const auto config = folder + "/new/minnow";
     const auto done = init_config(MINNOW_DATA, config);
     ASSERT_TRUE(done) << done.error().message;
@@ -154,7 +154,7 @@ TEST_F(Init, WritesAConfigThatWorks) {
     const auto loop = Loop::create().value();
     const Reactor reactor(*loop);
     const auto text = check_file(*loop, config, "init.lua").text();
-    EXPECT_TRUE(text.starts_with("No problems. Tried 1 window")) << text;
+    EXPECT_TRUE(text.starts_with("No problems. Tried 0 windows")) << text;
 }
 
 TEST_F(Init, KeepsWhatIsThere) {

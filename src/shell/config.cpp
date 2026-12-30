@@ -46,7 +46,7 @@ bool exists(const ConfigFile &file) {
 }
 
 std::string missing_message(const ConfigFile &file) {
-    return "There is no config at " + file.path() + ". To start with an example, run: minnow init";
+    return "There is no config at " + file.path() + ". To start with an empty one, run: minnow init";
 }
 
 Config::Config(Screen &screen, Events events)

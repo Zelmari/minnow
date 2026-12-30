@@ -144,7 +144,7 @@ main() {
     [[ $EUID == 0 ]] || systemctl --user daemon-reload 2>/dev/null || true
 
     say "Minnow $installed_version is installed"
-    printf 'Make a config to start from with: minnow init\n'
+    printf 'Make an empty config to start from with: minnow init\n'
     printf 'Then start Minnow with your compositor, for example with "exec minnow" in its autostart.\n'
     printf 'The lines for each compositor: https://github.com/%s/blob/main/docs/recipes.md#keys-and-starting-with-the-session\n' "$github_repo"
     printf 'To update later: %s\n' "$update_hint"
